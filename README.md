@@ -1,4 +1,10 @@
-# SHIP: Self-Hosted Identity Portal
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/ship-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/branding/ship-logo-light.svg">
+    <img alt="SHIP: Self-Hosted Identity Portal" src="docs/branding/ship-logo-light.svg" width="420">
+  </picture>
+</h1>
 
 SHIP is a modern web portal for Active Directory. Users can reset a forgotten password, change their password and keep
 their profile and photo up to date. Admins get the things they'd normally do in **Active Directory Users and Computers**,
