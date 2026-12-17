@@ -1,0 +1,67 @@
+html, body {
+  min-height: 100%;
+}
+
+h1:focus {
+  outline: none;
+}
+
+.ship-brand {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ship-brand-name {
+  font-weight: 700;
+  font-size: 1.25rem;
+  letter-spacing: .08em;
+}
+
+.ship-brand-tag {
+  font-size: .85rem;
+  opacity: .7;
+}
+
+@media (max-width: 600px) {
+  .ship-brand-tag {
+    display: none;
+  }
+}
+
+.ship-hero {
+  margin: 1rem 0 2rem;
+}
+
+.ship-feature {
+  height: 100%;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+
+.ship-feature:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, .25);
+}
+
+#blazor-error-ui {
+  background: #fef3c7;
+  color: #0f172a;
+  bottom: 0;
+  box-shadow: 0 -1px 2px rgba(0, 0, 0, .2);
+  box-sizing: border-box;
+  display: none;
+  left: 0;
+  padding: .6rem 1.25rem .7rem;
+  position: fixed;
+  width: 100%;
+  z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+  cursor: pointer;
+  position: absolute;
+  right: .75rem;
+  top: .5rem;
+}

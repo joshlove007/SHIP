@@ -1,0 +1,25 @@
+@page "/Error"
+@attribute [ExcludeFromInteractiveRouting]
+@using System.Diagnostics
+
+<PageTitle>Error · SHIP</PageTitle>
+
+<MudStack AlignItems="AlignItems.Center" Class="mt-16" Spacing="2">
+    <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" Size="Size.Large" Color="Color.Error" />
+    <MudText Typo="Typo.h5">Something went wrong</MudText>
+    <MudText Color="Color.Secondary">The error was logged. Try again in a moment.</MudText>
+    @if (!string.IsNullOrEmpty(RequestId))
+    {
+        <MudText Typo="Typo.caption">Reference: <code>@RequestId</code></MudText>
+    }
+</MudStack>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

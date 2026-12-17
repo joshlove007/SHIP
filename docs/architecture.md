@@ -1,0 +1,99 @@
+# SHIP architecture
+
+SHIP (Self-Hosted Identity Portal) is a web front end for Active Directory: self-service password reset and
+profile editing for users, and an ADUC-style console for admins. It replaces PWM and LDAP Account Manager.
+
+The design goal is simple to state: **the web-facing container holds nothing that can change Active Directory on
+its own.** Everything that changes AD goes through a small broker service on a domain controller. The broker checks
+proof from the person asking (a password, an Entra sign-in, or a one-time code the broker sent) before it acts.
+
+```
+ Browser ──HTTPS──> reverse proxy ──> SHIP Portal (Linux container)
+                                         ▲   no AD credentials, no secret backups
+                                         │   mutual TLS, pinned keys
+                                         │   (connection opened BY the broker)
+                                      SHIP Broker (Windows service on the DC)
+                                         │   acts as the signed-in user (S4U) or as a
+                                         ▼   narrowly delegated gMSA for anonymous flows
+                                  Active Directory
+```
+
+## Components
+
+| Component | Runs on | Job |
+|---|---|---|
+| `Ship.Portal` | Docker (Linux, non-root, read-only root filesystem) | UI, sessions, setup wizard, admin console, rate limiting |
+| `Ship.Broker` | Windows service on a DC (`LocalSystem`) | Verifies proof, performs directory operations, sends one-time codes, writes the audit log |
+| `Ship.Contracts` | both | Messages exchanged over the broker channel |
+| `Ship.Core` | both | Shared rules: account naming, password policy checks, form definitions |
+
+## Why not just store the password more cleverly?
+
+Anything a process can use without a human present, root on the same host can use too. Root can read process memory,
+attach a debugger, dump the heap, replace the binary, or simply call the app's API. Encrypting or obfuscating the
+secret only moves the key. Real isolation needs hardware (a TPM-sealed key or an SGX/SEV enclave), and a Synology
+DS920+ has neither in a usable form.
+
+So SHIP removes the powerful credential from the web host instead of hiding it:
+
+- A file thief, a leaked backup or a stolen image gets nothing useful.
+- Code execution in the portal (the realistic attack on any internet-facing app) lets an attacker *ask* the broker for
+  things, but every request still needs proof the attacker doesn't have.
+- Caveat: if the DC itself runs as a VM on the same host, root on that host can still reach the DC's disk. Moving the DC
+  (or adding a second DC elsewhere) is the fix for that, and is outside SHIP.
+
+## Who does what in AD
+
+| Flow | Proof the broker checks | Acts as |
+|---|---|---|
+| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, `onprem_sid`) | n/a, the broker issues a signed session ticket |
+| Change own password | Session ticket + current password | the user |
+| Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the gMSA |
+| Forgot password | One-time code generated and sent **by the broker** to the recovery address stored in AD | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
+| New user registration | Optional email verification and optional admin approval (both configurable) | `SHIP-SelfService` gMSA (create users in the registration OU only) |
+| Admin console (ADUC features) | Session ticket of an admin; for sensitive actions a recent Entra sign-in with MFA can be required | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
+
+Because admin actions run as the admin's own identity, SHIP never needs Domain Admin rights of its own and never
+re-implements AD permission checks. If someone can do it in ADUC, they can do it in SHIP, and nothing more.
+
+Protected accounts (`adminCount=1`, for example Domain Admins) are never reachable through the anonymous flows: the
+gMSA's delegated rights don't apply to them because AD's AdminSDHolder process resets their permissions. Admins
+resetting other admins happens through the admin console as the signed-in admin, and can be turned off.
+
+## The broker channel
+
+There is no shared secret. Each side has its own key pair and pins the other side's public key.
+
+1. **Enrollment.** The setup wizard creates a one-time enrollment code (valid 30 minutes, single use) and puts it in
+   the installer command. The broker generates its own key pair in the Windows key store (non-exportable), connects to the
+   portal, checks the portal's certificate fingerprint (included in the installer command), and proves it holds the code.
+   The portal records the broker's certificate fingerprint. The code is then dead.
+2. **Normal operation.** The broker opens the connection *outbound* (WebSocket over mutual TLS) to a LAN-only port on the
+   portal and keeps it open. The DC needs no new inbound firewall rule. Both sides check the pinned fingerprints.
+3. **Requests.** Every request has an id, an issued-at time and an expiry; the broker rejects replays and stale requests.
+   Requests carry the user's proof, which the broker verifies itself. Session tickets are signed by the broker's key, bound
+   to the user's SID and to the portal session, and short-lived.
+
+What the portal's own channel key is worth to a thief: the ability to impersonate the portal *to the broker*, which only
+lets them ask, and asking still needs proof. Broker software updates are never pushed by the portal.
+
+## Installing the broker
+
+The setup wizard asks for a domain admin account once. The credentials stay in memory for the install and are never
+stored. The wizard then:
+
+1. Finds the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`).
+2. Connects to the chosen DC with **WinRM** (enabled by default on Windows Server; HTTP with Negotiate message encryption,
+   or HTTPS) and runs the bootstrap script. The script downloads the broker package from the portal over the pinned
+   channel, checks its SHA-256, creates the KDS root key if the domain has none (with confirmation), creates the
+   `SHIP-SelfService` gMSA and its delegations on the OUs you picked, installs and starts the service, and enrolls it.
+3. If WinRM is unreachable, the wizard shows the **same bootstrap as a one-line PowerShell command** to paste into an
+   elevated PowerShell window on the DC. A downloadable package for fully manual installs is also published on each release.
+
+## Data and configuration
+
+- Portal configuration is plain, non-secret JSON in `/config` (forms, branding, enabled features, OUs). It can live in git.
+- The portal's private files in `/config/keys` are created with mode `0600`: the channel key and the ASP.NET data
+  protection keys for cookies. Neither can change AD.
+- No automatic configuration backups are written. Export is an explicit admin action, and exports never contain keys.
+- Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC.

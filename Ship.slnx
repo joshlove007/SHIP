@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Ship.Broker/Ship.Broker.csproj" />
+    <Project Path="src/Ship.Core/Ship.Core.csproj" />
+    <Project Path="src/Ship.Portal/Ship.Portal.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ship.Tests/Ship.Tests.csproj" />
+  </Folder>
+</Solution>
