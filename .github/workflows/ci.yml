@@ -39,6 +39,13 @@ jobs:
         run: dotnet build Ship.slnx -c Release
       - name: Test
         run: dotnet test --solution Ship.slnx -c Release --no-build
+      - name: Publish broker
+        run: dotnet publish src/Ship.Broker/Ship.Broker.csproj -c Release -o artifacts/broker -p:SourceRevisionId=${{ github.sha }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ship-broker-win-x64
+          path: artifacts/broker/ship-broker.exe
+          if-no-files-found: error
 
   docker:
     name: Docker image

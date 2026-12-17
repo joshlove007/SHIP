@@ -1,0 +1,97 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Ship.Channel;
+using Ship.Portal.Broker;
+
+namespace Ship.Tests.Channel;
+
+public class BrokerHubTests
+{
+    private static readonly BrokerHello Hello = new(ChannelProtocol.Version, "1.2.3", "WIN25VM01", "local.josh-nas.com");
+
+    private readonly BrokerHub _hub = new(TimeProvider.System, NullLogger<BrokerHub>.Instance);
+
+    private static BrokerChannelClient Broker(IBrokerRequestHandler handler) =>
+        new(handler, new ReplayGuard(TimeProvider.System), NullLogger<BrokerChannelClient>.Instance);
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(condition());
+    }
+
+    [Fact]
+    public async Task Requests_reach_the_broker_and_answers_come_back()
+    {
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var hubTask = _hub.RunConnectionAsync(server, ct);
+        var brokerTask = Broker(new PingHandler()).RunSessionAsync(client, Hello, ct);
+        await WaitUntilAsync(() => _hub.Status.IsConnected);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => _hub.SendAsync(BrokerOperations.Ping, null, ct)));
+
+        Assert.All(responses, response => Assert.True(response.Success));
+        Assert.NotNull(responses[0].PayloadAs<PingResult>());
+        Assert.Equal("WIN25VM01", _hub.Status.Hello?.MachineName);
+
+        client.Abort();
+        await Task.WhenAll(hubTask, brokerTask.ContinueWith(_ => { }, TaskScheduler.Default));
+        Assert.False(_hub.Status.IsConnected);
+    }
+
+    [Fact]
+    public async Task Waiting_requests_fail_when_the_broker_disconnects()
+    {
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var hubTask = _hub.RunConnectionAsync(server, ct);
+        var brokerTask = Broker(new NeverAnswers()).RunSessionAsync(client, Hello, ct);
+        await WaitUntilAsync(() => _hub.Status.IsConnected);
+
+        var pending = _hub.SendAsync(BrokerOperations.Ping, null, ct);
+        await Task.Delay(50, ct);
+        client.Abort();
+
+        await Assert.ThrowsAsync<BrokerUnavailableException>(() => pending);
+        await hubTask;
+        _ = brokerTask.ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    [Fact]
+    public async Task A_broker_speaking_another_protocol_version_is_turned_away()
+    {
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var hubTask = _hub.RunConnectionAsync(server, ct);
+
+        await Broker(new PingHandler()).RunSessionAsync(client, Hello with { ProtocolVersion = 99 }, ct);
+        await hubTask;
+
+        Assert.False(_hub.Status.IsConnected);
+    }
+
+    [Fact]
+    public async Task Sending_without_a_broker_reports_it_unavailable()
+    {
+        await Assert.ThrowsAsync<BrokerUnavailableException>(() => _hub.SendAsync(BrokerOperations.Ping, null, TestContext.Current.CancellationToken));
+    }
+
+    private sealed class PingHandler : IBrokerRequestHandler
+    {
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(BrokerResponse.Ok(request.Id, new PingResult(DateTimeOffset.UtcNow)));
+    }
+
+    private sealed class NeverAnswers : IBrokerRequestHandler
+    {
+        public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException();
+        }
+    }
+}

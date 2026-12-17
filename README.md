@@ -33,7 +33,8 @@ services:
     container_name: ship
     restart: unless-stopped
     ports:
-      - "8091:8080"
+      - "8091:8080"   # website: put this behind your reverse proxy
+      - "8443:8443"   # broker channel: LAN only, never through the proxy
     volumes:
       - ./config:/config
     environment:
@@ -56,6 +57,14 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 | `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame |
 | `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted |
 | `Ship__Hosting__DataPath` | `/config` | Where keys and settings are stored |
+| `Ship__Broker__ChannelPort` | `8443` | TLS port the broker connects to (`0` turns it off) |
+| `Ship__Broker__AdvertisedUrl` | none | Broker channel address as seen from the DC; pre-fills the setup page |
+
+## First-time setup
+
+1. Start the container and read the setup code from its log: `docker logs ship`.
+2. Open `/setup`, enter the code, and create a pairing command.
+3. Install the broker on a domain controller and run the pairing command there. See [docs/broker.md](docs/broker.md).
 
 ## Building
 

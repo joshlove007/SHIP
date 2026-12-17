@@ -1,0 +1,43 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+namespace Ship.Broker;
+
+/// <summary>
+/// The broker's client certificate for the channel. The private key is created in the machine key store as
+/// non-exportable, so it can be used by the service (LocalSystem) and administrators but never copied off the DC.
+/// </summary>
+internal static class BrokerIdentity
+{
+    public static X509Certificate2? Find(string thumbprint)
+    {
+        using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+        var matches = store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, validOnly: false);
+        return matches.FirstOrDefault(certificate => certificate.HasPrivateKey);
+    }
+
+    public static X509Certificate2 Create()
+    {
+        var keyName = $"SHIP Broker channel {Guid.NewGuid():N}";
+        using var key = CngKey.Create(CngAlgorithm.ECDsaP256, keyName, new CngKeyCreationParameters
+        {
+            ExportPolicy = CngExportPolicies.None,
+            KeyCreationOptions = CngKeyCreationOptions.MachineKey,
+            Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider,
+        });
+        using var ecdsa = new ECDsaCng(key);
+
+        var request = new CertificateRequest($"CN=SHIP Broker {Environment.MachineName}", ecdsa, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.2")], critical: false));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
+        var now = DateTimeOffset.UtcNow;
+        var certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddYears(20));
+        certificate.FriendlyName = "SHIP Broker channel";
+
+        using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(certificate);
+        return certificate;
+    }
+}

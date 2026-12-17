@@ -18,6 +18,9 @@ public sealed class PortalHostingOptions
     /// </summary>
     public IList<string> TrustedProxyNetworks { get; } = [];
 
+    /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
+    public int HttpPort { get; set; } = 8080;
+
     /// <summary>Where SHIP keeps its state. <c>/config</c> in the container image.</summary>
     public string? DataPath { get; set; }
 

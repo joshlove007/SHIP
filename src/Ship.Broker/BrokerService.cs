@@ -1,17 +1,73 @@
+using Ship.Channel;
+
 namespace Ship.Broker;
 
-/// <summary>
-/// Keeps the outbound connection to the SHIP portal open and executes the requests it receives.
-/// The channel, enrollment and directory operations are added in follow-up changes; see docs/architecture.md.
-/// </summary>
-internal sealed partial class BrokerService(ILogger<BrokerService> logger) : BackgroundService
+/// <summary>Keeps the outbound connection to the SHIP portal open, reconnecting with backoff, and serves its requests.</summary>
+internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<BrokerService> logger) : BackgroundService
 {
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(1);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        LogNotEnrolled(logger);
-        return Task.CompletedTask;
+        var backoff = TimeSpan.FromSeconds(1);
+        var warnedNotEnrolled = false;
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            // Read on every attempt so a new enrollment is picked up without restarting the service.
+            var settings = BrokerSettings.Load(BrokerSettings.DefaultPath);
+            if (settings is null)
+            {
+                if (!warnedNotEnrolled)
+                {
+                    LogNotEnrolled(logger, BrokerSettings.DefaultPath);
+                    warnedNotEnrolled = true;
+                }
+
+                await Task.Delay(NotEnrolledPollInterval, stoppingToken);
+                continue;
+            }
+
+            warnedNotEnrolled = false;
+            using var certificate = BrokerIdentity.Find(settings.CertificateThumbprint);
+            if (certificate is null)
+            {
+                LogCertificateMissing(logger, settings.CertificateThumbprint);
+                await Task.Delay(MaxBackoff, stoppingToken);
+                continue;
+            }
+
+            try
+            {
+                using var socket = await BrokerChannelClient.ConnectAsync(settings.ChannelUrl, settings.PortalFingerprint, certificate, enrollmentCode: null, stoppingToken);
+                backoff = TimeSpan.FromSeconds(1);
+                await client.RunSessionAsync(socket, BrokerRequestHandler.CreateHello(), stoppingToken);
+                LogDisconnected(logger);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                LogConnectFailed(logger, settings.ChannelUrl, ex.Message, backoff.TotalSeconds);
+            }
+
+            await Task.Delay(backoff, stoppingToken);
+            backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
+        }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The broker isn't enrolled with a SHIP portal yet.")]
-    private static partial void LogNotEnrolled(ILogger logger);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]
+    private static partial void LogNotEnrolled(ILogger logger, string settingsPath);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The broker certificate {Thumbprint} is missing from LocalMachine\\My. Pair the broker again from the SHIP setup page.")]
+    private static partial void LogCertificateMissing(ILogger logger, string thumbprint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't reach the SHIP portal at {ChannelUrl}: {Reason}. Retrying in {Seconds} s.")]
+    private static partial void LogConnectFailed(ILogger logger, Uri channelUrl, string reason, double seconds);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The SHIP portal closed the connection; reconnecting.")]
+    private static partial void LogDisconnected(ILogger logger);
 }

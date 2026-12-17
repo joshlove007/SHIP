@@ -1,0 +1,197 @@
+@page "/setup"
+@using Ship.Channel
+@using Ship.Portal.Broker
+@implements IDisposable
+@inject BrokerHub Hub
+@inject BrokerTrustStore Trust
+@inject SetupCodeService SetupCode
+@inject EnrollmentService Enrollment
+@inject BrokerChannelOptions ChannelOptions
+@inject PortalChannelIdentity Identity
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<PageTitle>Setup · SHIP</PageTitle>
+
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-2">Set up SHIP</MudText>
+<MudText Color="Color.Secondary" Class="mb-6">
+    SHIP never stores a directory password. Instead, a small broker service on a domain controller does the work and
+    connects out to this portal. Setup installs and pairs that broker.
+</MudText>
+
+<MudGrid Spacing="3">
+    <MudItem xs="12" md="7">
+        @if (!SetupCode.IsSetupOpen)
+        {
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+                A broker is paired with this portal. To pair a different one, an administrator will be able to do that after
+                signing in. Until sign-in is available, delete <code>broker.json</code> from the config folder and restart the container.
+            </MudAlert>
+        }
+        else if (!_unlocked)
+        {
+            <MudPaper Class="pa-6" Outlined="true">
+                <MudText Typo="Typo.h6" Class="mb-1">1. Prove you run this server</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+                    The setup code is printed in the container log when SHIP starts
+                    (<code>docker logs ship</code>). It changes every restart.
+                </MudText>
+                <MudStack Row="true" AlignItems="AlignItems.Start">
+                    <MudTextField @bind-Value="_setupCodeInput" Label="Setup code" Placeholder="ABCD-EFGH-JKLM" Variant="Variant.Outlined"
+                                  Disabled="SetupCode.IsLockedOut" OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock" Disabled="SetupCode.IsLockedOut">Continue</MudButton>
+                </MudStack>
+                @if (SetupCode.IsLockedOut)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">Too many wrong codes. Restart the container to get a new one.</MudAlert>
+                }
+                else if (_setupCodeError)
+                {
+                    <MudText Color="Color.Error" Typo="Typo.body2" Class="mt-2">That code doesn't match. Check the latest log lines.</MudText>
+                }
+            </MudPaper>
+        }
+        else
+        {
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" Class="mb-1">2. Where can the domain controller reach SHIP?</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+                    Use this server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
+                    Don't route this port through your reverse proxy.
+                </MudText>
+                <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
+                              HelperText="For example wss://192.168.1.10:8443/broker/channel" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="CreateEnrollment"
+                           StartIcon="@Icons.Material.Outlined.Key">Create pairing command</MudButton>
+            </MudPaper>
+
+            @if (_command is not null)
+            {
+                <MudPaper Class="pa-6" Outlined="true">
+                    <MudText Typo="Typo.h6" Class="mb-1">3. Pair the broker</MudText>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                        On the domain controller, after installing the broker, run this in an elevated PowerShell window.
+                        It works once and expires at @_expiresAt?.ToLocalTime().ToString("t").
+                    </MudText>
+                    <div class="ship-command">
+                        <code>@_command</code>
+                        <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" OnClick="CopyCommand" aria-label="Copy command" />
+                    </div>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-3 d-block">
+                        The broker checks it is talking to this portal by its certificate fingerprint:
+                        <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
+                    </MudText>
+                </MudPaper>
+            }
+        }
+    </MudItem>
+
+    <MudItem xs="12" md="5">
+        <MudPaper Class="pa-6" Outlined="true">
+            <MudText Typo="Typo.h6" Class="mb-3">Broker</MudText>
+            @if (_status.IsConnected && _status.Hello is { } hello)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                    <MudText><b>Connected</b></MudText>
+                </MudStack>
+                <MudSimpleTable Dense="true" Elevation="0">
+                    <tbody>
+                        <tr><td>Server</td><td>@hello.MachineName</td></tr>
+                        <tr><td>Domain</td><td>@(hello.DomainName ?? "unknown")</td></tr>
+                        <tr><td>Version</td><td>@hello.BrokerVersion</td></tr>
+                        <tr><td>Since</td><td>@_status.ConnectedAt?.ToLocalTime().ToString("g")</td></tr>
+                    </tbody>
+                </MudSimpleTable>
+            }
+            else
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center">
+                    @if (_command is not null)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                        <MudText>Waiting for the broker to connect…</MudText>
+                    }
+                    else
+                    {
+                        <MudIcon Icon="@Icons.Material.Outlined.CloudOff" Color="Color.Default" />
+                        <MudText>@(Trust.Current is null ? "No broker paired yet." : "The paired broker isn't connected right now.")</MudText>
+                    }
+                </MudStack>
+            }
+        </MudPaper>
+    </MudItem>
+</MudGrid>
+
+@code {
+    private BrokerStatus _status = BrokerStatus.Disconnected;
+    private string? _setupCodeInput;
+    private bool _setupCodeError;
+    private bool _unlocked;
+    private string? _channelUrl;
+    private string? _command;
+    private DateTimeOffset? _expiresAt;
+
+    protected override void OnInitialized()
+    {
+        _status = Hub.Status;
+        Hub.StatusChanged += OnStatusChanged;
+        _channelUrl = ChannelOptions.AdvertisedUrl ?? $"wss://{new Uri(Navigation.BaseUri).Host}:{ChannelOptions.ChannelPort}{ChannelProtocol.Path}";
+    }
+
+    private void OnStatusChanged() => _ = InvokeAsync(() =>
+    {
+        _status = Hub.Status;
+        StateHasChanged();
+    });
+
+    private async Task OnSetupCodeKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await Task.Yield();
+            Unlock();
+        }
+    }
+
+    private void Unlock()
+    {
+        _unlocked = SetupCode.Verify(_setupCodeInput);
+        _setupCodeError = !_unlocked;
+        _setupCodeInput = null;
+    }
+
+    private void CreateEnrollment()
+    {
+        if (!_unlocked || !SetupCode.IsSetupOpen)
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(_channelUrl?.Trim(), UriKind.Absolute, out var url) || url.Scheme != "wss")
+        {
+            Snackbar.Add("Enter an address that starts with wss://", Severity.Warning);
+            return;
+        }
+
+        var token = Enrollment.Create(url);
+        _expiresAt = Enrollment.PendingUntil;
+        _command = $"& \"$env:ProgramFiles\\SHIP Broker\\ship-broker.exe\" enroll {token.Encode()}";
+    }
+
+    private async Task CopyCommand()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", _command);
+            Snackbar.Add("Copied", Severity.Success);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Couldn't copy. Select the command and copy it manually.", Severity.Warning);
+        }
+    }
+
+    public void Dispose() => Hub.StatusChanged -= OnStatusChanged;
+}

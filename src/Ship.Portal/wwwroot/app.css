@@ -65,3 +65,20 @@ h1:focus {
   right: .75rem;
   top: .5rem;
 }
+
+.ship-command {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  padding: .75rem 1rem;
+  border-radius: 10px;
+  background: var(--mud-palette-background-gray);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: .85rem;
+}
+
+.ship-command code {
+  flex: 1;
+  word-break: break-all;
+  white-space: pre-wrap;
+}

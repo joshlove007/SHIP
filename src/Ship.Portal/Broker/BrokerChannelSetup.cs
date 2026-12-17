@@ -1,0 +1,103 @@
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Ship.Channel;
+using Ship.Portal.Hosting;
+
+namespace Ship.Portal.Broker;
+
+internal static partial class BrokerChannelSetup
+{
+    /// <summary>Registers the channel services and, when <see cref="BrokerChannelOptions.ChannelPort"/> is set, the TLS listener for it.</summary>
+    public static void AddShipBrokerChannel(this WebApplicationBuilder builder, PortalHostingOptions hosting, BrokerChannelOptions channel)
+    {
+        var dataPath = hosting.GetDataPath(builder.Environment.ContentRootPath);
+        var identity = PortalChannelIdentity.LoadOrCreate(PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")));
+
+        builder.Services.AddSingleton(channel);
+        builder.Services.AddSingleton(identity);
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton(new BrokerTrustStore(dataPath));
+        builder.Services.AddSingleton<EnrollmentService>();
+        builder.Services.AddSingleton<SetupCodeService>();
+        builder.Services.AddSingleton<BrokerHub>();
+
+        if (channel.ChannelPort <= 0)
+        {
+            return;
+        }
+
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.ListenAnyIP(hosting.HttpPort);
+            kestrel.ListenAnyIP(channel.ChannelPort, listen => listen.UseHttps(https =>
+            {
+                https.ServerCertificate = identity.Certificate;
+                https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
+                // Brokers use self-signed certificates; the endpoint checks the pinned fingerprint instead of a chain.
+                https.ClientCertificateValidation = (_, _, _) => true;
+            }));
+        });
+    }
+
+    /// <summary>
+    /// Keeps the channel and the website apart: the channel path only answers on the channel port, and the channel port
+    /// serves nothing else. That way the reverse proxy can never reach the channel and the broker can't reach the UI.
+    /// </summary>
+    public static IApplicationBuilder UseShipChannelPortIsolation(this IApplicationBuilder app, BrokerChannelOptions channel) =>
+        app.Use((context, next) =>
+        {
+            var onChannelPort = channel.ChannelPort > 0 && context.Connection.LocalPort == channel.ChannelPort;
+            var isChannelPath = context.Request.Path.Equals(ChannelProtocol.Path, StringComparison.OrdinalIgnoreCase);
+            if (onChannelPort != isChannelPath)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return Task.CompletedTask;
+            }
+
+            return next(context);
+        });
+
+    public static void MapShipBrokerChannel(this WebApplication app) =>
+        app.Map(ChannelProtocol.Path, async (HttpContext context, BrokerHub hub, BrokerTrustStore trust, EnrollmentService enrollment, ILogger<BrokerHub> logger) =>
+        {
+            // Errors here are for the broker, not a browser: don't re-execute them into the website's error pages.
+            if (context.Features.Get<IStatusCodePagesFeature>() is { } statusCodePages)
+            {
+                statusCodePages.Enabled = false;
+            }
+
+            if (!context.WebSockets.IsWebSocketRequest)
+            {
+                return Results.BadRequest();
+            }
+
+            var certificate = await context.Connection.GetClientCertificateAsync(context.RequestAborted);
+            if (certificate is null)
+            {
+                return Results.Unauthorized();
+            }
+
+            var fingerprint = CertificateFingerprint.Of(certificate);
+            if (!trust.IsTrusted(fingerprint))
+            {
+                var code = context.Request.Headers[ChannelProtocol.EnrollmentHeader].ToString();
+                if (!enrollment.TryEnroll(code, fingerprint))
+                {
+                    LogRejectedBroker(logger, context.Connection.RemoteIpAddress?.ToString(), fingerprint);
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
+
+                LogEnrolledBroker(logger, context.Connection.RemoteIpAddress?.ToString(), fingerprint);
+            }
+
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await hub.RunConnectionAsync(socket, context.RequestAborted);
+            return Results.Empty;
+        });
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Refused a broker connection from {RemoteAddress}: certificate {Fingerprint} isn't trusted and no valid enrollment code was sent.")]
+    private static partial void LogRejectedBroker(ILogger logger, string? remoteAddress, string fingerprint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Enrolled a new broker from {RemoteAddress} with certificate {Fingerprint}.")]
+    private static partial void LogEnrolledBroker(ILogger logger, string? remoteAddress, string fingerprint);
+}
