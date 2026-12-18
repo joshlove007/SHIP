@@ -294,6 +294,7 @@ public sealed record AdminQueryRow(AdminObjectSummary Item, IReadOnlyList<string
 
 /// <param name="Total">How many objects matched (among the ones looked at).</param>
 /// <param name="Truncated">More objects matched the search than the broker looks at; the results stop there.</param>
+/// <param name="Unreadable">Objects that matched but were left out because their objectGUID couldn't be read.</param>
 public sealed record AdminQueryResult(
     string Title,
     IReadOnlyList<AdminQueryColumn> Columns,
@@ -301,7 +302,8 @@ public sealed record AdminQueryResult(
     int Page,
     int PageSize,
     int Total,
-    bool Truncated);
+    bool Truncated,
+    int Unreadable = 0);
 
 /// <summary>
 /// Part of an export: the query's title and columns, some of its rows in order, and <paramref name="Next"/> to ask for the
@@ -314,7 +316,8 @@ public sealed record AdminQueryExportPage(
     IReadOnlyList<AdminQueryRow> Rows,
     int Total,
     bool Truncated,
-    Guid? Next);
+    Guid? Next,
+    int Unreadable = 0);
 
 /// <summary>Payload of <see cref="AdminQueryOperations.ExportNext"/>: the export's <see cref="AdminQueryExportPage.Next"/>.</summary>
 public sealed record AdminQueryExportNextRequest(SessionRequest Session, Guid Export);

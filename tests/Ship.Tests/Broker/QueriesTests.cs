@@ -363,6 +363,21 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task Matches_whose_id_cant_be_read_are_counted_so_results_and_exports_say_they_are_incomplete()
+    {
+        _directory.AddQueryUser(1, "Readable", "svc.readable", values: [("servicePrincipalName", "http/one")]);
+        Assert.True(_directory.AddQueryUser(2, "Unreadable", "svc.unreadable", values: [("servicePrincipalName", "http/two")]).Values.Remove("objectGUID"));
+        var session = await SignInAsync();
+
+        var run = await RunAsync(session, "kerberoastable");
+        var export = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export, new AdminQueryRunRequest(session, "kerberoastable"));
+
+        Assert.Equal(1, run.Unreadable);
+        Assert.Equal(1, export.Unreadable);
+        Assert.DoesNotContain(run.Rows, row => row.Item.Name == "Unreadable");
+    }
+
+    [Fact]
     public async Task The_rest_of_an_export_is_gone_after_a_few_minutes()
     {
         _exportPartChars = 2_000;

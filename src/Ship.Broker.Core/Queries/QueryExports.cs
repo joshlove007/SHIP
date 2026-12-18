@@ -102,7 +102,7 @@ internal sealed class QueryExports(TimeProvider timeProvider, int maxPartChars =
     private static int Length(string? text) => text?.Length ?? 0;
 
     private static AdminQueryExportPage Page(AdminQueryResult result, List<AdminQueryRow> rows, Guid? next) =>
-        new(result.Title, result.Columns, rows, result.Total, result.Truncated, next);
+        new(result.Title, result.Columns, rows, result.Total, result.Truncated, next, result.Unreadable);
 
     private void RemoveExpired(DateTimeOffset now)
     {

@@ -1134,8 +1134,8 @@ shared with every admin.
   cells that start with `=`, `+`, `-`, `@`, a tab, a carriage return or a line feed, so a spreadsheet never runs a value as a formula.
   The broker runs an export once and sends it in parts of about a million characters each (a channel message holds at
   most 16 MiB), keeping the rest for 5 minutes for the admin who started it; the portal writes the file as the parts
-  arrive and cuts the download off if one is missing. When more objects match than `MaxResults`, the file's name ends in
-  `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
+  arrive and cuts the download off if one is missing. When more objects match than `MaxResults`, or some matches are left
+  out because their objectGUID can't be read, the file's name ends in `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
   from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
   minutes for the admin it was made for, made (or renewed) each time Export CSV is clicked; built-in and saved queries
   keep plain links.

@@ -125,8 +125,9 @@ internal static class QueryEndpoints
         // they arrive. If a later part fails the download is cut off, so the browser reports it rather than keeping half.
         var date = timeProvider.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         context.Response.ContentType = "text/csv; charset=utf-8";
-        // More objects matched than the broker looks at: the file's name says it's incomplete, as the page does.
-        var name = $"{FileName(page.Title)}-{date}{(page.Truncated ? "-incomplete" : string.Empty)}.csv";
+        // More objects matched than the broker looks at, or some couldn't be read: the file's name says it's incomplete, as
+        // the page does.
+        var name = $"{FileName(page.Title)}-{date}{(page.Truncated || page.Unreadable > 0 ? "-incomplete" : string.Empty)}.csv";
         context.Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileName = name, FileNameStar = name }.ToString();
         var body = context.Response.Body;
 
