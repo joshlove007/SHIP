@@ -498,6 +498,24 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task A_change_to_your_own_account_that_only_partly_applies_is_still_recorded_with_what_you_confirmed()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+        _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
+
+        var response = await SendAsync(AdminAccountOperations.Change,
+            new AdminAccountChangeRequest(session, Id(Self), seen, seen with { Workstations = ["WS-JOSH"], CannotChangePassword = true }, ConfirmSelfLockout: true));
+
+        Assert.Equal(AdminErrorCodes.PartiallyApplied, response.ErrorCode);
+        Assert.Equal("WS-JOSH", Value(Self, "userWorkstations"));
+        var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7602);
+        Assert.Contains("only partly applied", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("log on to limited to some computers", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Options_that_make_an_account_easier_to_attack_are_logged_as_a_warning()
     {
         var session = await SignInAsync();

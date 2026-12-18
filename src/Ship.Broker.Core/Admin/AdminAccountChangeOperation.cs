@@ -53,6 +53,18 @@ public sealed partial class AdminAccountChangeOperation(
 
         AdminAccountTabs.Plan plan;
         IReadOnlyList<string> confirmed = [];
+
+        // Part of the change was written: say so, and for the admin's own account record what was applied with the risks they
+        // confirmed (event 7602), as a full success would.
+        BrokerResponse PartlyDone(string message)
+        {
+            if (self)
+            {
+                actions.SelfChanges.Changed(admin, $"{action}, only partly applied: {message}", confirmed);
+            }
+
+            return Partial(request, admin, state, message);
+        }
         var permissionsChanged = false;
         var attributesChanged = false;
         for (var attempt = 1; ; attempt++)
@@ -68,7 +80,7 @@ public sealed partial class AdminAccountChangeOperation(
                 if (again is not null)
                 {
                     return permissionsChanged
-                        ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                        ? PartlyDone("\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
                         : again;
                 }
 
@@ -78,7 +90,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is not { } read)
             {
                 return permissionsChanged
-                    ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the account disappeared before the other changes.")
+                    ? PartlyDone("\"User cannot change password\" was turned off, but the account disappeared before the other changes.")
                     : actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);
             }
 
@@ -86,7 +98,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (plan.Refusal is { } refused)
             {
                 return permissionsChanged
-                    ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                    ? PartlyDone("\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
                     : actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
             }
 
@@ -97,7 +109,7 @@ public sealed partial class AdminAccountChangeOperation(
                 if (guarded is not null)
                 {
                     return permissionsChanged
-                        ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                        ? PartlyDone("\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
                         : actions.Refuse(request, admin, action, state, guarded.Code, guarded.Message, guarded.Reason);
                 }
 
@@ -149,7 +161,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (outcome != AdminChangeOutcome.Conflict || attempt >= MaxAttempts)
             {
                 return permissionsChanged
-                    ? Partial(request, admin, state, $"\"User cannot change password\" was turned off, but the other changes weren't saved: {Describe(outcome)}. Reload and check the account.")
+                    ? PartlyDone($"\"User cannot change password\" was turned off, but the other changes weren't saved: {Describe(outcome)}. Reload and check the account.")
                     : actions.Failed(request, admin, action, state, outcome);
             }
         }
@@ -161,7 +173,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (outcome != AdminChangeOutcome.Done)
             {
                 return attributesChanged
-                    ? Partial(request, admin, state, $"The other changes were saved, but \"User cannot change password\" wasn't: {Describe(outcome)}.")
+                    ? PartlyDone($"The other changes were saved, but \"User cannot change password\" wasn't: {Describe(outcome)}.")
                     : actions.Failed(request, admin, action, state, outcome);
             }
         }
