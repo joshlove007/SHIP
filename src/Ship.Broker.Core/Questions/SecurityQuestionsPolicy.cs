@@ -92,7 +92,7 @@ public sealed class SecurityQuestionsPolicy : IValidatableObject
     public bool CaseInsensitive { get; set; } = true;
 
     /// <summary>Where answers are kept. Default: <see cref="ResponseStorage.DirectoryAttribute"/>.</summary>
-    [Display(Name = "Where answers are stored", Description = "An attribute on the user in Active Directory (where PWM keeps them), or encrypted files on the domain controller.", GroupName = "Storage", Order = 30)]
+    [Display(Name = "Where answers are stored", Description = "An attribute on the user in Active Directory (where PWM keeps them), or encrypted files SHIP keeps (on the domain controller, or in direct LDAP mode in the portal's key folder).", GroupName = "Storage", Order = 30)]
     public ResponseStorage Storage { get; set; } = ResponseStorage.DirectoryAttribute;
 
     /// <summary>The attribute that holds answers when <see cref="Storage"/> is the directory. Default: <c>pwmResponseSet</c>.</summary>

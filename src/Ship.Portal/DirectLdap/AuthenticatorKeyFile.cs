@@ -28,7 +28,7 @@ internal sealed class AuthenticatorKeyFile(string keysPath) : IAuthenticatorKey
     }
 
     public AuthenticatorKeyStatus Status =>
-        new(true, File.Exists(_path) ? new DateTimeOffset(File.GetCreationTimeUtc(_path), TimeSpan.Zero) : null);
+        new(true, File.Exists(_path) ? new DateTimeOffset(File.GetCreationTimeUtc(_path), TimeSpan.Zero) : null, Ship.Broker.Core.Questions.AnswerPepperStatus.InThePortalsKeyFolder);
 
     private byte[] LoadOrCreate()
     {

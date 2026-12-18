@@ -522,7 +522,7 @@ profiles decide who may use them. Answers are never shown again, and changing th
 | `MinimumAnswerLength` | `4` | Shortest answer when setting up |
 | `MaximumAnswerLength` | `200` | Longest answer when setting up |
 | `CaseInsensitive` | `true` | Ignores upper and lower case in answers saved from now on |
-| `Storage` | `DirectoryAttribute` | `DirectoryAttribute`: an attribute on the user. `BrokerFiles`: encrypted files on this DC |
+| `Storage` | `DirectoryAttribute` | `DirectoryAttribute`: an attribute on the user. `BrokerFiles`: encrypted files on this DC (in [direct LDAP mode](ldap.md), in the portal's key folder) |
 | `Attribute` | `pwmResponseSet` | The attribute for `DirectoryAttribute` |
 | `MaxWrongAnswers` | `5` | Wrong answers during recovery before answers are paused |
 | `LockoutDuration` | `00:30:00` | How long answers are refused after that |

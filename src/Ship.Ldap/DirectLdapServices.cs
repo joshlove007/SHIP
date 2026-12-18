@@ -67,4 +67,16 @@ public static class DirectLdapServices
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         return services.AddSingleton<IAuthenticatorStore>(provider => new LdapAuthenticatorFiles(folder, provider.GetRequiredService<LdapDirectory>()));
     }
+
+    /// <summary>
+    /// Keeps security answers in files in <paramref name="folder"/> when <c>SecurityQuestions:Storage</c> is
+    /// <c>BrokerFiles</c>, each encrypted with <paramref name="protect"/> (the host's data protection).
+    /// </summary>
+    public static IServiceCollection AddDirectLdapResponseFiles(this IServiceCollection services, string folder, Func<byte[], byte[]> protect, Func<byte[], byte[]> unprotect)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        ArgumentNullException.ThrowIfNull(protect);
+        ArgumentNullException.ThrowIfNull(unprotect);
+        return services.AddSingleton<IResponseStore>(provider => new LdapResponseFiles(folder, provider.GetRequiredService<LdapDirectory>(), protect, unprotect));
+    }
 }

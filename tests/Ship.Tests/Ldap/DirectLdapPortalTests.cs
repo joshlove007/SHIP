@@ -131,6 +131,22 @@ public sealed class DirectLdapPortalTests : IDisposable
     }
 
     [Fact]
+    public async Task The_settings_key_checks_say_the_keys_are_in_the_portals_key_folder()
+    {
+        var pepper = new Ship.Broker.Core.Questions.AnswerPepperAction(new AnswerPepperKeyFile(_secrets.Path));
+        var authenticator = new Ship.Broker.Core.Authenticator.AuthenticatorKeyAction(new AuthenticatorKeyFile(_secrets.Path));
+
+        foreach (var description in new[] { pepper.Info.Description, authenticator.Info.Description })
+        {
+            Assert.Contains("in the portal's key folder", description, StringComparison.Ordinal);
+            Assert.DoesNotContain("domain controller", description, StringComparison.Ordinal);
+        }
+
+        var result = await pepper.RunAsync(null!, null, TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("domain controller", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_error_in_the_in_process_broker_is_a_generic_answer_not_a_crash()
     {
         var hub = new BrokerHub(TimeProvider.System, NullLogger<BrokerHub>.Instance);

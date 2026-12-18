@@ -341,6 +341,54 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task Security_answers_can_be_kept_in_SHIPs_own_files_and_admins_clear_them_only_in_the_admin_OUs()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?>
+        {
+            ["SecurityQuestions:Enabled"] = "true",
+            ["SecurityQuestions:Storage"] = "BrokerFiles",
+            ["SecurityQuestions:QuestionsToSet"] = "1",
+            ["SecurityQuestions:QuestionsToAsk"] = "1",
+            ["SecurityQuestions:Questions:0"] = "What street did you grow up on?",
+            ["DirectLdap:AdminOus:0"] = LdapBroker.Staff,
+        }, logs);
+        try
+        {
+            var admin = await broker.SignInAsync();
+            foreach (var user in new[] { "jane.doe", "ann.other" })
+            {
+                var saved = await broker.SendAsync(QuestionsOperations.Save,
+                    new SecurityQuestionsSaveRequest(await broker.SignInAsync(user), [new SecurityAnswer("What street did you grow up on?", "Elm Street")]));
+                Assert.True(saved.Success, saved.ErrorMessage);
+            }
+
+            var janeFile = Path.Combine(broker.ResponsesFolder, server.SidOf(LdapBroker.Jane(server)) + ".bin");
+            var annFile = Path.Combine(broker.ResponsesFolder, server.SidOf(LdapBroker.Ann(server)) + ".bin");
+            Assert.True(File.Exists(janeFile));
+            Assert.DoesNotContain("What street", System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(janeFile, TestContext.Current.CancellationToken)), StringComparison.Ordinal);
+            Assert.Empty(server.Changes);
+
+            var outside = await broker.SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(admin, server.IdOf(LdapBroker.Ann(server)).ToString("D")));
+            var inside = await broker.SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(admin, server.IdOf(LdapBroker.Jane(server)).ToString("D")));
+
+            Assert.Equal(AdminErrorCodes.AccessDenied, outside.ErrorCode);
+            Assert.True(File.Exists(annFile));
+            Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3207 && record.Message.Contains("clear security questions", StringComparison.Ordinal));
+            Assert.True(inside.Success, inside.ErrorMessage);
+            Assert.False(File.Exists(janeFile));
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(broker.KeysFolder))
+            {
+                System.IO.Directory.Delete(broker.KeysFolder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task People_search_hides_members_of_an_excluded_group_through_their_primary_group_too()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
@@ -427,9 +475,9 @@ public class DirectLdapTests
         }
         finally
         {
-            if (System.IO.Directory.Exists(broker.AuthenticatorFolder))
+            if (System.IO.Directory.Exists(broker.KeysFolder))
             {
-                System.IO.Directory.Delete(broker.AuthenticatorFolder, recursive: true);
+                System.IO.Directory.Delete(broker.KeysFolder, recursive: true);
             }
         }
     }

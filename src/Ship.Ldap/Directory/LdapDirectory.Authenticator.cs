@@ -12,17 +12,18 @@ namespace Ship.Ldap.Directory;
 internal sealed partial class LdapDirectory : IAuthenticatorDirectory
 {
     /// <summary>
-    /// Whether <paramref name="admin"/> may reset <paramref name="account"/>'s authenticator: like the console's other changes,
-    /// only for accounts in DirectLdap:AdminOus. Logged when not.
+    /// Whether <paramref name="admin"/> may make <paramref name="action"/> to <paramref name="account"/>'s data kept in SHIP's
+    /// own files (an authenticator, security answers): like the console's other changes, only for accounts in
+    /// DirectLdap:AdminOus. Logged when not.
     /// </summary>
-    internal bool MayResetAuthenticator(DirectoryAccount admin, DirectoryAccount account)
+    internal bool MayAdminChange(DirectoryAccount admin, DirectoryAccount account, string action)
     {
         if (MayChange(account.DistinguishedName))
         {
             return true;
         }
 
-        LogOutsideAdminOus(_logger, admin.SamAccountName, "reset authenticator app", account.SamAccountName);
+        LogOutsideAdminOus(_logger, admin.SamAccountName, action, account.SamAccountName);
         return false;
     }
 

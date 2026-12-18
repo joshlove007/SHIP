@@ -43,8 +43,13 @@ internal sealed class LdapBroker
 
     public TimeProvider Time { get; }
 
+    /// <summary>The key folder: authenticators and (with BrokerFiles storage) security answers, as in the portal's /config/keys.</summary>
+    public string KeysFolder { get; private init; } = string.Empty;
+
     /// <summary>Where this broker keeps authenticators (SHIP's encrypted files in direct LDAP mode).</summary>
-    public string AuthenticatorFolder { get; private init; } = string.Empty;
+    public string AuthenticatorFolder => Path.Combine(KeysFolder, "authenticators");
+
+    public string ResponsesFolder => Path.Combine(KeysFolder, "responses");
 
     /// <summary>Josh (an admin) and Jane in Staff, Ann in Other, the admin group; AD names or OpenLDAP ones as the flavor has them.</summary>
     public static FakeLdapServer Sample(DirectoryFlavor flavor)
@@ -111,9 +116,11 @@ internal sealed class LdapBroker
         });
         services.AddDirectLdapDirectory(server.Settings, document.Configuration);
         // As the portal keeps them: in files of its own (here under the test's output folder, created on first use).
-        var authenticators = Path.Combine(AppContext.BaseDirectory, "ldap-authenticators", Guid.NewGuid().ToString("N"));
-        services.AddDirectLdapAuthenticatorFiles(authenticators);
-        return new LdapBroker(server, services.BuildServiceProvider(), clock) { AuthenticatorFolder = authenticators };
+        var keys = Path.Combine(AppContext.BaseDirectory, "ldap-keys", Guid.NewGuid().ToString("N"));
+        services.AddDirectLdapAuthenticatorFiles(Path.Combine(keys, "authenticators"));
+        var protector = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider().CreateProtector("test answers");
+        services.AddDirectLdapResponseFiles(Path.Combine(keys, "responses"), protector.Protect, protector.Unprotect);
+        return new LdapBroker(server, services.BuildServiceProvider(), clock) { KeysFolder = keys };
     }
 
     public Task<BrokerResponse> SendAsync(string operation, object? payload) => Handler.SendAsync(Time, operation, payload);

@@ -27,7 +27,7 @@ internal sealed class AnswerPepperKeyFile(string keysPath) : IAnswerPepper
     }
 
     public AnswerPepperStatus Status =>
-        new(true, File.Exists(_path) ? new DateTimeOffset(File.GetCreationTimeUtc(_path), TimeSpan.Zero) : null);
+        new(true, File.Exists(_path) ? new DateTimeOffset(File.GetCreationTimeUtc(_path), TimeSpan.Zero) : null, AnswerPepperStatus.InThePortalsKeyFolder);
 
     private byte[] LoadOrCreate()
     {

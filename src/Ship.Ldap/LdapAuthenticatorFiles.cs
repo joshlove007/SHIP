@@ -29,7 +29,7 @@ internal sealed partial class LdapAuthenticatorFiles(string folder, LdapDirector
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(actingAs);
         var path = FileFor(account);
-        if (!string.Equals(account.Sid, actingAs.Sid, StringComparison.OrdinalIgnoreCase) && !directory.MayResetAuthenticator(actingAs, account))
+        if (!string.Equals(account.Sid, actingAs.Sid, StringComparison.OrdinalIgnoreCase) && !directory.MayAdminChange(actingAs, account, "reset authenticator app"))
         {
             return Task.FromResult(AuthenticatorWriteOutcome.Denied);
         }
@@ -46,14 +46,7 @@ internal sealed partial class LdapAuthenticatorFiles(string folder, LdapDirector
             return Task.FromResult(AuthenticatorWriteOutcome.Failed);
         }
 
-        if (OperatingSystem.IsWindows())
-        {
-            System.IO.Directory.CreateDirectory(folder);
-        }
-        else
-        {
-            System.IO.Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
+        PrivateFile.CreateFolder(folder);
 
         var bytes = Encoding.UTF8.GetBytes(value);
         try

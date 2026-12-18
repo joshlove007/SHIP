@@ -98,6 +98,8 @@ internal sealed partial class DirectLdapHost(
         services.AddShipBrokerCore(document);
         services.AddDirectLdap(settings, password, document.Configuration);
         services.AddDirectLdapAuthenticatorFiles(Path.Combine(options.KeysPath, "authenticators"));
+        var answers = dataProtection.CreateProtector("Ship.DirectLdap.SecurityAnswers.v1");
+        services.AddDirectLdapResponseFiles(Path.Combine(options.KeysPath, "responses"), answers.Protect, answers.Unprotect);
         var broker = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
 
         ServiceProvider? previous;

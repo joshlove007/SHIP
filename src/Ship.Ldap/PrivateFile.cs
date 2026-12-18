@@ -34,6 +34,19 @@ internal static class PrivateFile
                 UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
             });
 
+    /// <summary>A folder only this user may open (mode 0700; on Windows, the parent's permissions apply).</summary>
+    public static void CreateFolder(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            System.IO.Directory.CreateDirectory(path);
+        }
+        else
+        {
+            System.IO.Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     public static void Secure(string path)
     {
         if (!OperatingSystem.IsWindows() && File.Exists(path))

@@ -174,8 +174,11 @@ It gains a **Direct LDAP** section; [broker.md](broker.md#directldap-direct-ldap
 
 The SMTP password set in Settings is kept in `/config/keys/mail-password.bin`, encrypted with the portal's data protection
 keys and bound to the mail server, as on a DC; the security answer key is `/config/keys/answer-pepper.bin`, and the
-authenticator key and files are `/config/keys/authenticator-key.bin` and `/config/keys/authenticators/`. All are readable
-only by the container's user.
+authenticator key and files are `/config/keys/authenticator-key.bin` and `/config/keys/authenticators/`. With
+`SecurityQuestions:Storage` set to `BrokerFiles`, each user's answers are a file in `/config/keys/responses/`, encrypted
+with the portal's data protection keys around SHIP's peppered answer hashes, as the broker keeps them in its data folder on a
+DC; an admin can clear them only in `DirectLdap:AdminOus`. All are readable only by the container's user, and Settings'
+**Check the answer key** and **Check the authenticator key** say they're in the portal's key folder.
 
 ## Turning it off
 
