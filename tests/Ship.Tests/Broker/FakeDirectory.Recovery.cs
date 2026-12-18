@@ -29,8 +29,16 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
         return account;
     }
 
-    public async Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
-        ToRecovery(await FindByLoginAsync(login, cancellationToken));
+    /// <summary>When set, recovery lookups of existing accounts fail the way an LDAP error would.</summary>
+    public bool FailRecoveryLookups { get; set; }
+
+    public async Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken)
+    {
+        var account = await FindByLoginAsync(login, cancellationToken);
+        return FailRecoveryLookups && account is not null
+            ? throw new InvalidOperationException("The group lookup failed.")
+            : ToRecovery(account);
+    }
 
     public async Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken) =>
         ToRecovery(await FindBySidAsync(sid, cancellationToken));

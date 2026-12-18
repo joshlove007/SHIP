@@ -71,7 +71,7 @@ public sealed class RecoveryProfile : IValidatableObject
     [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = "After the reset", Order = 21)]
     public bool NotifyOnReset { get; set; } = true;
 
-    /// <summary>True when it names groups or OUs, which is what lets it apply to protected accounts.</summary>
+    /// <summary>True when it names groups or OUs (not just blank entries), which is what lets it apply to protected accounts.</summary>
     public bool IsExplicit => Groups.Any(group => !string.IsNullOrWhiteSpace(group)) || Ous.Any(ou => !string.IsNullOrWhiteSpace(ou));
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

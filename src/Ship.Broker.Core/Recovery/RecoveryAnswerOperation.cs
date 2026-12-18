@@ -46,8 +46,8 @@ public sealed partial class RecoveryAnswerOperation(
         }
 
         var started = recovery.Now();
-        var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var match = await profiles.MatchAsync(candidate, cancellationToken);
+        var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
+        var match = lookupFailure is null ? await profiles.MatchAsync(candidate, cancellationToken) : RecoveryMatch.Refused(lookupFailure);
         var typed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var answer in answers)
         {

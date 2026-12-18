@@ -21,6 +21,12 @@ internal sealed partial class FakeDirectory : IQuestionsDirectory
 
     public int GroupLookups { get; private set; }
 
+    /// <summary>When set, group lookups for recovery profiles fail the way an LDAP error would.</summary>
+    public bool FailGroupLookups { get; set; }
+
+    /// <summary>When set, reading the answers attribute fails the way an LDAP error would.</summary>
+    public bool FailResponseReads { get; set; }
+
     /// <summary>The stored value of the answers attribute per SID.</summary>
     public Dictionary<string, string> Responses { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -40,12 +46,22 @@ internal sealed partial class FakeDirectory : IQuestionsDirectory
     public Task<string?> FindGroupSidAsync(string group, CancellationToken cancellationToken)
     {
         GroupLookups++;
+        if (FailGroupLookups)
+        {
+            throw new InvalidOperationException("The group lookup failed.");
+        }
+
         return Task.FromResult(GroupSids.TryGetValue(group, out var sid) ? sid : null);
     }
 
     public Task<IReadOnlyList<string>> ReadResponsesAsync(DirectoryAccount account, string attribute, CancellationToken cancellationToken)
     {
         LastResponsesAttribute = attribute;
+        if (FailResponseReads)
+        {
+            throw new InvalidOperationException("The attribute read failed.");
+        }
+
         return Task.FromResult<IReadOnlyList<string>>(Responses.TryGetValue(account.Sid, out var value) ? [value] : []);
     }
 

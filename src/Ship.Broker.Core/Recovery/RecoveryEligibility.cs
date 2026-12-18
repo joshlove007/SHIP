@@ -67,17 +67,19 @@ public static class RecoveryEligibility
             : new RecoveryMatch(policy.DefaultProfile, null);
     }
 
-    /// <summary>Whether the account is in one of the profile's groups (if it names any) and OUs (if it names any).</summary>
+    /// <summary>
+    /// Whether the account is in one of the profile's groups (if it lists any) and OUs (if it lists any). Like
+    /// <see cref="IsInAllowedOus"/>, blank entries match nothing, so a list of only blank entries matches no one.
+    /// </summary>
     public static bool Matches(RecoveryProfile profile, RecoveryAccount candidate, IReadOnlyDictionary<string, string?> groupSids)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(candidate);
         ArgumentNullException.ThrowIfNull(groupSids);
-        var groups = profile.Groups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()).ToList();
-        var ous = profile.Ous.Where(ou => !string.IsNullOrWhiteSpace(ou)).ToList();
-        var inGroup = groups.Count == 0 || (candidate.GroupSids is { } memberOf && groups.Any(group =>
-            groupSids.TryGetValue(group, out var sid) && sid is not null && memberOf.Contains(sid, StringComparer.OrdinalIgnoreCase)));
-        return inGroup && (ous.Count == 0 || IsInAllowedOus(candidate.Account.DistinguishedName, ous));
+        var inGroup = profile.Groups.Count == 0 || (candidate.GroupSids is { } memberOf && profile.Groups.Any(group =>
+            !string.IsNullOrWhiteSpace(group) && groupSids.TryGetValue(group.Trim(), out var sid) && sid is not null &&
+            memberOf.Contains(sid, StringComparer.OrdinalIgnoreCase)));
+        return inGroup && IsInAllowedOus(candidate.Account.DistinguishedName, profile.Ous);
     }
     public static bool IsProtected(RecoveryAccount candidate)
     {
@@ -95,13 +97,18 @@ public static class RecoveryEligibility
         return sid.StartsWith("S-1-5-21-", StringComparison.OrdinalIgnoreCase) && ProtectedDomainRids.Contains(sid[(sid.LastIndexOf('-') + 1)..]);
     }
 
-    /// <summary>True when <paramref name="distinguishedName"/> is inside one of <paramref name="allowedOus"/>, or the list is empty.</summary>
+    /// <summary>
+    /// True when <paramref name="distinguishedName"/> is inside one of <paramref name="allowedOus"/>, or the list is empty.
+    /// Blank entries match nothing: a list of only blank entries is a mistake, and recovery resets passwords with the
+    /// broker's rights, so it allows no one rather than everyone.
+    /// </summary>
     public static bool IsInAllowedOus(string distinguishedName, IEnumerable<string> allowedOus)
     {
         ArgumentNullException.ThrowIfNull(distinguishedName);
         ArgumentNullException.ThrowIfNull(allowedOus);
-        var configured = allowedOus.Select(ou => ou?.Trim()).Where(ou => !string.IsNullOrEmpty(ou)).ToList();
-        return configured.Count == 0 || configured.Any(ou => IsUnder(distinguishedName, ou!));
+        var entries = allowedOus.ToList();
+        return entries.Count == 0 ||
+            entries.Select(ou => ou?.Trim()).Any(ou => !string.IsNullOrEmpty(ou) && IsUnder(distinguishedName, ou));
     }
 
     private static bool IsUnder(string distinguishedName, string container)

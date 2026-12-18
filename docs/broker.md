@@ -193,7 +193,8 @@ Each profile has a `Name` (for the event log) and the same method settings (`Ema
 | `Ous` | `[]` | OUs whose users use the profile, sub-OUs included. When both are set, an account has to match both |
 | `AllowProtectedAccounts` | `false` | Lets protected accounts that match the profile's groups or OUs recover with it |
 
-A profile with neither groups nor OUs matches everyone. For example, to let kids recover with questions only and admins
+A profile with neither groups nor OUs matches everyone. Blank entries match nothing, so a list of only blank entries
+matches no one (like `AllowedOus`). For example, to let kids recover with questions only and admins
 with a code **and** their answers:
 
 ```json
@@ -260,6 +261,10 @@ How it's protected:
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
   complexity and history rules apply.
 - Without mail, recovery still works for profiles that can be satisfied with security questions alone.
+- **Directory errors look like any other refusal.** If looking up the account, the groups the profiles name, or the
+  stored answers fails, the request gets the same answer after the same time as an ineligible account (decoy questions,
+  no code), and events 6012, 6115 or 6116 record it. A failed group lookup refuses recovery rather than falling through
+  to another profile that might ask for less.
 
 ### SecurityQuestions: security questions
 
@@ -455,6 +460,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6009 | Error | Sending the reset notice failed |
 | 6010 | Error | The password was reset, but unlocking the account failed |
 | 6011 | Warning | Active Directory refused the new password, with its result code |
+| 6012 | Error | Looking up an account for recovery failed; it was refused like any other |
 | **6100s** | | **Security questions and recovery profiles** |
 | 6101 | Information | Security answers accepted during recovery, with the profile and the stored format (PWM or SHIP) |
 | 6102 | Warning | Security answers refused, with the reason (wrong answers, decoys for an unknown or ineligible account, paused, code needed first) |
@@ -470,6 +476,8 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6112 | Error | The admin console couldn't read whether a user has answers |
 | 6113 | Warning | Active Directory refused writing the answers attribute, with its result code |
 | 6114 | Information | An admin used Check a user in Settings to see which recovery profile applies to an account |
+| 6115 | Error | Looking up the groups the recovery profiles name failed; recovery was refused like any other |
+| 6116 | Error | Reading an account's security answers during recovery failed; they were treated as not set up |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |

@@ -38,17 +38,18 @@ public sealed partial class RecoveryQuestionsOperation(
         }
 
         var started = recovery.Now();
-        var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var (asked, reason) = await AskedAsync(candidate, input.PortalSessionId, cancellationToken);
+        var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
+        var match = lookupFailure is null ? await profiles.MatchAsync(candidate, cancellationToken) : RecoveryMatch.Refused(lookupFailure);
+        var (asked, reason) = await AskedAsync(candidate, match, input.PortalSessionId, cancellationToken);
         var shown = asked?.Select(response => response.Question).ToList() ?? questions.Decoys(login);
         LogQuestionsShown(logger, candidate?.Account.SamAccountName ?? login, reason ?? "the account's own questions");
         await recovery.HoldUntilFloorAsync(started, cancellationToken);
         return BrokerResponse.Ok(request.Id, new RecoveryQuestionsResult([.. shown.Select(text => new RecoveryQuestion(text))]));
     }
 
-    private async Task<(IReadOnlyList<StoredResponse>? Asked, string? Reason)> AskedAsync(RecoveryAccount? candidate, string portalSessionId, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<StoredResponse>? Asked, string? Reason)> AskedAsync(
+        RecoveryAccount? candidate, RecoveryMatch match, string portalSessionId, CancellationToken cancellationToken)
     {
-        var match = await profiles.MatchAsync(candidate, cancellationToken);
         if (match.Profile is not { } profile)
         {
             return (null, "decoys, " + match.Refusal);

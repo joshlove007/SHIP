@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -7,7 +8,7 @@ namespace Ship.Broker.Core.Recovery;
 /// The step after a proof succeeded: a reset token when the account's profile is satisfied, otherwise the next method to
 /// use (its questions, or the emailed code). Only reached after the caller proved something, so it may say what's next.
 /// </summary>
-public sealed class RecoveryFlow(RecoveryProgress progress, ResetTokenService tokens, SecurityQuestions questions, IBrokerMailer mailer)
+public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenService tokens, SecurityQuestions questions, IBrokerMailer mailer, ILogger<RecoveryFlow> logger)
 {
     public const string MethodUnavailableMessage =
         "Your account needs another way of proving it's you that isn't set up yet (security questions or a recovery email). Contact your administrator to reset your password.";
@@ -20,7 +21,10 @@ public sealed class RecoveryFlow(RecoveryProgress progress, ResetTokenService to
         return profile.EmailCode != RecoveryMethodUse.Off && mailer.IsConfigured && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail);
     }
 
-    /// <summary>The questions this account is asked under <paramref name="profile"/>, with the format they're stored in, or null when it can't use questions.</summary>
+    /// <summary>
+    /// The questions this account is asked under <paramref name="profile"/>, with the format they're stored in, or null when
+    /// it can't use questions. A store that can't be read counts as no answers, so the failure looks like any other account.
+    /// </summary>
     public async Task<(IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)?> QuestionsAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(candidate);
@@ -30,7 +34,20 @@ public sealed class RecoveryFlow(RecoveryProgress progress, ResetTokenService to
             return null;
         }
 
-        var (set, raw) = await questions.ReadAsync(candidate.Account, cancellationToken);
+        StoredResponseSet? set;
+        string? raw;
+        try
+        {
+            (set, raw) = await questions.ReadAsync(candidate.Account, cancellationToken);
+        }
+#pragma warning disable CA1031 // Any store failure gets the same treatment as an account without answers.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogAnswersUnreadable(logger, ex, candidate.Account.SamAccountName);
+            return null;
+        }
+
         return set is not null && questions.Select(candidate.Account, set, raw!) is { } asked ? (asked, set.Format) : null;
     }
 
@@ -65,4 +82,7 @@ public sealed class RecoveryFlow(RecoveryProgress progress, ResetTokenService to
                 return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.MethodUnavailable, MethodUnavailableMessage);
         }
     }
+
+    [LoggerMessage(EventId = 6116, Level = LogLevel.Error, Message = "Reading the security answers of {Account} for recovery failed, so they were treated as not set up.")]
+    private static partial void LogAnswersUnreadable(ILogger logger, Exception exception, string account);
 }

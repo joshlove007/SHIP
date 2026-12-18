@@ -200,13 +200,79 @@ public class RecoveryProfileTests
         Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
     }
 
+    [Fact]
+    public async Task A_failed_account_lookup_looks_like_an_unknown_account_at_every_step()
+    {
+        QuestionsOnly();
+        var unknownStart = await StartAsync("nobody.here");
+        _directory.FailRecoveryLookups = true;
+
+        var start = await StartAsync("josh.lovelace");
+        var asked = await QuestionsAsync("josh.lovelace");
+        var answered = await AnswerAsync("josh.lovelace", OwnAnswers.Keys);
+
+        Assert.Equal(unknownStart.Payload!.Value.GetRawText(), start.Payload!.Value.GetRawText());
+        Assert.All(asked, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6012);
+    }
+
+    [Fact]
+    public async Task A_failed_group_lookup_refuses_recovery_instead_of_falling_through_to_another_profile()
+    {
+        QuestionsOnly();
+        _policy["Recovery:Profiles:0:Name"] = "Staff";
+        _policy["Recovery:Profiles:0:Groups:0"] = "Domain Users";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        _directory.FailGroupLookups = true;
+
+        var asked = await QuestionsAsync("josh.lovelace");
+        var answered = await AnswerAsync("josh.lovelace", OwnAnswers.Keys);
+
+        Assert.All(asked, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6115);
+    }
+
+    [Fact]
+    public async Task Answers_that_cant_be_read_count_as_not_set_up()
+    {
+        _policy["Recovery:SecurityQuestions"] = "Required";
+        _directory.FailResponseReads = true;
+
+        var beforeCode = await QuestionsAsync("josh.lovelace");
+        var afterCode = await VerifyAsync("josh.lovelace");
+
+        Assert.All(beforeCode, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
+        Assert.Equal(RecoveryErrorCodes.MethodUnavailable, afterCode.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6116);
+    }
+
     [Theory]
-    [InlineData("josh.lovelace")]
-    [InlineData("nobody.here")]
-    public async Task Questions_and_refused_answers_take_the_same_minimum_time(string username)
+    [InlineData(new[] { " " }, new string[0], false)]
+    [InlineData(new string[0], new[] { "" }, false)]
+    [InlineData(new[] { " ", "Domain Users" }, new string[0], true)]
+    [InlineData(new string[0], new string[0], true)]
+    public void Blank_profile_entries_match_nothing(string[] groups, string[] ous, bool matches)
+    {
+        var profile = new RecoveryProfile { Groups = groups, Ous = ous };
+        var josh = new RecoveryAccount(FakeDirectory.Josh, FakeDirectory.JoshRecoveryEmail, 0, [FakeDirectory.DomainUsers]);
+
+        Assert.Equal(matches, RecoveryEligibility.Matches(profile, josh, new Dictionary<string, string?> { ["Domain Users"] = FakeDirectory.DomainUsers }));
+        Assert.Equal(groups.Concat(ous).Any(entry => !string.IsNullOrWhiteSpace(entry)), profile.IsExplicit);
+    }
+
+    [Theory]
+    [InlineData("josh.lovelace", false)]
+    [InlineData("nobody.here", false)]
+    [InlineData("josh.lovelace", true)]
+    public async Task Questions_and_refused_answers_take_the_same_minimum_time(string username, bool failLookups)
     {
         QuestionsOnly();
         _floor = TimeSpan.FromSeconds(3.5);
+        _directory.FailRecoveryLookups = failLookups;
 
         var questions = SendAsync(RecoveryOperations.Questions, new RecoveryQuestionsRequest(username, PortalSession));
         var answers = AnswerAsync(username, ["What was the make of your first car?"], _ => "wrong");

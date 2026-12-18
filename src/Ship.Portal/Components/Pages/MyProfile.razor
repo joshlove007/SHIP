@@ -375,6 +375,12 @@ else
                 }
 
                 _editError = ProfileEditingClient.Explain(result);
+                if (result.ErrorCode == ProfileErrorCodes.PartlySaved)
+                {
+                    // Show what's really in the directory now; the form keeps what the user typed.
+                    await LoadProfileAsync();
+                }
+
                 return;
             }
 

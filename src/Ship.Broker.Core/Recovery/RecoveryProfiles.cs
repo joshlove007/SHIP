@@ -21,7 +21,20 @@ public sealed partial class RecoveryProfiles(
     {
         var current = Policy;
         // Only look groups up for accounts that exist; unknown usernames are answered after the same time floor anyway.
-        var groupSids = candidate is null ? new Dictionary<string, string?>() : await ResolveGroupsAsync(current, cancellationToken);
+        Dictionary<string, string?> groupSids;
+        try
+        {
+            groupSids = candidate is null ? [] : await ResolveGroupsAsync(current, cancellationToken);
+        }
+#pragma warning disable CA1031 // Any directory failure gets the same refusal as everything else.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            // Refused rather than matched without the group: falling through to another profile could mean weaker methods.
+            LogGroupLookupFailed(logger, ex, candidate!.Account.SamAccountName);
+            return RecoveryMatch.Refused("looking up a recovery profile's groups failed");
+        }
+
         return RecoveryEligibility.Match(candidate, current, groupSids);
     }
 
@@ -64,6 +77,9 @@ public sealed partial class RecoveryProfiles(
 
         return resolved;
     }
+
+    [LoggerMessage(EventId = 6115, Level = LogLevel.Error, Message = "Looking up the recovery profiles' groups for {Account} failed, so recovery was refused like any other.")]
+    private static partial void LogGroupLookupFailed(ILogger logger, Exception exception, string account);
 
     [LoggerMessage(EventId = 6107, Level = LogLevel.Warning, Message = "The group '{Group}' in the recovery profile '{Profile}' wasn't found, so the profile can't match anyone by it.")]
     private static partial void LogGroupMissing(ILogger logger, string group, string profile);
