@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.EventLog;
 using Ship.Broker;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
 switch (args)
@@ -25,6 +26,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddSingleton<ActiveDirectory>();
 builder.Services.AddSingleton<IAccountDirectory>(services => services.GetRequiredService<ActiveDirectory>());
+builder.Services.AddSingleton<IRegistrationDirectory>(services => services.GetRequiredService<ActiveDirectory>());
 // Broker policy (registration OU, admin group, ...) lives in the locked-down settings folder, next to broker.json.
 var policy = new ConfigurationBuilder()
     .AddJsonFile(Path.Combine(BrokerDataDirectory.Path, "policy.json"), optional: true, reloadOnChange: false)

@@ -59,6 +59,35 @@ What pairing does:
   code, after which the portal pins the broker's certificate;
 - saves the portal address and fingerprint (nothing secret) to `C:\ProgramData\SHIP Broker\broker.json`.
 
+## 5. Optional: let people create their own accounts
+
+Self-registration is off until you turn it on in `C:\ProgramData\SHIP Broker\policy.json` (create the file if it doesn't
+exist, then restart the service):
+
+```json
+{
+  "Registration": {
+    "Enabled": true,
+    "CreateIn": "OU=Registered,DC=example,DC=com",
+    "UpnSuffix": "example.com",
+    "RequireApproval": false,
+    "MaxPerHour": 10
+  }
+}
+```
+
+- `CreateIn` is the only place new accounts go. Create that OU first; nothing else in the directory is touched.
+- `UpnSuffix` is the domain part of new logins and email addresses (`first.last@example.com`). It doesn't have to be the AD
+  domain's DNS name; if it isn't, list it as an alternative UPN suffix in *Active Directory Domains and Trusts* so ADUC
+  offers it too.
+- The broker generates every name itself (`first.last`, up to 20 characters for the pre-Windows 2000 name, with a number
+  added when it's taken). Registrants only enter their details and a password, and the domain's password policy applies.
+- With `RequireApproval` the account is created disabled with the description *Pending approval (SHIP self-registration)*;
+  enable it in ADUC to approve it.
+- `MaxPerHour` caps new accounts for everyone together; the portal also limits attempts per visitor.
+- Accounts are created with the broker's own rights (LocalSystem on the DC). Events 4001 to 4007 in the Application log
+  record every registration and refusal.
+
 ## Troubleshooting
 
 - **Pairing failed: ... 403**: the command was already used, is older than 30 minutes, or a newer one was created. Create

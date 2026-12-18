@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -23,6 +24,11 @@ internal static class TestBroker
         collection.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         collection.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         collection.AddSingleton(directory);
+        if (directory is IRegistrationDirectory registration)
+        {
+            collection.AddSingleton(registration);
+        }
+
         // Feature tests register their fake directory interfaces (and a fake mailer) here.
         services?.Invoke(collection);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(policy ?? new Dictionary<string, string?>()).Build();

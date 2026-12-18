@@ -1,6 +1,7 @@
 @page "/signin"
 @attribute [ExcludeFromInteractiveRouting]
 @inject BrokerHub Hub
+@inject RegistrationClient Registration
 
 <PageTitle>Sign in · SHIP</PageTitle>
 
@@ -43,10 +44,25 @@
 
         <a class="ship-auth-link" href="/password">Change password</a>
         <a class="ship-auth-link" href="/">Back to start</a>
+
+        @if (_registrationOpen)
+        {
+            <p class="ship-auth-register">New here? <a href="/register">Create an account</a></p>
+        }
     </div>
 </div>
 
 @code {
+    private bool _registrationOpen;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Hub.Status.IsConnected)
+        {
+            _registrationOpen = (await Registration.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
+        }
+    }
+
     [SupplyParameterFromQuery(Name = "error")]
     public string? Error { get; set; }
 
