@@ -418,6 +418,32 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task A_POSIX_primary_group_counts_as_membership_with_the_groups_it_is_in()
+    {
+        // Jane's gidNumber is Wardens' (her primary group, not named in memberUid), and Wardens is in Vault, which is protected.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server[LdapBroker.Jane(server)].Set("gidNumber", "5000");
+        server.Add($"cn=Wardens,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Wardens"]), ("gidNumber", ["5000"]));
+        server.AddGroup("Vault", $"cn=Vault,{LdapBroker.Other}", 1700, $"cn=Wardens,{LdapBroker.Other}");
+        server[LdapBroker.Ann(server)].Set("gidNumber", "not a number");
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Vault" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var profile = await broker.Directory.ReadProfileAsUserAsync((await broker.Directory.FindByLoginAsync("jane.doe", ct))!, ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Wardens,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains(server.SidOf($"cn=Vault,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains("Wardens", profile.Groups);
+        // A gidNumber that can't be read makes the groups unknown; no gidNumber at all is just no POSIX primary group.
+        Assert.Null(ann!.GroupSids);
+        Assert.NotNull(josh!.GroupSids);
+    }
+
+    [Fact]
     public async Task A_protected_group_that_isnt_found_protects_everyone()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
@@ -473,7 +499,9 @@ public class DirectLdapTests
         server.AddGroup("Service Accounts", $"cn=Service Accounts,{LdapBroker.Other}", 1303);
         server.AddGroup("Robots", $"cn=Robots,{LdapBroker.Other}", 1304, $"uid=svc-backup,{LdapBroker.Staff}");
         server.AddUser("svc-daemon", "Daemon Service", $"uid=svc-daemon,{LdapBroker.Staff}", LdapBroker.Password, 1206, "daemon@example.test");
-        server.Add($"cn=Daemons,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Daemons"]), ("memberUid", ["svc-daemon"]));
+        server.Add($"cn=Daemons,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Daemons"]), ("gidNumber", ["7000"]), ("memberUid", ["svc-daemon"]));
+        // In Daemons only as its POSIX primary group (gidNumber), which no memberUid names.
+        server.AddUser("svc-cron", "Cron Service", $"uid=svc-cron,{LdapBroker.Staff}", LdapBroker.Password, 1207, "cron@example.test").Set("gidNumber", "7000");
         // Nested two ways the memberOf overlay can't follow: a posixGroup by memberUid, and a groupOfNames inside.
         server[$"cn=Service Accounts,{LdapBroker.Other}"].Set("member", $"cn=Robots,{LdapBroker.Other}", $"cn=Daemons,{LdapBroker.Other}");
         var broker = LdapBroker.Create(server, new Dictionary<string, string?>

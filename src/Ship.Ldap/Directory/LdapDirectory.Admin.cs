@@ -272,7 +272,7 @@ internal sealed partial class LdapDirectory : IAdminDirectory
         var dn = LdapFilter.Escape(user.DistinguishedName);
         // For display: an account with more uid values than membership is looked up by shows the groups of the first ones.
         var uids = MemberUidTerms(user) ?? string.Concat(user.Texts("uid").Take(MaxUidValues).Select(uid => $"(memberUid={LdapFilter.Escape(uid)})"));
-        var terms = $"(member={dn})(uniqueMember={dn}){uids}";
+        var terms = $"(member={dn})(uniqueMember={dn}){uids}{await PosixPrimaryGroupTermsAsync(session, user, cancellationToken)}";
 
         var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["cn"], MaxGroups, cancellationToken);
         // uniqueMember values with a unique identifier (dn#'bits'B) don't match a bare DN; shown here as well (display only).

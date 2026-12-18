@@ -46,7 +46,11 @@ do whatever the service account can. That is exactly what the broker design avoi
   can't read (not a DN, or a malformed identifier) only matters for an account it could name, one whose DN it starts
   with: that account's membership counts as unknown the same way (event 3213). If a read finds more than 1,000,000
   `uniqueMember` values in all, or takes more than 2 minutes, everyone's membership counts as unknown until a later
-  read succeeds (event 3213). A posixGroup's `memberUid` may name any of an account's `uid` values, so all of them
+  read succeeds (event 3213). An account is also in the posixGroup whose `gidNumber` is its own (its POSIX primary
+  group, which no `memberUid` names), and in every group that one is nested in, for protected groups, recovery profiles,
+  `AllowedGroups` and `People:ExcludeGroups` alike; a `gidNumber` that isn't a number makes the account's membership
+  unknown (event 3214), and an excluded posixGroup without a single numeric `gidNumber` refuses people search. A
+  posixGroup's `memberUid` may name any of an account's `uid` values, so all of them
   count (up to 20; an account with more has unknown membership, event 3214). Without `tokenGroups`, Active Directory's
   in-chain search doesn't include the primary group, so SHIP finds it by its SID and adds it and every group it's
   nested in; if it can't be found, or the account's `primaryGroupID` can't be read (every account has one), the account's

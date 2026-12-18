@@ -354,6 +354,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         const int maxMembers = 2000;
         var people = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var uids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var gidNumbers = new HashSet<string>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LdapDn.Normalize(groupDn) };
         var level = new List<string> { groupDn };
         for (var depth = 0; level.Count > 0; depth++)
@@ -363,13 +364,25 @@ internal sealed partial class LdapDirectory : IAccountDirectory
                 throw new NotSupportedException($"The groups nested in {groupDn} go deeper than {MaxGroupDepth} levels.");
             }
 
-            var groups = await GroupsNamedAsync(session, level, ["member", "uniqueMember", "memberUid"], cancellationToken);
+            var groups = await GroupsNamedAsync(session, level, ["member", "uniqueMember", "memberUid", "objectClass", "gidNumber"], cancellationToken);
             if (depth == 0 && groups.Count == 0)
             {
                 throw new NotSupportedException($"The group {groupDn} wasn't found.");
             }
 
             uids.UnionWith(groups.SelectMany(group => group.Texts("memberUid")));
+            // A posixGroup's members include every account whose gidNumber (its POSIX primary group) is the group's.
+            foreach (var posix in groups.Where(group => group.Texts("objectClass").Contains("posixGroup", StringComparer.OrdinalIgnoreCase)))
+            {
+                var gids = posix.Texts("gidNumber");
+                if (gids.Length != 1 || !IsPosixId(gids[0]))
+                {
+                    throw new NotSupportedException($"The posixGroup {posix.DistinguishedName} has no single gidNumber, so who has it as their primary group can't be told.");
+                }
+
+                gidNumbers.Add(gids[0].Trim());
+            }
+
             var named = groups.SelectMany(group => group.Texts("member").Concat(group.Texts("uniqueMember").Select(WithoutUniqueId)))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -382,13 +395,17 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             var nested = (await GroupsNamedAsync(session, named, ["cn"], cancellationToken)).Select(group => LdapDn.Normalize(group.DistinguishedName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             level = [.. named.Where(dn => nested.Contains(LdapDn.Normalize(dn)) && seen.Add(LdapDn.Normalize(dn)))];
             people.UnionWith(named.Where(dn => !nested.Contains(LdapDn.Normalize(dn))));
-            if (people.Count + uids.Count > maxMembers)
+            if (people.Count + uids.Count + gidNumbers.Count > maxMembers)
             {
                 throw new NotSupportedException($"The group {groupDn} has more than {maxMembers} members.");
             }
         }
 
-        return new OrFilter([.. people.Select(dn => LdapFilterNode.Equal("entryDN", dn)), .. uids.Select(uid => LdapFilterNode.Equal("uid", uid))]);
+        return new OrFilter([
+            .. people.Select(dn => LdapFilterNode.Equal("entryDN", dn)),
+            .. uids.Select(uid => LdapFilterNode.Equal("uid", uid)),
+            .. gidNumbers.Select(gid => LdapFilterNode.Equal("gidNumber", gid)),
+        ]);
     }
 
     /// <summary>
@@ -611,7 +628,13 @@ internal sealed partial class LdapDirectory : IAccountDirectory
                 return null;
             }
 
-            var terms = $"(member={dn})(uniqueMember={dn}){byUid}";
+            if (await PosixPrimaryGroupTermsAsync(session, user, cancellationToken) is not { } byGid)
+            {
+                LogGroupsUnreadable(_logger, user.DistinguishedName, "its POSIX primary group (gidNumber) can't be read");
+                return null;
+            }
+
+            var terms = $"(member={dn})(uniqueMember={dn}){byUid}{byGid}";
             for (var depth = 0; terms.Length > 0; depth++)
             {
                 var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["entryUUID", "cn"], MaxGroups + 1, cancellationToken);
@@ -723,6 +746,27 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
         return groups;
     }
+
+    /// <summary>
+    /// OpenLDAP: the account's POSIX primary group, the posixGroup whose gidNumber is the account's own (it's a member though
+    /// no memberUid names it), as a search term; empty when the account has no gidNumber, null when it can't be read (or
+    /// isn't a number), which makes its groups unknown.
+    /// </summary>
+    private static async Task<string?> PosixPrimaryGroupTermsAsync(ILdapSession session, LdapEntry user, CancellationToken cancellationToken)
+    {
+        if (await ReadAsync(session, user.DistinguishedName, "(objectClass=*)", ["gidNumber"], cancellationToken) is not { } entry)
+        {
+            return null;
+        }
+
+        var gids = entry.Texts("gidNumber");
+        return gids.Length > 1 || gids.Any(gid => !IsPosixId(gid))
+            ? null
+            : string.Concat(gids.Select(gid => $"(&(objectClass=posixGroup)(gidNumber={gid.Trim()}))"));
+    }
+
+    private static bool IsPosixId(string value) =>
+        value.Trim() is { Length: > 0 and <= 10 } trimmed && trimmed.All(char.IsAsciiDigit);
 
     /// <summary>The most uid values of one account that membership is looked up by; more makes its groups unknown.</summary>
     private const int MaxUidValues = 20;
