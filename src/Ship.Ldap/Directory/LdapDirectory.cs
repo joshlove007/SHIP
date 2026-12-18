@@ -40,6 +40,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private readonly ILogger<LdapDirectory> _logger;
     private volatile ServiceAccountIdentity? _serviceAccount;
     private long _serviceAccountRetryAt;
+    private volatile UniqueMemberIndex? _uniqueMembers;
     private readonly bool _ad;
     private readonly string _dnsDomain;
     private readonly Lock _suffixGate = new();
@@ -388,31 +389,41 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     }
 
     /// <summary>
-    /// OpenLDAP: the groups with uniqueMember values that carry an optional unique identifier (<c>dn#'0101'B</c>), by the
-    /// member's DN (canonical). An equality search for a bare DN doesn't match those values (uniqueMemberMatch wants the
-    /// identifier too), so membership follows them from here. Null when there are too many such groups to read, or a value
-    /// can't be read as a DN: then membership is unknown.
+    /// OpenLDAP: the uniqueMember values that an equality search for a bare DN can't find. A value may carry an optional
+    /// unique identifier (<c>dn#'0101'B</c>), and uniqueMemberMatch then wants the identifier too, so those are indexed here
+    /// by their DN part (canonical). Values that can't be read that way are kept as <see cref="Unclear"/> text; they only
+    /// matter for the DNs they could name (<see cref="GroupsNaming"/>).
     /// </summary>
-    private async Task<Dictionary<string, List<LdapEntry>>?> UniqueMembersWithIdsAsync(ILdapSession session, CancellationToken cancellationToken)
+    private sealed record UniqueMemberIndex(Dictionary<string, List<LdapEntry>> ByMember, List<string> Unclear, DateTimeOffset Until);
+
+    /// <summary>How long the index is used before it's read again. Plain DN memberships are always searched live.</summary>
+    internal static readonly TimeSpan UniqueMemberIndexLifetime = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// The index of every group's uniqueMember values, read with paging (no cut-off) and kept for
+    /// <see cref="UniqueMemberIndexLifetime"/>. A failed read throws, and membership is then unknown.
+    /// </summary>
+    private async Task<UniqueMemberIndex> UniqueMemberIndexAsync(ILdapSession session, CancellationToken cancellationToken)
     {
-        var groups = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(uniqueMember=*))", ["entryUUID", "cn", "uniqueMember"], MaxGroups + 1, cancellationToken);
-        if (groups.Count > MaxGroups)
+        var now = _time.GetUtcNow();
+        if (_uniqueMembers is { } cached && cached.Until > now)
         {
-            return null;
+            return cached;
         }
 
+        var groups = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(uniqueMember=*))", ["entryUUID", "cn", "uniqueMember"], 0, cancellationToken);
         var byMember = new Dictionary<string, List<LdapEntry>>(StringComparer.OrdinalIgnoreCase);
+        var unclear = new List<string>();
         foreach (var group in groups)
         {
+            // Only what's needed to name the group later, not its (possibly long) member list.
+            var named = new LdapEntry(group.DistinguishedName, group.AttributeNames
+                .Where(name => !name.Equals("uniqueMember", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(name => name, group.Bytes, StringComparer.OrdinalIgnoreCase));
             foreach (var value in group.Texts("uniqueMember"))
             {
                 var dn = WithoutUniqueId(value);
-                if (!LdapConnectionSettings.IsDistinguishedName(dn))
-                {
-                    return null;
-                }
-
-                if (dn.Length != value.Length)
+                if (dn.Length != value.Length && LdapConnectionSettings.IsDistinguishedName(dn))
                 {
                     var key = LdapDn.Normalize(dn);
                     if (!byMember.TryGetValue(key, out var list))
@@ -420,12 +431,40 @@ internal sealed partial class LdapDirectory : IAccountDirectory
                         byMember[key] = list = [];
                     }
 
-                    list.Add(group);
+                    list.Add(named);
+                }
+                else if (dn.Length != value.Length || !LdapConnectionSettings.IsDistinguishedName(value))
+                {
+                    unclear.Add(dn);
+                }
+                else if (value.LastIndexOf('#') is var hash and > 0)
+                {
+                    // A DN with a # in it may be a member with a malformed identifier as well: unclear for the DN in front of it.
+                    unclear.Add(value[..hash]);
                 }
             }
         }
 
-        return byMember;
+        var index = new UniqueMemberIndex(byMember, unclear, now + UniqueMemberIndexLifetime);
+        _uniqueMembers = index;
+        return index;
+    }
+
+    /// <summary>
+    /// The groups whose uniqueMember names <paramref name="distinguishedName"/> with an identifier; null when a value that
+    /// can't be read could name it (its text starts with that DN), so its membership is unknown. Unclear values that can't
+    /// be this DN don't matter.
+    /// </summary>
+    private static List<LdapEntry>? GroupsNaming(UniqueMemberIndex index, string distinguishedName)
+    {
+        var key = LdapDn.Normalize(distinguishedName);
+        if (index.Unclear.Any(text => text.StartsWith(distinguishedName, StringComparison.OrdinalIgnoreCase) ||
+                                      LdapDn.Normalize(text).StartsWith(key, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return index.ByMember.TryGetValue(key, out var groups) ? groups : [];
     }
 
     /// <summary>
@@ -487,12 +526,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
             var groups = new List<(string, string?)>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (await UniqueMembersWithIdsAsync(session, cancellationToken) is not { } withIds)
-            {
-                LogUniqueMembersUnknown(_logger, user.DistinguishedName);
-                return null;
-            }
-
+            var index = await UniqueMemberIndexAsync(session, cancellationToken);
             var frontier = new List<string> { user.DistinguishedName };
             var dn = LdapFilter.Escape(user.DistinguishedName);
             var terms = $"(member={dn})(uniqueMember={dn})";
@@ -504,7 +538,18 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             for (var depth = 0; terms.Length > 0; depth++)
             {
                 var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["entryUUID", "cn"], MaxGroups + 1, cancellationToken);
-                var withId = frontier.SelectMany(member => withIds.TryGetValue(LdapDn.Normalize(member), out var named) ? named : []);
+                var withId = new List<LdapEntry>();
+                foreach (var member in frontier)
+                {
+                    if (GroupsNaming(index, member) is not { } named)
+                    {
+                        LogUniqueMembersUnknown(_logger, user.DistinguishedName, member);
+                        return null;
+                    }
+
+                    withId.AddRange(named);
+                }
+
                 var level = found.Concat(withId).Where(group => seen.Add(LdapDn.Normalize(group.DistinguishedName))).ToList();
                 if (level.Count == 0)
                 {
@@ -730,8 +775,8 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         return DateTimeOffset.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time : null;
     }
 
-    [LoggerMessage(EventId = 3213, Level = LogLevel.Warning, Message = "The groups of {User} count as unknown: uniqueMember values with a unique identifier (dn#'bits'B) couldn't all be read (too many groups, or a value that isn't a DN). The account counts as protected, and group checks for it are refused.")]
-    private static partial void LogUniqueMembersUnknown(ILogger logger, string user);
+    [LoggerMessage(EventId = 3213, Level = LogLevel.Warning, Message = "The groups of {User} count as unknown: a uniqueMember value that could name {Member} can't be read (not a DN, or a malformed unique identifier). The account counts as protected, and group checks for it are refused.")]
+    private static partial void LogUniqueMembersUnknown(ILogger logger, string user, string member);
 
     [LoggerMessage(EventId = 3212, Level = LogLevel.Warning, Message = "The groups of {User} go deeper than {Depth} levels or number more than {Count}, so they count as unknown: the account counts as protected, and group checks for it are refused.")]
     private static partial void LogGroupsUnknown(ILogger logger, string user, int depth, int count);

@@ -279,11 +279,38 @@ public class DirectLdapTests
         Assert.Contains(server.SidOf($"cn=Outer,{LdapBroker.Other}"), jane.GroupSids!);
         Assert.Equal(0, ann!.AdminCount);
 
-        // A value that can't be read as a DN makes membership unknown rather than quietly leaving someone out.
-        server[$"cn=Uniques,{LdapBroker.Other}"].Set("uniqueMember", $"{LdapBroker.Jane(server)}#'0101'B", "not a dn#'1'B");
-        var unknown = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        // A value that can't be read only matters for the account it could name: Ann is unaffected by one that isn't a DN at
+        // all, while one naming Jane with a malformed identifier makes Jane's membership unknown (once the index is read again).
+        server[$"cn=Uniques,{LdapBroker.Other}"].Set("uniqueMember", "not a dn#'1'B", $"{LdapBroker.Jane(server)}#'01x'B");
+        ((Microsoft.Extensions.Time.Testing.FakeTimeProvider)broker.Time).Advance(Ship.Ldap.Directory.LdapDirectory.UniqueMemberIndexLifetime);
+        var annAgain = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        var unknown = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        Assert.Equal(0, annAgain!.AdminCount);
+        Assert.NotNull(annAgain.GroupSids);
         Assert.Equal(1, unknown!.AdminCount);
         Assert.Null(unknown.GroupSids);
+    }
+
+    [Fact]
+    public async Task Many_groupOfUniqueNames_groups_dont_make_membership_unknown()
+    {
+        // More groups than one search returns at once: membership through one of them is still found.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        for (var i = 0; i <= 2000; i++)
+        {
+            server.Add($"cn=Team {i},{LdapBroker.Other}", ("objectClass", ["top", "groupOfUniqueNames"]), ("cn", [$"Team {i}"]),
+                ("uniqueMember", [i == 1999 ? $"{LdapBroker.Jane(server)}#'1'B" : LdapBroker.Ann(server)]));
+        }
+
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Team 1999" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Team 1999,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.NotNull(josh!.GroupSids);
     }
 
     [Fact]
