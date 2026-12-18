@@ -35,8 +35,9 @@ internal sealed class PolicyFile(string path) : IPolicyFile, IDisposable
     {
         try
         {
-            return File.Exists(DefaultPath)
-                ? (BrokerPolicy.Parse(File.ReadAllText(DefaultPath)), null)
+            // Only a file that isn't there means "no policy"; access denied and the like are errors, not an empty policy.
+            return PolicyFileText.ReadIfPresent(DefaultPath) is { } text
+                ? (BrokerPolicy.Parse(text), null)
                 : (new ConfigurationBuilder().Build(), null);
         }
         catch (Exception exception) when (exception is FormatException or IOException or UnauthorizedAccessException)
@@ -47,7 +48,7 @@ internal sealed class PolicyFile(string path) : IPolicyFile, IDisposable
         }
     }
 
-    public string? Read() => File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
+    public string? Read() => PolicyFileText.ReadIfPresent(path);
 
     public void Write(string text)
     {
