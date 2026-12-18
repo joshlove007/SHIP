@@ -22,6 +22,7 @@ internal static partial class BrokerChannelSetup
         builder.Services.AddSingleton<EnrollmentService>();
         builder.Services.AddSingleton<SetupCodeService>();
         builder.Services.AddSingleton<BrokerHub>();
+        builder.Services.AddSingleton(BrokerRelease.FromConfiguration(builder.Configuration));
 
         var address = hosting.GetListenAddress();
         builder.WebHost.ConfigureKestrel(kestrel =>

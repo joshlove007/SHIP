@@ -16,6 +16,9 @@ if (args is ["--healthcheck", ..])
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Release images carry the matching broker's version and hashes next to the app (see BrokerRelease).
+builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, BrokerRelease.FileName), optional: true, reloadOnChange: false);
+
 var hosting = new PortalHostingOptions();
 builder.Configuration.GetSection(PortalHostingOptions.SectionName).Bind(hosting);
 var channel = new BrokerChannelOptions();

@@ -1,0 +1,34 @@
+@* Tells an admin when the connected broker isn't the version this portal was released with, and how to update it. *@
+@inject BrokerRelease Release
+
+@switch (Release.Compare(Hello?.BrokerVersion))
+{
+    case BrokerVersionStatus.UpdateAvailable:
+        <div class="@Class">
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
+                <b>Broker update available.</b> The broker on @Hello!.MachineName is version @Reported; this portal comes with
+                @Release.Version. To update it, paste this into PowerShell opened with <b>Run as administrator</b> on
+                @Hello.MachineName. Its settings and pairing are kept.
+            </MudAlert>
+            <CommandBlock Command="@Release.InstallCommand(token: null)" CopyLabel="Copy update command" />
+        </div>
+        break;
+
+    case BrokerVersionStatus.Newer:
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="@Class">
+            The broker on @Hello!.MachineName is version @Reported, newer than this portal (@Release.Version). Update the
+            portal's container image to match.
+        </MudAlert>
+        break;
+}
+
+@code {
+    /// <summary>What the connected broker said about itself, or null when none is connected.</summary>
+    [Parameter]
+    public BrokerHello? Hello { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private string? Reported => Hello?.BrokerVersion.Split('+')[0];
+}
