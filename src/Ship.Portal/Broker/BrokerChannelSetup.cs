@@ -21,15 +21,16 @@ internal static partial class BrokerChannelSetup
         builder.Services.AddSingleton<SetupCodeService>();
         builder.Services.AddSingleton<BrokerHub>();
 
+        var address = hosting.GetListenAddress();
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            kestrel.ListenAnyIP(hosting.HttpPort);
+            kestrel.Listen(address, hosting.HttpPort);
             if (channel.ChannelPort <= 0)
             {
                 return;
             }
 
-            kestrel.ListenAnyIP(channel.ChannelPort, listen => listen.UseHttps(https =>
+            kestrel.Listen(address, channel.ChannelPort, listen => listen.UseHttps(https =>
             {
                 https.ServerCertificate = identity.Certificate;
                 https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;

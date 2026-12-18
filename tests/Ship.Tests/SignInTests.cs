@@ -272,4 +272,32 @@ public class SignInTests
         Assert.Contains("Current password", changePage, StringComparison.Ordinal);
         Assert.Contains("Not one of your last 24 passwords", changePage, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task One_client_gets_a_limited_number_of_password_attempts_per_minute()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        for (var i = 0; i < Ship.Portal.Auth.PasswordAttemptLimiter.PermitsPerMinute; i++)
+        {
+            (await PortalWithBroker.PostSignInAsync(browser, $"someone{i}", "wrong")).Dispose();
+        }
+
+        using var limited = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+
+        Assert.Equal("/signin?error=throttled", limited.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task The_change_page_explains_rules_only_the_domain_controller_can_check()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        var page = await browser.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("(checked when you submit)", page, StringComparison.Ordinal);
+        Assert.Contains("at most once every 1 day", page, StringComparison.Ordinal);
+    }
 }

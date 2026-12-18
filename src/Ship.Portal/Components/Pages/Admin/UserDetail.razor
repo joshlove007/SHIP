@@ -191,6 +191,13 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
+    // Only known during the first HTTP request; carried into the circuit for the per-client password attempt limit.
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [PersistentState]
+    public string? ClientAddress { get; set; }
+
     private PasswordPolicy? _policy;
     private string? _error;
     private bool _busy;
@@ -208,6 +215,14 @@ else
         { PasswordExpires: { } expires } => $"{AdminText.Date(expires)} ({AdminText.Relative(expires, Now)})",
         _ => "Unknown",
     };
+
+    protected override void OnInitialized()
+    {
+        if (HttpContext is not null)
+        {
+            ClientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -246,6 +261,7 @@ else
                 { x => x.User, user },
                 { x => x.Policy, _policy },
                 { x => x.Principal, principal },
+                { x => x.ClientAddress, ClientAddress },
             },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is { Canceled: false, Data: BrokerResult<AdminUserDetails> result })
