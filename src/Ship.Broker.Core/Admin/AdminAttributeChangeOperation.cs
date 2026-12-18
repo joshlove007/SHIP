@@ -42,16 +42,6 @@ public sealed partial class AdminAttributeChangeOperation(
                 $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
         }
 
-        // Like Rename: the admin group's sAMAccountName is how the policy may find it, so changing it here would shut every
-        // admin out of the console.
-        if (state!.Details.Summary.Kind == AdminObjectKind.Group && input.Changes.Any(change => change.Name.Equals("sAMAccountName", StringComparison.OrdinalIgnoreCase)) &&
-            actions.Gate.Policy.Group?.Trim() is { Length: > 0 } adminGroup && string.Equals(adminGroup, state.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase))
-        {
-            return actions.Refuse(request, admin!, action, state, AdminErrorCodes.SelfAction,
-                "This is the group that runs the directory admin console, and the broker policy finds it by this name, so SHIP doesn't change it. Change Admin:Group in Settings first.",
-                "the admin group's sAMAccountName, which the policy names it by");
-        }
-
         // Locked from the read to the write, like resets and the Account tab: whether an edit starts a must change at next
         // logon depends on pwdLastSet and the flags as they are, and on whether the user may change their password.
         using var held = await locks.EnterAsync(state!.Id, cancellationToken);

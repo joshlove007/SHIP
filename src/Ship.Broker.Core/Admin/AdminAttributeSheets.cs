@@ -106,15 +106,47 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
         var hidden = objects.Rules.Hidden;
         var readOnly = policy.CurrentValue.ReadOnly;
         var rdn = RdnType(source.Head.DistinguishedName);
+        var guards = AdminGroupGuards(source);
         var attributes = source.Allowed
             .Order(StringComparer.OrdinalIgnoreCase)
-            .Select(name => Describe(source, name, note, neverRead, hidden, readOnly, rdn))
+            .Select(name => Describe(source, name, note, neverRead, hidden, readOnly, rdn, guards))
             .ToList();
         return new AdminAttributeSheet(source.Summary, source.IsCritical, note, attributes);
     }
 
+    /// <summary>
+    /// For the group <see cref="AdminPolicy.Group"/> names: the attributes SHIP never changes on it, with why. Its type (a
+    /// distribution group isn't in anyone's sign-in token, so no admin would get in), and its sAMAccountName when the policy
+    /// finds it by that.
+    /// </summary>
+    private Dictionary<string, string> AdminGroupGuards(AdminSheetSource source)
+    {
+        var guards = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var configured = policy.CurrentValue.Group?.Trim();
+        if (source.Summary.Kind != AdminObjectKind.Group || string.IsNullOrEmpty(configured))
+        {
+            return guards;
+        }
+
+        var bySam = string.Equals(configured, source.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase);
+        if (!bySam && !AdminDirectoryText.SameDn(configured, source.Head.DistinguishedName))
+        {
+            return guards;
+        }
+
+        guards["groupType"] = "This is the group that runs the directory admin console, and changing its type could shut every admin out, so SHIP doesn't change it.";
+        if (bySam)
+        {
+            guards["sAMAccountName"] =
+                "This is the group that runs the directory admin console, and the broker policy finds it by this name, so SHIP doesn't change it. Change Admin:Group in Settings first.";
+        }
+
+        return guards;
+    }
+
     private static AdminAttributeRow Describe(
-        AdminSheetSource source, string name, string? note, IReadOnlySet<string> neverRead, IReadOnlySet<string> hidden, IReadOnlySet<string> readOnly, string? rdn)
+        AdminSheetSource source, string name, string? note, IReadOnlySet<string> neverRead, IReadOnlySet<string> hidden, IReadOnlySet<string> readOnly, string? rdn,
+        Dictionary<string, string> guards)
     {
         var schema = source.Schema.Attribute(name);
         var syntax = schema is null ? AdminAttributeSyntax.Other : AdminAttributeRules.SyntaxOf(schema);
@@ -135,6 +167,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             { IsBackLink: true } => "It's a back link: change it from the other object (for example the group's members).",
             { IsSystemOnly: true } => "Only Active Directory changes it.",
             _ when string.Equals(name, "member", StringComparison.OrdinalIgnoreCase) => "Change members in the Members tab, where SHIP checks each one.",
+            _ when guards.TryGetValue(name, out var guard) => guard,
             _ when string.Equals(name, rdn, StringComparison.OrdinalIgnoreCase) || string.Equals(name, "name", StringComparison.OrdinalIgnoreCase) =>
                 "It's the object's name: use Rename on the object's page.",
             _ when AdminAttributeRules.NeverWrite.Contains(name) => "SHIP doesn't change it here.",
@@ -203,6 +236,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
         }
 
         var attributes = sheet.Attributes.ToDictionary(attribute => attribute.Name, StringComparer.OrdinalIgnoreCase);
+        var guards = AdminGroupGuards(source);
         var modifications = new List<AdminModification>();
         var needsRecentSignIn = false;
         foreach (var edit in edits)
@@ -210,6 +244,11 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             if (!attributes.TryGetValue(edit.Name, out var attribute))
             {
                 return AdminEditPlan.Refused(AdminErrorCodes.NotEditable, $"{edit.Name} isn't an attribute of this object.", $"{edit.Name} isn't allowed on the object");
+            }
+
+            if (guards.TryGetValue(attribute.Name, out var guard))
+            {
+                return AdminEditPlan.Refused(AdminErrorCodes.SelfAction, guard, $"the admin group's {attribute.Name}");
             }
 
             if (!attribute.IsWritable)

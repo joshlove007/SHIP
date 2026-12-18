@@ -120,6 +120,33 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task The_admin_groups_type_isnt_changed_in_the_attribute_editor_or_in_bulk()
+    {
+        _policy["Queries:BulkAttributes:0"] = "groupType";
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId);
+        // Named by DN, so only the type is guarded.
+        _policy["Admin:Group"] = admins.DistinguishedName;
+        _directory.GroupMembers[admins.DistinguishedName] = [FakeDirectory.Josh.Sid];
+        var before = admins.Text("groupType")!;
+        var staffType = _directory.Object(FakeDirectory.StaffGroupId).Text("groupType")!;
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("groupType", [before], ["2"]));
+        var preview = await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.SetAttribute,
+            [Id(FakeDirectory.ShipAdminsGroupId), Id(FakeDirectory.StaffGroupId)], null, null, "groupType", "2"));
+        var staff = await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("groupType", [staffType], ["2"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, edit.ErrorCode);
+        var items = preview.PayloadAs<AdminBulkPlan>()!.Items;
+        var adminItem = items.Single(item => item.Id == FakeDirectory.ShipAdminsGroupId);
+        Assert.Equal(AdminBulkItemState.Skip, adminItem.State);
+        Assert.Contains("runs the directory admin console", adminItem.Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkItemState.Change, items.Single(item => item.Id == FakeDirectory.StaffGroupId).State);
+        Assert.True(staff.Success, staff.ErrorMessage);
+        Assert.Equal(before, admins.Text("groupType"));
+    }
+
+    [Fact]
     public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
