@@ -683,14 +683,11 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             .Where(group => group.Sid is not null)
             .Select(group => (group.Sid!, group.Dn))
             .ToList();
-        if (token.Text("primaryGroupID") is not { } primary)
-        {
-            return groups;
-        }
-
         // The primary group isn't in member (so not in the search above), and nor are the groups it's nested in: find it
-        // by its SID and add it and everything it's in. Anything that can't be worked out makes the groups unknown.
-        if (SidText.FromBytes(token.FirstBytes("objectSid") ?? []) is not { } sid ||
+        // by its SID and add it and everything it's in. Every account in Active Directory (and Samba) has one, so one that
+        // can't be read, like anything else that can't be worked out, makes the groups unknown.
+        if (token.Text("primaryGroupID") is not { } primary ||
+            SidText.FromBytes(token.FirstBytes("objectSid") ?? []) is not { } sid ||
             !int.TryParse(primary, NumberStyles.None, CultureInfo.InvariantCulture, out _))
         {
             LogGroupsUnreadable(_logger, user.DistinguishedName, "its primary group can't be told");

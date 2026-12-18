@@ -30,6 +30,12 @@ internal sealed class FakeLdapServer : ILdapConnector
         ServiceDn = serviceDn ?? (IsAd ? $"CN=svc-ship,OU=Service,{BaseDn}" : $"uid=svc-ship,ou=service,{BaseDn}");
         Add(BaseDn, ("objectClass", ["top", "domain"]), ("minPwdLength", ["8"]), ("pwdProperties", ["1"]), ("pwdHistoryLength", ["24"]),
             ("minPwdAge", ["-864000000000"]), ("maxPwdAge", ["-36288000000000"]));
+        if (IsAd)
+        {
+            // Every account's primary group unless a test says otherwise, as in a real domain.
+            AddGroup("Domain Users", $"CN=Domain Users,CN=Users,{BaseDn}", 513);
+        }
+
         AddUser("svc-ship", "Service Account", ServiceDn, ServicePassword, rid: 1100);
     }
 
@@ -116,6 +122,7 @@ internal sealed class FakeLdapServer : ILdapConnector
         if (IsAd)
         {
             entry.SetBytes("objectSid", SidText.ToBytes($"{DomainSid}-{rid}")!);
+            entry.Set("primaryGroupID", "513");
         }
         else if (disabled)
         {
@@ -317,7 +324,20 @@ internal sealed class FakeLdapServer : ILdapConnector
     {
         if (string.Equals(name, "tokenGroups", StringComparison.OrdinalIgnoreCase))
         {
-            return IsAd && TokenGroupsReadable ? [.. GroupsOf(entry.Dn).Select(group => group.Bytes("objectSid")[0])] : [];
+            // Like Active Directory: the groups the account is in, its primary group and every group that one is in.
+            if (!IsAd || !TokenGroupsReadable)
+            {
+                return [];
+            }
+
+            var groups = GroupsOf(entry.Dn);
+            if (entry.Text("primaryGroupID") is { } primary &&
+                _entries.Values.FirstOrDefault(group => group.Bytes("objectSid") is [var sid, ..] && SidText.FromBytes(sid) == $"{DomainSid}-{primary}") is { } primaryGroup)
+            {
+                groups.AddRange(new[] { primaryGroup }.Concat(GroupsOf(primaryGroup.Dn)).Where(group => !groups.Contains(group)));
+            }
+
+            return [.. groups.Distinct().Select(group => group.Bytes("objectSid")[0])];
         }
 
         if (string.Equals(name, "entryDN", StringComparison.OrdinalIgnoreCase) || (IsAd && string.Equals(name, "distinguishedName", StringComparison.OrdinalIgnoreCase)))

@@ -371,13 +371,18 @@ public class DirectLdapTests
         server.AddGroup("Strong Recovery", $"CN=Strong Recovery,{LdapBroker.Other}", 1311, $"CN=Staff Users,{LdapBroker.Other}");
         server[LdapBroker.Jane(server)].Set("primaryGroupID", "1310");
         server[LdapBroker.Ann(server)].Set("primaryGroupID", "1399");
+        server[LdapBroker.Josh(server)].Set("primaryGroupID");
         var logs = new FakeLogCollector();
         var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Strong Recovery" }, logs);
         var ct = TestContext.Current.CancellationToken;
 
         var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
         var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        // Josh has no primaryGroupID at all (or it can't be read): as unknown as a missing group.
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
 
+        Assert.Null(josh!.GroupSids);
+        Assert.Equal(1, josh.AdminCount);
         Assert.Equal(1, jane!.AdminCount);
         Assert.Contains(server.SidOf($"CN=Staff Users,{LdapBroker.Other}"), jane.GroupSids!);
         Assert.Contains(server.SidOf($"CN=Strong Recovery,{LdapBroker.Other}"), jane.GroupSids!);
@@ -431,7 +436,6 @@ public class DirectLdapTests
         var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
         server.TokenGroupsReadable = false;
         server.AddGroup("Nested", $"CN=Nested,{LdapBroker.Other}", 1302, $"CN={LdapBroker.AdminGroup},{LdapBroker.Other}");
-        server.AddGroup("Domain Users", $"CN=Domain Users,{LdapBroker.Other}", 513);
         server[LdapBroker.Josh(server)].Set("primaryGroupID", "513");
         var broker = LdapBroker.Create(server);
         var admin = await broker.SignInAsync();
