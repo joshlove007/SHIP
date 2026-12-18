@@ -385,6 +385,27 @@ public class RecoveryProfileTests
     }
 
     [Fact]
+    public async Task A_reset_token_isnt_enough_once_the_account_needs_more_than_it_proved()
+    {
+        _policy["Recovery:Profiles:0:Name"] = "Kids";
+        _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        var token = Step(await VerifyAsync("josh.lovelace")).ResetToken!;
+
+        // The account moves to an OU whose profile also asks for security answers before the token is used.
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        var reset = await ResetAsync(token);
+        var again = await ResetAsync(token);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
+        Assert.Equal(RecoveryResetOperation.InvalidTokenMessage, reset.ErrorMessage);
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6007 && record.Message.Contains("'Kids' now asks for more", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_admin_profile_lets_protected_accounts_recover_with_a_code_and_their_answers()
     {
         AdminProfile(allowProtected: true);

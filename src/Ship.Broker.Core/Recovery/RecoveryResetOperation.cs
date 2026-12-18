@@ -57,6 +57,19 @@ public sealed partial class RecoveryResetOperation(
             }
 
             var account = candidate!.Account;
+            var profile = match.Profile!;
+
+            // The token says what was proven to get it; the profile may have changed since (another profile now matches, or
+            // its requirements were raised). Those proofs must still be enough on their own, or recovery starts over.
+            if (profile.Next(grant.EmailProven, grant.QuestionsProven, emailPossible: false, questionsPossible: false) != RecoveryStep.Done)
+            {
+                tokens.Spend(grant);
+                spent = true;
+                progress.Clear(input.PortalSessionId, account.Sid);
+                LogResetRefused(logger, name, $"recovery profile '{profile.Name}' now asks for more than was proven for this reset");
+                return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidToken, InvalidTokenMessage);
+            }
+
             if (!throttle.TryReserveAttempt(account.Sid))
             {
                 LogResetRefused(logger, name, "throttled after repeated attempts");
@@ -87,7 +100,6 @@ public sealed partial class RecoveryResetOperation(
             tokens.Spend(grant);
             spent = true;
             throttle.Reset(account.Sid);
-            var profile = match.Profile!;
             var proven = progress.Get(input.PortalSessionId, account.Sid);
             progress.Clear(input.PortalSessionId, account.Sid);
             var unlocked = false;
@@ -106,7 +118,7 @@ public sealed partial class RecoveryResetOperation(
                 }
             }
 
-            var how = (proven.Email, proven.Questions) switch
+            var how = (grant.EmailProven, grant.QuestionsProven) switch
             {
                 (true, true) => "using a code sent to this address and the account's security questions",
                 (true, false) => "using a code sent to this address",

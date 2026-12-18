@@ -67,7 +67,7 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
         switch (next)
         {
             case RecoveryStep.Done:
-                var (token, expiresAt) = tokens.Issue(account, portalSessionId);
+                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, state.Questions);
                 progress.Record(portalSessionId, account.Sid, keepUntil: expiresAt);
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
             case RecoveryStep.Questions:
