@@ -32,11 +32,14 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
             return refusal!;
         }
 
-        var policy = actions.Policy;
+        specs = [.. specs.Distinct()];
         List<AccessEntry> removed = [];
         AdminObjectState? state = null;
         for (var attempt = 1; attempt <= AdminDelegationActions.MaxAttempts; attempt++)
         {
+            // Read on every attempt, before anything else: a retry checks the settings as they are now, and a section that
+            // can't be used refuses with nothing removed.
+            var policy = actions.Policy;
             (state, var missing) = await actions.ReadAsync(request, admin, target, Action, cancellationToken);
             if (state is null)
             {

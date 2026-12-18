@@ -350,8 +350,23 @@ public class AdminDelegationTests
         Assert.DoesNotContain(after.Entries, entry => entry.Task == "Reset user passwords and force password change at next sign-in");
         Assert.Contains(after.Entries, entry => entry.Task == "Unlock user accounts");
         Assert.Contains(Events(7532), message => message.Contains("Reset Password", StringComparison.Ordinal));
-        Assert.Equal(AdminErrorCodes.ChangedMeanwhile,
-            (await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), delegated, after.Version))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, (await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), delegated, after.Version))).ErrorCode);
+
+        // Deny entries and entries for admins or the system stay, even when what's below inherits them like a delegation.
+        var denyStaff = FakeDirectory.Deny(StaffSid, AccessRights.ControlAccess, AccessEntry.ContainerInherit, FakeDirectory.ResetPasswordRight);
+        var systemEntry = AccessEntry.Allow(SecurityIdentifiers.LocalSystem, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        var domainAdmins = AccessEntry.Allow(DomainAdminsSid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid, denyStaff, systemEntry, domainAdmins);
+        var guarded = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
+        Assert.All(guarded.Entries, entry => Assert.False(entry.Removable));
+        foreach (var entry in new[] { denyStaff, systemEntry, domainAdmins })
+        {
+            var refused = await SendAsync(AdminDelegationOperations.Remove,
+                new AdminDelegationRemoveRequest(session, Id(GroupsOu), [AdminDelegationActions.Spec(entry)], guarded.Version));
+            Assert.Equal(AdminDelegationErrorCodes.NotRemovable, refused.ErrorCode);
+        }
+
+        Assert.Equal(3, _directory.Permissions(GroupsOu).Entries.Count);
     }
 
     [Fact]
