@@ -23,10 +23,11 @@ internal sealed class FakeLdapServer : ILdapConnector
     private readonly Dictionary<string, FakeEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _gate = new();
 
-    public FakeLdapServer(DirectoryFlavor flavor)
+    /// <param name="serviceDn">The service account's DN as the server writes it (and returns it in results).</param>
+    public FakeLdapServer(DirectoryFlavor flavor, string? serviceDn = null)
     {
         Flavor = flavor;
-        ServiceDn = IsAd ? $"CN=svc-ship,OU=Service,{BaseDn}" : $"uid=svc-ship,ou=service,{BaseDn}";
+        ServiceDn = serviceDn ?? (IsAd ? $"CN=svc-ship,OU=Service,{BaseDn}" : $"uid=svc-ship,ou=service,{BaseDn}");
         Add(BaseDn, ("objectClass", ["top", "domain"]), ("minPwdLength", ["8"]), ("pwdProperties", ["1"]), ("pwdHistoryLength", ["24"]),
             ("minPwdAge", ["-864000000000"]), ("maxPwdAge", ["-36288000000000"]));
         AddUser("svc-ship", "Service Account", ServiceDn, ServicePassword, rid: 1100);
@@ -43,8 +44,11 @@ internal sealed class FakeLdapServer : ILdapConnector
         Flavor = Flavor,
         Server = "dc1.example.test",
         BaseDn = BaseDn,
-        BindDn = ServiceDn,
+        BindDn = BindDnAsTyped ?? ServiceDn,
     };
+
+    /// <summary>The service account's DN as written in SHIP's settings, when it's written differently from <see cref="ServiceDn"/>.</summary>
+    public string? BindDnAsTyped { get; set; }
 
     /// <summary>Whether the service account may read tokenGroups (Active Directory: the Windows Authorization Access Group).</summary>
     public bool TokenGroupsReadable { get; set; } = true;

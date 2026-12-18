@@ -19,7 +19,7 @@ internal sealed partial class LdapDirectory
 
     public async Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(password) || IsServiceAccount(account.DistinguishedName))
+        if (string.IsNullOrEmpty(password) || IsServiceAccount(account))
         {
             return PasswordCheckOutcome.Invalid;
         }
@@ -62,7 +62,7 @@ internal sealed partial class LdapDirectory
 
     public async Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(currentPassword) || IsServiceAccount(account.DistinguishedName))
+        if (string.IsNullOrEmpty(currentPassword) || IsServiceAccount(account))
         {
             return PasswordChangeOutcome.WrongCurrentPassword;
         }

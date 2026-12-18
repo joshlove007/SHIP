@@ -24,7 +24,7 @@ internal sealed partial class LdapDirectory : IQuestionsDirectory
         DirectoryAccount account, string attribute, string? value, DirectoryAccount actingAs, WriteAs writeAs, CancellationToken cancellationToken)
     {
         var own = string.Equals(account.Sid, actingAs.Sid, StringComparison.OrdinalIgnoreCase);
-        if (IsServiceAccount(account.DistinguishedName) || (writeAs == WriteAs.User && (own || !MayChange(account.DistinguishedName))))
+        if (IsServiceAccount(account) || (writeAs == WriteAs.User && (own || !MayChange(account.DistinguishedName))))
         {
             if (writeAs == WriteAs.User && !own)
             {

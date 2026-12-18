@@ -212,7 +212,7 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
             }
 
             scanned++;
-            if (IsServiceAccount(entry.DistinguishedName))
+            if (IsServiceAccount(entry))
             {
                 continue;
             }

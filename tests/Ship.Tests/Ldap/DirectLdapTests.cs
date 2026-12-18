@@ -50,6 +50,37 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task The_service_account_is_recognized_however_its_DN_is_escaped()
+    {
+        // The server writes the comma as \2C; the settings have it as \, with other spacing and case.
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory, serviceDn: $@"CN=svc\2Cship,OU=Service,{FakeLdapServer.BaseDn}");
+        server.BindDnAsTyped = @"cn = svc\,ship , ou=service, dc=EXAMPLE, dc=test";
+        var broker = LdapBroker.Create(server);
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("svc-ship", FakeLdapServer.ServicePassword, TestBroker.PortalSession));
+        var found = await broker.Directory.FindByLoginAsync("svc-ship", TestContext.Current.CancellationToken);
+
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, signIn.ErrorCode);
+        Assert.Null(found);
+    }
+
+    [Theory]
+    [InlineData(@"CN=svc\2Cship,OU=Service,DC=example,DC=test", @"cn = svc\,ship , ou=service,dc=EXAMPLE,dc=test", true)]
+    [InlineData(@"2.5.4.3=svc\2cship,OU=Service,0.9.2342.19200300.100.1.25=example,DC=test", @"CN=svc\,ship,OU=Service,DC=example,DC=test", true)]
+    [InlineData(@"CN=Ann  ,DC=test", @"CN=Ann,DC=test", true)]
+    [InlineData(@"CN=\41nn,DC=test", @"CN=Ann,DC=test", true)]
+    [InlineData(@"CN=Caf\C3\A9,DC=test", "CN=Caf\u00e9,DC=test", true)]
+    [InlineData(@"CN=a+UID=b,DC=test", @"uid=b+cn=a,DC=test", true)]
+    [InlineData(@"CN=Ann\ ,DC=test", @"CN=Ann,DC=test", false)]
+    [InlineData(@"CN=svc\,ship,DC=test", @"CN=svc ship,DC=test", false)]
+    [InlineData(@"CN=svc\,ship,DC=test", @"CN=svc,CN=ship,DC=test", false)]
+    public void Distinguished_names_compare_after_escapes_and_spacing_are_made_canonical(string left, string right, bool equal)
+    {
+        Assert.Equal(equal, LdapDn.AreEqual(left, right));
+        Assert.Equal(equal, LdapDn.IsWithin(left, right) && LdapDn.IsWithin(right, left));
+    }
+
+    [Fact]
     public async Task An_empty_password_never_reaches_the_server()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);

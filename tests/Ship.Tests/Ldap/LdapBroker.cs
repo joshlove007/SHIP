@@ -52,9 +52,9 @@ internal sealed class LdapBroker
     public string ResponsesFolder => Path.Combine(KeysFolder, "responses");
 
     /// <summary>Josh (an admin) and Jane in Staff, Ann in Other, the admin group; AD names or OpenLDAP ones as the flavor has them.</summary>
-    public static FakeLdapServer Sample(DirectoryFlavor flavor)
+    public static FakeLdapServer Sample(DirectoryFlavor flavor, string? serviceDn = null)
     {
-        var server = new FakeLdapServer(flavor);
+        var server = new FakeLdapServer(flavor, serviceDn);
         var ad = server.IsAd;
         server.Add(Staff, ("objectClass", ["organizationalUnit"]), ("ou", ["Staff"]));
         server.Add(Other, ("objectClass", ["organizationalUnit"]), ("ou", ["Other"]));

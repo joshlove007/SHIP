@@ -16,7 +16,10 @@ the same way ([what works differently](#what-works-differently)); what changes i
 do whatever the service account can. That is exactly what the broker design avoids, so:
 
 - Give the service account **only the rights SHIP needs**, delegated on the OUs you actually use (the tables below). Never
-  make it a Domain Admin or an OpenLDAP `rootdn`.
+  make it a Domain Admin or an OpenLDAP `rootdn`. SHIP never treats the service account as one of its users (no sign-in,
+  recovery, profile, people or admin entry): it recognizes it by its DN in canonical form, however it's escaped or
+  spaced (`CN=svc\2Cship` and `cn=svc\,ship` are the same), and by the objectGUID (entryUUID) and SID it reads from
+  the account's own entry after binding.
 - **Nothing runs as the signed-in person.** The broker uses Windows S4U to act as each user, so Active Directory's own
   permissions decide what they can do. LDAP has no such thing, so here every read and write uses the service account,
   and SHIP's policy is what limits it:

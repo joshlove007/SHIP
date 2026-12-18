@@ -46,7 +46,7 @@ internal sealed partial class LdapDirectory : IAdminDirectory
         {
             var filter = await FilterAsync(session, search.LdapFilter, cancellationToken);
             var found = (await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, AdminSummaryAttributes, AdminSearchUsersOperation.MaxScannedResults, cancellationToken))
-                .Where(entry => !IsServiceAccount(entry.DistinguishedName))
+                .Where(entry => !IsServiceAccount(entry))
                 .Select(ToAdminSummary)
                 .OrderBy(user => user.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(user => user.SamAccountName, StringComparer.OrdinalIgnoreCase)

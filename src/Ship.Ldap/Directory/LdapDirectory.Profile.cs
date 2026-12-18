@@ -55,7 +55,7 @@ internal sealed partial class LdapDirectory : IProfileDirectory
     public async Task<DirectoryWriteOutcome> WriteOwnAttributesAsync(
         DirectoryAccount account, IReadOnlyList<AttributeChange> changes, WriteAs writeAs, CancellationToken cancellationToken)
     {
-        if (writeAs == WriteAs.User || IsServiceAccount(account.DistinguishedName))
+        if (writeAs == WriteAs.User || IsServiceAccount(account))
         {
             // No way to act as the user here; only the broker-writable allow-list may be written, with the service account.
             return DirectoryWriteOutcome.InsufficientRights;

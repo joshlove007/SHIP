@@ -28,7 +28,7 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
 
     public async Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)
     {
-        if (IsServiceAccount(account.DistinguishedName))
+        if (IsServiceAccount(account))
         {
             throw new InvalidOperationException("The service account is never reset through SHIP.");
         }

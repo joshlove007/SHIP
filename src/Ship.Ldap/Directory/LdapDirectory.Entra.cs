@@ -22,7 +22,7 @@ internal sealed partial class LdapDirectory : IEntraDirectory
         {
             // Only the principal name: a token's name must never match someone else's login name.
             var entries = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{UsersFilter}({PrincipalAttribute}={LdapFilter.Escape(userPrincipalName)}))", AccountAttributes, 2, cancellationToken);
-            return entries.Count == 1 && !IsServiceAccount(entries[0].DistinguishedName) ? ToAccount(entries[0]) : null;
+            return entries.Count == 1 && !IsServiceAccount(entries[0]) ? ToAccount(entries[0]) : null;
         }, cancellationToken);
 
     public Task<EntraAccountState?> GetAccountStateAsync(DirectoryAccount account, CancellationToken cancellationToken) =>

@@ -38,6 +38,8 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private readonly IOptionsMonitor<AdminPolicy> _admin;
     private readonly TimeProvider _time;
     private readonly ILogger<LdapDirectory> _logger;
+    private volatile ServiceAccountIdentity? _serviceAccount;
+    private long _serviceAccountRetryAt;
     private readonly bool _ad;
     private readonly string _dnsDomain;
     private readonly Lock _suffixGate = new();
@@ -93,12 +95,14 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private async Task<T> AsServiceAccount<T>(Func<ILdapSession, Task<T>> action, CancellationToken cancellationToken)
     {
         using var session = await _connector.OpenAsync(cancellationToken);
+        await KnowServiceAccountAsync(session, cancellationToken);
         return await action(session);
     }
 
     private async Task AsServiceAccount(Func<ILdapSession, Task> action, CancellationToken cancellationToken)
     {
         using var session = await _connector.OpenAsync(cancellationToken);
+        await KnowServiceAccountAsync(session, cancellationToken);
         await action(session);
     }
 
@@ -119,7 +123,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
         var requested = attributes.Contains(PrincipalAttribute, StringComparer.OrdinalIgnoreCase) ? attributes : [.. attributes, PrincipalAttribute];
         var entries = (await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{UsersFilter}(|{terms}))", requested, 3, cancellationToken))
-            .Where(entry => !IsServiceAccount(entry.DistinguishedName))
+            .Where(entry => !IsServiceAccount(entry))
             .ToList();
         if (entries.Count > 1)
         {
@@ -153,7 +157,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private async Task<LdapEntry?> FindOneAsync(ILdapSession session, string filter, string[] attributes, CancellationToken cancellationToken)
     {
         var entries = await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, attributes, 2, cancellationToken);
-        return entries.Count == 1 && !IsServiceAccount(entries[0].DistinguishedName) ? entries[0] : null;
+        return entries.Count == 1 && !IsServiceAccount(entries[0]) ? entries[0] : null;
     }
 
     /// <summary>The entry at <paramref name="distinguishedName"/> if it matches <paramref name="filter"/>, or null when it doesn't or isn't there.</summary>
@@ -170,7 +174,76 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         }
     }
 
-    private bool IsServiceAccount(string distinguishedName) => LdapDn.AreEqual(distinguishedName, _settings.BindDn);
+    /// <summary>The service account as the directory has it: its DN as the server writes it, and its objectGUID / entryUUID and SID.</summary>
+    private sealed record ServiceAccountIdentity(string DistinguishedName, Guid? Id, string? Sid);
+
+    /// <summary>
+    /// Reads the service account's own entry once (retried every few minutes until it works), so it's recognized by its
+    /// identifiers too, not only by a DN that could be written another way.
+    /// </summary>
+    private async Task KnowServiceAccountAsync(ILdapSession session, CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow().UtcTicks;
+        if (_serviceAccount is not null || now < Interlocked.Read(ref _serviceAccountRetryAt))
+        {
+            return;
+        }
+
+        try
+        {
+            if (await ReadAsync(session, _settings.BindDn, "(objectClass=*)", _ad ? ["objectGUID", "objectSid"] : ["entryUUID"], cancellationToken) is { } entry)
+            {
+                _serviceAccount = new ServiceAccountIdentity(entry.DistinguishedName, TryReadId(entry), TryReadSid(entry));
+                return;
+            }
+        }
+        catch (LdapResultException)
+        {
+            // Recognized by its DN until it can be read.
+        }
+
+        Interlocked.Exchange(ref _serviceAccountRetryAt, now + TimeSpan.FromMinutes(5).Ticks);
+    }
+
+    /// <summary>
+    /// Whether this is the service account, which is never treated as a SHIP account: the DN SHIP binds with or the one the
+    /// server gave for it, compared in canonical form (<see cref="LdapDn.Normalize"/>), so other ways of escaping or
+    /// spacing it don't hide it.
+    /// </summary>
+    private bool IsServiceAccount(string distinguishedName) =>
+        LdapDn.AreEqual(distinguishedName, _settings.BindDn) || (_serviceAccount is { } service && LdapDn.AreEqual(distinguishedName, service.DistinguishedName));
+
+    /// <summary>Like <see cref="IsServiceAccount(string)"/>, also by the entry's objectGUID (entryUUID) when it was read.</summary>
+    private bool IsServiceAccount(LdapEntry entry) =>
+        IsServiceAccount(entry.DistinguishedName) || (_serviceAccount?.Id is { } id && TryReadId(entry) == id);
+
+    /// <summary>Like <see cref="IsServiceAccount(string)"/>, also by the account's SID (OpenLDAP: its stand-in).</summary>
+    private bool IsServiceAccount(DirectoryAccount account) =>
+        IsServiceAccount(account.DistinguishedName) || (_serviceAccount?.Sid is { } sid && string.Equals(account.Sid, sid, StringComparison.OrdinalIgnoreCase));
+
+    private Guid? TryReadId(LdapEntry entry)
+    {
+        try
+        {
+            return ReadId(entry);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private string? TryReadSid(LdapEntry entry)
+    {
+        try
+        {
+            return ReadSid(entry);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>An equality test on the entry's unique id: objectGUID in Active Directory, entryUUID in OpenLDAP.</summary>
     private string IdFilter(Guid id) => _ad ? $"(objectGUID={Escape(id.ToByteArray())})" : $"(entryUUID={id:D})";
