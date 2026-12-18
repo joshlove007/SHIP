@@ -93,6 +93,20 @@ public class AdminTests
         Assert.Equal("search *)(objectClass=* by josh.lovelace", Assert.Single(_directory.AdminCalls));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(40)]
+    [InlineData(int.MaxValue)]
+    public async Task Pages_beyond_the_search_limit_are_refused_without_a_search(int page)
+    {
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(session, "ann", page));
+
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode);
+        Assert.Null(_directory.LastSearch);
+    }
+
     [Fact]
     public async Task Search_finds_users_by_name()
     {

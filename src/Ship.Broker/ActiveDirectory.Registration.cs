@@ -21,10 +21,20 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             var sam = LdapFilter.Escape(names.SamAccountName);
             var upn = LdapFilter.Escape(names.UserPrincipalName);
             var mail = LdapFilter.Escape(names.Mail);
-            // Any kind of object (user, group, computer, contact) can hold these names. A UPN of sam@<any suffix lookups
-            // drop> counts too: otherwise "sam@suffix" would match two accounts at sign-in.
-            var upnsOfSam = string.Concat(UpnSuffixes(connection).Select(suffix => $"(userPrincipalName={sam}@{LdapFilter.Escape(suffix)})"));
-            var filter = $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}){upnsOfSam})";
+            // Any kind of object (user, group, computer, contact) can hold these names. Every account also answers to
+            // sam@<any suffix the directory knows as its own> at sign-in (the implicit UPN at the AD DNS domain, and the
+            // other suffixes lookups drop), so the new sAMAccountName must not equal another account's UPN at one of them,
+            // and a new UPN at one of them must not have another account's sAMAccountName before the @.
+            var suffixes = UpnSuffixes(connection);
+            var terms = $"(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail})" +
+                        string.Concat(suffixes.Select(suffix => $"(userPrincipalName={sam}@{LdapFilter.Escape(suffix)})"));
+            var at = names.UserPrincipalName.LastIndexOf('@');
+            if (at > 0 && suffixes.Contains(names.UserPrincipalName[(at + 1)..], StringComparer.OrdinalIgnoreCase))
+            {
+                terms += $"(sAMAccountName={LdapFilter.Escape(names.UserPrincipalName[..at])})";
+            }
+
+            var filter = $"(|{terms})";
             var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, filter, SearchScope.Subtree, "objectGUID"));
             if (response.Entries.Count > 0)
             {

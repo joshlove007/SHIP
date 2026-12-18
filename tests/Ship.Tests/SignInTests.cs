@@ -314,6 +314,17 @@ public class SignInTests
         var page = await browser.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Contains("(checked when you submit)", page, StringComparison.Ordinal);
-        Assert.Contains("at most once every 1 day", page, StringComparison.Ordinal);
+        Assert.Contains("You can change it again 1 day after the last change", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(20, "1 minute")]
+    [InlineData(30 * 60, "30 minutes")]
+    [InlineData(60 * 60, "1 hour")]
+    [InlineData(90 * 60, "1 hour")]
+    [InlineData(2 * 24 * 60 * 60, "2 days")]
+    public void Durations_use_the_largest_whole_unit(int seconds, string expected)
+    {
+        Assert.Equal(expected, Ship.Portal.Components.Common.ShipText.Duration(TimeSpan.FromSeconds(seconds)));
     }
 }

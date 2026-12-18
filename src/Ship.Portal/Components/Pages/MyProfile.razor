@@ -406,13 +406,14 @@ else
         };
         var options = new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseButton = true, CloseOnEscapeKey = true };
         var dialog = await Dialogs.ShowAsync<ProfilePhotoDialog>(HasPhoto ? "Change your photo" : "Add a photo", parameters, options);
-        if (await dialog.Result is not { Canceled: false, Data: ProfilePhotoDialog.Outcome outcome })
-        {
-            return;
-        }
+        var result = await dialog.Result;
 
+        // Read the profile again even after Cancel: a save that only partly went through still changed something.
         await LoadProfileAsync();
         _photoVersion++;
-        Snackbar.Add(outcome == ProfilePhotoDialog.Outcome.Saved ? "Your new photo was saved." : "Your photo was removed.", Severity.Success);
+        if (result is { Canceled: false, Data: ProfilePhotoDialog.Outcome outcome })
+        {
+            Snackbar.Add(outcome == ProfilePhotoDialog.Outcome.Saved ? "Your new photo was saved." : "Your photo was removed.", Severity.Success);
+        }
     }
 }

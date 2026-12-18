@@ -571,6 +571,20 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_policy_file_locked_at_startup_counts_as_unreadable_and_applies_once_it_can_be_read()
+    {
+        var file = new LockablePolicyFile("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
+        var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: file);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, RegistrationOperations.GetSettings, null!));
+        file.Unlock();
+        var settings = await broker.SendAsync(_time, RegistrationOperations.GetSettings, null!);
+
+        Assert.Contains("couldn't be read", refused.Message, StringComparison.Ordinal);
+        Assert.True(settings.PayloadAs<RegistrationSettings>()!.Enabled);
+    }
+
+    [Fact]
     public async Task Deleting_a_policy_file_that_couldnt_be_read_at_startup_applies_the_defaults()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
@@ -738,6 +752,26 @@ public class SettingsTests
         Assert.Equal("Staff", Assert.Single(groups.Entries).Value);
         Assert.Equal(@"(&(objectClass=attributeSchema)(lDAPDisplayName=*\2a\29\28cn=\2a*))", _directory.LastSettingsSearch!.LdapFilter);
         Assert.All(_directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+}
+
+/// <summary>A policy file another program holds open (reads fail) until <see cref="Unlock"/>.</summary>
+internal sealed class LockablePolicyFile(string text) : IPolicyFile
+{
+    private readonly InMemoryPolicyFile _inner = new(text);
+    private bool _locked = true;
+
+    public string? Read() => _locked ? throw new IOException("The process cannot access the file because it is being used by another process.") : _inner.Read();
+
+    public void Write(string text) => _inner.Write(text);
+
+    public Microsoft.Extensions.Primitives.IChangeToken Watch() => _inner.Watch();
+
+    /// <summary>The other program lets go of the file, which the watcher notices.</summary>
+    public void Unlock()
+    {
+        _locked = false;
+        _inner.Edit(_inner.Read());
     }
 }
 
