@@ -23,6 +23,20 @@ public class ClientAddressTests
         Assert.Equal("192.0.2.10", address.Value);
     }
 
+    [Fact]
+    public void A_reconnect_is_announced_so_pages_can_ask_again()
+    {
+        var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
+        var address = new ClientAddress(accessor, new ProxyTrust(new PortalHostingOptions()));
+        var reconnects = 0;
+        address.Reconnected += () => reconnects++;
+
+        address.Capture();
+        address.Capture();
+
+        Assert.Equal(1, reconnects);
+    }
+
     /// <summary>What the admin checks get for a request from <paramref name="peer"/>, through the portal's real forwarded headers rules.</summary>
     private static async Task<(string? Verified, string? Seen)> VerifyAsync(string? trustedProxy, string peer, string? forwardedFor = null)
     {

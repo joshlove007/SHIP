@@ -14,6 +14,7 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust tr
     private string? _captured;
     private string? _verified;
     private bool _verifiedCaptured;
+    private int _connections;
 
     public string? Value => _captured ?? Current();
 
@@ -35,7 +36,18 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust tr
             _verified = trust.Verify(context);
             _verifiedCaptured = true;
         }
+
+        if (++_connections > 1)
+        {
+            Reconnected?.Invoke();
+        }
     }
+
+    /// <summary>
+    /// Raised when the circuit's connection comes up again (perhaps from another network), so pages that decided who may see
+    /// them when they loaded can ask again.
+    /// </summary>
+    public event Action? Reconnected;
 
     private string? Current() => accessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
 }

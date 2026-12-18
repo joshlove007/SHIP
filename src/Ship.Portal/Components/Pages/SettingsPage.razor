@@ -14,6 +14,7 @@
 @inject TimeProvider Time
 @inject IEnumerable<ISettingsPanel> Panels
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
+@inject ClientAddress Address
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -66,7 +67,15 @@
             </nav>
 
             <section class="ship-settings-body">
-                @if (IsCurrent(GeneralKey))
+                @* Nothing is shown while the broker is asked again who may see it (after moving here, or a reconnect). *@
+                @if (_loading)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                        <MudText>Loading…</MudText>
+                    </MudStack>
+                }
+                else if (IsCurrent(GeneralKey))
                 {
                     <GeneralSettings User="_user" />
                 }
@@ -81,13 +90,6 @@
                 else if (IsCurrent(ImportKey))
                 {
                     <PwmImportSettings User="_user" PreviewId="@PreviewId" />
-                }
-                else if (_loading)
-                {
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
-                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-                        <MudText>Loading…</MudText>
-                    </MudStack>
                 }
                 else if (View.Error is { } error)
                 {
@@ -293,7 +295,17 @@
         _user = (await AuthenticationState).User;
         _state = new SettingsEditState { SearchAsync = SearchDirectoryAsync };
         _state.Changed += OnChanged;
+        Address.Reconnected += OnReconnected;
     }
+
+    // The connection may now come from another network: ask the broker again before anything stays on screen. A section's
+    // unsaved changes are kept when its settings didn't change meanwhile.
+    private void OnReconnected() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        await PrepareSectionAsync();
+        StateHasChanged();
+    });
 
     protected override async Task OnParametersSetAsync()
     {
@@ -304,7 +316,8 @@
             _loading = false;
         }
 
-        if (View is null || (IsBrokerSection && !string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
+        // General, Broker and Import are the portal's own, so nothing else asks the broker about them: every visit does.
+        if (View is null || !IsBrokerSection || (!string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
         {
             await LoadAsync();
         }
@@ -728,6 +741,11 @@
         if (_state is not null)
         {
             _state.Changed -= OnChanged;
+        }
+
+        if (Address is not null)
+        {
+            Address.Reconnected -= OnReconnected;
         }
     }
 }
