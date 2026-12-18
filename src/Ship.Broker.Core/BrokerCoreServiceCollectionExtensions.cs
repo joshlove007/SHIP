@@ -34,6 +34,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
 
         // Feature policy sections, one line per feature.
+        services.Configure<AdminPolicy>(policy.GetSection(AdminPolicy.SectionName));
 
         // Operations, one line per feature.
         services.AddSingleton<IBrokerOperation, PingOperation>();
@@ -41,6 +42,20 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerOperation, MyProfileOperation>();
         services.AddSingleton<IBrokerOperation, PasswordPolicyOperation>();
         services.AddSingleton<IBrokerOperation, ChangePasswordOperation>();
+        services.AddShipAdminConsole();
         return services;
+    }
+
+    /// <summary>The directory admin console. The host registers an <see cref="IAdminDirectory"/>.</summary>
+    private static void AddShipAdminConsole(this IServiceCollection services)
+    {
+        services.AddSingleton<AdminGate>();
+        services.AddSingleton<AdminActions>();
+        services.AddSingleton<IBrokerOperation, AdminCapabilitiesOperation>();
+        services.AddSingleton<IBrokerOperation, AdminSearchUsersOperation>();
+        services.AddSingleton<IBrokerOperation, AdminGetUserOperation>();
+        services.AddSingleton<IBrokerOperation, AdminResetPasswordOperation>();
+        services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
+        services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
     }
 }
