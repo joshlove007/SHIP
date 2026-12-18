@@ -14,8 +14,6 @@ A researched list of ideas toward replacing PWM, LAM and ADUC/ADAC and going bey
   - **B+**: needs a new operation using the broker's own (LocalSystem) rights; the scoping to keep it least-privilege is given.
   - **⇄**: needs data from other DCs. An S4U token can't authenticate to another DC unless delegation is set up. Either run a broker on each DC, or let the broker read non-confidential attributes with its own rights.
 
-One doc inconsistency: `architecture.md` still says anonymous flows run as the `SHIP-SelfService` gMSA, while `broker.md` says LocalSystem.
-
 ---
 
 ## A. ADUC / ADAC replacement

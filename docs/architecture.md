@@ -13,8 +13,8 @@ proof from the person asking (a password, an Entra sign-in, or a one-time code t
                                          │   mutual TLS, pinned keys
                                          │   (connection opened BY the broker)
                                       SHIP Broker (Windows service on the DC)
-                                         │   acts as the signed-in user (S4U) or as a
-                                         ▼   narrowly delegated gMSA for anonymous flows
+                                         │   acts as the signed-in user (S4U), or as itself
+                                         ▼   (LocalSystem) for anonymous flows, within policy.json
                                   Active Directory
 ```
 
@@ -49,20 +49,21 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 |---|---|---|
 | Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, nonce, `onprem_sid`; see below) | n/a, the broker issues a signed session ticket |
 | Change own password | Session ticket + current password | the user |
-| Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the gMSA |
-| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, and/or security answers the broker checks against peppered hashes it keeps | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
-| New user registration | Optional email verification and optional admin approval (both configurable) | `SHIP-SelfService` gMSA (create users in the registration OU only) |
+| Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the broker (LocalSystem on the DC), limited by that list |
+| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, and/or security answers the broker checks against peppered hashes it keeps | the broker (LocalSystem on the DC), limited by policy: only accounts in the configured OUs, never built-in accounts, and protected accounts only through a recovery profile that names them |
+| New user registration | Optional email verification and optional admin approval (both configurable) | the broker (LocalSystem on the DC), limited by policy: plain users in the registration OU only |
 | Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (a password, or an Entra sign-in whose `auth_time` is recent) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
 | People search | Session ticket | the user, via S4U impersonation, so people only see what AD lets them read; the policy narrows which people and attributes are shown |
 
 Because admin actions run as the admin's own identity, SHIP never needs Domain Admin rights of its own and never
 re-implements AD permission checks. If someone can do it in ADUC, they can do it in SHIP, and nothing more.
 
-Protected accounts (`adminCount=1`, for example Domain Admins) are never reachable through the anonymous flows unless the
-broker policy has a recovery profile that names them and allows it (for example "a code by email and security answers,
-both required"). AD's AdminSDHolder process resets their permissions, so a delegated gMSA can't reset them; the broker
-does it with the DC's own rights, which is exactly why no domain admin credential has to live in the portal. Admins
-resetting other admins happens through the admin console as the signed-in admin, and can be turned off.
+The anonymous flows (forgotten password, registration) and the broker-written profile attributes run with the DC's own
+rights, so AD itself doesn't limit them: the broker's policy checks do. Protected accounts (`adminCount=1`, for example
+Domain Admins) are kept out of the anonymous flows by policy, unless the broker policy has a recovery profile that names
+them and allows it (for example "a code by email and security answers, both required"). Because the broker on the DC does
+this work, no domain admin credential has to live in the portal. Admins resetting other admins happens through the admin
+console as the signed-in admin, and can be turned off.
 
 ## Why the broker checks Entra tokens
 
@@ -113,8 +114,9 @@ in memory for the install only, and:
 
 1. Find the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`).
 2. Connect to the chosen DC with WinRM (enabled by default on Windows Server; HTTP with Negotiate message encryption, or
-   HTTPS) and run the same install script, plus what the anonymous flows need: the KDS root key if the domain has none
-   (with confirmation), the `SHIP-SelfService` gMSA and its delegations on the OUs you picked.
+   HTTPS) and run the same install script. As future hardening it could also create a `SHIP-SelfService` gMSA with
+   delegations on only the OUs you picked (and the KDS root key if the domain has none, with confirmation), so the anonymous
+   flows no longer need the DC's own rights.
 3. Fall back to the one-line command when WinRM is unreachable.
 
 ## Data and configuration
