@@ -835,6 +835,12 @@ public class AdminObjectTests
 
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
             (await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("servicePrincipalName", [], ["HTTP/web.example.test"]))).ErrorCode);
+        // Sign-in names need one too, as in Rename.
+        var ann = _directory.Object(FakeDirectory.Ann.Summary.Id);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
+            (await EditAsync(session, ann.Id, new AdminAttributeEdit("sAMAccountName", [ann.Text("sAMAccountName")!], ["ann.renamed"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await EditAsync(session, ann.Id,
+            new AdminAttributeEdit("userPrincipalName", ann.Text("userPrincipalName") is { } upn ? [upn] : [], ["ann.renamed@example.test"]))).ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
             (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
         Assert.True((await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["Engineer"]))).Success);

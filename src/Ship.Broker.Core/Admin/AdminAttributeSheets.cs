@@ -175,7 +175,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             loaded,
             reason is null,
             reason,
-            reason is null && (AdminAttributeRules.NeedRecentSignIn.Contains(name) || source.Summary.IsProtected || self),
+            reason is null && (AdminAttributeRules.NeedRecentSignIn.Contains(name) || AdminAttributeRules.SignInNames.Contains(name) || source.Summary.IsProtected || self),
             schema?.RangeLower,
             schema?.RangeUpper);
     }

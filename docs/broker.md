@@ -1098,7 +1098,7 @@ What the console never does, whatever AD would allow:
 A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `servicePrincipalName`, delegation
 (`msDS-AllowedToDelegateTo`, `msDS-AllowedToActOnBehalfOfOtherIdentity`), `userAccountControl`, `sIDHistory`, `adminCount`,
 `msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
-`msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
+`msDS-AdditionalDnsHostName`, `scriptPath` and the sign-in names (`sAMAccountName`, `userPrincipalName`, as in Rename), and for adding or removing protected members or members of protected
 groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
 
 **Creating objects.** The **New** menus (on the Users, Groups, Computers and Browse pages, and on every OU and container)

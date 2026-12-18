@@ -338,8 +338,8 @@ else
             {
                 // It was saved; the editor starts again from what the directory has now.
                 _drafts.Clear();
-                Filter();
                 Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+                await LoadAsync();
                 await OnSaved.InvokeAsync();
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))

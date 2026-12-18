@@ -39,6 +39,9 @@ public static class AdminAttributeRules
         "msDS-AdditionalDnsHostName", "dNSHostName", "scriptPath",
     };
 
+    /// <summary>The names an account signs in with: changing them in All attributes needs a recent sign-in, as Rename does.</summary>
+    public static IReadOnlySet<string> SignInNames { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sAMAccountName", "userPrincipalName" };
+
     /// <summary>Constructed attributes worth showing. Others are listed but not read, since some are expensive or need arguments.</summary>
     public static IReadOnlySet<string> ConstructedToRead { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
