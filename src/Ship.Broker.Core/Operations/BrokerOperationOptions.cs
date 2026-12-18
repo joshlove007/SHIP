@@ -15,4 +15,13 @@ public sealed class BrokerOperationOptions
     /// it only affects answers saved afterwards. Tests lower it to stay fast.
     /// </summary>
     public int AnswerHashIterations { get; set; } = Questions.ShipResponseSet.DefaultIterations;
+
+    /// <summary>
+    /// The most work checking one stored security answer may take (<see cref="Questions.StoredAnswer.Cost"/>, in PBKDF2-SHA512
+    /// iterations): 1,500,000 covers PWM's <c>PBKDF2_SHA512</c> at 500,000 iterations, about 0.75 s on a current server.
+    /// Answers that cost more are treated like a format SHIP can't check. Every failed recovery answer check spends
+    /// <c>QuestionsToAsk</c> times this, for any account, so the time taken can't tell an eligible account from an unknown
+    /// one, and nobody can make the broker spend more. Tests lower it to stay fast.
+    /// </summary>
+    public int MaxAnswerCost { get; set; } = 1_500_000;
 }

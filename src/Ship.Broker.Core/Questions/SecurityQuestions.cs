@@ -33,6 +33,7 @@ public sealed partial class SecurityQuestions(
 
     private readonly Lock _gate = new();
     private byte[]? _selectionKey;
+    private long _workSpent;
 
     public SecurityQuestionsPolicy Policy => policy.CurrentValue;
 
@@ -67,7 +68,7 @@ public sealed partial class SecurityQuestions(
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(set);
         ArgumentNullException.ThrowIfNull(raw);
-        var usable = set.Usable;
+        var usable = Usable(set);
         var count = Policy.EffectiveQuestionsToAsk;
         if (usable.Count < count)
         {
@@ -77,6 +78,25 @@ public sealed partial class SecurityQuestions(
         var seed = $"real\n{account.Sid.ToUpperInvariant()}\n{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))}";
         return [.. Shuffle(usable, seed).Take(count)];
     }
+
+    /// <summary>
+    /// The answers SHIP can check: in a format it knows, and costing no more than
+    /// <see cref="BrokerOperationOptions.MaxAnswerCost"/> to check.
+    /// </summary>
+    public IReadOnlyList<StoredResponse> Usable(StoredResponseSet set)
+    {
+        ArgumentNullException.ThrowIfNull(set);
+        return [.. set.Usable.Where(response => response.Answer.Cost <= options.MaxAnswerCost)];
+    }
+
+    /// <summary>
+    /// What checking one set of recovery answers costs, whatever the account: <see cref="SecurityQuestionsPolicy.QuestionsToAsk"/>
+    /// answers at the most an answer may cost.
+    /// </summary>
+    public long CheckBudget => (long)Policy.EffectiveQuestionsToAsk * options.MaxAnswerCost;
+
+    /// <summary>Work spent checking answers and on decoys, for tests.</summary>
+    internal long WorkSpent => Interlocked.Read(ref _workSpent);
 
     /// <summary>
     /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
@@ -126,24 +146,48 @@ public sealed partial class SecurityQuestions(
             {
                 correct++;
             }
+
+            Interlocked.Add(ref _workSpent, response.Answer.Cost);
         }
 
         return correct;
     }
 
-    /// <summary>Hashes the answers like a real check would, for requests that are refused anyway, so they take as long.</summary>
-    public void SpendDecoyWork(int answers)
+    /// <summary>
+    /// Tops a failed recovery answer check up to <see cref="CheckBudget"/>: the rest after checking <paramref name="checkedAnswers"/>,
+    /// or all of it when nothing was checked (unknown or ineligible account, answers paused). Every failure then costs the same,
+    /// even when the account's stored answers are expensive to check.
+    /// </summary>
+    public void SpendRestOfBudget(IReadOnlyList<StoredResponse>? checkedAnswers)
+    {
+        var spent = checkedAnswers?.Sum(response => response.Answer.Cost) ?? 0;
+        SpendDecoyWork(CheckBudget - spent);
+    }
+
+    /// <summary>Hashes <paramref name="units"/> PBKDF2-SHA512 iterations (<see cref="StoredAnswer.Cost"/>'s unit) for nothing.</summary>
+    public void SpendDecoyWork(long units)
     {
         var salt = new byte[ShipResponseSet.SaltBytes];
-        for (var i = 0; i < Math.Clamp(answers, 1, 10); i++)
+        while (units > 0)
         {
-            _ = ShipResponseSet.Hash("decoy", salt, options.AnswerHashIterations, DecoyPepper);
+            var iterations = (int)Math.Min(units, Math.Max(1, options.MaxAnswerCost));
+            _ = ShipResponseSet.Hash("decoy", salt, iterations, DecoyPepper);
+            Interlocked.Add(ref _workSpent, iterations);
+            units -= iterations;
         }
     }
 
     /// <summary>The value to store for these answers, in SHIP's format. The answers must already have passed the policy.</summary>
-    public string Hash(IReadOnlyList<(string Question, bool AdminDefined, string Answer)> answers, DateTimeOffset now) =>
-        ShipResponseSet.Create(answers, Policy.CaseInsensitive, now, pepper, options.AnswerHashIterations);
+    public string Hash(IReadOnlyList<(string Question, bool AdminDefined, string Answer)> answers, DateTimeOffset now)
+    {
+        // Answers that cost more to check than recovery allows would never be usable.
+        if (options.AnswerHashIterations > options.MaxAnswerCost)
+        {
+            throw new InvalidOperationException($"AnswerHashIterations ({options.AnswerHashIterations}) can't be more than MaxAnswerCost ({options.MaxAnswerCost}).");
+        }
+
+        return ShipResponseSet.Create(answers, Policy.CaseInsensitive, now, pepper, options.AnswerHashIterations);
+    }
 
     // A Fisher-Yates shuffle driven by HMAC(selection key, seed), so it's stable for a seed and unpredictable without the pepper.
     private T[] Shuffle<T>(IReadOnlyList<T> items, string seed)

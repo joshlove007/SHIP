@@ -52,11 +52,13 @@ public class RecoveryProfileTests
         }
     }
 
+    private SecurityQuestions? _questions;
+
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, _floor, _policy, services =>
     {
         services.AddSingleton<IBrokerMailer>(_mailer);
         services.AddSingleton(_answerPepper ?? _pepper);
-    }, _logs);
+    }, _logs, built: provider => _questions = provider.GetRequiredService<SecurityQuestions>());
 
     private void Seed(string sam) =>
         _directory.Responses[_directory.Named(sam).Sid] =
@@ -549,6 +551,32 @@ public class RecoveryProfileTests
         var verify = await VerifyAsync("no.answers");
 
         Assert.Equal(RecoveryErrorCodes.MethodUnavailable, verify.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("nobody.here")]
+    [InlineData("no.answers")]
+    [InlineData("switched.off")]
+    [InlineData("josh.lovelace")]
+    [InlineData("expensive")]
+    public async Task Every_refused_answer_check_does_the_same_work_whatever_the_account(string username)
+    {
+        QuestionsOnly();
+        // Answers costing more to check than allowed (3 x 2000 > 5000) aren't used, so this account has none usable.
+        var expensive = _directory.Add("1220", "expensive", "expensive@personal.example");
+        _directory.Responses[expensive.Sid] =
+            "0002#.#.#<ResponseSet caseInsensitive=\"true\" minRandomRequired=\"2\">" +
+            "<response adminDefined=\"false\"><challenge>One?</challenge><answer format=\"PBKDF2_SHA512\" hashcount=\"2000\" salt=\"abc\">AAAA</answer></response>" +
+            "<response adminDefined=\"false\"><challenge>Two?</challenge><answer format=\"PBKDF2_SHA512\" hashcount=\"2000\" salt=\"abc\">AAAA</answer></response>" +
+            "</ResponseSet>";
+        var asked = await QuestionsAsync(username);
+        var before = _questions!.WorkSpent;
+
+        var answered = await AnswerAsync(username, asked, _ => "certainly wrong");
+
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
+        Assert.Equal(2L * TestBroker.MaxAnswerCost, _questions.WorkSpent - before);
+        Assert.Equal(2L * TestBroker.MaxAnswerCost, _questions.CheckBudget);
     }
 
     [Fact]

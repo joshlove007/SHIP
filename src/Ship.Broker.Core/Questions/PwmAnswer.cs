@@ -48,6 +48,18 @@ public sealed class PwmAnswer : StoredAnswer
         _ => false,
     };
 
+    /// <summary>
+    /// PBKDF2 runs its iterations once per block of output (SHA-512: 3 blocks for 192 bytes; SHA-256: 4 for 128; SHA-1: 4
+    /// for 64), each counted as a SHA-512 one; a digest round costs less than that and counts as one.
+    /// </summary>
+    public override long Cost => !IsSupported ? 0 : _format switch
+    {
+        "TEXT" => 1,
+        "PBKDF2" or "PBKDF2_SHA256" => 4L * _hashCount,
+        "PBKDF2_SHA512" => 3L * _hashCount,
+        _ => Digest().Version == "B" ? _hashCount : 1,
+    };
+
     public static PwmAnswer FromXml(XElement answer, bool caseInsensitive)
     {
         ArgumentNullException.ThrowIfNull(answer);

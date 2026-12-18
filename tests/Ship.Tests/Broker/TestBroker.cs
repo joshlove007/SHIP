@@ -24,6 +24,9 @@ internal static class TestBroker
     /// <summary>Security answers are hashed with far fewer iterations than on a DC, to keep tests fast.</summary>
     public const int AnswerHashIterations = 1000;
 
+    /// <summary>The most an answer may cost to check, lowered like <see cref="AnswerHashIterations"/>.</summary>
+    public const int MaxAnswerCost = 5000;
+
     /// <summary>A clock that only moves when the test says so, starting at the same moment in every test.</summary>
     public static FakeTimeProvider Clock() => new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
 
@@ -32,6 +35,7 @@ internal static class TestBroker
     /// <param name="logs">Collects the broker's log messages, for tests about the audit trail.</param>
     /// <param name="policyFile">The policy as a file Settings saves to and a test can edit by hand; replaces <paramref name="policy"/>.</param>
     /// <param name="policies">Extra policy sections, bound from the broker's live policy (for example a test class for Settings).</param>
+    /// <param name="built">Sees the broker's services once they're built, for tests that look inside.</param>
     public static IBrokerRequestHandler Create(
         IAccountDirectory directory,
         TimeProvider timeProvider,
@@ -40,7 +44,8 @@ internal static class TestBroker
         Action<IServiceCollection>? services = null,
         FakeLogCollector? logs = null,
         IPolicyFile? policyFile = null,
-        Action<IServiceCollection, IConfiguration>? policies = null)
+        Action<IServiceCollection, IConfiguration>? policies = null,
+        Action<IServiceProvider>? built = null)
     {
         var collection = new ServiceCollection();
         collection.AddSingleton(timeProvider);
@@ -66,6 +71,7 @@ internal static class TestBroker
         {
             options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
             options.AnswerHashIterations = AnswerHashIterations;
+            options.MaxAnswerCost = MaxAnswerCost;
         }
 
         if (policyFile is null)
@@ -84,7 +90,9 @@ internal static class TestBroker
             policies(collection, document.Configuration);
         }
 
-        return collection.BuildServiceProvider().GetRequiredService<IBrokerRequestHandler>();
+        var provider = collection.BuildServiceProvider();
+        built?.Invoke(provider);
+        return provider.GetRequiredService<IBrokerRequestHandler>();
     }
 
     /// <summary>Sends one request the way the portal does, issued now and valid for 30 seconds.</summary>

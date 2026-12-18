@@ -20,6 +20,8 @@ public sealed class ShipAnswer : StoredAnswer
 
     public override string Format => "ship1";
 
+    public override long Cost => _iterations;
+
     public override bool IsSupported =>
         _salt is { Length: >= 8 } && _hash is { Length: 32 } && _iterations is > 0 and <= ShipResponseSet.MaxIterations;
 

@@ -438,7 +438,11 @@ profiles decide who may use them. Answers are never shown again, and changing th
 exactly like PWM: the answer is trimmed and, for case-insensitive sets, lower-cased the way Java does it; then
 `PBKDF2_SHA512`, `PBKDF2_SHA256` and `PBKDF2` (PBKDF2 with HMAC-SHA512/256/1, the `salt` text as salt, `hashcount`
 iterations, 192/128/64 bytes, base64), the older `SHA512_SALT`, `SHA256_SALT`, `SHA1_SALT`, `SHA1` and `MD5` digests, and
-plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again. PWM's
+plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again.
+So can users whose answers take more work to check than 1,500,000 PBKDF2-SHA512 iterations (PWM's `PBKDF2_SHA512` at
+500,000 `hashcount` is the most; SHA-256 and SHA-1 count four iterations per `hashcount`): every failed recovery answer
+check does exactly `QuestionsToAsk` times that much work, whatever the account, so how long it takes can't tell an
+account that may use questions from one that can't. PWM's
 own "required" and "random" rules are replaced by `QuestionsToAsk` and the profile's `CorrectAnswersRequired`.
 
 **Better than PWM.** SHIP never writes PWM's format. It writes `ship1#` followed by the questions in clear and, for each

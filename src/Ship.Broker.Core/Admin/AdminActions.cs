@@ -132,7 +132,7 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         try
         {
             var (set, _) = await questions.ReadAsync(ToAccount(user), cancellationToken);
-            return user with { SecurityQuestionsSet = set?.Usable.Count > 0 };
+            return user with { SecurityQuestionsSet = set is not null && questions.Usable(set).Count > 0 };
         }
 #pragma warning disable CA1031 // The flag is a nicety; the details page must still load if the store can't be read.
         catch (Exception ex) when (ex is not OperationCanceledException)

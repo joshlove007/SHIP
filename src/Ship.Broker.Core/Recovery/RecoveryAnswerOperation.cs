@@ -100,8 +100,8 @@ public sealed partial class RecoveryAnswerOperation(
 
         if (reason is not null)
         {
-            // Hash as much as a real check would, so a refusal takes as long as wrong answers.
-            questions.SpendDecoyWork(typed.Count);
+            // As much work as wrong answers for the costliest account would take, so a refusal can't be told from them.
+            questions.SpendRestOfBudget(null);
             return (reason, ResponseFormat.Ship, 0);
         }
 
@@ -116,6 +116,8 @@ public sealed partial class RecoveryAnswerOperation(
             return (null, format, correct);
         }
 
+        // Topped up to the same work as every other failure, however cheap or costly this account's answers are to check.
+        questions.SpendRestOfBudget(questionsAsked);
         if (throttle.RecordFailure(account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
         {
             LogPaused(logger, account.SamAccountName, policy.MaxWrongAnswers, (int)Math.Ceiling(policy.LockoutDuration.TotalMinutes));
