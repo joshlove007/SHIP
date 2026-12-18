@@ -533,14 +533,16 @@ public class AdminAccountTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Must_change_at_next_sign_in_is_refused_for_a_user_who_cant_or_might_not_be_allowed_to_change_it(bool denied)
+    [InlineData("denied")]
+    [InlineData("unreadable")]
+    [InlineData("error")]
+    public async Task Must_change_at_next_sign_in_is_refused_for_a_user_who_cant_or_might_not_be_allowed_to_change_it(string permissions)
     {
-        // Denied, or permissions SHIP can't read: either way the user might be unable to sign in at all.
-        (denied ? _directory.CannotChangePassword : _directory.PermissionsUnreadable).Add(Ann);
         var session = await SignInAsync();
         var seen = (await TabAsync(session, Ann)).State;
+
+        // Denied, or permissions SHIP can't read: either way the user might be unable to sign in at all.
+        (permissions switch { "denied" => _directory.CannotChangePassword, "unreadable" => _directory.PermissionsUnreadable, _ => _directory.PermissionsReadThrows }).Add(Ann);
 
         var reset = await SendAsync(AdminOperations.ResetPassword,
             new AdminPasswordResetRequest(session, Id(Ann), "Brand-New-Passw0rd", MustChangeAtNextSignIn: true, Unlock: false));
@@ -549,9 +551,26 @@ public class AdminAccountTests
             new AdminPasswordResetRequest(session, Id(Ann), "Brand-New-Passw0rd", MustChangeAtNextSignIn: false, Unlock: false));
 
         Assert.Equal(AdminErrorCodes.MustChangeNotPossible, reset.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7002 && record.Message.Contains("must change at next sign-in", StringComparison.Ordinal));
         Assert.Equal(AdminErrorCodes.ConflictingOptions, tab.ErrorCode);
+
         Assert.True(plain.Success, plain.ErrorMessage);
         Assert.Single(_directory.ResetPasswords);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Password_never_expires_isnt_turned_off_when_a_pending_must_change_cant_be_read_and_may_not_be_possible()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "pwdLastSet";
+        Set(Ann, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        _directory.PermissionsUnreadable.Add(Ann);
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { PasswordNeverExpires = false } });
+
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, response.ErrorCode);
         Assert.Empty(Modifies());
     }
 

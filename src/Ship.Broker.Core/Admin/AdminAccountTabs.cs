@@ -85,7 +85,10 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
             return null;
         }
 
-        var cannotChange = source.Summary.Kind == AdminObjectKind.User ? await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken) : null;
+        // A read that fails counts as permissions SHIP can't read (the option is shown as unknown and locked).
+        var cannotChange = source.Summary.Kind == AdminObjectKind.User
+            ? !await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, source.Summary.Id, cancellationToken)
+            : null;
         return new Read(source, Describe(admin, source, cannotChange));
     }
 
@@ -256,6 +259,17 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
                 return Plan.Refused(AdminErrorCodes.ConflictingOptions,
                     "\"User must change password at next logon\" doesn't work while \"Password never expires\" is on: Windows ignores it. Turn one of them off.",
                     "must change password together with password never expires");
+            }
+
+            // Turning off "Password never expires" makes a pending must change count again; when pwdLastSet can't be read
+            // (hidden by the policy), SHIP can't tell whether one is pending.
+            var mustChangeUnknown = !mustChange && read.Source.Values.Text(AdminAccountFields.MustChangePassword) is null &&
+                                    optionChanges.Any(change => change.Bit == DontExpirePassword && !change.On);
+            if (mustChangeUnknown && (finalCannot || (cannotChange is null && current.CannotChangePassword is null)))
+            {
+                return Plan.Refused(AdminErrorCodes.ConflictingOptions,
+                    "SHIP can't read whether this user has to change their password at next logon, and they may not be allowed to change it, so it won't turn off \"Password never expires\" here.",
+                    "password never expires off while must change can't be read and changing the password may be denied");
             }
 
             // Permissions SHIP couldn't read may deny the change: then the user couldn't sign in either.

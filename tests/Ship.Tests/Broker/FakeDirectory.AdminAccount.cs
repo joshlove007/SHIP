@@ -12,6 +12,9 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
     /// <summary>Users whose permissions the admin can't read.</summary>
     public HashSet<Guid> PermissionsUnreadable { get; } = [];
 
+    /// <summary>Users whose permissions read fails with an error (a lost connection, say).</summary>
+    public HashSet<Guid> PermissionsReadThrows { get; } = [];
+
     /// <summary>
     /// Users whose permissions are kept as a real security descriptor, read and changed with the same rules as the broker
     /// (<see cref="ChangePasswordRights"/>). Users not listed use <see cref="CannotChangePassword"/>.
@@ -31,6 +34,7 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
     public AdminChangeOutcome? NextPermissionsOutcome { get; set; }
 
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
+        PermissionsReadThrows.Contains(user) ? throw new InvalidOperationException("The connection to the DC dropped.") :
         Task.FromResult<bool?>(PermissionsUnreadable.Contains(user) ? null
             : Descriptors.TryGetValue(user, out var descriptor) ? ChangePasswordRights.IsDenied(descriptor)
             : CannotChangePassword.Contains(user));

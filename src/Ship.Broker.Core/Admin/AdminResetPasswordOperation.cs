@@ -30,15 +30,16 @@ public sealed class AdminResetPasswordOperation(
         return actions.RunAsync(request, input.Session, input.Target, action, alwaysNeedsRecentSignIn: true, check: null,
             async (admin, user, ct) =>
             {
-                if (input.MustChangeAtNextSignIn && await CannotChangeAsync(admin, user, ct) is { } cannot)
-                {
-                    return cannot;
-                }
-
                 var summary = user.Summary;
                 var owner = new PasswordOwner(summary.SamAccountName, summary.SamAccountName, summary.DisplayName, user.GivenName, user.Surname);
-                return await screen.CheckAsync(admin.Account.SamAccountName, owner, input.NewPassword, "admin reset by " + admin.Account.SamAccountName, input.AcceptProblems, ct)
-                    is { } refusal ? new AdminActions.Refusal(refusal.Respond, refusal.Reason) : null;
+                if (await screen.CheckAsync(admin.Account.SamAccountName, owner, input.NewPassword, "admin reset by " + admin.Account.SamAccountName, input.AcceptProblems, ct)
+                    is { } refusal)
+                {
+                    return new AdminActions.Refusal(refusal.Respond, refusal.Reason);
+                }
+
+                // Last before the reset (the screen may wait on a breach lookup), so the permissions are as fresh as they can be.
+                return input.MustChangeAtNextSignIn ? await CannotChangeAsync(admin, user, ct) : null;
             },
             async (admin, user, ct) =>
             {
@@ -59,27 +60,15 @@ public sealed class AdminResetPasswordOperation(
     /// couldn't sign in at all), or can't be read (fail closed); null when they may change it. Direct LDAP mode doesn't read
     /// permissions as the admin, so it isn't checked there.
     /// </summary>
-    private async Task<AdminActions.Refusal?> CannotChangeAsync(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken)
-    {
-        bool? denied;
-        try
+    private async Task<AdminActions.Refusal?> CannotChangeAsync(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken) =>
+        await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, user.Summary.Id, cancellationToken) switch
         {
-            denied = await accounts.ReadCannotChangePasswordAsync(admin.Account, user.Summary.Id, cancellationToken);
-        }
-        catch (NotSupportedException)
-        {
-            return null;
-        }
-
-        return denied switch
-        {
-            false => null,
-            true => new AdminActions.Refusal(request => BrokerResponse.Fail(request.Id, AdminErrorCodes.MustChangeNotPossible,
+            true => null,
+            false => new AdminActions.Refusal(request => BrokerResponse.Fail(request.Id, AdminErrorCodes.MustChangeNotPossible,
                     "This user isn't allowed to change their password (\"User cannot change password\" is on), so they can't be made to change it at next sign-in. Untick that option, or turn off \"User cannot change password\" on the Account tab first."),
                 "the user can't change their password, so must change at next sign-in can't apply"),
             null => new AdminActions.Refusal(request => BrokerResponse.Fail(request.Id, AdminErrorCodes.MustChangeNotPossible,
                     "SHIP couldn't read this user's permissions, so it can't tell whether they may change their password. Untick \"must change at next sign-in\", or check the account's permissions."),
                 "the account's permissions can't be read, so must change at next sign-in might not be possible"),
         };
-    }
 }

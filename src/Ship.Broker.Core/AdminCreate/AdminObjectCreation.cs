@@ -15,7 +15,8 @@ namespace Ship.Broker.Core.AdminCreate;
 /// Events 7250 to 7257 (never a password or an attribute value).
 /// </summary>
 public sealed partial class AdminObjectCreation(
-    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, AdminPasswordScreen passwords, ILogger<AdminObjectCreation> logger) : IDisposable
+    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, IAdminAccountDirectory accounts, AdminPasswordScreen passwords,
+    ILogger<AdminObjectCreation> logger) : IDisposable
 {
     private const string FailedMessage = "The directory couldn't create it. The broker's event log has the details.";
 
@@ -137,6 +138,15 @@ public sealed partial class AdminObjectCreation(
                     LogPasswordRejected(logger, name, what);
                     return await UndoAsync(request, admin, id, dn, AdminErrorCodes.PasswordRejected,
                         "The domain didn't accept that password, so the user wasn't created. Make it longer or more complex, or generate one.");
+                }
+
+                // Permissions it inherits where it was created may deny changing the password: then it couldn't sign in.
+                if (outcome == AdminChangeOutcome.Done && user.MustChangePassword &&
+                    await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, id, CancellationToken.None) != true)
+                {
+                    LogFinishFailed(logger, null, name, what, "the new user may not be allowed to change their password, so must change can't apply");
+                    return await UndoAsync(request, admin, id, dn, AdminErrorCodes.MustChangeNotPossible,
+                        "The new user might not be allowed to change their password (the permissions it gets where it was created deny it, or SHIP couldn't read them), so they couldn't sign in having to change it. It was removed again; create it without \"must change password\", or check that OU's permissions.");
                 }
 
                 if (outcome == AdminChangeOutcome.Done)

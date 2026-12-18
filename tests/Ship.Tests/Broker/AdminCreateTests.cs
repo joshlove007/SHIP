@@ -153,6 +153,21 @@ public class AdminCreateTests
     }
 
     [Fact]
+    public async Task A_new_user_that_would_have_to_change_a_password_it_may_not_change_is_removed_again()
+    {
+        // The OU passes down a deny of changing the password to whatever is created in it.
+        _directory.NewUsersCannotChangePassword = true;
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(mustChange: true)));
+        var plain = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(mustChange: false, sam: "new.person2", upn: "new.person2"), name: "New Person 2"));
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, refused.ErrorCode);
+        Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=New Person,", StringComparison.Ordinal));
+        Assert.True(plain.Success, plain.ErrorMessage);
+    }
+
+    [Fact]
     public async Task A_password_the_domain_refuses_removes_the_new_user_again()
     {
         var session = await SignInAsync();

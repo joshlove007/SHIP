@@ -72,6 +72,9 @@ internal sealed partial class FakeDirectory : IAdminCreateDirectory
         return Task.FromResult<IReadOnlySet<AdminNameField>>(clashes);
     }
 
+    /// <summary>New users inherit a deny of changing their own password from where they're created.</summary>
+    public bool NewUsersCannotChangePassword { get; set; }
+
     public Task<AdminAddResult> AddAsync(DirectoryAccount admin, AdminNewEntry entry, CancellationToken cancellationToken)
     {
         CreateCalls.Add($"add {entry.DistinguishedName} by {admin.SamAccountName}");
@@ -101,6 +104,11 @@ internal sealed partial class FakeDirectory : IAdminCreateDirectory
         };
         var id = Guid.NewGuid();
         var created = Make(id, entry.DistinguishedName, classes);
+        if (NewUsersCannotChangePassword && entry.ObjectClass == "user")
+        {
+            CannotChangePassword.Add(id);
+        }
+
         foreach (var (name, values) in entry.Attributes)
         {
             created.Values[name] = [.. values];
