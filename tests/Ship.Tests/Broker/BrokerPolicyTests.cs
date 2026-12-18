@@ -55,6 +55,23 @@ public class BrokerPolicyTests
         Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("""{ "Recovery": { "NotifyOnReset": null } }""")]
+    [InlineData("""{ "Recovery": { "NotifyOnReset": {} } }""")]
+    [InlineData("""{ "Recovery": { "UnlockOnReset": [ true ] } }""")]
+    public void A_plain_setting_given_null_an_object_or_a_list_is_refused_rather_than_reset(string json)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => Bind<RecoveryPolicy>(json, RecoveryPolicy.SectionName));
+
+        Assert.Contains("single value", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_empty_list_is_refused_where_a_text_setting_belongs()
+    {
+        Assert.Throws<InvalidOperationException>(() => Bind<AdminPolicy>("""{ "Admin": { "Group": [] } }""", AdminPolicy.SectionName));
+    }
+
     [Fact]
     public void The_text_of_an_empty_list_is_refused_rather_than_read_as_one()
     {

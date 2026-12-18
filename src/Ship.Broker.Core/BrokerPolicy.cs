@@ -149,9 +149,17 @@ public static class BrokerPolicy
         // value for them, so any name that isn't a setting the policy can take is refused here first.
         foreach (var setting in section.GetChildren())
         {
-            if (typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)?.SetMethod is not { IsPublic: true })
+            var property = typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            if (property?.SetMethod is not { IsPublic: true })
             {
                 throw new InvalidOperationException($"{setting.Path} in {FileName} isn't a setting. Check the spelling against docs/broker.md.");
+            }
+
+            // A plain setting (switch, number, text, duration, choice) must be a plain value: the binder would turn null, {}
+            // or an array into the type's default, silently switching off something like NotifyOnReset.
+            if (IsPlain(property.PropertyType) && (setting.Value is null or EmptyList || setting.GetChildren().Any()))
+            {
+                throw new InvalidOperationException($"{setting.Path} in {FileName} must be a single value, not null, a list or an object.");
             }
         }
 
@@ -163,6 +171,13 @@ public static class BrokerPolicy
         {
             property!.SetValue(options, ReadList(setting));
         }
+    }
+
+    private static bool IsPlain(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal) || type == typeof(TimeSpan) ||
+            type == typeof(DateTimeOffset) || type == typeof(Guid) || type == typeof(Uri);
     }
 
     // Only a real JSON array of text is a list: [] (stored as EmptyList by Parse) is empty, and anything else (a string,
