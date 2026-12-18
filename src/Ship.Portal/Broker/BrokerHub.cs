@@ -166,7 +166,7 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         {
             throw new BrokerUnavailableException("The broker didn't answer in time.", ex);
         }
-        catch (WebSocketException ex)
+        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException)
         {
             throw new BrokerUnavailableException("The connection to the broker was lost.", ex);
         }

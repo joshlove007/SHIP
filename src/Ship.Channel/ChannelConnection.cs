@@ -10,7 +10,10 @@ namespace Ship.Channel;
 /// </summary>
 public sealed class ChannelConnection(WebSocket socket) : IDisposable
 {
+    // Deliberately never disposed: senders may still hold or wait on it when the connection is disposed, and it
+    // owns no OS handle unless AvailableWaitHandle is used.
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private int _disposed;
 
     public WebSocket Socket { get; } = socket;
 
@@ -25,6 +28,11 @@ public sealed class ChannelConnection(WebSocket socket) : IDisposable
         await _sendLock.WaitAsync(cancellationToken);
         try
         {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                throw new WebSocketException(WebSocketError.InvalidState, "The channel connection is closed.");
+            }
+
             await Socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
         }
         finally
@@ -88,10 +96,14 @@ public sealed class ChannelConnection(WebSocket socket) : IDisposable
         }
     }
 
+    /// <summary>Aborts the socket. Sends in progress fail, and later or queued sends fail with a <see cref="WebSocketException"/>.</summary>
     public void Dispose()
     {
-        _sendLock.Dispose();
-        Socket.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            Socket.Abort();
+            Socket.Dispose();
+        }
     }
 }
 

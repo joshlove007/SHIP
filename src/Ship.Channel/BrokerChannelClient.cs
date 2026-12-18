@@ -112,7 +112,7 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
 
             await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Response, Response = response with { Id = request.Id } }, cancellationToken);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException)
         {
             // The connection went away; the portal times the request out on its side.
         }
