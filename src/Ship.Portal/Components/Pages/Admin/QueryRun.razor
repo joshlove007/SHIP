@@ -75,7 +75,7 @@ else
 
     @if (Spec is { } spec)
     {
-        <QueryResults Spec="spec" Catalog="Catalog" Page="@Math.Max(PageQuery ?? 0, 0)" PageChanged="GoToPage" />
+        <QueryResults Spec="spec" Catalog="Catalog" Page="@Math.Max(PageQuery ?? 0, 0)" PageChanged="GoToPage" RunCount="_runCount" />
     }
 }
 
@@ -105,6 +105,7 @@ else
     private string? _error;
     private bool _canRetry;
     private bool _deleting;
+    private int _runCount;
     private string? _shownKey;
 
     private AdminQueryDefinition? Definition => Id is null ? null : Catalog?.BuiltIn.FirstOrDefault(query => query.Id == Id && query.Unavailable is null);
@@ -183,7 +184,16 @@ else
             parameters[parameter.Name] = string.IsNullOrWhiteSpace(value) || value == parameter.Default ? null : value.Trim();
         }
 
-        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(parameters));
+        var target = Navigation.GetUriWithQueryParameters(parameters);
+        if (string.Equals(target, Navigation.Uri, StringComparison.Ordinal))
+        {
+            // Same query, same page: run it again rather than keep what's shown.
+            _runCount++;
+        }
+        else
+        {
+            Navigation.NavigateTo(target);
+        }
     }
 
     private void GoToPage(int page) => Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null));

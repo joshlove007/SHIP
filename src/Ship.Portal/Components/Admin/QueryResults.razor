@@ -116,6 +116,10 @@
     [Parameter]
     public EventCallback<int> PageChanged { get; set; }
 
+    /// <summary>Goes up each time the admin presses Run, so the same query runs again rather than showing what's already there.</summary>
+    [Parameter]
+    public int RunCount { get; set; }
+
     // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
     [PersistentState]
     public AdminQueryResult? Results { get; set; }
@@ -134,7 +138,7 @@
 
     private bool Busy => _selectingAll || _bulkOpen;
 
-    private string Key => $"{Spec.Key}\n{Page}";
+    private string Key => $"{Spec.Key}\n{Page}\n{RunCount}";
 
     private IReadOnlyList<AdminQueryColumn> Columns => Results?.Columns ?? [];
 

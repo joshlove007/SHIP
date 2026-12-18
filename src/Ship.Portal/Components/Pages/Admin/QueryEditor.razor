@@ -160,7 +160,7 @@ else
     @if (_runSpec is { } spec)
     {
         <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Results</MudText>
-        <QueryResults Spec="spec" Catalog="Catalog" Page="_page" PageChanged="page => _page = page" />
+        <QueryResults Spec="spec" Catalog="Catalog" Page="_page" PageChanged="page => _page = page" RunCount="_runCount" />
     }
 }
 
@@ -205,6 +205,7 @@ else
     private string? _saveError;
     private QuerySpec? _runSpec;
     private int _page;
+    private int _runCount;
     private Guid? _loadedFor;
     private int _draftVersion;
 
@@ -364,6 +365,7 @@ else
         {
             _runSpec = QuerySpec.Builder(definition);
             _page = 0;
+            _runCount++;
         }
     }
 
