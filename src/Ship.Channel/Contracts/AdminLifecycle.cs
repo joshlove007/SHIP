@@ -91,6 +91,10 @@ public sealed record AdminCopyField(string Name, IReadOnlyList<string> Values);
 /// <param name="Container">Where the new user goes (objectGUID of an OU or container).</param>
 /// <param name="Name">The full name, which becomes the CN.</param>
 /// <param name="Groups">Groups to add the new user to (objectGUIDs).</param>
+/// <param name="AcceptPasswordProblems">
+/// After a <see cref="PasswordQualityErrorCodes.Warning"/>: the problem codes the admin was shown and chose to accept, as
+/// for <see cref="AdminPasswordResetRequest.AcceptProblems"/>.
+/// </param>
 public sealed record AdminUserCopyRequest(
     SessionRequest Session,
     string Source,
@@ -107,7 +111,8 @@ public sealed record AdminUserCopyRequest(
     bool PasswordNeverExpires,
     bool AccountDisabled,
     IReadOnlyList<AdminCopyField> Attributes,
-    IReadOnlyList<string> Groups)
+    IReadOnlyList<string> Groups,
+    IReadOnlyList<string>? AcceptPasswordProblems = null)
 {
     public const int MaxAttributes = 50;
     public const int MaxValuesPerAttribute = 20;
@@ -115,11 +120,11 @@ public sealed record AdminUserCopyRequest(
     public const int MaxGroups = 100;
 
     public override string ToString() =>
-        $"{nameof(AdminUserCopyRequest)} {{ Source = {Source}, Container = {Container}, SamAccountName = {SamAccountName}, Attributes = {Attributes?.Count ?? 0}, Groups = {Groups?.Count ?? 0} }}";
+        $"{nameof(AdminUserCopyRequest)} {{ Source = {Source}, Container = {Container}, SamAccountName = {SamAccountName}, Attributes = {Attributes?.Count ?? 0}, Groups = {Groups?.Count ?? 0}, AcceptPasswordProblems = {string.Join(", ", AcceptPasswordProblems ?? [])} }}";
 }
 
 /// <summary>The new user, and what happened to each group it was added to.</summary>
-/// <param name="Warning">Set when the user exists but something after creating it didn't apply (for example enabling it).</param>
+/// <param name="Warning">Set when the user exists but something after creating it needs the admin's attention.</param>
 public sealed record AdminUserCopyResult(Guid Id, string Name, string SamAccountName, bool Enabled, IReadOnlyList<AdminMembershipOutcome> Groups, string? Warning = null);
 
 public sealed record AdminUpnSuffixes(IReadOnlyList<string> Suffixes);

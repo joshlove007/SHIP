@@ -17,6 +17,7 @@ internal static class PasswordQualityServices
         services.TryAddSingleton<IPwnedPasswordsRange, PwnedPasswordsApi>();
         services.AddSingleton<BreachedPasswords>();
         services.AddSingleton<PasswordQualityChecker>();
+        services.AddSingleton<AdminPasswordScreen>();
         services.AddSingleton<ISettingsAction, BreachCheckTestAction>();
         return services;
     }

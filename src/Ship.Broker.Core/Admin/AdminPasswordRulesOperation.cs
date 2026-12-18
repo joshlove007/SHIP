@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -9,10 +10,13 @@ namespace Ship.Broker.Core.Admin;
 /// checklist. A fine-grained password policy (msDS-ResultantPSO) that applies to the user wins over the domain's rules; it's
 /// read as the admin, who by default can only read policies if they're a domain admin, and when they can't, the domain's
 /// rules are shown with a note (the domain controller checks the real ones either way). Also says where a reset notice would
-/// go. Where the console can't act as the admin (direct LDAP mode), it's the domain's rules.
+/// go. Where the console can't act as the admin (direct LDAP mode), it's the domain's rules. SHIP's own password rules come
+/// on top, as the other password forms get them, so the checklist and the
+/// Generate button follow them too.
 /// </summary>
 public sealed partial class AdminPasswordRulesOperation(
-    AdminGate gate, AdminActions actions, AdminObjects objects, IAccountDirectory directory, AdminResetNotice notice, ILogger<AdminPasswordRulesOperation> logger) : IBrokerOperation
+    AdminGate gate, AdminActions actions, AdminObjects objects, IAccountDirectory directory, AdminResetNotice notice, PasswordQualityChecker quality,
+    ILogger<AdminPasswordRulesOperation> logger) : IBrokerOperation
 {
     private const string ResultantPso = "msDS-ResultantPSO";
 
@@ -44,6 +48,11 @@ public sealed partial class AdminPasswordRulesOperation(
 
         var domain = await directory.GetPasswordPolicyAsync(cancellationToken);
         var (policy, name, unreadable) = objects.IsAvailable ? await FineGrainedAsync(admin, user, domain, cancellationToken) : (domain, null, false);
+        if (quality.Rules is { HasRules: true } rules)
+        {
+            policy = policy with { Quality = rules.Describe() };
+        }
+
         return BrokerResponse.Ok(request.Id, new AdminPasswordRules(policy, name, unreadable, await notice.AddressAsync(user, cancellationToken)));
     }
 

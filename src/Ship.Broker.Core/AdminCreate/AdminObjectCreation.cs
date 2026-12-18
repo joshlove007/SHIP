@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.AdminCreate;
@@ -9,11 +10,12 @@ namespace Ship.Broker.Core.AdminCreate;
 /// user's page (AdminCopyUserOperation): the names are checked with the broker's rights and the object is added as the
 /// admin, one creation at a time so two can't both pass the check. A user is added disabled, then gets its password, then
 /// its final flags; if a step after the add fails, the object is deleted again rather than left half made. Groups are
-/// joined last, each on its own, like the Member of tab. The callers check everything they're given first.
+/// joined last, each on its own, like the Member of tab. The callers check everything they're given first, and a new
+/// user's password against SHIP's password rules with <see cref="CheckPasswordAsync"/> before anything is created.
 /// Events 7250 to 7257 (never a password or an attribute value).
 /// </summary>
 public sealed partial class AdminObjectCreation(
-    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, ILogger<AdminObjectCreation> logger) : IDisposable
+    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, AdminPasswordScreen passwords, ILogger<AdminObjectCreation> logger) : IDisposable
 {
     private const string FailedMessage = "The directory couldn't create it. The broker's event log has the details.";
 
@@ -30,6 +32,24 @@ public sealed partial class AdminObjectCreation(
 
     /// <summary>The new object's objectGUID, or the response that says why there's none.</summary>
     public sealed record Added(Guid? Id, BrokerResponse? Failure);
+
+    /// <summary>
+    /// A new user's first password against SHIP's password rules, as for an admin reset (<see cref="AdminPasswordScreen"/>):
+    /// null when it may be used, otherwise the refusal or warning (logged as event 7251).
+    /// </summary>
+    public async Task<BrokerResponse?> CheckPasswordAsync(
+        BrokerRequest request, AdminSession admin, string what, PasswordOwner owner, string password, string flow, IReadOnlyList<string>? accept, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        if (await passwords.CheckAsync(admin.Account.SamAccountName, owner, password, $"{flow} by {admin.Account.SamAccountName}", accept, cancellationToken) is not { } refusal)
+        {
+            return null;
+        }
+
+        LogRefused(logger, admin.Account.SamAccountName, what, refusal.Reason);
+        return refusal.Respond(request);
+    }
 
     /// <summary>
     /// Checks the names with the broker's rights and adds the object as the admin. <paramref name="what"/> names it in

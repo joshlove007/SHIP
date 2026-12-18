@@ -126,7 +126,7 @@ else
                             }
                             else
                             {
-                                <span>@(CurrentStep == Step.Review ? $"Create {Noun}" : "Next")</span>
+                                <span>@(CurrentStep == Step.Review ? (PasswordWarned ? $"Create {Noun} anyway" : $"Create {Noun}") : "Next")</span>
                             }
                         </MudButton>
                     </div>
@@ -195,6 +195,8 @@ else
     private bool _upnEdited;
     private bool _samEdited;
     private string? _password;
+    private PasswordRefusal? _passwordRefusal;
+    private bool _passwordWarnsOnly;
     private bool _showPassword;
     private bool _mustChange = true;
     private bool _neverExpires;
@@ -266,7 +268,10 @@ else
 
     private string? Upn => string.IsNullOrWhiteSpace(_upnPrefix) || string.IsNullOrEmpty(_upnSuffix) ? null : $"{_upnPrefix.Trim()}@{_upnSuffix}";
 
-    private PasswordCheck PasswordRules => new(Policy, _password, Clean(_sam), Clean(_name), ForSomeoneElse: true) { AsksTwice = false };
+    private PasswordCheck PasswordRules => new(Policy, _password, Clean(_sam), Clean(_name), ForSomeoneElse: true) { AsksTwice = false, Refusal = _passwordRefusal };
+
+    // The broker warned about this very password: creating again uses it anyway.
+    private bool PasswordWarned => _passwordWarnsOnly && _passwordRefusal is { } refusal && string.Equals(refusal.Password, _password, StringComparison.Ordinal);
 
     private bool CanContinue => CurrentStep switch
     {
@@ -467,6 +472,12 @@ else
 
     private RenderFragment PasswordStep() =>
         @<div>
+            @if (PasswordWarned)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                    This password breaks your organization's password rules, as listed below. You can still use it; the event log records that you did.
+                </MudAlert>
+            }
             <MudTextField T="string" @bind-Value="_password" Label="Password" Variant="Variant.Outlined" Immediate="true"
                           InputType="@(_showPassword ? InputType.Text : InputType.Password)" Class="ship-admin-password" AutoFocus="true"
                           Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
@@ -691,6 +702,7 @@ else
         _clashes = new(StringComparer.Ordinal);
         _template = null;
         _given = _initials = _surname = _name = _displayName = _upnPrefix = _sam = _mail = _description = _password = null;
+        _passwordRefusal = null;
         _upnSuffix = Options?.UpnSuffixes.FirstOrDefault();
         _nameEdited = _upnEdited = _samEdited = _showPassword = false;
         _mustChange = true;
@@ -1050,7 +1062,8 @@ else
             ManagedBy: _managedBy?.Id.ToString("D"),
             User: kind == AdminNewObjectKind.User
                 ? new AdminNewUser(Clean(_given), Clean(_initials), Clean(_surname), name, Clean(_upnPrefix)!, _upnSuffix ?? string.Empty, Clean(_sam)!, Clean(_mail),
-                    _password ?? string.Empty, _mustChange, _neverExpires, _disabled)
+                    _password ?? string.Empty, _mustChange, _neverExpires, _disabled,
+                    PasswordWarned ? [.. _passwordRefusal!.Problems.Select(problem => problem.Code)] : null)
                 : null,
             Group: kind == AdminNewObjectKind.Group ? new AdminNewGroup(Clean(_sam)!, _scope, _security, Clean(_mail)) : null,
             Ou: kind == AdminNewObjectKind.OrganizationalUnit ? new AdminNewOu(_protect) : null,
@@ -1079,12 +1092,23 @@ else
             if (result.Value is { } created)
             {
                 _password = null;
+                _passwordRefusal = null;
                 _created = created;
                 return;
             }
 
             if (TryHandleSessionError(user, result.ErrorCode))
             {
+                return;
+            }
+
+            if (result.ErrorCode is PasswordQualityErrorCodes.Warning or PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
+            {
+                // Back to the password, with what the broker found; after a warning the admin can go on with it anyway.
+                _passwordRefusal = new PasswordRefusal(request.User!.Password, problems);
+                _passwordWarnsOnly = result.ErrorCode == PasswordQualityErrorCodes.Warning;
+                _error = _passwordWarnsOnly ? null : ShipText.PasswordRefusedMessage(problems);
+                _step = Steps.IndexOf(Step.Password);
                 return;
             }
 

@@ -185,6 +185,50 @@ public sealed class PasswordQualityTests : IDisposable
         Assert.Equal(mode == "Warn" && accept == PasswordProblemCodes.BannedWord, EventIds().Contains(1303));
     }
 
+    [Theory]
+    [InlineData("Warn", false, PasswordQualityErrorCodes.Warning)]
+    [InlineData("Warn", true, null)]
+    [InlineData("Enforce", true, PasswordQualityErrorCodes.NotAllowed)]
+    public async Task New_and_copied_users_get_their_first_password_checked_like_an_admin_reset(string mode, bool accept, string? expected)
+    {
+        _policy["PasswordRules:AdminResets"] = mode;
+        var session = await Broker.SignInAsync(_time);
+        var staff = FakeDirectory.StaffOuId.ToString("D");
+        IReadOnlyList<string>? accepted = accept ? [PasswordProblemCodes.BannedWord] : null;
+
+        var created = await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.User, staff, "Carl New", null,
+            User: new AdminNewUser("Carl", null, "New", "Carl New", "carl.new", "example.test", "carl.new", null, Banned, true, false, false, accepted)));
+        var copied = await SendAsync(AdminLifecycleOperations.CopyUser, new AdminUserCopyRequest(session, FakeDirectory.Ann.Summary.Id.ToString("D"), staff,
+            "Cara Copy", "Cara", null, "Copy", "Cara Copy", "cara.copy", "cara.copy@example.test", Banned, true, false, false, [], [], accepted));
+
+        Assert.Equal(expected, created.ErrorCode);
+        Assert.Equal(expected, copied.ErrorCode);
+        if (expected is null)
+        {
+            Assert.Equal(2, _directory.ResetPasswords.Count);
+            Assert.Equal(2, EventIds().Count(id => id == 1303));
+        }
+        else
+        {
+            Assert.Equal([PasswordProblemCodes.BannedWord], Codes(created));
+            Assert.Equal([PasswordProblemCodes.BannedWord], Codes(copied));
+            Assert.Empty(_directory.CreateCalls);
+        }
+    }
+
+    [Fact]
+    public async Task The_reset_dialog_gets_SHIPs_rules_with_the_users_own_so_it_generates_passwords_that_meet_them()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var rules = (await SendAsync(AdminAccountOperations.PasswordRules, new AdminUserRequest(session, FakeDirectory.Ann.Summary.Id.ToString("D")))).PayloadAs<AdminPasswordRules>()!;
+        var generated = Ship.Core.Passwords.PasswordGenerator.Generate(rules.Policy, "ann.example", "Ann Example");
+
+        Assert.Equal(12, rules.Policy.Quality!.MinimumLength);
+        Assert.True((await SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(
+            session, FakeDirectory.Ann.Summary.Id.ToString("D"), generated, MustChangeAtNextSignIn: true, Unlock: false))).Success);
+    }
+
     [Fact]
     public async Task Only_admins_hear_about_the_rules_on_an_admin_reset()
     {

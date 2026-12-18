@@ -425,8 +425,9 @@ Here is a complete example with every section. Copy the parts you need:
 ### PasswordRules: rules for new passwords
 
 The domain's password policy (length, complexity, history) always applies. These rules come on top, wherever someone
-chooses a new password in SHIP: changing their password, a forgotten password, self-registration, and admin resets as
-`AdminResets` says. Every rule is off until you set it.
+chooses a new password in SHIP: changing their password, a forgotten password, self-registration, and the passwords admins
+choose for others (resets, new users from the New user wizard, and Copy) as `AdminResets` says. Every rule is off until you
+set it.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -441,7 +442,7 @@ chooses a new password in SHIP: changing their password, a forgotten password, s
 | `BreachTimeout` | `00:00:05` | How long to wait for the online service, from 1 second to 1 minute |
 | `WhenBreachCheckFails` | `Allow` | What happens when the check can't be done (no answer in time, the file can't be read): `Allow` the password (the other rules still apply) and log event 1302, or `Refuse` it |
 | `OfflineFile` | none | For `Offline`: the full path, on the DC, of the SHA-1 file from the [Have I Been Pwned downloader](https://github.com/HaveIBeenPwned/PwnedPasswordsDownloader) (`pwnedpasswords.txt` from `--single`, sorted by hash), or of the folder of range files it writes without `--single`. The NTLM files (`--ntlm`) don't work |
-| `AdminResets` | `Warn` | `Warn` shows the admin what the password breaks and lets them use it anyway, for exactly what they were shown (anything new is warned about again; event 1303 records it); `Enforce` refuses it as for everyone else; `Off` leaves admin resets to the domain's rules |
+| `AdminResets` | `Warn` | For every password an admin chooses for someone else: a reset, a new user, a copied user. `Warn` shows the admin what the password breaks and lets them use it anyway, for exactly what they were shown (anything new is warned about again; event 1303 records it); `Enforce` refuses it as for everyone else; `Off` leaves them to the domain's rules. Generated passwords follow the rules either way |
 
 What is checked where:
 
@@ -456,14 +457,17 @@ What is checked where:
   about the new one. Forgotten passwords check after the reset was earned; a refused password keeps the reset for another
   try. Registration checks against the names the registrant typed (and the username they'd get if it's free) before
   anything is created, so the answer never depends on other accounts. Admin resets check after the admin and the target
-  are, so nobody else hears about the rules.
+  are, so nobody else hears about the rules; new and copied users check after everything else about them and before
+  anything is created. The Generate buttons (reset dialog, New user wizard, Copy) make passwords that meet the domain's or
+  the user's fine-grained rules and these, except the banned words and breaches, which the broker checks when the password
+  is submitted like any other.
 - **The strength meter** shows on every new-password field as guidance, whatever the policy says. It's a compact estimator in
   the style of Dropbox's zxcvbn: it finds what attackers try first (common passwords and words, the person's names, keyboard
   walks like `qwerty`, repeats, sequences, years and dates, with capitals and look-alikes), estimates the guesses each takes
   and scores 0 (very weak) to 4 (strong) at 10^3, 10^6, 10^8 and 10^10 guesses. Its word lists are short on purpose: the
   breach check is what catches real leaked passwords. `MinimumStrength` makes the broker refuse weaker ones too.
 - If this section can't be used (a setting breaks its rules, or `policy.json` can't be read), **no new password is accepted**:
-  password changes, recovery, registration and admin resets are refused (event 1301) and the checklist says SHIP couldn't
+  password changes, recovery, registration, admin resets and new users are refused (event 1301) and the checklist says SHIP couldn't
   load the password rules. Accepting passwords without the rules you asked for would fail open. Signing in isn't affected.
 
 Breached passwords and privacy:
@@ -1408,10 +1412,10 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
 | 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
 | **1300s** | | **Password rules** (SHIP's own rules for new passwords, 1300 to 1349) |
-| 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002) |
+| 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset, new user or copy, by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002, 7251) |
 | 1301 | Error | A new password was refused because the `PasswordRules` settings can't be used, naming the account and where |
 | 1302 | Warning | The breached-password check couldn't be done (no answer in time, the service or file couldn't be read, too many checks at once), with the reason and whether the password was allowed or refused as `WhenBreachCheckFails` says |
-| 1303 | Warning | An admin reset a password to one that breaks the password rules after being warned, naming the admin, the account and the rules |
+| 1303 | Warning | An admin chose a password that breaks the password rules after being warned (a reset, a new user or a copy), naming the admin, the account, where and the rules |
 | 1304 | Information | An admin used Test the breach check in Settings, with the result |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |

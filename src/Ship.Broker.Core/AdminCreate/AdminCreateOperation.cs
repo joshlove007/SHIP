@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.AdminCreate;
@@ -24,7 +25,7 @@ public sealed partial class AdminCreateOperation(
             AdminTarget.Parse(input.Parent) is not { ObjectGuid: { } parentId } ||
             Targets(input.MemberOf, AdminCreateRequest.MaxGroups) is not { } memberOfIds || Targets(input.Members, AdminCreateRequest.MaxMembers) is not { } memberIds ||
             (input.ManagedBy is not null && AdminTarget.Parse(input.ManagedBy) is not { ObjectGuid: not null }) ||
-            (input.Kind == AdminNewObjectKind.User && !BrokerRequests.IsValidPassword(input.User?.Password)) ||
+            (input.Kind == AdminNewObjectKind.User && (!BrokerRequests.IsValidPassword(input.User?.Password) || !AdminPasswordScreen.IsValidAccept(input.User?.AcceptPasswordProblems))) ||
             input.Template is { Length: > 64 })
         {
             return BrokerRequests.InvalidRequest(request);
@@ -151,6 +152,13 @@ public sealed partial class AdminCreateOperation(
             }
 
             groups.Add(group);
+        }
+
+        if (input.User is { } newPassword && await creation.CheckPasswordAsync(request, admin, what,
+                new PasswordOwner(newPassword.SamAccountName, newPassword.SamAccountName, newPassword.DisplayName, newPassword.GivenName, newPassword.Surname),
+                newPassword.Password, "new user", newPassword.AcceptPasswordProblems, cancellationToken) is { } weak)
+        {
+            return weak;
         }
 
         var dn = AdminNewObjects.ChildDistinguishedName(input.Kind, input.Name, parent.DistinguishedName);

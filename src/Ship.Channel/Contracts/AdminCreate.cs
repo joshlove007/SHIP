@@ -133,6 +133,10 @@ public sealed record AdminCreateRequest(
 /// <param name="UpnPrefix">The part of the sign-in name (userPrincipalName) before the @.</param>
 /// <param name="UpnSuffix">One of <see cref="AdminCreateOptions.UpnSuffixes"/>.</param>
 /// <param name="SamAccountName">The pre-Windows 2000 sign-in name.</param>
+/// <param name="AcceptPasswordProblems">
+/// After a <see cref="PasswordQualityErrorCodes.Warning"/>: the problem codes the admin was shown and chose to accept, as
+/// for <see cref="AdminPasswordResetRequest.AcceptProblems"/>.
+/// </param>
 public sealed record AdminNewUser(
     string? GivenName,
     string? Initials,
@@ -145,10 +149,11 @@ public sealed record AdminNewUser(
     string Password,
     bool MustChangePassword,
     bool PasswordNeverExpires,
-    bool Disabled)
+    bool Disabled,
+    IReadOnlyList<string>? AcceptPasswordProblems = null)
 {
     public override string ToString() =>
-        $"{nameof(AdminNewUser)} {{ SamAccountName = {SamAccountName}, UserPrincipalName = {UpnPrefix}@{UpnSuffix}, MustChangePassword = {MustChangePassword}, PasswordNeverExpires = {PasswordNeverExpires}, Disabled = {Disabled} }}";
+        $"{nameof(AdminNewUser)} {{ SamAccountName = {SamAccountName}, UserPrincipalName = {UpnPrefix}@{UpnSuffix}, MustChangePassword = {MustChangePassword}, PasswordNeverExpires = {PasswordNeverExpires}, Disabled = {Disabled}, AcceptPasswordProblems = {string.Join(", ", AcceptPasswordProblems ?? [])} }}";
 }
 
 /// <param name="Security">Security group (true) or distribution group (false).</param>

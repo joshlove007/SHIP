@@ -3,6 +3,7 @@ using System.Text;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.AdminLifecycle;
@@ -110,6 +111,14 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
             return actions.Refuse(request, admin, Action, source, code, message, reason + " (a copy sets a password)");
         }
 
+        var what = $"user {names.Name}";
+        var owner = new PasswordOwner(names.Sam, names.Sam, names.DisplayName.Length > 0 ? names.DisplayName : names.Name, names.GivenName, names.Surname);
+        if (await creation.CheckPasswordAsync(request, admin, what, owner, input.Password, $"copy of {source.Details.Summary.SamAccountName ?? source.Details.Summary.Name}",
+                input.AcceptPasswordProblems, cancellationToken) is { } weak)
+        {
+            return weak;
+        }
+
         var values = new List<KeyValuePair<string, IReadOnlyList<string>>>();
         foreach (var (attribute, value) in new[]
         {
@@ -127,7 +136,6 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
         values.AddRange(attributes.Select(attribute => new KeyValuePair<string, IReadOnlyList<string>>(attribute.Name, [.. attribute.Add.Select(Encoding.UTF8.GetString)])));
         var containerDn = container.Entry.DistinguishedName;
         var dn = $"{AdminLifecycleText.Rdn("CN", names.Name)},{containerDn}";
-        var what = $"user {names.Name}";
         var added = await creation.AddAsync(request, admin, AdminNewObjectKind.User, new AdminNewEntry(dn, "user", values),
             new AdminNameQuery(containerDn, names.Name, names.Sam, names.Upn, null, SignsIn: true), what, names.Name, cancellationToken);
         if (added.Id is not { } id)
@@ -258,7 +266,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
     }
 
     private static bool IsWellFormed(AdminUserCopyRequest input) =>
-        BrokerRequests.IsValidPassword(input.Password) &&
+        BrokerRequests.IsValidPassword(input.Password) && AdminPasswordScreen.IsValidAccept(input.AcceptPasswordProblems) &&
         input.Attributes is { Count: <= AdminUserCopyRequest.MaxAttributes } attributes &&
         attributes.All(attribute => attribute is { Name: { Length: > 0 and <= 128 }, Values: { Count: <= AdminUserCopyRequest.MaxValuesPerAttribute } values } &&
             values.All(value => value is { Length: <= AdminUserCopyRequest.MaxValueLength } && !value.Contains('\0', StringComparison.Ordinal))) &&
