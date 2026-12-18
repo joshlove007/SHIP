@@ -105,7 +105,8 @@ Never log passwords, codes, tokens or attribute values.
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199 and the broker installer 3100 to 3199.
+Entra sign-in uses 1100 to 1199, the broker installer 3100 to 3199, and the portal's remote install ("Install it for me")
+3300 to 3399 (the portal writes those to its own log; list them in broker.md all the same).
 
 ## Settings
 
@@ -154,7 +155,8 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
   Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
-  `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. Never listen on anything but 127.0.0.1 during development.
+  `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. `SetupHarness` serves an
+  unpaired portal the same way, with a pretend domain controller behind "Install it for me". Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 

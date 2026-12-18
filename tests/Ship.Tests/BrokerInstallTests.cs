@@ -42,6 +42,19 @@ public class BrokerInstallTests
     }
 
     [Theory]
+    [InlineData(null, true)]
+    [InlineData("false", false)]
+    public async Task A_portal_built_from_a_release_also_offers_to_install_the_broker_over_WinRM_unless_that_is_turned_off(string? enabled, bool offered)
+    {
+        using var factory = new PortalFactory([.. Release, ("Ship:RemoteInstall:Enabled", enabled ?? "true")]);
+
+        var html = await RenderAsync<BrokerInstallSteps>(factory, new() { ["Token"] = Token });
+
+        Assert.Equal(offered, html.Contains("Install it for me", StringComparison.Ordinal));
+        Assert.Contains("Copy install command", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("not-a-hash")]
     public async Task Without_complete_release_information_the_setup_step_says_so_and_shows_the_manual_steps(string? scriptHash)

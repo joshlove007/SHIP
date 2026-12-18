@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Like the portal: .NET's own NTLM on Linux, so the remote install tests sign in the way the container does. -->
+    <RuntimeHostConfigurationOption Include="System.Net.Security.UseManagedNtlm" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Ship.Broker.Core\Ship.Broker.Core.csproj" />
     <ProjectReference Include="..\..\src\Ship.Channel\Ship.Channel.csproj" />
     <ProjectReference Include="..\..\src\Ship.Core\Ship.Core.csproj" />

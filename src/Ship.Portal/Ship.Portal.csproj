@@ -14,6 +14,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- "Install it for me" signs in to WinRM with NTLM. The container has no GSSAPI libraries (and no Kerberos setup), so
+         use .NET's own NTLM code on Linux; Windows always uses SSPI. -->
+    <RuntimeHostConfigurationOption Include="System.Net.Security.UseManagedNtlm" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Ship.Channel\Ship.Channel.csproj" />
     <ProjectReference Include="..\Ship.Core\Ship.Core.csproj" />
   </ItemGroup>

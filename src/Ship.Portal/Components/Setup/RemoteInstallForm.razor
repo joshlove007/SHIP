@@ -1,0 +1,187 @@
+@* "Install it for me": the setup page signs in to a domain controller over WinRM and runs the install command there. *@
+@using Ship.Portal.RemoteInstall
+@implements IDisposable
+@inject RemoteInstaller Installer
+
+@if (_run is null)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+        SHIP signs in to the domain controller with WinRM, runs the same install command there and shows you what it prints.
+        The password stays in this portal's memory until the install ends. It isn't saved or logged.
+    </MudText>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+    }
+
+    <form @onsubmit="Start">
+        <MudStack Spacing="3">
+            <MudTextField @bind-Value="_host" Label="Domain controller" Variant="Variant.Outlined" Immediate="true"
+                          HelperText="Its DNS name, for example dc01.example.local"
+                          UserAttributes="@(new Dictionary<string, object?> { ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+            <MudTextField @bind-Value="_account" Label="Domain admin username" Variant="Variant.Outlined" Immediate="true"
+                          HelperText="For example EXAMPLE\admin or admin@example.local"
+                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "username", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+            <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true"
+                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "current-password" })" />
+            <div>
+                <MudCheckBox @bind-Value="_allowHttp" Color="Color.Primary" Label="If HTTPS isn't set up on the DC, use HTTP with encryption" />
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block ml-2">
+                    SHIP tries HTTPS (port 5986) first. Over HTTP (port 5985) every message is still encrypted, but nothing proves
+                    SHIP is talking to the real DC, so only allow it on a network you trust.
+                </MudText>
+            </div>
+        </MudStack>
+        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4"
+                   StartIcon="@Icons.Material.Outlined.InstallDesktop">
+            Install the broker
+        </MudButton>
+    </form>
+}
+else
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+        @if (!_run.IsFinished && _run.Stage != RemoteInstallStage.ConfirmCertificate)
+        {
+            <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+        }
+        <MudText Typo="Typo.body2">@Headline</MudText>
+    </MudStack>
+
+    @if (_run.Stage == RemoteInstallStage.ConfirmCertificate && _run.Certificate is { } certificate)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
+            This portal doesn't trust the HTTPS certificate of @_run.Host (@(_run.CertificateProblem ?? "unknown reason")). Before you
+            go on, check on the DC that this is its WinRM certificate: <code>winrm enumerate winrm/config/listener</code> shows the
+            thumbprint of the HTTPS listener's certificate. SHIP only signs in if the DC presents exactly this certificate.
+        </MudAlert>
+        <MudSimpleTable Dense="true" Elevation="0" Class="ship-certificate mb-3">
+            <tbody>
+                <tr><td>Thumbprint</td><td><code class="ship-hash">@certificate.Thumbprint</code></td></tr>
+                <tr><td>SHA-256</td><td><code class="ship-hash">@certificate.Sha256</code></td></tr>
+                <tr><td>Issued to</td><td>@certificate.Subject</td></tr>
+                <tr><td>Issued by</td><td>@certificate.Issuer</td></tr>
+                <tr><td>Valid</td><td>@ShipText.Date(certificate.NotBefore) to @ShipText.Date(certificate.NotAfter)</td></tr>
+            </tbody>
+        </MudSimpleTable>
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-3">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Confirm(certificate)">It matches, continue</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="Cancel">Cancel</MudButton>
+        </MudStack>
+    }
+
+    <div class="ship-install-log" role="log" aria-live="polite" aria-label="Installer output" tabindex="0">
+        <div>
+            @foreach (var line in _run.Lines)
+            {
+                <div class="@(line.IsError ? "ship-log-error" : line.FromInstaller ? null : "ship-log-step")">@line.Text</div>
+            }
+        </div>
+    </div>
+
+    @switch (_run.Stage)
+    {
+        case RemoteInstallStage.Succeeded:
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mt-4">
+                The broker is installed on @_run.Host. This page shows it as connected as soon as it has paired.
+            </MudAlert>
+            break;
+
+        case RemoteInstallStage.Failed:
+        case RemoteInstallStage.Cancelled:
+            <MudAlert Severity="@(_run.Stage == RemoteInstallStage.Failed ? Severity.Error : Severity.Info)" Variant="Variant.Outlined" Class="mt-4">
+                @_run.Error
+            </MudAlert>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" OnClick="StartOver"
+                       EndIcon="@Icons.Material.Outlined.ArrowForward">
+                Try again
+            </MudButton>
+            break;
+
+        default:
+            if (_run.Stage != RemoteInstallStage.ConfirmCertificate)
+            {
+                <MudButton Variant="Variant.Outlined" Class="mt-4" OnClick="Cancel">Cancel</MudButton>
+            }
+            break;
+    }
+}
+
+@code {
+    /// <summary>The pairing token the install command carries.</summary>
+    [Parameter, EditorRequired]
+    public string Token { get; set; } = default!;
+
+    /// <summary>The browser's address, for the portal's log.</summary>
+    [Parameter]
+    public string? Client { get; set; }
+
+    private RemoteInstallRun? _run;
+    private string? _host;
+    private string? _account;
+    private string? _password;
+    private bool _allowHttp;
+    private string? _error;
+
+    private string Headline => _run!.Stage switch
+    {
+        RemoteInstallStage.Checking => $"Connecting to {_run.Host}…",
+        RemoteInstallStage.ConfirmCertificate => "Waiting for you to check the certificate",
+        RemoteInstallStage.Installing => $"Installing on {_run.Host} as {_run.Account}" + (_run.UsesHttp ? " (HTTP with encryption)" : " (HTTPS)") + "…",
+        RemoteInstallStage.Succeeded => $"Installed on {_run.Host}",
+        RemoteInstallStage.Failed => $"The install on {_run.Host} didn't finish",
+        _ => "Cancelled",
+    };
+
+    protected override void OnInitialized()
+    {
+        // After a reload or a dropped connection, show the install that is still running.
+        if (Installer.Current is { IsFinished: false } running)
+        {
+            Attach(running);
+        }
+    }
+
+    private void Start()
+    {
+        var run = Installer.TryStart(new RemoteInstallRequest(_host, _account, _password, _allowHttp, Token, Client ?? "unknown"), out var problem);
+        _password = null;
+        _error = problem;
+        if (run is not null)
+        {
+            Attach(run);
+        }
+    }
+
+    private void Attach(RemoteInstallRun run)
+    {
+        Detach();
+        _run = run;
+        _host = run.Host;
+        _run.Changed += OnChanged;
+    }
+
+    private void Detach()
+    {
+        if (_run is not null)
+        {
+            _run.Changed -= OnChanged;
+        }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void Confirm(ServerCertificate certificate) => _run?.ConfirmCertificate(certificate.Sha256);
+
+    private void Cancel() => _run?.Cancel();
+
+    private void StartOver()
+    {
+        Detach();
+        _run = null;
+        _error = null;
+    }
+
+    public void Dispose() => Detach();
+}

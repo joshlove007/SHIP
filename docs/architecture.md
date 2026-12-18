@@ -108,14 +108,25 @@ a broker release, and knows the SHA-256 of that release's `install-broker.ps1` a
 downloads both from the GitHub release, refuses either one if its hash differs, installs and starts the service, and
 enrolls it with the one-time code. Builds outside a release show the manual steps instead.
 
-Later, the setup wizard may also do this over **WinRM**. It would ask for a domain admin account once, keep the credentials
-in memory for the install only, and:
+The setup page can also do this over **WinRM** ("Install it for me", [broker.md](broker.md#let-ship-install-it-for-you-winrm)).
+The admin enters the DC's name and a domain admin account once; the portal keeps the password in memory for that install
+only, signs in to the DC and runs the same pinned command, streaming its output to the page:
 
-1. Find the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`).
-2. Connect to the chosen DC with WinRM (enabled by default on Windows Server; HTTP with Negotiate message encryption, or
-   HTTPS) and run the same install script, plus what the anonymous flows need: the KDS root key if the domain has none
-   (with confirmation), the `SHIP-SelfService` gMSA and its delegations on the OUs you picked.
-3. Fall back to the one-line command when WinRM is unreachable.
+- HTTPS (port 5986) first. A certificate the container doesn't trust is used only after the admin confirmed its thumbprint,
+  and the connection is pinned to it. HTTP (port 5985) only when HTTPS doesn't answer and the admin allowed it up front, and
+  then every message is encrypted with the NTLM session key.
+- The sign-in is NTLMv2 from .NET's own implementation (the container has no Kerberos libraries), naming the DC and, over
+  HTTPS, bound to the TLS channel. The WS-Management client (`Ship.Portal/RemoteInstall`) is small: create a shell, run one
+  command, read its output, delete the shell.
+
+This is a one-time convenience, not a standing credential: the portal stores nothing from it, so a portal compromised later
+gets nothing from it. It does widen what a portal that is already compromised *during* setup could take: the domain admin
+password, while the install runs. Admins who don't want to accept that paste the command instead, and
+`Ship__RemoteInstall__Enabled=false` removes the option.
+
+Still to come: finding the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`), and setting up what the
+anonymous flows need in the same step (the KDS root key if the domain has none, with confirmation, and the
+`SHIP-SelfService` gMSA and its delegations on the OUs you picked).
 
 ## Data and configuration
 

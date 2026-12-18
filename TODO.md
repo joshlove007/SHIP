@@ -44,7 +44,8 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 - [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
 - [ ] Verify a new recovery email or phone number with a code before saving it
 - [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
-- [ ] "Install the broker for me" over WinRM from the setup page
+- [~] "Install the broker for me" over WinRM from the setup page (HTTPS first with certificate confirmation, HTTP with
+      message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
 
 ## Next up (wave 4 candidates, best value first)
 
@@ -119,6 +120,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
+- [ ] Install it for me: HTTPS listener with an enterprise CA certificate, with a self-signed one (confirm the thumbprint),
+      HTTP with encryption, a wrong password, NTLM blocked; from the Linux container (managed NTLM)
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
 
 ## Follow-ups
@@ -129,3 +132,5 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)
+- [ ] Install it for me: find DCs through DNS SRV records; create the KDS root key and the SHIP-SelfService gMSA in the
+      same step; offer remote upgrades from the broker update notice

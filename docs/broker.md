@@ -4,7 +4,8 @@ The broker is a small Windows service that runs on a domain controller. It conne
 needs no inbound firewall rule. It runs as `LocalSystem` because it performs directory changes on behalf of signed-in users
 (see [architecture.md](architecture.md)).
 
-Installing it is one command, pasted into PowerShell on the DC. (A later version may offer to do that for you over WinRM.)
+Installing it is one command, pasted into PowerShell on the DC, or the setup page can run that command for you over WinRM
+with a domain admin account you type in once ([below](#let-ship-install-it-for-you-winrm)).
 
 ## 1. Make the channel port reachable from the DC
 
@@ -66,6 +67,63 @@ What pairing does:
 
 Sign-in, password changes and viewing your own profile work as soon as the broker is paired. Everything else is set up in
 the policy below.
+
+### Let SHIP install it for you (WinRM)
+
+Instead of pasting the command, you can open **Install it for me** in step 3 and enter the DC's name and a domain admin's
+username and password once. The portal signs in to the DC with WinRM, runs exactly the same pinned command there (with this
+setup's pairing token), and shows what the installer prints as it goes. The broker pairs itself as usual, and the setup page
+shows **Connected**.
+
+The password is held in the portal's memory only while that install runs. It is never written to disk, the log or the
+page, and SHIP drops it when the install ends, however it ends (finished, failed, cancelled, or five minutes without an
+answer to the certificate question below). Only someone who entered the setup code sees the option, and only one install runs
+at a time.
+
+What the DC needs:
+
+- **WinRM**, which runs on every Windows Server by default. **HTTPS (port 5986) is strongly preferred**: SHIP always tries it
+  first. If you don't have an HTTPS listener yet, create one on the DC from an elevated PowerShell window. A certificate from
+  your enterprise CA for the DC's name is best; a self-signed one works too, because SHIP shows you its thumbprint to check:
+
+  ```powershell
+  $fqdn = [System.Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName
+  $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
+      $_.HasPrivateKey -and $_.DnsNameList.Unicode -contains $fqdn -and $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.1'
+  } | Sort-Object NotAfter -Descending | Select-Object -First 1
+  if (-not $cert) { $cert = New-SelfSignedCertificate -DnsName $fqdn -CertStoreLocation Cert:\LocalMachine\My }
+  New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force
+  New-NetFirewallRule -DisplayName 'WinRM over HTTPS' -Direction Inbound -Protocol TCP -LocalPort 5986 -Action Allow
+  ```
+
+  If the portal doesn't trust the certificate (self-signed, or from a CA the container doesn't know, which is usual), the
+  setup page shows its thumbprint and SHA-256 and waits. Compare the thumbprint with what
+  `winrm enumerate winrm/config/listener` shows on the DC for the HTTPS listener, then choose **It matches, continue**. SHIP
+  then only signs in if the DC presents exactly that certificate.
+- **HTTP (port 5985)** only if you tick *If HTTPS isn't set up on the DC, use HTTP with encryption*, and only when HTTPS
+  doesn't answer. WinRM's default listener and firewall rule already allow it. Every message is encrypted with the NTLM
+  session key (WinRM's own message encryption, which SHIP insists on), but nothing proves the portal reached the real DC,
+  and NTLM's encryption is RC4. Use it only on a network you trust, and prefer setting up HTTPS.
+- **An account in Domain Admins** (anyone in the DC's Administrators group), typed as `DOMAIN\username` or
+  `username@domain`. WinRM only lets administrators in by default.
+- **NTLM** for incoming sign-ins on the DC, which Windows allows by default. The container has no Kerberos libraries or
+  Kerberos configuration, so SHIP signs in with .NET's own NTLMv2. It names the DC (`HTTP/<name>`) and, over HTTPS, binds the
+  sign-in to the TLS connection (extended protection), so the DC can refuse a sign-in relayed from somewhere else. If your
+  domain blocks incoming NTLM (*Network security: Restrict NTLM: Incoming NTLM traffic*), paste the command instead.
+- The portal container must reach the DC on port 5986 (or 5985). The DC still needs what the pasted command needs: github.com
+  over HTTPS and the portal's channel port.
+
+What SHIP runs is `powershell.exe -NoProfile -NonInteractive -EncodedCommand ...` with the command from the *Paste a command*
+tab inside, so the hash checks, the attestation check and the event log entries are the same as when you paste it (the
+installer's events name the domain admin account as who ran it). The portal writes its side to its own log (events 3301 to
+3309, see [section 7](#7-event-ids)), never the password or the pairing token.
+
+To turn the option off, set `Ship__RemoteInstall__Enabled=false` in the container's environment. It is only offered by portal
+images built from a release, like the one-paste command.
+
+Why WinRM and not SSH: WinRM is on every Windows Server out of the box, while the OpenSSH server has to be added and
+enabled before Windows Server 2025, and SSH would need its own host key check and a third-party SSH library in the portal.
+Signing in to WinRM needs nothing in the container beyond .NET itself.
 
 ### Checking a release yourself
 
@@ -652,6 +710,16 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
+| **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
+| 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
+| 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |
+| 3303 | Warning | A remote install failed, with the reason (no HTTPS and HTTP not allowed, the sign-in was refused, the certificate changed, the installer's exit code, a timeout) |
+| 3304 | Warning | The DC's HTTPS certificate isn't trusted by the portal, with its SHA-256; the install waits for the admin to confirm it |
+| 3305 | Information | The admin confirmed the DC's HTTPS certificate, with its SHA-256 |
+| 3306 | Warning | HTTPS didn't answer, so the install uses HTTP with message encryption, as the admin allowed |
+| 3307 | Warning | A remote install was refused before connecting, with the reason (invalid name or account, a broker is already paired, another install is running, turned off) |
+| 3308 | Information | The admin cancelled a remote install |
+| 3309 | Error | A remote install failed with an unexpected error, including the exception |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -734,6 +802,17 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 - **The GitHub attestation didn't verify**: `gh` on the DC couldn't confirm the file was built by SHIP's release workflow.
   If `gh` simply can't reach GitHub from the DC, run the command again with `-SkipAttestation` added.
 - **Couldn't download**: the DC can't reach github.com over HTTPS. Use the offline install in [section 2](#2-install-and-pair-the-broker).
+- **Install it for me: WinRM over HTTPS isn't available**: nothing answered TLS on port 5986. Create an HTTPS listener and
+  open the firewall ([section 2](#let-ship-install-it-for-you-winrm)), or tick *use HTTP with encryption* on a network you
+  trust, or paste the command.
+- **Install it for me: the domain controller didn't accept that username and password**: check the password, that the
+  account is in Domain Admins, and that it's typed as `DOMAIN\username` or `username@domain`. If the domain blocks incoming
+  NTLM, paste the command instead.
+- **Install it for me: showed a different HTTPS certificate than the one you confirmed**: the certificate changed between
+  the check and the sign-in, or something between the portal and the DC answered instead. SHIP didn't sign in. Check the
+  listener's certificate on the DC and start again.
+- **Install it for me: couldn't connect**: the name doesn't resolve from the container, or a firewall blocks port 5986 or
+  5985 between the portal's host and the DC.
 - **Installed and running, but hasn't connected**: the installer shows the broker's latest warning (usually event 3004).
   Check the channel address and that the DC can reach the portal's channel port.
 - **Pairing failed: ... 403**: the command was already used, is older than 30 minutes, or a newer one was created. Create
