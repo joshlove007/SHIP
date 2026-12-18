@@ -82,6 +82,28 @@ public sealed class DirectLdapPortalTests : IDisposable
     }
 
     [Fact]
+    public async Task A_setup_code_shown_on_the_website_never_sends_the_password_anywhere()
+    {
+        using var factory = Portal();
+        var setup = factory.Services.GetRequiredService<DirectLdapSetupService>();
+        var codes = factory.Services.GetRequiredService<SetupCodeService>();
+        var ct = TestContext.Current.CancellationToken;
+
+        // An admin unpaired a broker and was shown the new code.
+        _ = codes.Reopen();
+        var test = await setup.TestAsync(_server.Settings, null, ct);
+        var use = await setup.UseAsync(_server.Settings, null, "192.0.2.1", ct);
+        var boundWhileRefused = _server.BoundAs.Count;
+        codes.ReopenInLogOnly();
+        var fromTheLog = await setup.UseAsync(_server.Settings, null, "192.0.2.1", ct);
+
+        Assert.Contains("shown on the website", test.Problem, StringComparison.Ordinal);
+        Assert.Contains("shown on the website", use.Problem, StringComparison.Ordinal);
+        Assert.Equal(0, boundWhileRefused);
+        Assert.True(fromTheLog.Succeeded, fromTheLog.Problem);
+    }
+
+    [Fact]
     public async Task The_setup_form_says_what_direct_LDAP_costs_and_where_the_password_comes_from()
     {
         using var factory = Portal();

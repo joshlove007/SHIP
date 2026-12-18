@@ -18,12 +18,29 @@ internal sealed partial class DirectLdapSetupService(
     ILoggerFactory loggers,
     ILogger<DirectLdapSetupService> logger)
 {
+    private int _busy;
+
     /// <summary>Where the service account's password is read from. It can only be changed in the container's environment.</summary>
     public BindPasswordFile PasswordFile => options.PasswordFile;
+
+    /// <summary>Why direct LDAP can't be set up with the current setup code, or null when it can.</summary>
+    public string? Refusal => setup.CodeShownInWebsite
+        ? "This setup code was shown on the website when the broker was unpaired. To use direct LDAP, restart the container and enter the new setup code from its log, so only whoever runs the container decides where the service account's password goes."
+        : null;
 
     public Task<LdapConnectionTestResult> TestAsync(LdapConnectionSettings settings, string? adminGroup, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        if (!setup.IsSetupOpen)
+        {
+            return Task.FromResult(LdapConnectionTestResult.Failed("Setup is closed."));
+        }
+
+        if (Refusal is { } refusal)
+        {
+            return Task.FromResult(LdapConnectionTestResult.Failed(refusal));
+        }
+
         var connector = options.Connector is { } make
             ? make(settings, PasswordFile)
             : new NovellLdapConnector(settings, PasswordFile, loggers.CreateLogger<NovellLdapConnector>());
@@ -42,11 +59,36 @@ internal sealed partial class DirectLdapSetupService(
             return LdapConnectionTestResult.Failed("Setup is closed.");
         }
 
+        if (Interlocked.Exchange(ref _busy, 1) == 1)
+        {
+            return LdapConnectionTestResult.Failed("Setup is already connecting. Wait a moment and try again.");
+        }
+
+        try
+        {
+            return await UseOnceAsync(settings, adminGroup, client, cancellationToken);
+        }
+        finally
+        {
+            Volatile.Write(ref _busy, 0);
+        }
+    }
+
+    private async Task<LdapConnectionTestResult> UseOnceAsync(LdapConnectionSettings settings, string? adminGroup, string client, CancellationToken cancellationToken)
+    {
+        // A pairing command made earlier in setup must not pair a broker behind direct LDAP's back, not even while the
+        // connection test below runs.
+        enrollment.Cancel();
         var result = await TestAsync(settings, adminGroup, cancellationToken);
         if (!result.Succeeded)
         {
             LogTestFailed(logger, settings.Server, client, result.Problem ?? "unknown");
             return result;
+        }
+
+        if (!setup.IsSetupOpen)
+        {
+            return LdapConnectionTestResult.Failed("Setup is closed.");
         }
 
         if (Clean(adminGroup) is { } group)
@@ -59,8 +101,6 @@ internal sealed partial class DirectLdapSetupService(
             }
         }
 
-        // A pairing command made earlier in setup must not pair a broker behind direct LDAP's back.
-        enrollment.Cancel();
         store.Save(settings);
         host.Activate(settings);
         LogTurnedOn(logger, settings.Flavor, settings.Server, client);
@@ -78,7 +118,7 @@ internal sealed partial class DirectLdapSetupService(
         store.Forget();
         host.Deactivate();
         LogTurnedOff(logger, admin);
-        _ = setup.Reopen();
+        setup.ReopenInLogOnly();
     }
 
     private static string? Clean(string? group) => string.IsNullOrWhiteSpace(group) ? null : group.Trim();
