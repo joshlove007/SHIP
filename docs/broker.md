@@ -1445,7 +1445,9 @@ Every event written while the broker handles a request from the portal also carr
 operation and who and what it was about, one per line: `Operation: admin.users.unlock`, `Actor: ann` and `ActorSid: S-1-5-21-...`
 (the signed-in account, or the account whose password was just checked), and `Targets:` with the objectGUIDs and SIDs of
 the objects the request read to act on (the account a sign-in, password change or recovery is for; the user, group,
-computer or OU an admin action is about; each object of a bulk action in its own events). The Activity page and each
+computer or OU an admin action is about, and a new object first; when one request changes several objects, such as a
+bulk action, a move or a membership change, each one's events name that object and what it's changed with, at most 250
+identifiers). The Activity page and each
 object's SHIP activity find events by these lines, never by the message text, which can hold what someone typed. Looking at
 an object's history or activity doesn't name it as a target.
 

@@ -171,7 +171,6 @@ public sealed partial class AdminCreateOperation(
             return added.Failure!;
         }
 
-        Operations.AuditScope.AddTarget(created, null);
         // The object exists from here on, so these steps don't stop when the portal gives up.
         var start = input.User is { } newUser ? new AdminObjectCreation.UserStart(newUser.Password, AdminNewObjects.FinalUserFlags(newUser), newUser.MustChangePassword) : null;
         if (await creation.FinishAsync(request, admin, created, dn, what, start, protect: input.Ou is { ProtectFromAccidentalDeletion: true }) is { } failed)
@@ -210,7 +209,7 @@ public sealed partial class AdminCreateOperation(
         var kind = Label(input.Kind);
         creation.Created(admin, kind, input.Name, created, container, detailText);
 
-        var outcomes = await creation.JoinGroupsAsync(request, admin, dn, input.Name, groups);
+        var outcomes = await creation.JoinGroupsAsync(request, admin, created, dn, input.Name, groups);
 
         var summary = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(created), CancellationToken.None) is { } state
             ? state.Details.Summary

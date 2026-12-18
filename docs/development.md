@@ -118,9 +118,11 @@ object's SHIP activity find events by those lines, never by message text. So a f
 messages for that, but it does tell the scope who and what a request is about, once it knows for sure: `SessionResolver`
 and the sign-in paths call `AuditScope.SetActor` when a session or a proof names the account, and the code that resolves
 the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`AdminObjects.ReadAsync`,
-`AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups already do). A
-loop over many objects wraps each one in `using (AuditScope.Item())`, so an object is only named in its own events, and a
-read that only looks (the History tab) wraps it the same way so looking isn't recorded as something done to the object.
+`AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups already do), and
+`AuditScope.AddPrimaryTarget` for an object it just created. A loop over many objects wraps each one in
+`using (AuditScope.Item())` (or `AuditScope.Focus(...)`, naming that object and what it's changed with), so an object is
+only named in its own events, and a read that only looks (the History tab) wraps it in `Item()` too, so looking isn't
+recorded as something done to the object.
 
 | Range | Feature |
 |---|---|

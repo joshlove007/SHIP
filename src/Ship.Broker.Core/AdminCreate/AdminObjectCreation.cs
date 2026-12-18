@@ -92,6 +92,8 @@ public sealed partial class AdminObjectCreation(
             switch (added.Outcome)
             {
                 case AdminAddOutcome.Created when added.Id is { } id:
+                    // From here on the request is about the new object first, for New and Copy alike.
+                    Operations.AuditScope.AddPrimaryTarget(id, null);
                     return new Added(id, null);
                 case AdminAddOutcome.Created:
                     LogLeftBehind(logger, null, admin.Account.SamAccountName, entry.DistinguishedName);
@@ -173,14 +175,16 @@ public sealed partial class AdminObjectCreation(
         }
     }
 
-    /// <summary>Adds the new object (by DN) to each group, as the admin, each in its own change (events 7101 and 7102).</summary>
-    public async Task<List<AdminMembershipOutcome>> JoinGroupsAsync(BrokerRequest request, AdminSession admin, string dn, string name, IReadOnlyList<AdminObjectState> groups)
+    /// <summary>Adds the new object <paramref name="id"/> (by DN) to each group, as the admin, each in its own change (events 7101 and 7102).</summary>
+    public async Task<List<AdminMembershipOutcome>> JoinGroupsAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string name, IReadOnlyList<AdminObjectState> groups)
     {
         ArgumentNullException.ThrowIfNull(groups);
         var outcomes = new List<AdminMembershipOutcome>();
         var memberDn = new[] { System.Text.Encoding.UTF8.GetBytes(dn) };
         foreach (var group in groups)
         {
+            // Each join names the new object and that group, not the other groups.
+            using var focus = Operations.AuditScope.Focus([(id, null), (group.Id, group.Details.Sid)]);
             var join = $"add to group ({name})";
             var outcome = await actions.ApplyAsync(admin, join, group,
                 () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], memberDn)], permissive: true, CancellationToken.None));

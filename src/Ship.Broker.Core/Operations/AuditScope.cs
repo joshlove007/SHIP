@@ -8,8 +8,10 @@ namespace Ship.Broker.Core.Operations;
 /// router starts one per request as a logging scope, so the event log writes these as lines of their own before the message
 /// (<c>Actor: ann</c>, <c>ActorSid: S-1-5-21-...</c>, <c>Targets: &lt;objectGUID&gt;, &lt;SID&gt;</c>), and the activity log and
 /// each object's "SHIP activity" find events by them, whatever the message says. Features add to it where they resolve an
-/// account or object: <see cref="SetActor"/> when a session or a proof names who acts, <see cref="AddTarget"/> when the
-/// object an action is about has been read. Never secrets: names, SIDs and objectGUIDs only.
+/// account or object: <see cref="SetActor"/> when a session or a proof names who acts, <see cref="AddTarget"/> when an object
+/// the action is about has been read, <see cref="AddPrimaryTarget"/> for the one it's mainly about (an object just created),
+/// and <see cref="Focus"/> or <see cref="Item"/> while working on one object of many. Never secrets: names, SIDs and
+/// objectGUIDs only.
 /// </summary>
 public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
 {
@@ -18,15 +20,18 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     public const string ActorSidKey = "ActorSid";
     public const string TargetsKey = "Targets";
 
-    /// <summary>The most objects one request names; bulk actions name each object in its own events anyway.</summary>
-    public const int MaxTargets = 20;
+    /// <summary>
+    /// The most objectGUIDs and SIDs one event names: room for a group change with its 100 members, while staying far below
+    /// what one event log entry holds. Primary targets always fit; others beyond this are left out.
+    /// </summary>
+    public const int MaxTargets = 250;
 
     private const int MaxValueLength = 256;
 
     private static readonly AsyncLocal<AuditScope?> CurrentScope = new();
 
     private readonly Lock _lock = new();
-    private readonly List<string> _targets = [];
+    private List<string> _targets = [];
     private string? _actor;
     private string? _actorSid;
 
@@ -63,18 +68,37 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     /// <summary>An object the current request is about, by objectGUID and SID (either may be missing).</summary>
     public static void AddTarget(Guid? id, string? sid)
     {
-        if (Current is not { } scope)
+        if (Current is { } scope)
         {
-            return;
-        }
-
-        lock (scope._lock)
-        {
-            foreach (var value in new[] { id is { } guid && guid != Guid.Empty ? guid.ToString("D") : null, string.IsNullOrWhiteSpace(sid) ? null : Clean(sid) })
+            lock (scope._lock)
             {
-                if (value is not null && scope._targets.Count < MaxTargets && !scope._targets.Contains(value, StringComparer.OrdinalIgnoreCase))
+                foreach (var value in Values(id, sid))
                 {
-                    scope._targets.Add(value);
+                    if (scope._targets.Count < MaxTargets && !scope._targets.Contains(value, StringComparer.OrdinalIgnoreCase))
+                    {
+                        scope._targets.Add(value);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The object the request is mainly about (for example the one it just created): named first, and never left out for the
+    /// other objects it read on the way (members, groups, a manager).
+    /// </summary>
+    public static void AddPrimaryTarget(Guid? id, string? sid)
+    {
+        if (Current is { } scope)
+        {
+            lock (scope._lock)
+            {
+                var values = Values(id, sid).ToList();
+                scope._targets.RemoveAll(value => values.Contains(value, StringComparer.OrdinalIgnoreCase));
+                scope._targets.InsertRange(0, values);
+                if (scope._targets.Count > MaxTargets)
+                {
+                    scope._targets.RemoveRange(MaxTargets, scope._targets.Count - MaxTargets);
                 }
             }
         }
@@ -84,7 +108,17 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     /// For one object of many (a bulk action): objects added until it's disposed are dropped again then, so the next object's
     /// events don't name this one.
     /// </summary>
-    public static IDisposable Item() => new ItemScope(Current);
+    public static IDisposable Item() => new Restore(Current, focus: null);
+
+    /// <summary>
+    /// While working on some of the request's objects (one of many being moved, one group of several being changed): until
+    /// it's disposed, events name only these, and whatever is read meanwhile; then the request's targets are back.
+    /// </summary>
+    public static IDisposable Focus(IEnumerable<(Guid? Id, string? Sid)> targets)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        return new Restore(Current, [.. targets.SelectMany(target => Values(target.Id, target.Sid)).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTargets)]);
+    }
 
     public IEnumerator<KeyValuePair<string, object>> GetEnumerator() => Snapshot().GetEnumerator();
 
@@ -116,6 +150,19 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
         }
     }
 
+    private static IEnumerable<string> Values(Guid? id, string? sid)
+    {
+        if (id is { } guid && guid != Guid.Empty)
+        {
+            yield return guid.ToString("D");
+        }
+
+        if (!string.IsNullOrWhiteSpace(sid))
+        {
+            yield return Clean(sid);
+        }
+    }
+
     // One line each in the event log: no line breaks or other control characters, and nothing unreasonably long.
     private static string Clean(string value)
     {
@@ -123,35 +170,37 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
         return text.Length <= MaxValueLength ? text : text[..MaxValueLength];
     }
 
-    private sealed class ItemScope : IDisposable
+    /// <summary>Puts the request's targets back as they were when it was made.</summary>
+    private sealed class Restore : IDisposable
     {
         private readonly AuditScope? _scope;
-        private readonly int _count;
+        private readonly List<string> _saved = [];
 
-        public ItemScope(AuditScope? scope)
+        public Restore(AuditScope? scope, List<string>? focus)
         {
             _scope = scope;
-            if (scope is not null)
+            if (scope is null)
             {
-                lock (scope._lock)
+                return;
+            }
+
+            lock (scope._lock)
+            {
+                _saved.AddRange(scope._targets);
+                if (focus is not null)
                 {
-                    _count = scope._targets.Count;
+                    scope._targets = focus;
                 }
             }
         }
 
         public void Dispose()
         {
-            if (_scope is null)
+            if (_scope is not null)
             {
-                return;
-            }
-
-            lock (_scope._lock)
-            {
-                if (_scope._targets.Count > _count)
+                lock (_scope._lock)
                 {
-                    _scope._targets.RemoveRange(_count, _scope._targets.Count - _count);
+                    _scope._targets = [.. _saved];
                 }
             }
         }

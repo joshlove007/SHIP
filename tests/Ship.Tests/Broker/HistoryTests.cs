@@ -275,10 +275,30 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Each_group_changed_names_its_members_but_not_the_other_groups()
+    {
+        _directory.AddBigGroup(30);
+        var members = Enumerable.Range(1, 30).Select(i => new Guid($"00000000-0000-0000-0000-{10_000 + i:D12}")).ToList();
+        var session = await Broker.SignInAsync(_time);
+
+        var change = await SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(session,
+            [FakeDirectory.StaffGroupId.ToString("D"), FakeDirectory.AllStaffListId.ToString("D")], [.. members.Select(id => id.ToString("D"))], true));
+        var staff = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: FakeDirectory.StaffGroupId.ToString("D")));
+        var last = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: members[^1].ToString("D")));
+
+        Assert.True(change.Success, change.ErrorMessage);
+        var added = Assert.Single(staff.Events);
+        Assert.Equal(7101, added.EventId);
+        Assert.DoesNotContain(FakeDirectory.AllStaffListId.ToString("D"), added.Objects);
+        Assert.Equal(2, last.Events.Count);
+        Assert.All(last.Events, item => Assert.Equal(7101, item.EventId));
+    }
+
+    [Fact]
     public async Task Scope_values_stay_on_one_line_and_bulk_objects_are_named_only_in_their_own_events()
     {
         // In a task of its own, so the scope set here can't reach other tests.
-        var lines = await Task.Run(() =>
+        var (lines, created, focused) = await Task.Run(() =>
         {
             using (AuditScope.Begin(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "admin.bulk.apply"))
             {
@@ -290,11 +310,33 @@ public sealed class HistoryTests : IDisposable
                 }
 
                 AuditScope.AddTarget(BobId, null);
-                return AuditScope.Current!.ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
+                var lines = Lines();
+
+                // An object just created is named first, however many others the request read on the way.
+                foreach (var i in Enumerable.Range(1, AuditScope.MaxTargets))
+                {
+                    AuditScope.AddTarget(new Guid($"00000000-0000-0000-0001-{i:D12}"), null);
+                }
+
+                AuditScope.AddPrimaryTarget(AnnId, null);
+                var created = Lines()[AuditScope.TargetsKey].Split(", ");
+                string focused;
+                using (AuditScope.Focus([(BobId, null)]))
+                {
+                    focused = Lines()[AuditScope.TargetsKey];
+                }
+
+                Assert.Equal(created, Lines()[AuditScope.TargetsKey].Split(", "));
+                return (lines, created, focused);
             }
         }, TestContext.Current.CancellationToken);
 
         Assert.Equal("joshTargets: evil", lines[AuditScope.ActorKey]);
         Assert.Equal($"{FakeDirectory.StaffGroupId:D}, {BobId:D}", lines[AuditScope.TargetsKey]);
+        Assert.Equal(AuditScope.MaxTargets, created.Length);
+        Assert.Equal(AnnId.ToString("D"), created[0]);
+        Assert.Equal(BobId.ToString("D"), focused);
+
+        static Dictionary<string, string> Lines() => AuditScope.Current!.ToDictionary(pair => pair.Key, pair => pair.Value.ToString() ?? string.Empty);
     }
 }
