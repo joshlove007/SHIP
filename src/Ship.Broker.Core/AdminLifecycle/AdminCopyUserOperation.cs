@@ -152,7 +152,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
 
         var sourceLabel = AdminLifecycleActions.Label(source);
         creation.Created(admin, "user", names.Name, id, AdminDirectoryText.ContainerPath(dn), $" (a copy of {sourceLabel}{(input.AccountDisabled ? ", disabled" : string.Empty)})");
-        var outcomes = await creation.JoinGroupsAsync(request, admin, dn, names.Name, groups);
+        var outcomes = await creation.JoinGroupsAsync(request, admin, id, dn, names.Name, groups);
         actions.Done(admin, Action, sourceLabel,
             $"created {names.Sam} ({id:D}, {dn}), {(input.AccountDisabled ? "disabled" : "enabled")}, in {outcomes.Count(outcome => outcome.Done)} of {groups.Count} group(s), " +
             $"with {string.Join(", ", attributes.Select(attribute => attribute.Name).DefaultIfEmpty("no copied attributes"))}");

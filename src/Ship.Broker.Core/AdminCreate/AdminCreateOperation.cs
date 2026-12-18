@@ -209,7 +209,7 @@ public sealed partial class AdminCreateOperation(
         var kind = Label(input.Kind);
         creation.Created(admin, kind, input.Name, created, container, detailText);
 
-        var outcomes = await creation.JoinGroupsAsync(request, admin, dn, input.Name, groups);
+        var outcomes = await creation.JoinGroupsAsync(request, admin, created, dn, input.Name, groups);
 
         var summary = await creation.ReadCreatedAsync(admin, created) ?? new AdminObjectSummary(created, Kind(input.Kind), input.Name, dn, container);
         return BrokerResponse.Ok(request.Id, new AdminCreateResult(summary, outcomes, notes));

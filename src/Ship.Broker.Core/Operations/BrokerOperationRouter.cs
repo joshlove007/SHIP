@@ -1,14 +1,18 @@
+using Microsoft.Extensions.Logging;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Operations;
 
-/// <summary>Sends each request to the operation with its name.</summary>
+/// <summary>Sends each request to the operation with its name, inside the request's <see cref="AuditScope"/>.</summary>
 public sealed class BrokerOperationRouter : IBrokerRequestHandler
 {
     private readonly Dictionary<string, IBrokerOperation> _operations;
+    private readonly ILogger _logger;
 
-    public BrokerOperationRouter(IEnumerable<IBrokerOperation> operations)
+    public BrokerOperationRouter(IEnumerable<IBrokerOperation> operations, ILogger<BrokerOperationRouter> logger)
     {
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         _operations = new Dictionary<string, IBrokerOperation>(StringComparer.Ordinal);
         foreach (var operation in operations)
         {
@@ -19,12 +23,17 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
         }
     }
 
-    public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         // A request without an operation name (it can arrive as JSON null) is just another unknown operation.
-        return request.Operation is not null && _operations.TryGetValue(request.Operation, out var operation)
-            ? operation.HandleAsync(request, cancellationToken)
-            : Task.FromResult(BrokerResponse.Fail(request.Id, BrokerErrorCodes.UnknownOperation, $"This broker doesn't support '{request.Operation}'. Update the broker."));
+        if (request.Operation is null || !_operations.TryGetValue(request.Operation, out var operation))
+        {
+            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.UnknownOperation, $"This broker doesn't support '{request.Operation}'. Update the broker.");
+        }
+
+        // Only a known operation's own name goes in the scope, never text the portal made up.
+        using var scope = AuditScope.Begin(_logger, operation.Name);
+        return await operation.HandleAsync(request, cancellationToken);
     }
 }

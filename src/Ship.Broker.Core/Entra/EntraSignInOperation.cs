@@ -80,6 +80,7 @@ public sealed partial class EntraSignInOperation(
             return NoAccount(request);
         }
 
+        AuditScope.AddTarget(null, account.Sid);
         if (!throttle.TryReserveAttempt(account.Sid))
         {
             LogSignInRefused(logger, account.SamAccountName, "throttled after repeated attempts");
@@ -129,6 +130,7 @@ public sealed partial class EntraSignInOperation(
         }
 
         throttle.Reset(account.Sid);
+        AuditScope.SetActor(account);
         var provenMfa = identity.AuthenticationMethods.Contains(MfaMethod, StringComparer.OrdinalIgnoreCase);
         var (response, signedIn) = await secondStep.FinishAsync(
             request, account, input.PortalSessionId, EntraSignIn.Method, identity.AuthenticatedAt, provenMfa, input.Enrolled, cancellationToken);

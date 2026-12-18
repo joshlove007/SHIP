@@ -90,6 +90,8 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves
 
         foreach (var state in found)
         {
+            // Each object's events name it and where it goes, not the other objects moving with it.
+            using var focus = AuditScope.Focus([(state.Id, state.Details.Sid), (destination.Id, destination.Details.Sid)]);
             outcomes.Add(await MoveAsync(admin, state, inside[state.Id], destination, cancellationToken));
         }
 

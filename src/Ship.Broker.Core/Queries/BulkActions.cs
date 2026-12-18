@@ -88,6 +88,7 @@ internal sealed partial class BulkActions(
         }
 
         var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
+        Operations.AuditScope.AddTarget(summary.Id, sid);
         var critical = AdminObjectText.IsCriticalObject(summary.Kind, entry.DistinguishedName, sid, summary.SamAccountName, entry.Number("userAccountControl"), DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject")));
         if (Shared(target.Request.Action, summary, critical) is { } refused)
         {

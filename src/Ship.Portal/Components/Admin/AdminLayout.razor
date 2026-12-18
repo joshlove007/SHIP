@@ -37,7 +37,7 @@
         {
             @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
             <CascadingValue Value="_capabilities">
-                @if (Sections.Skip(1).Any(section => section.Prefixes.Any(IsActive)))
+                @if (Sections.Where(section => !OfferedWithoutObjects.Contains(section.Href)).Any(section => section.Prefixes.Any(IsActive)))
                 {
                     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
                         Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
@@ -105,6 +105,7 @@
         ("/admin/computers", "Computers", Icons.Material.Outlined.Computer, ["admin/computers"]),
         ("/admin/queries", "Queries", Icons.Material.Outlined.ManageSearch, ["admin/queries"]),
         ("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, ["admin/password-policies"]),
+        ("/admin/activity", "Activity", Icons.Material.Outlined.History, ["admin/activity"]),
         ("/admin/browse", "Browse", Icons.Material.Outlined.AccountTree, ["admin/browse", "admin/objects"]),
         ("/admin/deleted", "Deleted", Icons.Material.Outlined.RestoreFromTrash, ["admin/deleted"]),
     ];
@@ -114,7 +115,11 @@
     // Brokers that don't report it offer everything.
     private bool ObjectsOffered => _capabilities?.DirectoryObjects != false;
 
-    private IEnumerable<(string Href, string Label, string Icon, string[] Prefixes)> VisibleSections => ObjectsOffered ? Sections : Sections.Take(1);
+    // Direct LDAP mode: users, and the Activity page, which says why there's no activity log to show.
+    private static readonly string[] OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
+
+    private IEnumerable<(string Href, string Label, string Icon, string[] Prefixes)> VisibleSections =>
+        ObjectsOffered ? Sections : Sections.Where(section => OfferedWithoutObjects.Contains(section.Href));
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
