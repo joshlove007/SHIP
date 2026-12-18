@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Channel;
 
 namespace Ship.Broker;

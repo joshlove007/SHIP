@@ -1,4 +1,5 @@
 using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;

@@ -2,6 +2,7 @@ using System.DirectoryServices.Protocols;
 using System.Globalization;
 using System.Text;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Registration;
 using Ship.Core.Naming;
 

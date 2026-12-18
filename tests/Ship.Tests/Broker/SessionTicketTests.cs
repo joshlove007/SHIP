@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Sessions;
 
 namespace Ship.Tests.Broker;
 

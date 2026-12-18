@@ -1,8 +1,14 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Passwords;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core;
@@ -11,7 +17,7 @@ public static class BrokerCoreServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the broker's decision logic and every operation. The host supplies the <see cref="IAccountDirectory"/>
-    /// and <see cref="IProfileEditingDirectory"/> (Active Directory on a DC, a fake in tests) and, optionally, a real
+    /// and <see cref="IProfileDirectory"/> (Active Directory on a DC, a fake in tests) and, optionally, a real
     /// <see cref="IBrokerMailer"/>.
     /// </summary>
     /// <param name="policy">

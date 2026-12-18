@@ -1,12 +1,13 @@
 using System.DirectoryServices.Protocols;
 using System.Security.Principal;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Profile;
 
 namespace Ship.Broker;
 
 // Writing to a user's own entry: as the user through S4U, or as the broker when Ship.Broker.Core's ProfileWriter
 // decided the attribute is on the broker-writable allow-list. The decisions live there; this only performs the write.
-internal sealed partial class ActiveDirectory : IProfileEditingDirectory
+internal sealed partial class ActiveDirectory : IProfileDirectory
 {
     public Task<DirectoryWriteOutcome> WriteOwnAttributesAsync(
         DirectoryAccount account, IReadOnlyList<AttributeChange> changes, WriteAs writeAs, CancellationToken cancellationToken) =>

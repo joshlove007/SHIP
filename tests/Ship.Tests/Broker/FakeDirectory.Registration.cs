@@ -1,3 +1,4 @@
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Registration;
 using Ship.Core.Naming;
 

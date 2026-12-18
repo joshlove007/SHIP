@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Recovery;
 
 namespace Ship.Broker;
 

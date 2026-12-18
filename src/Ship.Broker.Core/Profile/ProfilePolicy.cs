@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Ship.Channel;
 
-namespace Ship.Broker.Core;
+namespace Ship.Broker.Core.Profile;
 
 /// <summary>The "Profile" section of the broker's policy.json: what signed-in users may change on their own entry.</summary>
 /// <example>

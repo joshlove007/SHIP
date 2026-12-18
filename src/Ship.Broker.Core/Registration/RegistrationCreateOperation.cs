@@ -1,26 +1,11 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 using Ship.Core.Naming;
 using Ship.Core.Registration;
 
-namespace Ship.Broker.Core.Operations;
-
-/// <summary><see cref="RegistrationOperations.GetSettings"/>: lets the portal show or hide the registration form.</summary>
-public sealed class RegistrationSettingsOperation(IOptions<RegistrationPolicy> policy) : IBrokerOperation
-{
-    public string Name => RegistrationOperations.GetSettings;
-
-    public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
-    {
-        var settings = policy.Value;
-        var result = settings.IsAvailable
-            ? new RegistrationSettings(true, settings.NormalizedUpnSuffix, settings.RequireApproval)
-            : new RegistrationSettings(false, null, false);
-        return Task.FromResult(BrokerResponse.Ok(request.Id, result));
-    }
-}
+namespace Ship.Broker.Core.Registration;
 
 /// <summary>
 /// <see cref="RegistrationOperations.Register"/>: creates a new user for an anonymous registrant. The request supplies only

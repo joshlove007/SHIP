@@ -1,4 +1,5 @@
 using Ship.Broker.Core;
+using Ship.Broker.Core.Recovery;
 
 namespace Ship.Tests.Broker;
 

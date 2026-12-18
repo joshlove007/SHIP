@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
@@ -24,7 +25,7 @@ internal static class TestBroker
         collection.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         collection.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         collection.AddSingleton(directory);
-        // A fake that also implements feature interfaces (IProfileEditingDirectory, ...) serves those too.
+        // A fake that also implements feature interfaces (IProfileDirectory, ...) serves those too.
         foreach (var feature in directory.GetType().GetInterfaces().Where(type => type != typeof(IAccountDirectory) && type.Assembly == typeof(IAccountDirectory).Assembly))
         {
             collection.AddSingleton(feature, directory);

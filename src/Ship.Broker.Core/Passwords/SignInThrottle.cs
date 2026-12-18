@@ -1,4 +1,4 @@
-namespace Ship.Broker.Core;
+namespace Ship.Broker.Core.Passwords;
 
 /// <summary>
 /// Slows down password guessing through SHIP: an account gets <see cref="MaxAttempts"/> unsuccessful sign-ins per

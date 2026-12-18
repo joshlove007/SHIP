@@ -1,0 +1,32 @@
+using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Sessions;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.Admin;
+
+/// <summary><see cref="AdminOperations.Capabilities"/>: whether this session may use the console. Non-admins get a "no", not an error.</summary>
+public sealed class AdminCapabilitiesOperation(AdminGate gate) : IBrokerOperation
+{
+    public string Name => AdminOperations.Capabilities;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<SessionRequest>(request, out var input))
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (access, session) = await gate.CheckAsync(input, cancellationToken);
+        if (access == AdminAccess.InvalidSession)
+        {
+            return SessionResolver.InvalidSession(request);
+        }
+
+        var isAdmin = access == AdminAccess.Admin;
+        return BrokerResponse.Ok(request.Id, new AdminCapabilities(
+            isAdmin,
+            access != AdminAccess.ConsoleDisabled,
+            isAdmin ? gate.RecentSignInUntil(session!.Ticket) : null,
+            gate.Policy.AllowProtectedAccounts));
+    }
+}

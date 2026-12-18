@@ -4,24 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Ship.Channel;
 
-namespace Ship.Broker.Core;
-
-/// <summary>The key session tickets are signed with. Only the broker has it.</summary>
-public interface ITicketKey
-{
-    ReadOnlyMemory<byte> Value { get; }
-}
-
-/// <summary>
-/// A key that lives only in the broker's memory, so nothing about sessions is stored on the DC. Restarting the broker
-/// signs everyone out, which is acceptable for something that restarts with the DC.
-/// </summary>
-public sealed class EphemeralTicketKey : ITicketKey
-{
-    public ReadOnlyMemory<byte> Value { get; } = RandomNumberGenerator.GetBytes(32);
-}
-
-public sealed record SessionTicket(string Sid, string SamAccountName, string Method, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
+namespace Ship.Broker.Core.Sessions;
 
 /// <summary>
 /// Issues and checks the tickets that prove a user signed in. The portal stores the ticket in its (encrypted) cookie but

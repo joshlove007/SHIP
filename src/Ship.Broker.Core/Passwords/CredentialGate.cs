@@ -1,16 +1,7 @@
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
-namespace Ship.Broker.Core.Operations;
-
-public sealed class BrokerOperationOptions
-{
-    /// <summary>
-    /// Every failed credential check takes at least this long, so an unknown username (no password check needed) can't
-    /// be told apart from a wrong password by timing. Windows itself delays a failed logon by about 2 to 3 seconds
-    /// (measured on a Server 2025 DC), so the floor has to sit above that.
-    /// </summary>
-    public TimeSpan MinimumFailureDuration { get; set; } = TimeSpan.FromSeconds(3.5);
-}
+namespace Ship.Broker.Core.Passwords;
 
 /// <summary>
 /// The shared front door for anything that takes a username and a password (sign-in, password change): looks the account
@@ -65,34 +56,3 @@ public sealed class CredentialGate(IAccountDirectory directory, SignInThrottle t
 
     public sealed record Entry(long Started, DirectoryAccount? Account, string? RefusalReason);
 }
-
-/// <summary>Turns a session ticket from the portal into the signed-in account, or null.</summary>
-public sealed class SessionResolver(SessionTicketService tickets, IAccountDirectory directory)
-{
-    public const string InvalidSessionMessage = "Your session has ended. Sign in again.";
-
-    /// <summary>The account behind a valid ticket, looked up again so a since-disabled account loses access at once.</summary>
-    public async Task<DirectoryAccount?> ResolveAsync(SessionRequest? session, CancellationToken cancellationToken) =>
-        (await ResolveSessionAsync(session, cancellationToken))?.Account;
-
-    /// <summary>Like <see cref="ResolveAsync"/>, plus the ticket itself (for example to see how long ago the user signed in).</summary>
-    public async Task<ResolvedSession?> ResolveSessionAsync(SessionRequest? session, CancellationToken cancellationToken)
-    {
-        if (session is null || tickets.Validate(session.Ticket, session.PortalSessionId) is not { } ticket)
-        {
-            return null;
-        }
-
-        var account = await directory.FindBySidAsync(ticket.Sid, cancellationToken);
-        return account is not null && AccountPolicy.CanSignIn(account) ? new ResolvedSession(account, ticket) : null;
-    }
-
-    public static BrokerResponse InvalidSession(BrokerRequest request)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        return BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidSession, InvalidSessionMessage);
-    }
-}
-
-/// <summary>A signed-in account and the ticket that proved it.</summary>
-public sealed record ResolvedSession(DirectoryAccount Account, SessionTicket Ticket);

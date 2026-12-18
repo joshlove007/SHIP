@@ -2,12 +2,10 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
-namespace Ship.Broker.Core;
-
-/// <summary>A reset token the broker accepted: which account it is for, and the id that makes it single use.</summary>
-public sealed record ResetGrant(string Sid, string TokenId, DateTimeOffset ExpiresAt);
+namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
 /// Issues the short-lived tokens that allow one password reset after a recovery code was verified. Like session tickets,

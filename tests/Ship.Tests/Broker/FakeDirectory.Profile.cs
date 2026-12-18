@@ -1,10 +1,12 @@
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Profile;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
 // Profile editing: an in-memory store of written attributes, with AD-style "the user may not write this" answers.
-internal sealed partial class FakeDirectory : IProfileEditingDirectory
+internal sealed partial class FakeDirectory : IProfileDirectory
 {
     private readonly Dictionary<string, Dictionary<string, AttributeChange>> _written = new(StringComparer.OrdinalIgnoreCase);
 

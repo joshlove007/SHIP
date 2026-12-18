@@ -2,22 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Ship.Broker.Core;
-
-/// <summary>A freshly issued code. Only the mail to the account's owner may contain <see cref="Code"/>.</summary>
-public sealed record IssuedCode(string Code, DateTimeOffset ExpiresAt)
-{
-    public override string ToString() => $"{nameof(IssuedCode)} {{ ExpiresAt = {ExpiresAt:O} }}";
-}
-
-public enum CodeCheck
-{
-    /// <summary>The code was right. It is used up now.</summary>
-    Accepted,
-
-    /// <summary>Wrong code, no active code, expired, or out of tries. Callers answer all of these the same way.</summary>
-    Rejected,
-}
+namespace Ship.Broker.Core.OneTimeCodes;
 
 /// <summary>
 /// Issues and checks short numeric codes that prove someone can read a mailbox, for any purpose (password recovery,

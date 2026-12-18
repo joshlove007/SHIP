@@ -1,4 +1,4 @@
-namespace Ship.Broker.Core;
+namespace Ship.Broker.Core.Profile;
 
 /// <summary>Reads the dimensions of a JPEG from its frame header, without decoding it.</summary>
 public static class JpegImage

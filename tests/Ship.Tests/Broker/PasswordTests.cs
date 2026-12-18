@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Passwords;
+using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
