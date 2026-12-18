@@ -44,9 +44,17 @@ internal static class ShipText
             _ => Unit((int)(length.TotalDays / 365.25), "year"),
         };
         return text is null ? "just now" : span < TimeSpan.Zero ? $"{text} ago" : $"in {text}";
-
-        static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
     }
+
+    /// <summary>"45 minutes", "1 hour", "2 days": the largest whole unit, rounded down, never less than one minute.</summary>
+    public static string Duration(TimeSpan length) => length switch
+    {
+        { TotalHours: < 1 } => Unit(Math.Max((int)length.TotalMinutes, 1), "minute"),
+        { TotalDays: < 1 } => Unit((int)length.TotalHours, "hour"),
+        _ => Unit((int)length.TotalDays, "day"),
+    };
+
+    private static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
 
     /// <summary>"JL" for "Josh Lovelace".</summary>
     public static string Initials(string? displayName)
