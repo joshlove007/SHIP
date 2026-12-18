@@ -112,9 +112,18 @@ public sealed class SecurityQuestionsPolicy : IValidatableObject
     [Range(typeof(TimeSpan), "00:01:00", "7.00:00:00")]
     public TimeSpan LockoutDuration { get; set; } = TimeSpan.FromMinutes(30);
 
-    /// <summary>The admin-defined questions, trimmed, without blanks or repeats.</summary>
+    /// <summary>
+    /// The admin-defined questions, tidied like every question SHIP compares (<see cref="QuestionText"/>), without blanks or
+    /// repeats, so a question picked verbatim from the list always matches it.
+    /// </summary>
     public IReadOnlyList<string> Pool =>
-        [.. Questions.Where(question => !string.IsNullOrWhiteSpace(question)).Select(question => question.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)];
+        [.. Questions.Where(question => !string.IsNullOrWhiteSpace(question)).Select(QuestionText).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>
+    /// How questions are compared everywhere (the admin's list, saving, recovery): <see cref="AnswerText.Normalize"/> keeping
+    /// case, so surrounding spaces, runs of spaces and compatibility forms don't make two spellings different questions.
+    /// </summary>
+    public static string QuestionText(string question) => AnswerText.Normalize(question, caseInsensitive: false);
 
     /// <summary><see cref="QuestionsToAsk"/>, never more than users have to set up.</summary>
     public int EffectiveQuestionsToAsk => Math.Clamp(QuestionsToAsk, 1, Math.Max(1, QuestionsToSet));

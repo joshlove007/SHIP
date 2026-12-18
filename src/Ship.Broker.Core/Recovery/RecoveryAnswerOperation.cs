@@ -48,10 +48,11 @@ public sealed partial class RecoveryAnswerOperation(
         var started = recovery.Now();
         var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
         var match = lookupFailure is null ? await profiles.MatchAsync(candidate, cancellationToken) : RecoveryMatch.Refused(lookupFailure);
+        // Keyed the way questions are compared everywhere, so spacing differences from the stored question don't matter.
         var typed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var answer in answers)
         {
-            typed.TryAdd(answer.Question, answer.Answer);
+            typed.TryAdd(SecurityQuestionsPolicy.QuestionText(answer.Question), answer.Answer);
         }
 
         var (reason, format, correct) = await CheckAsync(candidate, match, typed, input.PortalSessionId, cancellationToken);
@@ -109,7 +110,7 @@ public sealed partial class RecoveryAnswerOperation(
         // At least one, whatever the policy says: zero would let any answers through.
         var needed = profile!.CorrectAnswersNeeded(questionsAsked.Count);
         var account = candidate!.Account;
-        if (correct >= needed && questionsAsked.All(response => typed.ContainsKey(response.Question)))
+        if (correct >= needed && questionsAsked.All(response => typed.ContainsKey(SecurityQuestionsPolicy.QuestionText(response.Question))))
         {
             throttle.Reset(account.Sid);
             return (null, format, correct);

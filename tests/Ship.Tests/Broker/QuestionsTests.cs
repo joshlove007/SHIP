@@ -187,6 +187,23 @@ public class QuestionsTests
     }
 
     [Fact]
+    public async Task A_list_question_with_extra_spaces_can_be_picked_as_written_or_as_shown()
+    {
+        _policy["SecurityQuestions:Questions:3"] = " What  was your   first car? ";
+        var session = await Broker.SignInAsync(_time);
+
+        Assert.Contains("What was your first car?", (await MineAsync(session)).Rules!.Pool);
+        var verbatim = await SaveAsync(session, new SecurityAnswer(" What  was your   first car? ", "A red Mini"), Good[1], Good[2]);
+        var shown = await SaveAsync(session, new SecurityAnswer("What was your first car?", "A red Mini"), Good[1], Good[2]);
+
+        Assert.True(verbatim.Success, verbatim.ErrorMessage);
+        Assert.True(shown.Success, shown.ErrorMessage);
+        var set = StoredResponseSet.Parse(_directory.Responses[FakeDirectory.Josh.Sid])!;
+        Assert.Equal("What was your first car?", set.Responses[0].Question);
+        Assert.True(set.Responses[0].AdminDefined);
+    }
+
+    [Fact]
     public async Task Nothing_works_while_security_questions_are_off()
     {
         _policy.Remove("SecurityQuestions:Enabled");

@@ -111,7 +111,8 @@ public sealed partial class SecurityQuestions(
 
     /// <summary>
     /// How many of the <paramref name="asked"/> questions were answered right. Every answer is checked, even after a wrong
-    /// one, so the time taken doesn't say which was wrong.
+    /// one, so the time taken doesn't say which was wrong. <paramref name="answers"/> are keyed by
+    /// <see cref="SecurityQuestionsPolicy.QuestionText"/>.
     /// </summary>
     public int CountCorrect(IReadOnlyList<StoredResponse> asked, IReadOnlyDictionary<string, string> answers)
     {
@@ -120,7 +121,7 @@ public sealed partial class SecurityQuestions(
         var correct = 0;
         foreach (var response in asked)
         {
-            var typed = answers.TryGetValue(response.Question, out var answer) ? answer : string.Empty;
+            var typed = answers.TryGetValue(SecurityQuestionsPolicy.QuestionText(response.Question), out var answer) ? answer : string.Empty;
             if (response.Answer.Matches(typed, pepper))
             {
                 correct++;
