@@ -7,12 +7,15 @@ namespace Ship.Broker.Core.Admin;
 
 internal static class AdminServices
 {
-    /// <summary>The directory admin console. The host registers an <see cref="IAdminDirectory"/>.</summary>
+    /// <summary>The directory admin console. The host registers an <see cref="IAdminDirectory"/>, <see cref="IAdminObjectDirectory"/> and <see cref="IAdminSecretsDirectory"/>.</summary>
     public static IServiceCollection AddAdmin(this IServiceCollection services, IConfiguration policy)
     {
         services.AddBrokerPolicy<AdminPolicy>(policy, AdminPolicy.SectionName);
         services.AddSingleton<AdminGate>();
         services.AddSingleton<AdminActions>();
+        services.AddSingleton<AdminAccountLocks>();
+        services.AddSingleton<AdminConsoleAccess>();
+        services.AddSingleton<MustChangeMembers>();
         services.AddSingleton<IBrokerOperation, AdminCapabilitiesOperation>();
         services.AddSingleton<IBrokerOperation, AdminSearchUsersOperation>();
         services.AddSingleton<IBrokerOperation, AdminGetUserOperation>();
@@ -34,6 +37,23 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminAttributesOperation>();
         services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
+        services.AddSingleton<AdminSecretGate>();
+        services.AddSingleton<AdminLapsExpiry>();
+        services.AddSingleton<Queries.ILapsPasswordExpiry>(provider => provider.GetRequiredService<AdminLapsExpiry>());
+        services.AddSingleton<IBrokerOperation, AdminLapsOperation>();
+        services.AddSingleton<IBrokerOperation, AdminLapsRevealOperation>();
+        services.AddSingleton<IBrokerOperation, AdminLapsExpireOperation>();
+        services.AddSingleton<IBrokerOperation, AdminBitLockerKeysOperation>();
+        services.AddSingleton<IBrokerOperation, AdminBitLockerRevealOperation>();
+        services.AddSingleton<IBrokerOperation, AdminBitLockerFindOperation>();
+        services.AddSingleton<AdminAccountTabs>();
+        services.AddSingleton<AdminOrganizationTabs>();
+        services.AddSingleton<AdminResetNotice>();
+        services.AddSingleton<IBrokerOperation, AdminAccountGetOperation>();
+        services.AddSingleton<IBrokerOperation, AdminAccountChangeOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOrganizationGetOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOrganizationChangeOperation>();
+        services.AddSingleton<IBrokerOperation, AdminPasswordRulesOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }

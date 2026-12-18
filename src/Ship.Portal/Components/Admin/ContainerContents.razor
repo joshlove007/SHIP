@@ -19,7 +19,17 @@
 }
 
 <MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
-          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary">
+          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
+          MultiSelection="true" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected">
+    <ToolBarContent>
+        @if (_selection.Selected.Count > 0 && _selection.CanAct)
+        {
+            <MudText Typo="Typo.body2" Class="mr-3" aria-live="polite">@_selection.Selected.Count selected</MudText>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove"
+                       Disabled="_moving" OnClick="MoveSelectedAsync">@(_moving ? "Moving…" : "Move…")</MudButton>
+            <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-1" Disabled="_moving" OnClick="() => _selection.Selected.Clear()">Clear selection</MudButton>
+        }
+    </ToolBarContent>
     <HeaderContent>
         <MudTh>Name</MudTh>
         <MudTh>Type</MudTh>
@@ -69,12 +79,15 @@
     public EventCallback<AdminObjectSummary> OnParent { get; set; }
 
     private AdminObjectList? _list;
+    private readonly ContainerSelection _selection = new();
+    private bool _moving;
     private string? _query;
     private string? _error;
     private bool _loading = true;
     private bool _advanced;
     private Guid? _loaded = Guid.Empty;
     private int _version;
+    private bool _parentSent;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -90,8 +103,10 @@
     private async Task GoToAsync(int page)
     {
         var version = ++_version;
+        var view = $"{ParentId}|{_advanced}|{_query?.Trim()}|{page}";
         _loading = true;
         _error = null;
+        _selection.Loading(view);
         var user = await GetUserAsync();
         var result = await Admin.GetChildrenAsync(user, ParentId, containersOnly: false, _advanced, _query?.Trim(), page, PageSize, CancellationToken.None);
         if (version != _version)
@@ -102,16 +117,21 @@
         _loading = false;
         if (result.Value is { } value)
         {
-            var first = _list is null;
             _list = value;
-            if (first && value.Parent is { } parent)
+            _selection.Loaded(view, value.Items);
+            if (!_parentSent && value.Parent is { } parent)
             {
+                _parentSent = true;
                 await OnParent.InvokeAsync(parent);
             }
         }
-        else if (!TryHandleSessionError(user, result.ErrorCode))
+        else
         {
-            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            _selection.LoadFailed();
+            if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
         }
     }
 
@@ -125,6 +145,31 @@
     {
         _advanced = value;
         return GoToAsync(0);
+    }
+
+    private async Task MoveSelectedAsync()
+    {
+        // Only what's on screen, loaded and current, and one move at a time.
+        if (_moving || !_selection.CanAct || _selection.Selected.Count == 0)
+        {
+            return;
+        }
+
+        var parent = ParentId;
+        var items = _selection.Selected.ToList();
+        _moving = true;
+        try
+        {
+            if (await MoveObjectsAsync(items) && parent == ParentId)
+            {
+                _selection.Selected.Clear();
+                await GoToAsync(_list?.Page ?? 0);
+            }
+        }
+        finally
+        {
+            _moving = false;
+        }
     }
 
     private void OnRowClick(TableRowClickEventArgs<AdminObjectSummary> args)

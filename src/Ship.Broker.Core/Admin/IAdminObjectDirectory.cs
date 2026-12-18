@@ -65,8 +65,11 @@ public sealed record AdminEntrySearch(
 
 public sealed record AdminEntryPage(IReadOnlyList<AdminEntry> Entries, bool More);
 
-/// <summary>Values to remove and to add for one attribute, as LDAP sends them.</summary>
-public sealed record AdminModification(string Name, IReadOnlyList<byte[]> Remove, IReadOnlyList<byte[]> Add)
+/// <summary>
+/// Values to remove and to add for one attribute, as LDAP sends them. With <see cref="Replace"/>, the attribute's values are
+/// replaced by <see cref="Add"/> instead (for attributes such as pwdLastSet that only take a write of a special value).
+/// </summary>
+public sealed record AdminModification(string Name, IReadOnlyList<byte[]> Remove, IReadOnlyList<byte[]> Add, bool Replace = false)
 {
-    public override string ToString() => $"{nameof(AdminModification)} {{ Name = {Name}, Remove = {Remove.Count}, Add = {Add.Count} }}";
+    public override string ToString() => $"{nameof(AdminModification)} {{ Name = {Name}, Remove = {Remove.Count}, Add = {Add.Count}, Replace = {Replace} }}";
 }

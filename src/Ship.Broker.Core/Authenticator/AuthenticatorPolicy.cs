@@ -117,9 +117,11 @@ public sealed class AuthenticatorPolicy : IValidatableObject
             yield return new ValidationResult("That isn't a date. Write it as 2027-03-31.", [nameof(EnrollmentDeadline)]);
         }
 
-        if (Attribute?.Trim() is { Length: > 0 } attribute && Admin.AdminPolicy.NotForSecrets.Contains(attribute))
+        if (Attribute?.Trim() is { Length: > 0 } attribute && Admin.AdminPolicy.IsReservedFromSecrets(attribute))
         {
-            yield return new ValidationResult($"{attribute} can't hold authenticators: SHIP reads it to decide what's allowed.", [nameof(Attribute)]);
+            yield return new ValidationResult(
+                $"{attribute} can't hold authenticators: SHIP reads it to decide what's allowed, or it holds another secret (a password, LAPS, BitLocker or a key).",
+                [nameof(Attribute)]);
         }
 
         if (PwmFormat && Storage != AuthenticatorStorage.DirectoryAttribute)

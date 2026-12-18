@@ -66,7 +66,7 @@
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
             }
 
-            <MudForm @ref="_form">
+            <MudForm @ref="_form" Disabled="@(_busy || _verifying)">
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">About you</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="4">
@@ -225,6 +225,7 @@
     private bool _loadingPolicy;
     private bool _unavailable;
     private string? _error;
+    private PasswordRefusal? _refusal;
     private RegistrationResult? _result;
 
     // Codes and the proof they earn belong to this page, like a sign-in session, so another browser can't use them.
@@ -270,7 +271,7 @@
         get
         {
             var preview = Preview;
-            return new(Policy, _password, preview?.SamAccountName, preview?.DisplayName, Confirm: _confirm);
+            return new(Policy, _password, preview?.SamAccountName, preview?.DisplayName, Confirm: _confirm) { Refusal = _refusal };
         }
     }
 
@@ -334,6 +335,7 @@
             return;
         }
 
+        var attempted = _password ?? string.Empty;
         await _form.ValidateAsync();
         var request = RegistrationForm.Normalize(Request());
         if (!_form.IsValid)
@@ -374,6 +376,7 @@
             {
                 _result = result.Value;
                 _password = _confirm = null;
+                _refusal = null;
                 _proof = null;
                 return;
             }
@@ -392,10 +395,17 @@
                 return;
             }
 
+            if (result.ErrorCode == PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
+            {
+                _refusal = Check.Refuse(attempted, problems);
+                _error = ShipText.PasswordRefusedMessage(problems);
+                return;
+            }
+
             _error = result.ErrorCode switch
             {
                 BrokerErrorCodes.PasswordRejected or RegistrationErrorCodes.InvalidFields or RegistrationErrorCodes.RateLimited or
-                    RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified => result.ErrorMessage,
+                    RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified or PasswordQualityErrorCodes.RulesUnavailable => result.ErrorMessage,
                 _ => ShipText.Describe(result.ErrorCode, "Your account couldn't be created. Try again later, or ask an administrator."),
             };
         }

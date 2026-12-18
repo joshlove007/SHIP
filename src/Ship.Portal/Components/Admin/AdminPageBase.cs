@@ -34,6 +34,10 @@ public abstract class AdminPageBase : ComponentBase
     [Inject]
     private SessionActivity Activity { get; set; } = default!;
 
+    /// <summary>Tells the directory tree that objects were created, renamed, moved or deleted.</summary>
+    [Inject]
+    private protected DirectoryChanges DirectoryChanges { get; set; } = default!;
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
@@ -70,9 +74,12 @@ public abstract class AdminPageBase : ComponentBase
     }
 
     /// <summary>Asks for a fresh sign-in before starting something the broker would refuse with an older one. False when it can't go ahead now.</summary>
-    private protected async Task<bool> EnsureRecentSignInAsync(bool required)
+    private protected Task<bool> EnsureRecentSignInAsync(bool required) => EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue);
+
+    /// <summary>The same, for actions with their own recent sign-in limit (showing LAPS passwords and BitLocker keys): <paramref name="until"/> is when the session stops counting as recent.</summary>
+    private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until)
     {
-        if (!required || HasRecentSignIn)
+        if (until is { } recent && recent > Time.GetUtcNow())
         {
             return true;
         }
@@ -141,6 +148,84 @@ public abstract class AdminPageBase : ComponentBase
         }
 
         return failed.Count < value.Groups.Count;
+    }
+
+    /// <summary>
+    /// Asks where <paramref name="items"/> go (in the directory tree) and moves them there, confirming first when the admin's
+    /// own account is among them. True when anything moved.
+    /// </summary>
+    private protected async Task<bool> MoveObjectsAsync(IReadOnlyList<AdminObjectSummary> items)
+    {
+        if (items.Count == 0 || !await EnsureRecentSignInAsync(required: items.Any(item => item.IsProtected)))
+        {
+            return false;
+        }
+
+        var principal = await GetUserAsync();
+        var what = items.Count == 1 ? items[0].Name : $"{items.Count} objects";
+        var dialog = await Dialogs.ShowAsync<ContainerPickerDialog>($"Move {what}", new DialogParameters<ContainerPickerDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.Title, $"Move {what}" },
+            { x => x.ActionText, "Move here" },
+            { x => x.Explanation, "Choose the OU or container to move to. Anything protected from accidental deletion stays where it is until that's cleared on its page." },
+            { x => x.Exclude, items.Where(item => AdminObjectUi.IsContainer(item.Kind)).Select(item => item.Id).ToHashSet() },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: AdminObjectSummary destination })
+        {
+            return false;
+        }
+
+        var ids = items.Select(item => item.Id).ToList();
+        var result = await Admin.MoveAsync(principal, ids, destination.Id, confirmSelf: false, CancellationToken.None);
+        if (result.ErrorCode == AdminLifecycleErrorCodes.SelfMoveUnconfirmed)
+        {
+            if (await Dialogs.ShowMessageBoxAsync("Move your own account?", result.ErrorMessage ?? "This includes your own account.", yesText: "Move it anyway", cancelText: "Cancel") != true)
+            {
+                return false;
+            }
+
+            result = await Admin.MoveAsync(principal, ids, destination.Id, confirmSelf: true, CancellationToken.None);
+        }
+
+        var place = destination.Kind == AdminObjectKind.Domain ? destination.Name : $"{destination.Location}/{destination.Name}";
+        return ReportLifecycle(principal, result, items.Count == 1 ? $"{what} moved to {place}." : $"Moved to {place}.");
+    }
+
+    /// <summary>Reports a move or delete: one message when it all worked, one per object that didn't. True when anything was done.</summary>
+    private protected bool ReportLifecycle(ClaimsPrincipal user, BrokerResult<AdminLifecycleResult> result, string success)
+    {
+        if (result.Value is not { } value)
+        {
+            if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+
+            return false;
+        }
+
+        var failed = value.Objects.Where(item => !item.Done).ToList();
+        if (failed.Count < value.Objects.Count)
+        {
+            DirectoryChanges.Notify();
+        }
+
+        if (failed.Count == 0)
+        {
+            Snackbar.Add(success, Severity.Success);
+        }
+        else if (failed.Count < value.Objects.Count)
+        {
+            Snackbar.Add($"{value.Objects.Count - failed.Count} of {value.Objects.Count} done.", Severity.Info);
+        }
+
+        foreach (var item in failed)
+        {
+            Snackbar.Add($"{item.Name}: {ShipText.Describe(item.ErrorCode, item.ErrorMessage)}", Severity.Error);
+        }
+
+        return failed.Count < value.Objects.Count;
     }
 }
 

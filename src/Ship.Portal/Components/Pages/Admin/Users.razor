@@ -2,9 +2,15 @@
 
 <ShipPageTitle Text="Users · Directory admin" />
 
-<div class="ship-admin-title">
-    <MudText Typo="Typo.h4" HtmlTag="h1">Users</MudText>
-    <MudText Class="mud-text-secondary">Find someone by name, username, sign-in name or email, then open them to manage the account.</MudText>
+<div class="ship-admin-title with-action">
+    <div>
+        <MudText Typo="Typo.h4" HtmlTag="h1">Users</MudText>
+        <MudText Class="mud-text-secondary">Find someone by name, username, sign-in name or email, then open them to manage the account.</MudText>
+    </div>
+    @if (Capabilities?.DirectoryObjects != false)
+    {
+        <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">New user</MudButton>
+    }
 </div>
 
 <MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">

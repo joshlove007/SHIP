@@ -18,10 +18,22 @@ public enum AdminChangeOutcome
     /// </summary>
     MustChangeNotPossible,
 
+    /// <summary>
+    /// "Must change at next sign-in" was asked for a user who may not be allowed to change their password (their permissions
+    /// deny it, or SHIP couldn't read them), so they couldn't sign in. Nothing was changed.
+    /// </summary>
+    MayNotChangePassword,
+
     /// <summary>The object changed since it was read: a value to remove was gone, or a single-valued attribute was set meanwhile.</summary>
     Conflict,
 
     /// <summary>Active Directory refused a value (a constraint of the attribute or the object).</summary>
     ValueRejected,
     Failed,
+
+    /// <summary>Another object already has the name (the DN, the sAMAccountName or the UPN).</summary>
+    NameTaken,
+
+    /// <summary>SHIP doesn't make this change: the result wouldn't be what was asked (say, a deny it doesn't remove stays). Nothing was written.</summary>
+    Unsupported,
 }

@@ -55,6 +55,13 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
             ? AsBroker(connection => FindUserBySid(connection, normalized, AccountAttributes) is { } entry ? ToAccount(entry) : null)
             : null, cancellationToken);
 
+    public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        Task.Run(() => NormalizeSid(account.Sid) is { } normalized
+            ? AsBroker(connection => FindUserBySid(connection, normalized, ["givenName", "sn"]) is { } entry
+                ? new PersonNames(Text(entry, "givenName"), Text(entry, "sn"))
+                : new PersonNames(null, null))
+            : new PersonNames(null, null), cancellationToken);
+
     /// <summary>Runs <paramref name="action"/> on a connection bound with the broker's own rights.</summary>
     private static T AsBroker<T>(Func<LdapConnection, T> action)
     {

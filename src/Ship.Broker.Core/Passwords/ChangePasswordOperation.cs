@@ -1,15 +1,19 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Passwords;
 
 /// <summary>
 /// <see cref="BrokerOperations.ChangePassword"/>. Needs the current password, so it goes through the same
-/// <see cref="CredentialGate"/> as sign-in: same throttle, generic answer and timing floor.
+/// <see cref="CredentialGate"/> as sign-in: same throttle, generic answer and timing floor. When SHIP has password rules of
+/// its own, they're checked once the directory has proven the current password and before it changes anything, in the same
+/// bind, so only someone who knows it learns what the rules say about the new one, and no extra bind is spent.
 /// </summary>
-public sealed partial class ChangePasswordOperation(CredentialGate gate, IAccountDirectory directory, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
+public sealed partial class ChangePasswordOperation(
+    CredentialGate gate, IAccountDirectory directory, PasswordQualityChecker quality, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
 {
     public string Name => BrokerOperations.ChangePassword;
 
@@ -23,6 +27,12 @@ public sealed partial class ChangePasswordOperation(CredentialGate gate, IAccoun
             return BrokerRequests.InvalidRequest(request);
         }
 
+        // Refused for everyone alike, before any account is looked up, so it says nothing about the username.
+        if (quality.RulesFor(login, "password change") is not { } rules)
+        {
+            return PasswordQualityVerdict.Unavailable.ToResponse(request);
+        }
+
         var entry = await gate.EnterAsync(login, cancellationToken);
         if (entry.Account is not { } account)
         {
@@ -30,8 +40,26 @@ public sealed partial class ChangePasswordOperation(CredentialGate gate, IAccoun
             return await gate.FailAsync(request, entry, cancellationToken);
         }
 
-        switch (await directory.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword, cancellationToken))
+        // SHIP's rules are checked once the current password is proven, inside the directory's change: on OpenLDAP every
+        // bind with an expired password uses up a grace login, so the check mustn't cost a bind of its own.
+        PasswordQualityVerdict? refused = null;
+        Func<CancellationToken, Task<bool>>? beforeChange = rules.HasRules
+            ? async ct =>
+            {
+                var owner = await PasswordOwner.ReadAsync(directory, account, rules, ct);
+                var verdict = await quality.CheckAsync(rules, input.NewPassword, owner, "password change", ct);
+                refused = verdict.IsAllowed ? null : verdict;
+                return verdict.IsAllowed;
+            }
+            : null;
+
+        switch (await directory.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword, beforeChange, cancellationToken))
         {
+            case PasswordChangeOutcome.Stopped when refused is { } verdict:
+                gate.Succeeded(account);
+                LogPasswordChangeRefused(logger, account.SamAccountName, "the new password breaks the password rules: " + verdict.Codes);
+                return verdict.ToResponse(request);
+
             case PasswordChangeOutcome.Changed:
                 gate.Succeeded(account);
                 LogPasswordChanged(logger, account.SamAccountName);

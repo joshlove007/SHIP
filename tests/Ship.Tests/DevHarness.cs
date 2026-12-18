@@ -16,10 +16,16 @@ namespace Ship.Tests.Hosting;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
 /// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
-/// attribute schema, and a "Big Group" with 2,500 members.
+/// attribute schema, and a "Big Group" with 2,500 members. The computer WS-ANN has a LAPS password and BitLocker recovery
+/// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D). Bob Locked reports to Ann Example (the Organization
+/// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
+/// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
+/// templates). The Queries page has something for most built-in queries to find.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
+/// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
+/// "Password123!" and "Brand-New-Pass-1" as breached.
 /// </summary>
 public class DevHarness
 {
@@ -65,6 +71,27 @@ public class DevHarness
             ["Profile:VerifyRecoveryEmail"] = "Required",
             ["People:Enabled"] = "true",
             ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
+            // Password rules on every new-password form; the breach check asks an in-memory stand-in, never the internet.
+            ["PasswordRules:MinimumLength"] = "12",
+            ["PasswordRules:RejectAccountNames"] = "true",
+            ["PasswordRules:MaxCharacterRun"] = "3",
+            ["PasswordRules:MinimumStrength"] = "Fair",
+            ["PasswordRules:BannedWords:0"] = "example",
+            ["PasswordRules:RejectSeasonsWithYears"] = "true",
+            ["PasswordRules:BreachCheck"] = "Online",
+            // Object templates for the New wizards: users land in Staff with a company and the Staff group.
+            ["AdminTemplates:Templates:0:Name"] = "Staff",
+            ["AdminTemplates:Templates:0:DefaultOu"] = "OU=Staff,DC=example,DC=test",
+            ["AdminTemplates:Templates:0:UpnSuffix"] = "example.test",
+            ["AdminTemplates:Templates:0:Attributes:0:Attribute"] = "company",
+            ["AdminTemplates:Templates:0:Attributes:0:Value"] = "Example Ltd",
+            ["AdminTemplates:Templates:0:Groups:0"] = "Staff",
+            ["AdminTemplates:Templates:1:Name"] = "Team group",
+            ["AdminTemplates:Templates:1:Kind"] = "Group",
+            ["AdminTemplates:Templates:1:DefaultOu"] = "OU=Groups,DC=example,DC=test",
+            ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
+            // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
+            ["AdminLifecycle:AllowSubtreeDelete"] = "true",
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
@@ -80,10 +107,33 @@ public class DevHarness
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
                 services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+                services.AddSingleton<Ship.Broker.Core.PasswordQuality.IPwnedPasswordsRange>(
+                    new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));
             },
             factory: factory);
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
+        // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.
+        var now = DateTimeOffset.UtcNow;
+        portal.Directory.SetEncryptedLaps(FakeDirectory.WorkstationId, "Administrator", "Kq7#vB2m-Lp9@xR4", now.AddDays(-3), now.AddDays(27));
+        portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d"), now.AddDays(-200),
+            "123456-234567-345678-456789-567890-678901-789012-890123");
+        portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"), now.AddDays(-12),
+            "654321-765432-876543-987654-098765-109876-210987-321098");
+        portal.Directory.AddBitLockerKey(FakeDirectory.DomainControllerId, Guid.Parse("0badc0de-0000-4000-8000-000000000001"), now.AddDays(-400),
+            "111111-222222-333333-444444-555555-666666-777777-888888");
+        // The Queries page finds a locked-out user, an expiring password, an old Windows, an inactive account and so on.
+        portal.Directory.AddQuerySamples(DateTimeOffset.UtcNow);
+        // Ann has details a copy takes (Copy on her page), and an empty OU and a small one can be deleted.
+        var ann = portal.Directory.Object(FakeDirectory.Ann.Summary.Id);
+        ann.Values["title"] = ["Engineer"];
+        ann.Values["department"] = ["IT"];
+        ann.Values["l"] = ["Springfield"];
+        ann.Values["profilePath"] = [@"\\files\profiles\ann.example"];
+        ann.Values["manager"] = [FakeDirectory.JoshAsTarget.DistinguishedName];
+        portal.Directory.AddOu("OU=Empty," + FakeDirectory.DomainDn, protectedFromDeletion: true);
+        portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
+        portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));

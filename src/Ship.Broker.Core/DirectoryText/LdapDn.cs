@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Text;
 
-namespace Ship.Ldap;
+namespace Ship.Broker.Core.DirectoryText;
 
 /// <summary>Distinguished names as text: splitting into RDNs and comparing them the way LDAP servers do for SHIP's needs.</summary>
-internal static class LdapDn
+public static class LdapDn
 {
     // Attribute types written as OIDs, as the names Active Directory and OpenLDAP return.
     private static readonly Dictionary<string, string> TypeNames = new(StringComparer.OrdinalIgnoreCase)

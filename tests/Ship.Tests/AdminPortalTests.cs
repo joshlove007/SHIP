@@ -14,6 +14,85 @@ namespace Ship.Tests;
 
 public class AdminPortalTests
 {
+    private static AdminObjectSummary Listed(Guid id, string name, bool enabled = true) =>
+        new(id, AdminObjectKind.User, name, $"CN={name},OU=Staff,DC=example,DC=test", "example.test/Staff", Enabled: enabled);
+
+    [Theory]
+    [InlineData(false, true, null)]
+    [InlineData(false, false, "That query doesn't exist.")]
+    [InlineData(true, true, "That query doesn't exist.")]
+    public void A_query_pages_error_about_the_last_query_goes_when_the_route_changes(bool canRetry, bool routeChanged, string? kept)
+    {
+        Assert.Equal(kept, Ship.Portal.Components.Pages.Admin.QueryRun.ErrorForRoute("That query doesn't exist.", canRetry, routeChanged));
+    }
+
+    [Fact]
+    public void A_new_object_is_only_created_with_the_options_of_the_destination_shown()
+    {
+        var (staff, sales) = (Guid.NewGuid(), Guid.NewGuid());
+        var loaded = Ship.Portal.Components.Pages.Admin.NewObject.OptionsKeyFor(AdminNewObjectKind.OrganizationalUnit, staff);
+
+        // The admin picked Sales while Staff's options are still the last ones loaded.
+        Assert.True(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.OrganizationalUnit, staff));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.OrganizationalUnit, sales));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.Group, staff));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(null, AdminNewObjectKind.OrganizationalUnit, staff));
+    }
+
+    [Theory]
+    [InlineData("1A2B3C4D", "1a2b3c4d", true)]
+    [InlineData("1A2B3C4D", "{1a2b3c4d}", true)]
+    [InlineData("1A2B3C4D", "5E6F7A8B", false)]
+    [InlineData("1A2B3C4D", null, false)]
+    public void Find_with_the_key_already_in_the_address_looks_it_up_again(string query, string? currentId, bool again)
+    {
+        // Navigating to the same address changes nothing, so after a failed lookup Find would never retry.
+        Assert.Equal(again, Ship.Portal.Components.Pages.Admin.BitLockerFind.SearchesAgain(query, currentId));
+    }
+
+    [Fact]
+    public void A_container_selection_is_emptied_for_another_view_and_frozen_while_one_loads_or_after_one_failed()
+    {
+        var selection = new Ship.Portal.Components.Admin.ContainerSelection();
+        var ann = Listed(Guid.NewGuid(), "Ann");
+        Assert.False(selection.CanAct);
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [ann]);
+        selection.Selected.Add(ann);
+        Assert.True(selection.CanAct);
+
+        // The next page: what was selected on this one is gone, and nothing can be moved until it's there.
+        selection.Loading("staff|2");
+        Assert.Empty(selection.Selected);
+        Assert.False(selection.CanAct);
+        selection.Selected.Add(ann);
+        selection.Loaded("staff|2", [Listed(Guid.NewGuid(), "Bob")]);
+        Assert.Empty(selection.Selected);
+
+        selection.Loading("staff|3");
+        selection.LoadFailed();
+        Assert.False(selection.CanAct);
+    }
+
+    [Fact]
+    public void Reloading_the_same_view_keeps_the_selection_as_the_refreshed_objects()
+    {
+        var selection = new Ship.Portal.Components.Admin.ContainerSelection();
+        var id = Guid.NewGuid();
+        var before = Listed(id, "Ann");
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [before]);
+        selection.Selected.Add(before);
+
+        // Ann was disabled meanwhile: a different record, the same object.
+        var after = before with { Enabled = false };
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [after, Listed(Guid.NewGuid(), "Bob")]);
+
+        Assert.Contains(after, selection.Selected);
+        Assert.Same(after, Assert.Single(selection.Selected));
+    }
+
     private const string AdminSession = "portal-session-0123456789";
 
     private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
@@ -117,6 +196,37 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Admins_get_new_menus_and_the_new_object_wizard_with_the_container_checked()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy)
+        {
+            ["AdminTemplates:Templates:0:Name"] = "Staff",
+            ["AdminTemplates:Templates:0:DefaultOu"] = "OU=Staff," + FakeDirectory.DomainDn,
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var users = await GetAsync("/admin/users");
+        var ou = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}"));
+        var wizard = WebUtility.HtmlDecode(await GetAsync($"/admin/new/user?in={FakeDirectory.StaffOuId:D}"));
+        var system = WebUtility.HtmlDecode(await GetAsync($"/admin/new/contact?in={FakeDirectory.SystemContainerId:D}"));
+        var unknown = WebUtility.HtmlDecode(await GetAsync("/admin/new/printer"));
+
+        Assert.Contains("href=\"/admin/new/user\"", users, StringComparison.Ordinal);
+        Assert.Contains("New object in Staff", ou, StringComparison.Ordinal);
+        Assert.Contains("New user", wizard, StringComparison.Ordinal);
+        Assert.Contains("example.test/Staff", wizard, StringComparison.Ordinal);
+        Assert.Contains("Sign-in name", wizard, StringComparison.Ordinal);
+        Assert.Contains("Name (pre-Windows 2000)", wizard, StringComparison.Ordinal);
+        Assert.Contains("Template", wizard, StringComparison.Ordinal);
+        Assert.Contains("system containers", system, StringComparison.Ordinal);
+        Assert.Contains("SHIP can't create that", unknown, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.CreateCalls);
+    }
+
+    [Fact]
     public async Task Where_groups_computers_and_OUs_are_not_offered_the_console_manages_users_only()
     {
         // As in direct LDAP mode, which can't act as the admin.
@@ -130,13 +240,16 @@ public class AdminPortalTests
         var users = await GetAsync("/admin/users");
         var groupsTab = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{ann}?tab=groups"));
         var attributesTab = await GetAsync($"/admin/users/{ann}?tab=attributes");
+        var accountTab = await GetAsync($"/admin/users/{ann}?tab=account");
         var groups = WebUtility.HtmlDecode(await GetAsync("/admin/groups"));
 
         Assert.Contains($"href=\"/admin/users/{ann}\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/new/user\"", users, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin/groups\"", users, StringComparison.Ordinal);
         Assert.DoesNotContain("Browse the directory", users, StringComparison.Ordinal);
         Assert.Contains("the groups are shown only", groupsTab, StringComparison.Ordinal);
         Assert.DoesNotContain("All attributes", attributesTab, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account options", accountTab, StringComparison.Ordinal);
         Assert.Contains("ann.example@example.test", attributesTab, StringComparison.Ordinal);
         Assert.Contains("need the SHIP broker on a domain controller", groups, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.ObjectSearches);
@@ -201,6 +314,71 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Computer_pages_offer_laps_and_bitlocker_without_ever_rendering_a_secret()
+    {
+        const string password = "V3ry-Secret-Laps!";
+        const string recovery = "111111-222222-333333-444444-555555-666666-777777-888888";
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var now = DateTimeOffset.UtcNow;
+        portal.Directory.SetWindowsLaps(FakeDirectory.WorkstationId, "Administrator", password, now.AddDays(-1), now.AddDays(29));
+        portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("1a2b3c4d-1111-2222-3333-444455556666"), now.AddDays(-30), recovery);
+        portal.Directory.SetWindowsLaps(FakeDirectory.DomainControllerId, "Administrator", password, now, now.AddDays(30));
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var laps = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=laps"));
+        var bitLocker = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=bitlocker"));
+        var found = WebUtility.HtmlDecode(await GetAsync("/admin/computers/bitlocker?id=1a2b3c4d"));
+        var notAnId = WebUtility.HtmlDecode(await GetAsync("/admin/computers/bitlocker?id=1a2b"));
+        var dc = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.DomainControllerId:D}?tab=laps"));
+        var computers = await GetAsync("/admin/computers");
+
+        Assert.Contains("Show password", laps, StringComparison.Ordinal);
+        Assert.Contains("Expire now", laps, StringComparison.Ordinal);
+        Assert.Contains("Windows LAPS", laps, StringComparison.Ordinal);
+        Assert.Contains("1A2B3C4D-1111-2222-3333-444455556666", bitLocker, StringComparison.Ordinal);
+        Assert.Contains("Show recovery key", bitLocker, StringComparison.Ordinal);
+        Assert.Contains("1A2B3C4D-1111-2222-3333-444455556666", found, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=bitlocker\"", found, StringComparison.Ordinal);
+        Assert.Contains("Enter the first 8 characters of the key ID", notAnId, StringComparison.Ordinal);
+        Assert.Contains("never shows LAPS passwords of domain controllers", dc, StringComparison.Ordinal);
+        Assert.DoesNotContain("Show password", dc, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/computers/bitlocker\"", computers, StringComparison.Ordinal);
+        Assert.All(new[] { laps, bitLocker, found, dc }, page =>
+        {
+            Assert.DoesNotContain(password, page, StringComparison.Ordinal);
+            Assert.DoesNotContain(recovery, page, StringComparison.Ordinal);
+        });
+        Assert.DoesNotContain(portal.Directory.RequestedAttributes, name => name is "msLAPS-Password" or "msLAPS-EncryptedPassword" or "ms-Mcs-AdmPwd" or "msFVE-RecoveryPassword");
+    }
+
+    [Fact]
+    public async Task A_users_account_and_organization_tabs_show_their_settings_manager_and_direct_reports()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.Object(FakeDirectory.LockedBob.Summary.Id).Values["userWorkstations"] = ["WS-BOB,LAB-01"];
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        var account = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{bob:D}?tab=account", UriKind.Relative), ct));
+        var organization = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{bob:D}?tab=organization", UriKind.Relative), ct));
+        var annOrganization = await browser.GetStringAsync(new Uri($"/admin/users/{ann:D}?tab=organization", UriKind.Relative), ct);
+
+        Assert.Contains("User must change password at next logon", account, StringComparison.Ordinal);
+        Assert.Contains("Do not require Kerberos preauthentication", account, StringComparison.Ordinal);
+        Assert.Contains("Logon hours", account, StringComparison.Ordinal);
+        Assert.Contains("WS-BOB, LAB-01", account, StringComparison.Ordinal);
+        Assert.Contains("Support Engineer", organization, StringComparison.Ordinal);
+        Assert.Contains("Building 2", organization, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{ann:D}\"", organization, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/users/{bob:D}\"", annOrganization, StringComparison.Ordinal);
+        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Users_opened_as_objects_land_on_their_own_page()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
@@ -225,5 +403,17 @@ public class AdminPortalTests
 
         Assert.Contains("sign in again to continue", page, StringComparison.Ordinal);
         Assert.Contains($"value=\"{returnUrl}\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_rename_dialog_keeps_the_current_upn_suffix_in_its_own_spelling()
+    {
+        var (suffixes, selected) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test", "corp.example.test"], "EXAMPLE.TEST");
+        var (added, picked) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test"], "old.example");
+
+        Assert.Equal(["EXAMPLE.TEST", "corp.example.test"], suffixes);
+        Assert.Equal("EXAMPLE.TEST", selected);
+        Assert.Equal(["old.example", "example.test"], added);
+        Assert.Equal("old.example", picked);
     }
 }

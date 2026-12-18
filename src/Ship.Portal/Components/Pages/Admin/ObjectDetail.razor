@@ -27,9 +27,13 @@ else
                 <MudText Typo="Typo.body2" Class="mt-1">@summary.Location</MudText>
                 <div class="mt-3"><ObjectStatusChips Item="summary" IsCritical="details.IsCritical" ProtectedFromDeletion="details.Container?.ProtectedFromAccidentalDeletion" /></div>
             </div>
-            @if (summary.Kind == AdminObjectKind.Computer && CanAct)
-            {
-                <div class="ship-admin-actions">
+            <div class="ship-admin-actions">
+                @if (AdminCreateUi.KindsFor(summary.Kind, summary.DistinguishedName).ToList() is { Count: > 0 } kinds)
+                {
+                    <NewObjectMenu Container="summary.Id" ContainerName="@summary.Name" Kinds="kinds" />
+                }
+                @if (summary.Kind == AdminObjectKind.Computer && CanAct)
+                {
                     @if (summary.Enabled == true)
                     {
                         <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" Disabled="_busy" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
@@ -38,8 +42,9 @@ else
                     {
                         <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Outlined.CheckCircle" Disabled="_busy" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
                     }
-                </div>
-            }
+                }
+                <LifecycleMenu Target="summary" IsCritical="details.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
+            </div>
         </div>
 
         @if (details.IsCritical)
@@ -78,6 +83,12 @@ else
                         break;
                     case "memberof":
                         <MemberOfPanel TargetId="summary.Id" TargetName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+                        break;
+                    case "laps":
+                        <LapsPanel ComputerId="summary.Id" IsProtected="summary.IsProtected" />
+                        break;
+                    case "bitlocker":
+                        <BitLockerPanel ComputerId="summary.Id" />
                         break;
                     case "attributes":
                         <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
@@ -126,6 +137,12 @@ else
             if (kind is AdminObjectKind.Group or AdminObjectKind.Computer or AdminObjectKind.Contact or AdminObjectKind.ServiceAccount)
             {
                 tabs.Add(("memberof", "Member of"));
+            }
+
+            if (kind == AdminObjectKind.Computer)
+            {
+                tabs.Add(("laps", "LAPS"));
+                tabs.Add(("bitlocker", "BitLocker"));
             }
 
             tabs.Add(("attributes", "All attributes"));
@@ -310,8 +327,9 @@ else
 
     private async Task ReloadAsync()
     {
+        var id = Id;
         var principal = await GetUserAsync();
-        var result = await Admin.GetObjectAsync(principal, Id, CancellationToken.None);
+        var result = await Admin.GetObjectAsync(principal, id, CancellationToken.None);
         if (result.Value is { } value && value.Summary.Id == Id)
         {
             Details = value;

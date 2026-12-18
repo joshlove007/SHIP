@@ -275,7 +275,9 @@ A few rules apply to every section:
   are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
-  are refused while `Admin` can't be used, since nobody can be shown not to be an admin. An `Authenticator` section that
+  are refused while `Admin` can't be used, since nobody can be shown not to be an admin. While `PasswordRules` can't be
+  used no new password is accepted anywhere (password changes, recovery, registration, admin resets and new users; event
+  1301), since accepting them without the rules you asked for would fail open; signing in still works. An `Authenticator` section that
   can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` out
   or `false`, or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft
   sign-ins are refused (event 1221) until it's fixed. `Enabled` or `SignIn` written as `null`, an object or a list
@@ -298,6 +300,19 @@ Here is a complete example with every section. Copy the parts you need:
     "RequireApproval": false,
     "VerifyRecoveryEmail": "Required",
     "MaxPerHour": 10
+  },
+  "PasswordRules": {
+    "MinimumLength": 12,
+    "RejectAccountNames": true,
+    "MaxCharacterRun": 3,
+    "MinimumStrength": "Good",
+    "BannedWords": [ "example", "widgetpro" ],
+    "RejectSeasonsWithYears": true,
+    "BreachCheck": "Online",
+    "BreachThreshold": 1,
+    "BreachTimeout": "00:00:05",
+    "WhenBreachCheckFails": "Allow",
+    "AdminResets": "Warn"
   },
   "Recovery": {
     "Enabled": true,
@@ -346,7 +361,31 @@ Here is a complete example with every section. Copy the parts you need:
     "AllowProtectedAccounts": true,
     "AllowAttributeEditing": true,
     "ReadOnlyAttributes": [],
-    "HiddenAttributes": []
+    "HiddenAttributes": [],
+    "AllowLapsReveal": true,
+    "AllowBitLockerReveal": true,
+    "RevealMaxSignInAge": "00:15:00"
+  },
+  "AdminTemplates": {
+    "Templates": [
+      { "Name": "Staff", "Kind": "User", "DefaultOu": "OU=People,DC=example,DC=com", "UpnSuffix": "example.com",
+        "Attributes": [ { "Attribute": "company", "Value": "Example Ltd" } ], "Groups": [ "Staff" ] },
+      { "Name": "Team group", "Kind": "Group", "DefaultOu": "OU=Groups,DC=example,DC=com", "GroupScope": "Universal" }
+    ]
+  },
+  "Queries": {
+    "Enabled": true,
+    "MaxResults": 5000,
+    "AllowBulkActions": true,
+    "MaxBulkObjects": 500,
+    "BulkAttributes": [ "description", "title", "department", "company", "physicalDeliveryOfficeName" ]
+  },
+  "AdminLifecycle": {
+    "AllowDelete": true,
+    "AllowSubtreeDelete": false,
+    "MaxSubtreeDelete": 500,
+    "MaxBulkMove": 100,
+    "CopyAttributes": [ "company", "department", "title", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "c", "co", "countryCode", "manager", "profilePath", "homeDirectory", "homeDrive", "scriptPath" ]
   },
   "People": {
     "Enabled": true,
@@ -385,6 +424,72 @@ Here is a complete example with every section. Copy the parts you need:
   added when it's taken). Registrants only enter their details and a password, and the domain's password policy applies.
 - Accounts are created with the broker's own rights (LocalSystem on the DC). Events 4001 to 4007 record every registration
   and refusal.
+
+### PasswordRules: rules for new passwords
+
+The domain's password policy (length, complexity, history) always applies. These rules come on top, wherever someone
+chooses a new password in SHIP: changing their password, a forgotten password, self-registration, and the passwords admins
+choose for others (resets, new users from the New user wizard, and Copy) as `AdminResets` says. Every rule is off until you
+set it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MinimumLength` | `0` | At least this many characters. Only counts when it's more than the domain's own minimum |
+| `RejectAccountNames` | `false` | Refuses passwords containing the username, given name, surname or any part of the display name of 3 or more characters, ignoring case and look-alikes (`L0v3l@ce` contains `lovelace`). Stricter than the domain's own check, which only looks at the username and display name as typed. For an existing account (a change or a forgotten password) the broker reads `givenName` and `sn` with its own rights; a name it can't read just isn't checked |
+| `MaxCharacterRun` | `0` (off) | The longest run of repeated or consecutive characters allowed: `3` allows `aaa` and `123` but not `aaaa`, `1234` or `dcba`. 1 is refused (every password has runs of 1) |
+| `MinimumStrength` | `Off` | `Weak`, `Fair`, `Good` or `Strong`: the weakest score on the strength meter the broker accepts (see below). `Good` is a sensible choice |
+| `BannedWords` | `[]` | Words no password may contain, ignoring case, spaces in the word and look-alikes (`C0nt0s0` contains `contoso`): your organization's name, products, the town. Each needs 3 or more letters; at most 1,000 |
+| `RejectSeasonsWithYears` | `false` | Refuses a season or month next to a year, such as `Summer2025`, `winter-24` or `2026January` |
+| `BreachCheck` | `Off` | `Online` looks new passwords up in [Have I Been Pwned](https://haveibeenpwned.com/Passwords) (see the privacy notes below); `Offline` searches a hash file you downloaded (`OfflineFile`) |
+| `BreachThreshold` | `1` | Refuses a password seen in breaches at least this many times |
+| `BreachTimeout` | `00:00:05` | How long to wait for the online service, from 1 second to 1 minute |
+| `WhenBreachCheckFails` | `Allow` | What happens when the check can't be done (no answer in time, the file can't be read): `Allow` the password (the other rules still apply) and log event 1302, or `Refuse` it |
+| `OfflineFile` | none | For `Offline`: the full path, on the DC, of the SHA-1 file from the [Have I Been Pwned downloader](https://github.com/HaveIBeenPwned/PwnedPasswordsDownloader) (`pwnedpasswords.txt` from `--single`, sorted by hash), or of the folder of range files it writes without `--single`. The NTLM files (`--ntlm`) don't work. It must be on a local drive (`C:\HIBP\...`; in direct LDAP mode an absolute path in the container): network paths (`\\server\share`), `\\?\` and `\\.\` paths and network drives are refused, when saved and again before every read, since opening one would make the DC's computer account sign in to another machine. The file or folder, every folder above it and every range file must be plain local folders and files with no links: a path through any symbolic link, junction or mount point is refused without following it, even one that leads somewhere local. Let only administrators write to the folder |
+| `AdminResets` | `Warn` | For every password an admin chooses for someone else: a reset, a new user, a copied user. `Warn` shows the admin what the password breaks and lets them use it anyway, for exactly what they were shown (anything new is warned about again; event 1303 records it); `Enforce` refuses it as for everyone else; `Off` leaves them to the domain's rules. Generated passwords follow the rules either way |
+
+What is checked where:
+
+- **In the browser, as you type** (the checklist under every new-password field): the length, names, repeated or consecutive
+  characters, seasons with years and the strength meter, with the same code the broker uses, so the checklist and the broker
+  agree. The banned words are never sent to the portal (the checklist says they're checked when you submit), and neither is
+  anything about breaches.
+- **On the broker, before the password goes to Active Directory:** every rule, banned words and breaches included. A password
+  that breaks one is refused with the rules it breaks, and the checklist marks them until a different password is typed.
+  Then Active Directory applies the domain's own policy as before.
+- **When it's checked:** a password change checks the rules once the current password is proven and before anything
+  changes, in the same bind on OpenLDAP (where every bind with an expired password uses up a ppolicy grace login), so only
+  someone who knows the current password learns anything about the new one and the rules cost no extra bind. Forgotten passwords check after the reset was earned; a refused password keeps the reset for another
+  try. Registration checks against the names the registrant typed (and the username they'd get if it's free) before
+  anything is created, so the answer never depends on other accounts. Admin resets check after the admin and the target
+  are, so nobody else hears about the rules; new and copied users check after everything else about them and before
+  anything is created. The Generate buttons (reset dialog, New user wizard, Copy) make passwords that meet the domain's or
+  the user's fine-grained rules and these, except the banned words and breaches, which the broker checks when the password
+  is submitted like any other.
+- **The strength meter** shows on every new-password field as guidance, whatever the policy says. It's a compact estimator in
+  the style of Dropbox's zxcvbn: it finds what attackers try first (common passwords and words, the person's names, keyboard
+  walks like `qwerty`, repeats, sequences, years and dates, with capitals and look-alikes), estimates the guesses each takes
+  and scores 0 (very weak) to 4 (strong) at 10^3, 10^6, 10^8 and 10^10 guesses. Its word lists are short on purpose: the
+  breach check is what catches real leaked passwords. `MinimumStrength` makes the broker refuse weaker ones too.
+- If this section can't be used (a setting breaks its rules, or `policy.json` can't be read), **no new password is accepted**:
+  password changes, recovery, registration, admin resets and new users are refused (event 1301) and the checklist says SHIP couldn't
+  load the password rules. Accepting passwords without the rules you asked for would fail open. Signing in isn't affected.
+
+Breached passwords and privacy:
+
+- Online, the broker computes the password's SHA-1 hash and sends only its **first 5 characters** to
+  `https://api.pwnedpasswords.com/range/`. The service answers with every breached hash starting with them (hundreds), and
+  the broker looks for the rest of the hash in that answer itself (k-anonymity): neither the password nor its full hash
+  leaves the DC. The `Add-Padding` header makes every answer about the same size, so the encrypted traffic doesn't hint at
+  the prefix either. No API key is needed, and nothing is stored.
+- The broker never logs or keeps the password, its hash or the prefix; events name the account and which rule failed.
+- The DC needs outbound HTTPS to `api.pwnedpasswords.com` for `Online`. At most 8 checks run at once for everyone together,
+  so a flood of anonymous attempts can't become a flood of requests.
+- `Offline` keeps everything on the DC: download the corpus with `haveibeenpwned-downloader pwnedpasswords --single` (tens of gigabytes; or a folder of range files without `--single`),
+  put it on the DC and set `OfflineFile`. The broker finds a hash with a binary search, reading a few kilobytes per check.
+  Refresh it now and then; new breaches aren't in an old copy.
+- **Test the breach check** in Settings looks up a password every breach list has, with the saved settings, so you can see
+  the service answers or the file can be searched (event 1304).
+- In [direct LDAP mode](ldap.md) the portal's container makes these checks, so `OfflineFile` is a path in the container.
 
 ### Recovery: forgotten passwords
 
@@ -787,7 +892,10 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing. Nor can that `Attribute` be one that holds another secret: passwords and keys (the never-read list below, apart from PWM's `pwmResponseSet` and `pwmOtpSecret`) or any LAPS (`msLAPS-*`, `ms-Mcs-AdmPwd*`), BitLocker (`msFVE-*`), KDS (`msKds-*`) or TPM (`msTPM-*`) attribute |
+| `AllowLapsReveal` | `true` | Lets admins show a computer's LAPS password on its LAPS tab. Active Directory's permissions on the LAPS attributes still decide who can read it, and every time it's shown is recorded (event 7300). Set to `false` to remove the Show button everywhere |
+| `AllowBitLockerReveal` | `true` | Lets admins show BitLocker recovery passwords on a computer's BitLocker tab and in Find a BitLocker recovery key, the same way (event 7301). Key IDs and dates are listed either way |
+| `RevealMaxSignInAge` | `00:15:00` | Showing a LAPS password or a BitLocker recovery password needs a sign-in at most this old (1 minute to 8 hours), whatever the session's age for other actions. Older sessions are sent through sign-in first |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
@@ -799,19 +907,114 @@ Besides users, the console has:
   Features, such as System) and each container's contents, a page at a time.
 - **Groups:** search, details (scope and type decoded from `groupType`, email, notes, `managedBy`), members a page at a
   time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
-  group's members, or the groups a user or computer is in). Each group changes in one LDAP modify that ignores members
-  already there or already gone. You can't remove yourself from the admin group here.
+  group's members, or the groups a user or computer is in). Adding changes each group in one LDAP modify that ignores
+  members already there. Removing is strict, so SHIP knows exactly what it removed: the members the group's member list
+  shows go in one modify that fails if one was removed meanwhile, and members it can't show (a hidden or longer list) go
+  one at a time, where one that isn't there is skipped. You can't remove yourself from the admin group here, and after
+  any removal (here or in a bulk action) SHIP checks you're still in the admin group the way the DC works it out; if the
+  membership you removed was how you were in it (a group you're in, nested in the admin group), SHIP puts back what it
+  removed (and nothing else) and says so. Adding a user who must change their password at next sign-in (or whose
+  `pwdLastSet` SHIP can't read) to a group (here or in a bulk action) is checked afterwards: if they could change it
+  before and might not now (the group is denied "Change password" on their account, or SHIP can't tell), they're taken
+  out of that group again, since they couldn't sign in. Groups added as members aren't followed into.
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
   permissions; shown as unknown when the admin can't read them).
+- **LAPS** (a computer's LAPS tab): when its Windows LAPS (`msLAPS-PasswordExpirationTime`) or legacy LAPS
+  (`ms-Mcs-AdmPwdExpirationTime`) password expires, **Show password**, and **Expire now**. The password is only read when
+  the admin clicks Show, as the admin, so the LAPS permissions in Active Directory (`Set-LapsADReadPasswordPermission`, or
+  legacy LAPS's extended rights) decide. An encrypted Windows LAPS password (`msLAPS-EncryptedPassword`) is decrypted on
+  the DC as the admin (DPAPI-NG, `NCryptUnprotectSecret` under S4U), so Windows only decrypts it for an authorized
+  decryptor in the LAPS policy; otherwise SHIP shows the clear-text `msLAPS-Password`, otherwise legacy `ms-Mcs-AdmPwd`.
+  When Windows won't decrypt it, the page says so and names `Get-LapsADPassword -Identity <computer> -AsPlainText`. The
+  portal shows it masked until asked, with a copy button, drops it after 30 seconds and never stores it (the browser
+  also removes it from the page after 30 seconds, and at once when the tab is hidden or left, even if its connection to
+  the portal is gone; BitLocker recovery passwords work the same way); each reveal is
+  event 7300 (who, which computer, which kind of LAPS). Expire now sets the expiry to the current time, like
+  `Set-LapsADPasswordExpirationTime`, as the admin (`Set-LapsADResetPasswordPermission` decides), by removing the exact
+  value read and adding the new one in one modify, so the computer sets a new password the next time it checks in
+  (event 7302). If the computer changed in between, it's read and checked again (it may have become a domain controller)
+  before trying again.
+- **BitLocker** (a computer's BitLocker tab): the recovery keys stored under it (`msFVE-RecoveryInformation` objects, with
+  the key ID and when it was backed up) and **Show recovery key** for each, read as the admin the same way (event 7301
+  names the key ID). **Find a BitLocker recovery key** (Computers) finds keys anywhere in the domain by the first 8
+  characters of the key ID, like ADUC's BitLocker Recovery Password Viewer, and lists them with their computer. A key is
+  only shown for the computer it's stored under.
+- Both need a sign-in at most `RevealMaxSignInAge` old to show anything, follow `AllowProtectedAccounts` for protected
+  computers, and never show or change anything for domain controllers (their DSRM password included). In direct LDAP mode
+  they aren't offered, like the rest of the computer pages.
 - **All attributes** for any object: every attribute its classes allow (from the schema, with superclasses and auxiliary
   classes, plus `allowedAttributes`), set or not, decoded by syntax (SIDs, GUIDs, FILETIME and generalized times as dates,
   intervals, `userAccountControl`, `groupType`, `msDS-SupportedEncryptionTypes` and `sAMAccountType` as named flags, DN
   values as links, binary as hex). "Only ones I can change" uses `allowedAttributesEffective`, read as the admin. Edits wait
   as pending changes, are shown old against new, and are applied together in one LDAP modify as the admin: values to
   remove must still be there (otherwise nothing changes and the admin is asked to reload), and DN values to add are picked
-  by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour.
+  by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour. On the
+  admin group (`Admin:Group`) `groupType` is never changed here or in bulk actions (a distribution group isn't in anyone's
+  sign-in token), nor `sAMAccountName` while the policy names the group by it; nor is the type of any group the acting
+  admin is in, directly or through other groups (their access may run through it; unknown counts as in).
+- **A user's Account tab**, like ADUC's: "User must change password at next logon" (pwdLastSet 0, or -1 to clear it),
+  "User cannot change password", "Password never expires", reversible encryption, disabled, smart card required, "Account
+  is sensitive and cannot be delegated", "Do not require Kerberos preauthentication", Kerberos AES 128 and 256
+  (msDS-SupportedEncryptionTypes), the account's expiry, logon hours and "Log on to". Details:
+  - Account options are changed bit by bit: SHIP deletes the exact userAccountControl (or msDS-SupportedEncryptionTypes)
+    value it just read and adds the new one in one modify, which Active Directory refuses if the value changed meanwhile;
+    then it reads the account again, checks it again (critical, protected, recent sign-in) and retries, up to three times.
+    Options someone else changed in between are kept. A userAccountControl SHIP can't read shows the account as disabled
+    and locks the options. Expiry, logon
+    hours and workstations are replaced only if they're still what the admin saw; otherwise the admin is asked to reload.
+  - "User cannot change password" isn't the PASSWD_CANT_CHANGE bit (Active Directory ignores it): exactly like ADUC, SHIP
+    denies the Change Password right to Everyone and SELF in the account's permissions (allowing it again to clear the
+    option), touching only the account's own entries for that right. The admin needs permission to read and change the
+    account's permissions; when they can't read them the option shows as unknown. Active Directory has no conditional
+    write for permissions and replaces the whole DACL, so SHIP makes the change on a copy read right before writing, then
+    reads it back; if its own entries aren't what it wrote (someone wrote over it at the same moment), it starts again from
+    a fresh read, up to 3 times, and otherwise reports a conflict. Protecting a new object or OU from accidental deletion
+    and clearing that protection write the same way. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
+    shows as on when any entry denies Everyone, SELF, Authenticated Users, the user's own SID or one of their groups
+    (tokenGroups, read with the broker's rights; when that can't be read the option shows as unknown) the right, inherited ones
+    included, and that counts denies of all extended rights (no object type) and of full control too, or when no such
+    entry allows it at all (Windows refuses what nothing allows); if clearing it would leave such an
+    entry SHIP doesn't remove (an inherited one, one that also covers other rights, or one for Authenticated Users),
+    nothing is written and the admin
+    is told to use ADUC's Security tab, so the account is never left reading as unable to change its password.
+  - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
+    turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
+    (the user couldn't sign in) is refused with an explanation, and so is "must change" when SHIP can't read the account's
+    permissions; a password reset with "must change at next sign-in" is refused the same way (checked with the account
+    locked, right before the reset, and resets, the Account tab and attribute edits of one account take turns), an
+    attribute edit that would start a must change (pwdLastSet to 0, or "Password never expires" off with one pending) is
+    refused for a user who may not change their password, a new or copied user that would inherit a deny of changing its password is removed again rather than
+    created having to change it, and while `pwdLastSet` is hidden (so a pending must change can't be
+    seen) neither "Password never expires" is turned off nor "User cannot change password" turned on when changing the
+    password is or may be denied. Reversible encryption and "no preauthentication" are allowed
+    with a strong warning, and event 7401 records them, as it does turning off smart card required or "sensitive".
+  - Logon hours are stored in UTC (bit 0 of the 21 bytes is Sunday 00:00 UTC); the grid shows them in the admin's time
+    zone, as their browser reports it, and says so. Expiry is stored like ADUC does: the FILETIME of the midnight after the
+    chosen day, in the admin's time zone. "Log on to" takes NetBIOS names (up to 15 characters, at most 64 computers).
+  - Changing account options, AES support or "cannot change password" needs a recent sign-in. Admins can't change their own
+    account's settings here (they could lock themselves out). `ReadOnlyAttributes` and `HiddenAttributes` apply (hide
+    `logonHours` and the tab says it's hidden; make `nTSecurityDescriptor` read-only and "cannot change password" can't
+    be changed), and `AllowAttributeEditing` doesn't: it's about the All attributes tab.
+- **A user's Organization tab** (with ADUC's Telephones and Address tabs folded in): job title, department, company,
+  office, manager (picked from the directory, or cleared), phone numbers (telephoneNumber, mobile, homePhone, pager, fax,
+  ipPhone and their "other" lists), notes and the address. Changes are reviewed old against new and applied together in
+  one modify as the admin, with the same checks as All attributes (values to remove must still be there; the manager is
+  picked by objectGUID). The country is shown; since c, co and countryCode belong together it's changed in All attributes.
+  Direct reports are listed (directReports, as the admin can see them, up to 200). Like the Account tab it follows
+  `ReadOnlyAttributes` and `HiddenAttributes`, not `AllowAttributeEditing`.
+- **Resetting a password** shows the rules that apply to that user: their fine-grained password policy (msDS-ResultantPSO,
+  read as the admin; by default only domain admins can read policies, so others see the domain's rules with a note), or
+  the domain's. "Generate" makes a random password with the system's cryptographic generator that meets those rules; it's
+  shown once more with a copy button after the reset, then never again. "Unlock" and "Must change at next sign-in" work as
+  before. "Notify the user" emails the user's recovery email (the address password recovery uses, looked up with the
+  broker's rights by SID and shown to the admin only partly hidden) that an admin, named, reset their password; the email
+  never contains the password, uses the same hourly notice limits as recovery email changes, and a notice that can't be
+  sent never stops the reset (events 7403 to 7406). It's offered only when mail is set up and the user has an address.
+
+The Account and Organization tabs work as the admin (S4U), so like groups, computers and All attributes they aren't offered in
+direct LDAP mode; the reset dialog's rules there are the domain's.
 
 What the console never does, whatever AD would allow:
 
@@ -820,8 +1023,9 @@ What the console never does, whatever AD would allow:
   `ForestDnsZones`) or another domain reads as not found, and searches and the tree leave such objects out.
 
 - **Read secrets.** `unicodePwd`, `userPassword`, `supplementalCredentials`, password history, trust and gMSA passwords,
-  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), the KDS
-  root key that every gMSA password is derived from (`msKds-RootKeyData`), TPM owner
+  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`) and BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`) outside the
+  LAPS and BitLocker tabs' audited Show buttons (the All attributes tab never reads them), the KDS root key that every gMSA
+  password is derived from (`msKds-RootKeyData`), TPM owner
   information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
   (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
   attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and
@@ -829,7 +1033,7 @@ What the console never does, whatever AD would allow:
   from the directory; they're listed but can't be edited. Authenticators kept in the broker's files aren't attributes, so
   the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
 - **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
-  RDN attribute (renaming isn't available yet), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
+  RDN attribute (change those with **Rename**, below), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
   constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
   Members tab, where every member is checked), and binary, SID and DN-with-data values (shown only).
 - **Change critical objects:** `krbtgt` accounts, domain controllers, the domain object, `AdminSDHolder`, and containers
@@ -841,6 +1045,202 @@ A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `
 `msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
 `msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
 groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
+
+**Creating objects.** The **New** menus (on the Users, Groups, Computers and Browse pages, and on every OU and container)
+open a wizard for a user, group, OU, contact or computer account. Everything is created as the signed-in admin (S4U), so
+Active Directory's permissions decide where each admin may create what; direct LDAP mode doesn't offer it.
+
+- **Where:** an OU, an ordinary container (such as Users) or the domain itself. Nothing is created in system containers
+  (System and anything under it, Builtin, LostAndFound, or anything ADUC only shows with Advanced Features), and OUs only go
+  in the domain or another OU.
+- **Names:** the wizard fills in the full name, sign-in name (`first.last`) and pre-Windows 2000 name the way ADUC does,
+  and the sign-in name suffix is the AD DNS domain or one of the forest's UPN suffixes. Every name is checked as it's typed
+  and again when creating: the sAMAccountName anywhere in the domain, including another account's implicit sign-in name
+  (`name@<a suffix of the forest>`), the UPN (and, at one of those suffixes, another account's sAMAccountName before the @),
+  the name in its container (whatever kind of object holds it there), and the email address against `mail` and `proxyAddresses`. This check runs with the broker's
+  rights, so names held by objects the admin can't see still count; it only says which name is taken, never by what.
+- **Users** need a recent sign-in, like a password reset. The account is added disabled, then gets its password (the
+  domain's rules are shown as the admin types it), and only then its final flags (enabled or not, password never expires,
+  must change at next sign-in; the last two can't be combined because Windows ignores "must change" then). If the domain
+  refuses the password, or any step after the add fails, the account is deleted again, so no half-made account is left.
+  Copy on a user's page creates its user with the same code (see AdminLifecycle below).
+- **Groups** get their `groupType` from the scope (domain local, global, universal) and type (security, distribution), with
+  their first members and `managedBy` in the same add. **OUs** are protected from accidental deletion unless the admin
+  unticks it, with the entries ADUC adds: Everyone denied Delete and Delete subtree on the OU (if that fails the OU is
+  removed again), and Everyone denied Delete all child objects on the OU it's in, since Active Directory lets that right on
+  the parent delete an object whatever the object's own entries say. SHIP never changes the domain itself or system
+  containers such as Users, so an OU created directly in one of those is only protected by its own entry, and the wizard
+  says so (ticking the protection again in ADUC adds the other one). Both are written by reading the permissions and writing
+  them back, as ADUC does. **Computers** are pre-staged as ADUC does it (`NAME$`, a workstation account that may join with a blank
+  password); choosing one user or group who may join it isn't offered yet. **Contacts** get their names and email.
+- **Groups to join** come last, each in its own change like the Member of tab (events 7101 and 7102). The same rules apply:
+  protected groups and members need a recent sign-in and follow `AllowProtectedAccounts`. A group that refuses doesn't undo
+  the new object; the wizard says which one.
+- Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
+
+### AdminTemplates: object templates
+
+Named templates the **New** wizards offer, one list for every kind of object. A template only fills in defaults: the object
+is still created as the admin, and the wizard still checks every name.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Templates` | `[]` | The templates, in the order the wizard offers them. Each one has the settings below |
+| `Templates[].Name` | `Template` | Shown in the wizard and the event log; each name once |
+| `Templates[].Kind` | `User` | What it creates: `User`, `Group`, `OrganizationalUnit`, `Contact` or `Computer` |
+| `Templates[].DefaultOu` | none | Distinguished name of the OU or container new objects go to, unless the admin picks another |
+| `Templates[].Attributes` | `[]` | `{ "Attribute": "department", "Value": "Sales" }` pairs set on every object made from it. Only plain descriptive attributes are allowed: for users and contacts `description`, `title`, `department`, `company`, `division`, `physicalDeliveryOfficeName`, `telephoneNumber`, `facsimileTelephoneNumber`, `wWWHomePage`, `info`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co` (and `employeeType` for users); for groups `description`, `info`, `wWWHomePage`; for OUs `description`, `street`, `l`, `st`, `postalCode`, `c`, `co`; for computers `description`, `location` |
+| `Templates[].Groups` | `[]` | Groups (sAMAccountName or distinguished name) new objects join. Not for OUs |
+| `Templates[].UpnSuffix` | the AD DNS domain | Users: the sign-in name suffix the wizard picks first. It must be one of the forest's |
+| `Templates[].MustChangePassword` | `true` | Users: tick "must change the password at next sign-in" |
+| `Templates[].PasswordNeverExpires` | `false` | Users: tick "password never expires" (not together with `MustChangePassword`) |
+| `Templates[].Disabled` | `false` | Users: create the account disabled |
+| `Templates[].GroupScope` | `Global` | Groups: `Global`, `DomainLocal` or `Universal` |
+| `Templates[].SecurityGroup` | `true` | Groups: security group (`true`) or distribution group (`false`) |
+
+- Templates are checked three times. Their own rules when the file is read and when Settings saves them (an attribute that
+  isn't on the list, a name used twice, groups on an OU template, a suffix on anything but a user template). Against the
+  directory, as the admin saving them, before Settings writes them: the default OU and every group must resolve to exactly
+  one object of the right kind, every value must fit its attribute's syntax and range in the schema and be an attribute
+  that kind of object has, and the suffix must be the forest's. And all of that again every time a template is offered or
+  used, since the directory can change: a template whose OU or group no longer resolves can't be used (event 7256), and
+  never falls back to anything else.
+- Its groups are always joined: the wizard shows them, but an admin can't drop them from a template's object. Its values
+  are set in the same add as the object; a description typed in the wizard wins over the template's.
+- If the section breaks its rules when the service starts, only templates are unavailable: the wizard says so, and objects
+  can still be created without one.
+
+### Queries: saved queries and bulk actions
+
+The **Queries** page of the admin console finds what needs attention, exports it as CSV, and changes many objects at once.
+It's on whenever the console is (it needs the broker: direct LDAP mode doesn't offer it, like groups and computers).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Shows the Queries page. When `false`, every query and bulk request is refused |
+| `MaxResults` | `5000` | The most objects one query looks at (100 to 20,000). When more match, the results stop there and say so |
+| `AllowBulkActions` | `true` | Lets admins change many objects at once from query results |
+| `MaxBulkObjects` | `500` | The most objects one bulk action changes (1 to 1,000), counted once duplicates are gone |
+| `BulkAttributes` | `description`, `title`, `department`, `company`, `physicalDeliveryOfficeName` | Attributes the "Set an attribute" action may write, as text. Attributes SHIP never edits, secrets, links (`member`, `manager`, `managedBy`), the recovery email (`otherMailbox`, which would send many accounts' password resets elsewhere at once) and anything that changes how an account signs in (`userPrincipalName`, account flags, delegation, SPNs, `accountExpires`, `logonHours`, `userWorkstations`, `lockoutTime`, `pwdLastSet`, home folder and profile paths, and the attributes that need a recent sign-in in the All attributes tab) are refused |
+
+**Queries.** The built-in pack covers locked-out users, disabled users, passwords expiring within N days (using each
+account's own password policy, `msDS-UserPasswordExpiryTimeComputed`, or the domain's maximum age where that can't be read),
+passwords that never expire, users who never signed in, inactive users and computers (`lastLogonTimestamp`, which only
+replicates every 9 to 14 days, so the shortest window is 15 days), `adminCount=1`, Kerberoastable users (user accounts
+with an SPN), AS-REP roastable users (no Kerberos pre-authentication), unconstrained delegation (domain controllers left
+out), password not required, reversible encryption, empty groups, groups without `managedBy`, and computers by operating
+system or on one without security updates. Each explains why it matters. Admins can also build queries from allow-listed
+attributes (name, email, job title, department, operating system, account flags, group membership including nested groups,
+dates as "more than N days ago" and the like), combine conditions with all/any groups, and save them for themselves or
+shared with every admin.
+
+- The portal only ever names a query (a built-in ID or a saved query's ID) with its parameters, or sends a definition made of
+  allow-listed parts. The broker builds every LDAP filter itself, checks each value (types, ranges, no control characters)
+  and escapes it; groups are named by objectGUID and looked up as the admin. No filter or DN from the portal is used.
+- Queries run as the signed-in admin (S4U), so Active Directory decides what each admin finds. Attributes the `Admin`
+  policy hides (`HiddenAttributes`) are never read, and a query that would compare one is refused, so it can't reveal values.
+- Results are paged, sorted by name and counted after narrowing. CSV downloads quote every cell and put an apostrophe before
+  cells that start with `=`, `+`, `-`, `@`, a tab, a carriage return or a line feed, so a spreadsheet never runs a value as a formula.
+  The broker runs an export once and sends it in parts of about a million characters each (a channel message holds at
+  most 16 MiB), keeping the rest for 5 minutes for the admin who started it; the portal writes the file as the parts
+  arrive and cuts the download off if one is missing. When more objects match than `MaxResults`, or some matches are left
+  out because their objectGUID can't be read, the file's name ends in `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
+  from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
+  minutes for the admin it was made for, made (or renewed) each time Export CSV is clicked; built-in and saved queries
+  keep plain links.
+- Saved queries are kept in `queries.json` in the broker's data folder (SYSTEM and Administrators only), written in one step.
+  Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
+  the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
+
+**Bulk actions** (enable, disable, unlock, add to or remove from a group, move to an OU, set an allow-listed attribute,
+expire the LAPS password) always start with a dry run that lists, for each object, what would change, what's already
+that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes. The
+selection belongs to one run of one query: running another query, changing a parameter or running it again empties it
+(another page of the same results keeps it), and while results load nothing can be selected or changed, so rows still on
+screen from before never end up in a bulk action. Setting an attribute skips objects where it has several values (or
+more than SHIP reads), and leaves any whose value changed after the preview, so only what the admin saw is replaced:
+
+- Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
+  Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
+- The console's rules apply to every object: SHIP never changes critical objects (krbtgt, domain controllers, system
+  containers), protected accounts follow `Admin:AllowProtectedAccounts`, and admins can't disable themselves or remove
+  themselves from the admin group. Primary group memberships, which Windows doesn't list, are recognized.
+- Moving runs the console's Move (see AdminLifecycle below) on each object, with its rules: never into System or Domain
+  Controllers, objects protected from accidental deletion stay put, and so do the admin group when `Admin:Group` names it
+  by DN. At most `AdminLifecycle:MaxBulkMove` objects move at once, counted after the preview, and if that section can't be
+  used, bulk moves are refused like Move. The admin's own account is skipped: Move on its page asks them to confirm.
+- Each object is read and checked again as it's applied, so a change made since the preview is respected. Account flags are
+  changed by removing the exact value read and adding the new one, so a change someone else made meanwhile is never undone.
+  One object failing doesn't stop the rest; each one's result is shown and logged, and every plan ends with one summary event.
+- Expiring LAPS passwords runs the LAPS tab's Expire now on each computer (Windows LAPS, legacy LAPS or both), so each
+  one is also recorded as event 7302. Computers LAPS doesn't manage (no expiry set, or the admin can't read it) are skipped
+  in the preview.
+
+If the `Queries` section can't be used, every query and bulk request is refused (event 2006); the rest of the console keeps
+working.
+
+### AdminLifecycle: copy, rename, move and delete
+
+The console's **More** menu on a user, group, computer, contact or OU page offers Copy (users only), Rename, Move and
+Delete; an OU's Contents tab moves several objects at once. Each runs as the signed-in admin (S4U), so Active Directory's
+own permissions decide; these settings and the rules below only narrow them. None of it is offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowDelete` | `true` | Lets admins delete users, groups, computers, contacts and empty OUs. `false` refuses every delete |
+| `AllowSubtreeDelete` | `false` | Lets admins delete an OU or container together with everything inside it (a user or computer with objects of its own, such as BitLocker recovery information, can always go with them after the same checks) |
+| `MaxSubtreeDelete` | `500` | The most objects (every level) an OU may hold to be deleted with what's inside; 1 to 5000 |
+| `MaxBulkMove` | `100` | The most objects one move takes, counted after duplicates and objects the admin can't see are dropped (for a bulk move, the ones its preview would move); 1 to 500 |
+| `CopyAttributes` | ADUC's list plus job title: `company`, `department`, `title`, `physicalDeliveryOfficeName`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co`, `countryCode`, `manager`, `profilePath`, `homeDirectory`, `homeDrive`, `scriptPath` | What a copy of a user takes from the original. Names, sign-in names, SIDs, email, phone numbers, the recovery email, passwords, security answers and authenticator secrets (`pwm*` and the attributes the policy names), photos, certificates and keys, account flags and memberships are refused here (the section doesn't load with them). Attributes `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes` name, and ones the schema doesn't let SHIP write on a user (only text, numbers and links to objects), are left out |
+
+- **Copy** opens a form filled from the original the way ADUC's Copy is: the same OU, the attributes above (profile and home
+  folder paths show the original's username as `%username%`, which becomes the new one) and the groups the original is
+  directly in that the admin can see (up to 100; the primary group isn't copied, new users start in Domain Users). The
+  admin can change or drop each before creating. Names start empty and nothing identifying is copied. Object templates
+  (`AdminTemplates`) don't apply to a copy: the user being copied is the template. From there a copy is created exactly
+  like a user from the **New** wizard, by the same code: the names are checked the same way (nobody may use the
+  pre-Windows 2000 or sign-in name, or answer to them at sign-in as `name@suffix` for every UPN suffix the forest knows,
+  and nothing in the OU may have the full name), the suffix must be the forest's, the user is added disabled in one LDAP
+  add, then gets its password, then its final flags (turned on unless the admin keeps it disabled, password never expires,
+  must change at next sign-in); if any of those fails, the new user is removed again. The groups come last, each reported
+  on its own (events 7101 and 7102). "Must change at next sign-in" and "Password never expires" exclude each other. Like
+  every new user, a copy needs a recent sign-in, since it sets a password. It's recorded as a creation (7250 to 7257) and
+  as a copy of the original (7201).
+- **Rename** changes the name in the object's DN with a modify DN, and for users their first, last and display names,
+  pre-Windows 2000 name and sign-in name (groups: their pre-Windows 2000 name), checked for uniqueness like Copy. Each
+  name changes by removing the exact value read and adding the new one in one modify, so a change made meanwhile is refused
+  rather than overwritten. The dialog also sends the names it showed: a name left as shown keeps whatever is there now
+  (so a stale dialog doesn't rename the object back), and one someone else changed since the dialog opened is refused.
+  Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
+  pre-Windows 2000 and DNS names (renaming those in AD alone breaks the computer's trust with the domain; rename it in
+  Windows), and the admin group can't be renamed in a way that would stop `Admin:Group` finding it.
+- **Move** takes one or more objects to an OU or container picked in the tree, with a modify DN each. Never into System or
+  Domain Controllers (Users and Computers are fine). Objects SHIP never changes, objects protected from accidental deletion
+  (which Active Directory won't move either; clear that on the object's page first), and the admin group when `Admin:Group`
+  names it by DN, stay where they are and are reported; the rest move. An OU moves with everything inside it, so the broker
+  looks inside first (with its own rights, since the admin may not see everything): it isn't moved or renamed when something
+  inside is critical, or holds protected accounts while `Admin:AllowProtectedAccounts` is off, and protected accounts inside
+  need a recent sign-in. Moving the admin's own account (or an OU holding it) asks the admin to confirm first, since it can
+  change which policies and delegated permissions apply to them.
+- **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside it)
+  and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
+  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, the admin group (or an
+  OU holding it), or a group the admin is a member of, directly or through other groups (or an OU holding one), since
+  their access to the console may run through it; a membership that can't be checked counts as one. An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
+  recent sign-in and is recorded on its own (event 7201). The preview lists every reason SHIP won't delete it, and offers
+  to clear the protection only when that's the only one. Protection inherited from an OU above isn't the object's own,
+  so clearing refuses and says to change it on that OU instead. Active Directory's tree delete removes everything inside an
+  object without checking each one, so the broker reads what's inside with its own rights first: nothing inside may be
+  critical, protected from accidental deletion, protected while `Admin:AllowProtectedAccounts` is off, or hidden from the
+  admin, and there may be no more than `MaxSubtreeDelete` objects. The admin confirms the count (which must still match) and
+  needs a recent sign-in. OUs and containers are only deleted with what's inside when `AllowSubtreeDelete` is on; a user
+  or computer with objects of its own (devices, BitLocker recovery information) goes with them after the same checks, as in
+  ADUC. Deleting a protected account needs a recent sign-in too.
+- Only objects in the domain's own partition are renamed, moved, deleted or used as a destination: never Configuration,
+  Schema or the DNS application partitions, which an objectGUID can also name.
+- Events 7201 to 7204 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
+  passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
+  and the rest of the console don't depend on it.
 
 ### People: finding colleagues
 
@@ -1075,6 +1475,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
 | 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
 | 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
+| **1300s** | | **Password rules** (SHIP's own rules for new passwords, 1300 to 1349) |
+| 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset, new user or copy, by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002, 7251) |
+| 1301 | Error | A new password was refused because the `PasswordRules` settings can't be used, naming the account and where |
+| 1302 | Warning | The breached-password check couldn't be done (no answer in time, the service or file couldn't be read, too many checks at once), with the reason and whether the password was allowed or refused as `WhenBreachCheckFails` says |
+| 1303 | Warning | An admin chose a password that breaks the password rules after being warned (a reset, a new user or a copy), naming the admin, the account, where and the rules |
+| 1304 | Information | An admin used Test the breach check in Settings, with the result |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -1192,10 +1598,58 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
-| 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
+| 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
-| 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, creating objects, or copying, renaming, moving or deleting objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| **7200s** | | **Copy, rename, move and delete** |
+| 7201 | Information | An admin copied a user, renamed, moved or deleted an object, or cleared its protection from accidental deletion: the action and the object's name, objectGUID and DN (for a copy, the new user and the original), never values or passwords |
+| 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, objects inside hidden from the admin, outside the domain partition, the typed name or count didn't match, too many objects, or Active Directory said no) |
+| 7203 | Warning | Active Directory refused renaming, moving or deleting an object, or clearing its protection, with its result code and message |
+| 7204 | Warning | A rename only partly applied: the other names changed but the DN didn't |
+| **7250s** | | **Creating objects** |
+| 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
+| 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
+| 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
+| 7253 | Warning | The domain refused a new user's password; the user was removed again |
+| 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
+| 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |
+| 7256 | Warning | An object template can't be used (its OU or a group doesn't resolve, a value doesn't fit the schema, the suffix isn't the forest's), with what's wrong |
+| 7257 | Error | Creating an object got no clear answer from the directory; it may or may not exist, so it was left for the admin to check |
+| 7258 | Warning | A new OU is protected from accidental deletion, but Everyone couldn't be denied deleting children of its parent, with why; the admin is told |
+| 7259 | Warning | An object was created, but reading it back for the answer failed, with the exception; the answer describes it from the request |
+| 7260 | Error | An object was created, but adding it to a group failed with an error, with the exception; that group is reported as not joined and the rest go on |
+| **7300s** | | **LAPS and BitLocker** |
+| 7300 | Information | An admin was shown a computer's LAPS password: the admin, the computer and which kind (Windows LAPS, encrypted or not, or legacy LAPS). Never the password |
+| 7301 | Information | An admin was shown a BitLocker recovery password: the admin, the computer and the key ID. Never the recovery password |
+| 7302 | Information | An admin expired a computer's LAPS password (Windows LAPS, legacy LAPS or both), on its LAPS tab or with a bulk action |
+| 7303 | Warning | Showing a LAPS password or BitLocker key, or expiring the LAPS password, was refused, with the reason (turned off in the policy, old sign-in, a domain controller or other critical object, a protected computer, not a computer, nothing stored or not readable, encrypted and not decrypted, a key not under that computer, not managed by LAPS, or Active Directory said no) |
+| 7304 | Warning | Windows didn't decrypt an encrypted LAPS password for the admin, with its error code (not an authorized decryptor, or the domain's key couldn't be reached) |
+| 7305 | Error | A stored LAPS password or BitLocker recovery password isn't in the format Windows writes, so it wasn't shown |
+| 7306 | Information | An admin searched BitLocker recovery keys by key ID, with the ID typed and how many were found |
+| **7350s** | | **Saved queries and bulk actions** |
+| 7350 | Information | An admin ran a query, with how many objects it found (and whether it stopped at `Queries:MaxResults`); written for the first page only |
+| 7351 | Information | An admin downloaded a query's results as CSV, with how many rows |
+| 7352 | Warning | A query request was refused, with the reason (queries turned off, unknown query, a parameter or value that doesn't fit, an attribute the policy hides, a group that doesn't exist) |
+| 7353 | Information | An admin saved a query, personal or shared |
+| 7354 | Information | An admin deleted a saved query |
+| 7355 | Error | `queries.json` couldn't be read or written, including the exception; nothing was saved over it |
+| 7360 | Information | An admin previewed a bulk action, with its plan and how many objects would change, are already that way and would be skipped |
+| 7361 | Information | A bulk action changed an object: the action (attribute names, never values), the object and the plan |
+| 7362 | Warning | A bulk action skipped an object when applying it, with why (for example it became protected after the preview) |
+| 7363 | Warning | A bulk action failed on an object, with why (Active Directory denied access, it changed meanwhile, the value was refused) |
+| 7364 | Information | A bulk plan ended (applied, stopped, replaced by a newer preview, expired, or still open when the broker stopped), with how many objects changed, were already that way, were skipped, failed and weren't applied |
+| 7365 | Warning | A bulk request was refused as a whole, with the reason (bulk actions off, no recent sign-in, too many objects, the plan expired, the group or OU can't be used, an attribute that isn't allowed) |
+| 7366 | Error | A bulk action failed on an object with an error, including the exception; the other objects went on |
+| **7400s** | | **A user's Account and Organization tabs, and the reset dialog** |
+| 7401 | Warning | An admin made an account easier to attack: turned on reversible encryption or "Do not require Kerberos preauthentication", or turned off "Smart card is required", "Account is sensitive and cannot be delegated" or Kerberos AES support. The change itself is in 7101 |
+| 7402 | Warning | Account settings only partly applied: some of the attributes and "User cannot change password" (the account's permissions) changed and the rest didn't, with which |
+| 7403 | Information | A user was told at their recovery email that an admin reset their password (never the password) |
+| 7404 | Error | Sending that notice failed |
+| 7405 | Warning | That notice wasn't sent, with the reason (mail isn't set up, no recovery email, hourly notice limits); the reset still happened |
+| 7406 | Warning | The recovery email for that notice couldn't be looked up |
+| 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
+| 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

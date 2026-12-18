@@ -1,7 +1,5 @@
 using System.DirectoryServices.Protocols;
 using System.Globalization;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 
@@ -41,43 +39,50 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
         }), cancellationToken);
 
     public Task<AdminEntryPage> SearchAsync(DirectoryAccount admin, AdminEntrySearch search, CancellationToken cancellationToken) =>
-        Task.Run(() => AsUser(admin, connection =>
+        Task.Run(() => AsUser(admin, connection => SearchEntries(
+            connection, search.Base is { } id ? GuidDn(id) : _baseDn.Value, search.LdapFilter, search.Subtree ? SearchScope.Subtree : SearchScope.OneLevel,
+            search.Attributes, search.MaxEntries)), cancellationToken);
+
+    /// <summary>
+    /// Up to <paramref name="maxEntries"/> entries, read a page at a time with DN values in extended form, and whether there
+    /// were more. A base that doesn't exist (or that the user can't see) finds nothing.
+    /// </summary>
+    private static AdminEntryPage SearchEntries(LdapConnection connection, string baseDn, string filter, SearchScope scope, IReadOnlyCollection<string> attributes, int maxEntries)
+    {
+        var request = new SearchRequest(baseDn, filter, scope, Requested(attributes));
+        request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
+        var paging = new PageResultRequestControl(Math.Min(SearchPageSize, maxEntries + 1));
+        request.Controls.Add(paging);
+        var found = new List<AdminEntry>();
+        var more = false;
+        try
         {
-            var baseDn = search.Base is { } id ? GuidDn(id) : _baseDn.Value;
-            var request = new SearchRequest(baseDn, search.LdapFilter, search.Subtree ? SearchScope.Subtree : SearchScope.OneLevel, Requested(search.Attributes));
-            request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
-            var paging = new PageResultRequestControl(Math.Min(SearchPageSize, search.MaxEntries + 1));
-            request.Controls.Add(paging);
-            var found = new List<AdminEntry>();
-            var more = false;
-            try
+            while (true)
             {
-                while (true)
+                var response = (SearchResponse)connection.SendRequest(request);
+                found.AddRange(response.Entries.Cast<SearchResultEntry>().Select(entry => ToAdminEntry(connection, entry, int.MaxValue, followRanges: false)));
+                var cookie = response.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie;
+                if (found.Count > maxEntries)
                 {
-                    var response = (SearchResponse)connection.SendRequest(request);
-                    found.AddRange(response.Entries.Cast<SearchResultEntry>().Select(entry => ToAdminEntry(connection, entry, int.MaxValue, followRanges: false)));
-                    var cookie = response.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie;
-                    if (found.Count > search.MaxEntries)
-                    {
-                        more = true;
-                        break;
-                    }
-
-                    if (cookie is not { Length: > 0 })
-                    {
-                        break;
-                    }
-
-                    paging.Cookie = cookie;
+                    more = true;
+                    break;
                 }
-            }
-            catch (DirectoryOperationException ex) when (ex.Response?.ResultCode is ResultCode.NoSuchObject or ResultCode.Referral)
-            {
-                return new AdminEntryPage([], false);
-            }
 
-            return new AdminEntryPage([.. found.Take(search.MaxEntries)], more);
-        }), cancellationToken);
+                if (cookie is not { Length: > 0 })
+                {
+                    break;
+                }
+
+                paging.Cookie = cookie;
+            }
+        }
+        catch (DirectoryOperationException ex) when (ex.Response?.ResultCode is ResultCode.NoSuchObject or ResultCode.Referral)
+        {
+            return new AdminEntryPage([], false);
+        }
+
+        return new AdminEntryPage([.. found.Take(maxEntries)], more);
+    }
 
     public Task<DirectorySchema> ReadSchemaAsync(DirectoryAccount admin, CancellationToken cancellationToken)
     {
@@ -122,12 +127,7 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
                     return null;
                 }
 
-                var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
-                var descriptor = new RawSecurityDescriptor(bytes, 0);
-                return descriptor.DiscretionaryAcl?.OfType<QualifiedAce>().Any(ace =>
-                    ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == everyone &&
-                    (ace.AccessMask & DeleteAndDeleteTree) == DeleteAndDeleteTree &&
-                    !(ace is ObjectAce objectAce && objectAce.ObjectAceFlags.HasFlag(ObjectAceFlags.ObjectAceTypePresent))) ?? false;
+                return ProtectedFromDeletion(bytes);
             }
             catch (DirectoryOperationException)
             {
@@ -146,6 +146,12 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
                     var request = new ModifyRequest(GuidDn(target));
                     foreach (var modification in modifications)
                     {
+                        if (modification.Replace)
+                        {
+                            request.Modifications.Add(Values(modification.Name, DirectoryAttributeOperation.Replace, modification.Add));
+                            continue;
+                        }
+
                         if (modification.Remove.Count > 0)
                         {
                             request.Modifications.Add(Values(modification.Name, DirectoryAttributeOperation.Delete, modification.Remove));

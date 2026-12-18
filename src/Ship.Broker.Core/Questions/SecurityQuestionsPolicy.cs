@@ -130,9 +130,11 @@ public sealed class SecurityQuestionsPolicy : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (Attribute?.Trim() is { Length: > 0 } attribute && Admin.AdminPolicy.NotForSecrets.Contains(attribute))
+        if (Attribute?.Trim() is { Length: > 0 } attribute && Admin.AdminPolicy.IsReservedFromSecrets(attribute))
         {
-            yield return new ValidationResult($"{attribute} can't hold security answers: SHIP reads it to decide what's allowed.", [nameof(Attribute)]);
+            yield return new ValidationResult(
+                $"{attribute} can't hold security answers: SHIP reads it to decide what's allowed, or it holds another secret (a password, LAPS, BitLocker or a key).",
+                [nameof(Attribute)]);
         }
 
         if (QuestionsToAsk > QuestionsToSet)

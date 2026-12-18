@@ -32,6 +32,7 @@ Ship.Broker.Core/
   OneTimeCodes/    codes the broker mails to prove someone reads a mailbox
   DirectoryText/   LDAP filter and DN escaping, login names, photo data URLs
   Passwords/       sign-in with a password, password changes, CredentialGate, SignInThrottle
+  PasswordQuality/ SHIP's own rules for new passwords (PasswordRules): PasswordQualityChecker, breached passwords (HIBP)
   Entra/           sign-in with Microsoft Entra ID: token checks, signing keys, account matching
   Registration/    self-registration
   Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
@@ -40,6 +41,9 @@ Ship.Broker.Core/
   Profile/         reading and editing your own profile and photo
   ContactVerification/  confirming a new recovery email with a code (My profile and self-registration)
   Admin/           the directory admin console: users, groups, computers, OUs, the tree and the attribute editor
+  AdminCreate/     creating users, groups, OUs, contacts and computers in the console, and object templates
+  Queries/         saved queries, the built-in query pack and bulk actions in the admin console
+  AdminLifecycle/  the console's Copy (users), Rename, Move and Delete, with their own policy section
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -72,6 +76,10 @@ A feature folder holds everything that belongs to the feature and nothing else:
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
+- **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
+  `PasswordRules`) after its proof is checked and before the directory call, and answers a refusal with
+  `verdict.ToResponse(request)`. The page keeps the refusal as a `PasswordRefusal` on its `PasswordCheck`, so the
+  checklist shows the reasons until the password changes. Admin flows decide warn or enforce from `AdminResets`.
 
 ## Active Directory code
 
@@ -111,11 +119,11 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199, direct LDAP mode
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the broker installer 3100 to 3199, direct LDAP mode
 3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
 its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of

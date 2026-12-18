@@ -20,6 +20,15 @@ public static class AdminDirectoryText
         return $"(&(objectCategory=person)(objectClass=user)(|(displayName=*{value}*)(sAMAccountName=*{value}*)(userPrincipalName=*{value}*)(mail=*{value}*)))";
     }
 
+    /// <summary>
+    /// Whether two DNs name the same object, compared in LDAP's canonical form (escapes decoded, insignificant spaces
+    /// dropped, case aside), so the DN a policy names matches the one the directory returns however it's written. An
+    /// extended DN (<c>&lt;GUID=...&gt;;CN=...</c>) counts by its plain part. False when either isn't a DN.
+    /// </summary>
+    public static bool SameDn(string? left, string? right) =>
+        left is not null && right is not null && left.Contains('=', StringComparison.Ordinal) && right.Contains('=', StringComparison.Ordinal) &&
+        LdapDn.AreEqual(AdminObjectText.ParseLink(left).DistinguishedName, AdminObjectText.ParseLink(right).DistinguishedName);
+
     /// <summary>krbtgt (RID 502) and the per-RODC krbtgt_NNNNN accounts. SHIP never changes them.</summary>
     public static bool IsCriticalAccount(string sid, string samAccountName)
     {
@@ -72,6 +81,14 @@ public static class AdminDirectoryText
         var type = equals > 0 ? top[..equals].Trim() : top;
         return !type.Equals("DC", StringComparison.OrdinalIgnoreCase) &&
                !(type.Equals("CN", StringComparison.OrdinalIgnoreCase) && DistinguishedNames.FirstValue(top).Equals("Configuration", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The DN of an object's parent (everything after its first RDN), or null for a DN with one RDN.</summary>
+    public static string? ParentDn(string distinguishedName)
+    {
+        ArgumentNullException.ThrowIfNull(distinguishedName);
+        var parts = SplitRdns(distinguishedName);
+        return parts.Count > 1 && parts.All(part => part.Length > 0) ? string.Join(',', parts.Skip(1)) : null;
     }
 
     /// <summary>Splits a DN into its RDNs at unescaped commas.</summary>

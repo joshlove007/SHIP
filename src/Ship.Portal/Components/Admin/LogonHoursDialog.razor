@@ -1,0 +1,221 @@
+@using Ship.Core.Directory
+@inject IJSRuntime Browser
+
+@* Logon hours as a week grid in the admin's time zone. Drag across cells (or tap them) to allow or deny hours; with the
+   keyboard, arrows move, Space switches the hour, and Shift with an arrow carries the hour's setting along. Day and hour
+   headers switch a whole row or column. *@
+
+<MudDialog Class="ship-hours-dialog">
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.Schedule" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Logon hours for @Name</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            @if (Zone.Known)
+            {
+                <span>
+                    Active Directory keeps logon hours in UTC. This grid shows them in your time zone, @Zone.Name (@Zone.Offset now).
+                    When daylight saving time starts or ends they stay put in UTC, so they move an hour in local time.
+                    @if (Zone.OffsetMinutes % 60 != 0)
+                    {
+                        <span>Your time zone isn't a whole number of hours from UTC, so each hour here is off by @(Math.Abs(Zone.OffsetMinutes % 60)) minutes.</span>
+                    }
+                </span>
+            }
+            else
+            {
+                <span>Active Directory keeps logon hours in UTC, and SHIP couldn't tell your time zone, so this grid shows UTC.</span>
+            }
+        </MudAlert>
+
+        <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" Class="mb-3">
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="() => Fill(_ => true)">Allow all</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="() => Fill(_ => false)">Deny all</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="() => Fill(hour => hour / 24 is >= 1 and <= 5 && hour % 24 is >= 8 and < 18)">Weekdays, 8 AM to 6 PM</MudButton>
+        </MudStack>
+
+        <div class="ship-hours" role="grid" aria-label="Logon hours, one cell per hour" aria-describedby="ship-hours-help" @ref="_grid"
+             @onpointerup="EndDrag" @onpointerleave="EndDrag" @onpointercancel="EndDrag">
+            <div class="ship-hours-row" role="row">
+                <span class="ship-hours-corner" role="columnheader"><span class="ship-sr-only">Day</span></span>
+                @foreach (var hour in Enumerable.Range(0, 24))
+                {
+                    <span class="ship-hours-head" role="columnheader">
+                        <button type="button" class="ship-hours-toggle" title="@($"Switch {Clock(hour)} on every day")" aria-label="@($"Switch {Clock(hour)} on every day")"
+                                @onclick="() => ToggleHour(hour)">@(hour % 3 == 0 ? hour.ToString(System.Globalization.CultureInfo.InvariantCulture) : null)</button>
+                    </span>
+                }
+            </div>
+            @foreach (var day in Enumerable.Range(0, 7))
+            {
+                <div class="ship-hours-row" role="row">
+                    <span class="ship-hours-day" role="rowheader">
+                        <button type="button" class="ship-hours-toggle" aria-label="@($"Switch all of {Days[day]}")" title="@($"Switch all of {Days[day]}")"
+                                @onclick="() => ToggleDay(day)">@Days[day][..3]</button>
+                    </span>
+                    @foreach (var hour in Enumerable.Range(0, 24))
+                    {
+                        var index = (day * 24) + hour;
+                        var allowed = _hours[index];
+                        <span class="@CellClass(index)" role="gridcell" aria-selected="@(allowed ? "true" : "false")" tabindex="@(index == _active ? 0 : -1)"
+                              aria-label="@($"{Days[day]} {Clock(hour)} to {Clock((hour + 1) % 24)}: {(allowed ? "allowed" : "denied")}")" @ref="_cells[index]"
+                              @onpointerdown="e => StartDrag(index, e)" @onpointerenter="() => DragOver(index)" @onkeydown="e => KeyDown(index, e)" @onfocus="() => _active = index"></span>
+                    }
+                </div>
+            }
+        </div>
+        <MudStack Row="true" Spacing="3" Class="mt-2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <span class="ship-hours-key"><span class="ship-hours-cell on" aria-hidden="true"></span> Allowed</span>
+            <span class="ship-hours-key"><span class="ship-hours-cell" aria-hidden="true"></span> Denied</span>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary" id="ship-hours-help">
+                Drag or tap to switch hours. With the keyboard: arrows move, Space switches, Shift and an arrow carries the setting along.
+            </MudText>
+        </MudStack>
+        @if (_hours.All(allowed => !allowed))
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">With no hours allowed, the account can't sign in at all.</MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Done">Use these hours</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly string[] Days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+    /// <summary>The hours picked: a logonHours value (UTC), null for any time.</summary>
+    public sealed record Result(string? LogonHours);
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    /// <summary>The logonHours value to start from (UTC hex), null for any time.</summary>
+    [Parameter]
+    public string? LogonHours { get; set; }
+
+    [Parameter, EditorRequired]
+    public BrowserTime Zone { get; set; } = BrowserTime.Utc;
+
+    [Parameter]
+    public string Name { get; set; } = "this account";
+
+    private readonly ElementReference[] _cells = new ElementReference[AccountRestrictions.HoursPerWeek];
+    private bool[] _hours = new bool[AccountRestrictions.HoursPerWeek];
+    private ElementReference _grid;
+    private int _active;
+    private bool _dragging;
+    private bool _paint;
+    private bool _focus;
+
+    protected override void OnInitialized() =>
+        _hours = AccountRestrictions.Shift(AccountRestrictions.Hours(LogonHours), Zone.GridShift);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                await Browser.InvokeVoidAsync("ship.gridKeys", _grid);
+            }
+            catch (JSException)
+            {
+                // Arrow keys then also scroll the dialog; the grid still works.
+            }
+        }
+
+        if (_focus)
+        {
+            _focus = false;
+            await _cells[_active].FocusAsync();
+        }
+    }
+
+    private string CellClass(int index) => $"ship-hours-cell{(_hours[index] ? " on" : null)}{(index == _active ? " active" : null)}";
+
+    private static string Clock(int hour) => $"{hour:D2}:00";
+
+    private void Fill(Func<int, bool> allowed)
+    {
+        for (var i = 0; i < _hours.Length; i++)
+        {
+            _hours[i] = allowed(i);
+        }
+    }
+
+    private void ToggleDay(int day)
+    {
+        var value = !Enumerable.Range(day * 24, 24).All(i => _hours[i]);
+        Fill(i => i / 24 == day ? value : _hours[i]);
+    }
+
+    private void ToggleHour(int hour)
+    {
+        var value = !Enumerable.Range(0, 7).All(day => _hours[(day * 24) + hour]);
+        Fill(i => i % 24 == hour ? value : _hours[i]);
+    }
+
+    private void StartDrag(int index, PointerEventArgs e)
+    {
+        if (e.Button != 0)
+        {
+            return;
+        }
+
+        _dragging = true;
+        _paint = !_hours[index];
+        _hours[index] = _paint;
+        _active = index;
+    }
+
+    private void DragOver(int index)
+    {
+        if (_dragging)
+        {
+            _hours[index] = _paint;
+        }
+    }
+
+    private void EndDrag() => _dragging = false;
+
+    private void KeyDown(int index, KeyboardEventArgs e)
+    {
+        var (day, hour) = (index / 24, index % 24);
+        var next = e.Key switch
+        {
+            "ArrowLeft" => hour > 0 ? index - 1 : index,
+            "ArrowRight" => hour < 23 ? index + 1 : index,
+            "ArrowUp" => day > 0 ? index - 24 : index,
+            "ArrowDown" => day < 6 ? index + 24 : index,
+            "Home" => day * 24,
+            "End" => (day * 24) + 23,
+            _ => -1,
+        };
+
+        if (e.Key is " " or "Enter")
+        {
+            _hours[index] = !_hours[index];
+            return;
+        }
+
+        if (next < 0 || next == index)
+        {
+            return;
+        }
+
+        if (e.ShiftKey)
+        {
+            _hours[next] = _hours[index];
+        }
+
+        _active = next;
+        _focus = true;
+    }
+
+    private void Done() => Dialog.Close(DialogResult.Ok(new Result(AccountRestrictions.LogonHours(AccountRestrictions.Shift(_hours, -Zone.GridShift)))));
+}

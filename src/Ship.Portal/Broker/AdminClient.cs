@@ -74,11 +74,27 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
         broker.CallAsync<AdminUserDetails>(AdminOperations.GetUser, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
     public Task<BrokerResult<AdminUserDetails>> ResetPasswordAsync(
-        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
+        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, IReadOnlyList<string>? acceptProblems, CancellationToken cancellationToken, bool notify = false) =>
         broker.CallAsync<AdminUserDetails>(
             AdminOperations.ResetPassword,
-            new AdminPasswordResetRequest(ShipClaims.ToSessionRequest(user), Target(id), newPassword, mustChangeAtNextSignIn, unlock),
+            new AdminPasswordResetRequest(ShipClaims.ToSessionRequest(user), Target(id), newPassword, mustChangeAtNextSignIn, unlock, acceptProblems, notify),
             cancellationToken);
+
+    /// <summary>The rules a new password for this user must meet, and where a reset notice would go.</summary>
+    public Task<BrokerResult<AdminPasswordRules>> GetPasswordRulesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPasswordRules>(AdminAccountOperations.PasswordRules, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminAccountTab>> GetAccountAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Get, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminAccountTab>> ChangeAccountAsync(ClaimsPrincipal user, Guid id, AdminAccountState seen, AdminAccountState wanted, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Change, new AdminAccountChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), seen, wanted), cancellationToken);
+
+    public Task<BrokerResult<AdminOrganizationTab>> GetOrganizationAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminOrganizationTab>(AdminAccountOperations.GetOrganization, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminOrganizationTab>> ChangeOrganizationAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminOrganizationTab>(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), edits), cancellationToken);
 
     public Task<BrokerResult<AdminUserDetails>> UnlockAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.Unlock, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
@@ -128,6 +144,69 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
 
         return result;
     }
+
+    public Task<BrokerResult<AdminLapsStatus>> GetLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLapsStatus>(AdminSecretOperations.Laps, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    /// <summary>The LAPS password, for showing it once; callers keep it only while it's on screen.</summary>
+    public Task<BrokerResult<AdminLapsPassword>> RevealLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLapsPassword>(AdminSecretOperations.RevealLaps, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    public Task<BrokerResult<AdminLapsStatus>> ExpireLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLapsStatus>(AdminSecretOperations.ExpireLaps, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    public Task<BrokerResult<AdminBitLockerKeyList>> GetBitLockerKeysAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminBitLockerKeyList>(AdminSecretOperations.BitLockerKeys, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    /// <summary>A BitLocker recovery password, for showing it once; callers keep it only while it's on screen.</summary>
+    public Task<BrokerResult<AdminBitLockerPassword>> RevealBitLockerAsync(ClaimsPrincipal user, Guid computer, Guid key, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminBitLockerPassword>(AdminSecretOperations.RevealBitLocker,
+            new AdminBitLockerKeyRequest(ShipClaims.ToSessionRequest(user), Target(computer), Target(key)), cancellationToken);
+
+    public Task<BrokerResult<AdminBitLockerKeyList>> FindBitLockerKeysAsync(ClaimsPrincipal user, string keyId, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminBitLockerKeyList>(AdminSecretOperations.FindBitLocker, new AdminBitLockerSearchRequest(ShipClaims.ToSessionRequest(user), keyId), cancellationToken);
+
+    /// <summary>What the New wizard offers for <paramref name="kind"/>, and whether <paramref name="parent"/> can hold it.</summary>
+    public Task<BrokerResult<AdminCreateOptions>> GetCreateOptionsAsync(ClaimsPrincipal user, AdminNewObjectKind kind, Guid? parent, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminCreateOptions>(AdminCreateOperations.Options,
+            new AdminCreateOptionsRequest(ShipClaims.ToSessionRequest(user), kind, parent is { } id ? Target(id) : null), cancellationToken);
+
+    public Task<BrokerResult<AdminNameCheck>> CheckNamesAsync(
+        ClaimsPrincipal user, AdminNewObjectKind kind, Guid? parent, string? name, string? samAccountName, string? userPrincipalName, string? mail, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminNameCheck>(AdminCreateOperations.CheckNames,
+            new AdminNameCheckRequest(ShipClaims.ToSessionRequest(user), kind, parent is { } id ? Target(id) : null, name, samAccountName, userPrincipalName, mail), cancellationToken);
+
+    /// <summary>Creates the object; <paramref name="request"/>'s session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminCreateResult>> CreateAsync(ClaimsPrincipal user, AdminCreateRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminCreateResult>(AdminCreateOperations.Create, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminUserCopyTemplate>> GetCopyTemplateAsync(ClaimsPrincipal user, Guid source, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserCopyTemplate>(AdminLifecycleOperations.CopyTemplate, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(source)), cancellationToken);
+
+    /// <summary>Creates the copy; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminUserCopyResult>> CopyUserAsync(ClaimsPrincipal user, AdminUserCopyRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserCopyResult>(AdminLifecycleOperations.CopyUser, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminUpnSuffixes>> GetUpnSuffixesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUpnSuffixes>(AdminLifecycleOperations.UpnSuffixes, ShipClaims.ToSessionRequest(user), cancellationToken);
+
+    /// <summary>Renames an object; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminObjectDetails>> RenameAsync(ClaimsPrincipal user, AdminRenameRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminLifecycleResult>> MoveAsync(ClaimsPrincipal user, IEnumerable<Guid> targets, Guid destination, bool confirmSelf, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(ShipClaims.ToSessionRequest(user), [.. targets.Select(Target)], Target(destination), confirmSelf), cancellationToken);
+
+    public Task<BrokerResult<AdminDeletePreview>> GetDeletePreviewAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminLifecycleResult>> DeleteAsync(ClaimsPrincipal user, Guid id, string confirmText, bool subtree, int? confirmChildCount, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Delete,
+            new AdminDeleteRequest(ShipClaims.ToSessionRequest(user), Target(id), confirmText, subtree, confirmChildCount), cancellationToken);
+
+    public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
     private static string Target(Guid id) => id.ToString("D");
 

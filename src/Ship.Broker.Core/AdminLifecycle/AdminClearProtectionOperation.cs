@@ -1,0 +1,81 @@
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.AdminLifecycle;
+
+/// <summary>
+/// <see cref="AdminLifecycleOperations.ClearDeletionProtection"/>: clears "Protect object from accidental deletion", as the
+/// admin, as a step of its own before a move or delete. It removes a safeguard, so it needs a recent sign-in, and it's audited
+/// on its own. Returns the delete preview as it is afterwards.
+/// </summary>
+public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IBrokerOperation
+{
+    private const string Action = "clear protection from accidental deletion";
+
+    public string Name => AdminLifecycleOperations.ClearDeletionProtection;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<AdminObjectRequest>(request, out var input) || AdminTarget.Parse(input.Target) is not { } target)
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (admin, refusal) = await actions.EnterAsync(request, input.Session, cancellationToken);
+        if (admin is null)
+        {
+            return refusal!;
+        }
+
+        // Read before anything changes: if the section can't be used, the request is refused with nothing cleared.
+        var policy = actions.Policy;
+        var (state, missing) = await actions.ReadAsync(request, admin, target, Action, cancellationToken);
+        if (state is null)
+        {
+            return missing!;
+        }
+
+        if (!AdminLifecycleText.IsLifecycleKind(state.Details.Summary.Kind) || AdminLifecycleText.IsInSystemArea(state.Entry.DistinguishedName))
+        {
+            return actions.Check(request, admin, state, Action, needsRecentSignIn: false) ??
+                   actions.Refuse(request, admin, Action, state, AdminErrorCodes.WrongKind, "SHIP doesn't change this kind of object.", "not something SHIP moves or deletes");
+        }
+
+        if (actions.Check(request, admin, state, Action, needsRecentSignIn: true) is { } refused)
+        {
+            return refused;
+        }
+
+        if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) != false)
+        {
+            var outcome = await actions.Directory.ClearDeletionProtectionAsync(admin.Account, state.Id, cancellationToken);
+            if (outcome == AdminChangeOutcome.Unsupported)
+            {
+                return Inherited(request, admin, state);
+            }
+
+            if (outcome != AdminChangeOutcome.Done)
+            {
+                return actions.Failed(request, admin, Action, state, outcome);
+            }
+
+            // Checked again: protection passed down from an OU above isn't the object's own, so clearing doesn't remove it.
+            if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) == true)
+            {
+                actions.Done(admin, Action, AdminLifecycleActions.Label(state), "its own protection was removed, but it still inherits protection from above");
+                return Inherited(request, admin, state);
+            }
+
+            actions.Done(admin, Action, AdminLifecycleActions.Label(state), "it can be moved and deleted now");
+        }
+
+        var plan = await deletions.PlanAsync(admin, state, policy, cancellationToken);
+        return BrokerResponse.Ok(request.Id, plan.Preview);
+    }
+
+    private BrokerResponse Inherited(BrokerRequest request, AdminSession admin, AdminObjectState state) =>
+        actions.Refuse(request, admin, Action, state, AdminLifecycleErrorCodes.ProtectedFromDeletion,
+            "This object is still protected from accidental deletion because it inherits that from an OU above it. Change it on that OU (in ADUC, the Everyone entry denying Delete on its Security tab) and try again.",
+            "the protection is inherited from a parent");
+}

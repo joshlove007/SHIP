@@ -2,7 +2,8 @@
 @implements IDisposable
 
 @* The domain as a tree: OUs and containers, loaded one level at a time as they're opened. The filter box finds OUs and
-   containers anywhere by name instead. It loads once the page is interactive, so prerendering never asks the broker. *@
+   containers anywhere by name instead. It loads once the page is interactive, so prerendering never asks the broker, and
+   reads its open levels again whenever the console creates, renames, moves or deletes something (DirectoryChanges). *@
 
 <nav class="ship-tree" aria-label="Directory tree">
     <div class="ship-tree-tools">
@@ -96,6 +97,7 @@
     private bool _advanced;
     private Guid? _current;
     private int _filterVersion;
+    private int _refreshVersion;
 
     private RenderFragment Node(AdminObjectSummary item, int depth) =>
         @<li>
@@ -151,6 +153,7 @@
     {
         _current = CurrentObject();
         Navigation.LocationChanged += OnLocationChanged;
+        DirectoryChanges.Changed += OnDirectoryChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -265,5 +268,66 @@
         StateHasChanged();
     });
 
-    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+    private void OnDirectoryChanged() => _ = InvokeAsync(async () =>
+    {
+        await RefreshAsync();
+        StateHasChanged();
+    });
+
+    /// <summary>
+    /// Reads every level that was loaded again, keeping what's open; levels of containers that are gone are dropped. A
+    /// newer refresh, or a change of the Advanced switch, makes an older one stop.
+    /// </summary>
+    private async Task RefreshAsync()
+    {
+        if (_root is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_filter))
+        {
+            await OnFilterChanged(_filter);
+        }
+
+        var version = ++_refreshVersion;
+        var advanced = _advanced;
+        var user = await GetUserAsync();
+        foreach (var (id, branch) in _branches.ToList())
+        {
+            if (branch.Loading)
+            {
+                continue;
+            }
+
+            var result = await Admin.GetChildrenAsync(user, id, containersOnly: true, advanced, null, 0, PageSize, CancellationToken.None);
+            if (version != _refreshVersion || advanced != _advanced || !_branches.TryGetValue(id, out var current) || current != branch)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                branch.Items.Clear();
+                branch.Items.AddRange(value.Items);
+                branch.HasMore = value.HasMore;
+                branch.Page = 0;
+                branch.Failed = false;
+            }
+            else if (result.ErrorCode == AdminErrorCodes.NotFound)
+            {
+                _branches.Remove(id);
+            }
+            else if (TryHandleSessionError(user, result.ErrorCode))
+            {
+                return;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        DirectoryChanges.Changed -= OnDirectoryChanged;
+    }
 }

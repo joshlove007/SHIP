@@ -46,6 +46,171 @@ public class AdminObjectTests
     private static List<string> Values(FakeDirectory.FakeObject item, string name) => item.Values.GetValueOrDefault(name) ?? [];
 
     [Fact]
+    public async Task The_admin_groups_name_isnt_changed_in_the_attribute_editor_while_the_policy_finds_it_by_that_name()
+    {
+        var session = await SignInAsync();
+
+        var response = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("sAMAccountName", [FakeDirectory.AdminGroup], ["SHIP Admins Old"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Equal([FakeDirectory.AdminGroup], _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["sAMAccountName"]);
+    }
+
+    [Fact]
+    public async Task Removing_the_group_an_admin_is_in_the_admin_group_through_is_put_back()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        var session = await SignInAsync();
+
+        // Ann isn't in the admin group: putting the members back mustn't add her.
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.Ann.Summary.Id)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.False(outcome.Done);
+        Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains(staffDn, _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"]);
+        Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
+        Assert.DoesNotContain(_directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"],
+            member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_removal_the_member_list_cant_show_is_still_put_back_when_it_takes_the_admin_out()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        // The admin group's member list stops before Staff.
+        _directory.ValueLimits["member"] = 0;
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.Ann.Summary.Id)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, AdminErrorCodes.SelfAction), (outcome.Done, outcome.ErrorCode));
+        Assert.Equal(AdminConsoleAccess.PutBackMessage, outcome.ErrorMessage);
+        Assert.Contains(staffDn, _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"]);
+        Assert.DoesNotContain(_directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"],
+            member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_member_someone_else_removed_meanwhile_is_not_put_back()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Add(staffDn);
+        admins.Add(FakeDirectory.Ann.DistinguishedName);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => admins.Remove(FakeDirectory.Ann.DistinguishedName);
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.Ann.Summary.Id)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.False(outcome.Done);
+        Assert.NotEqual(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains(staffDn, admins);
+        Assert.DoesNotContain(FakeDirectory.Ann.DistinguishedName, admins);
+    }
+
+    [Fact]
+    public async Task The_admin_groups_type_isnt_changed_in_the_attribute_editor_or_in_bulk()
+    {
+        _policy["Queries:BulkAttributes:0"] = "groupType";
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId);
+        // Named by DN, so only the type is guarded.
+        _policy["Admin:Group"] = admins.DistinguishedName;
+        _directory.GroupMembers[admins.DistinguishedName] = [FakeDirectory.Josh.Sid];
+        var before = admins.Text("groupType")!;
+        var staffType = _directory.Object(FakeDirectory.StaffGroupId).Text("groupType")!;
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("groupType", [before], ["2"]));
+        var preview = await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.SetAttribute,
+            [Id(FakeDirectory.ShipAdminsGroupId), Id(FakeDirectory.StaffGroupId)], null, null, "groupType", "2"));
+        var staff = await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("groupType", [staffType], ["2"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, edit.ErrorCode);
+        var items = preview.PayloadAs<AdminBulkPlan>()!.Items;
+        var adminItem = items.Single(item => item.Id == FakeDirectory.ShipAdminsGroupId);
+        Assert.Equal(AdminBulkItemState.Skip, adminItem.State);
+        Assert.Contains("runs the directory admin console", adminItem.Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkItemState.Change, items.Single(item => item.Id == FakeDirectory.StaffGroupId).State);
+        Assert.True(staff.Success, staff.ErrorMessage);
+        Assert.Equal(before, admins.Text("groupType"));
+    }
+
+    [Fact]
+    public async Task A_user_who_must_change_their_password_is_taken_out_of_a_group_that_denies_it_again()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        var dave = _directory.AddObjectUser($"CN=Dave New,OU=Staff,{FakeDirectory.DomainDn}", "dave.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(dave).Values["pwdLastSet"] = ["133000000000000000"];
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl), Id(dave)], true));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.ErrorCode));
+        Assert.Contains("Carl New must change their password", outcome.ErrorMessage, StringComparison.Ordinal);
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", members);
+        Assert.Contains($"CN=Dave New,OU=Staff,{FakeDirectory.DomainDn}", members);
+    }
+
+    [Fact]
+    public async Task The_type_of_a_group_the_admin_is_in_isnt_changed_in_the_attribute_editor_or_in_bulk()
+    {
+        _policy["Queries:BulkAttributes:0"] = "groupType";
+        var staff = _directory.Object(FakeDirectory.StaffGroupId);
+        _directory.GroupMembers[staff.DistinguishedName] = [FakeDirectory.Josh.Sid];
+        var before = staff.Text("groupType")!;
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("groupType", [before], ["2"]));
+        var preview = await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.SetAttribute,
+            [Id(FakeDirectory.StaffGroupId)], null, null, "groupType", "2"));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, edit.ErrorCode);
+        Assert.Equal(AdminBulkItemState.Skip, Assert.Single(preview.PayloadAs<AdminBulkPlan>()!.Items).State);
+        Assert.Equal(before, staff.Text("groupType"));
+    }
+
+    [Fact]
+    public async Task An_add_only_takes_out_again_users_it_made_members()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        var ann = FakeDirectory.Ann.Summary.Id;
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(ann).Values["pwdLastSet"] = ["0"];
+        var session = await SignInAsync();
+        // After the add SHIP can't tell whether either may change their password; Ann was in Staff already.
+        _directory.BeforeNextModify = () =>
+        {
+            _directory.PermissionsUnreadable.Add(carl);
+            _directory.PermissionsUnreadable.Add(ann);
+        };
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl), Id(ann)], true));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, outcome.ErrorCode);
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", members);
+        Assert.Contains(FakeDirectory.Ann.DistinguishedName, members);
+    }
+
+    [Fact]
     public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
@@ -349,7 +514,7 @@ public class AdminObjectTests
         Assert.False(attributes["memberOf"].IsWritable);
         Assert.Contains("back link", attributes["memberOf"].ReadOnlyReason, StringComparison.Ordinal);
         Assert.False(attributes["objectSid"].IsWritable);
-        Assert.Contains("renaming", attributes["cn"].ReadOnlyReason, StringComparison.Ordinal);
+        Assert.Contains("Rename", attributes["cn"].ReadOnlyReason, StringComparison.Ordinal);
         Assert.True(attributes["canonicalName"].IsLoaded);
         Assert.False(attributes["tokenGroups"].IsLoaded);
         Assert.False(attributes["unicodePwd"].IsLoaded);
@@ -455,6 +620,28 @@ public class AdminObjectTests
     }
 
     [Theory]
+    [InlineData("Authenticator", "msLAPS-Password")]
+    [InlineData("Authenticator", "msLAPS-PasswordExpirationTime")]
+    [InlineData("SecurityQuestions", "ms-Mcs-AdmPwd")]
+    [InlineData("SecurityQuestions", "msFVE-RecoveryPassword")]
+    [InlineData("Authenticator", "msKds-RootKeyData")]
+    [InlineData("SecurityQuestions", "unicodePwd")]
+    [InlineData("Authenticator", "msTPM-OwnerInformation")]
+    public void A_secret_attribute_can_not_be_one_that_holds_another_secret(string section, string attribute)
+    {
+        object policy = section == "Authenticator"
+            ? new Ship.Broker.Core.Authenticator.AuthenticatorPolicy { Attribute = attribute }
+            : new Ship.Broker.Core.Questions.SecurityQuestionsPolicy { Attribute = attribute };
+        var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+
+        Assert.False(System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), results, validateAllProperties: true));
+        Assert.Contains(results, result => result.MemberNames.Contains("Attribute"));
+        // PWM's own attributes stay usable.
+        Assert.False(Ship.Broker.Core.Admin.AdminPolicy.IsReservedFromSecrets("pwmResponseSet"));
+        Assert.False(Ship.Broker.Core.Admin.AdminPolicy.IsReservedFromSecrets("pwmOtpSecret"));
+    }
+
+    [Theory]
     [InlineData("Authenticator", "adminCount")]
     [InlineData("Authenticator", "userAccountControl")]
     [InlineData("SecurityQuestions", "isCriticalSystemObject")]
@@ -523,6 +710,27 @@ public class AdminObjectTests
         Assert.DoesNotContain(search.Items, item => item.Id == rootKey);
         Assert.Empty(Modifies());
         Assert.DoesNotContain(_directory.RequestedAttributes, name => name == "msKds-RootKeyData");
+    }
+
+    [Fact]
+    public async Task Creating_copying_organization_edits_and_bulk_actions_never_reach_outside_the_domain_naming_context()
+    {
+        var (configuration, rootKey, _) = _directory.AddOtherNamingContexts();
+        var session = await SignInAsync();
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        var create = await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.OrganizationalUnit, Id(configuration), "Inside", Ou: new AdminNewOu()));
+        var organization = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(ann), [new AdminAttributeEdit("manager", [], [Id(rootKey)])]));
+        var copy = await SendAsync(AdminLifecycleOperations.CopyUser, new AdminUserCopyRequest(session, Id(ann), Id(FakeDirectory.StaffOuId), "Carl Copy", "Carl", null, "Copy", null,
+            "carl.copy", "carl.copy@example.test", "Long-enough-1", true, false, false, [new AdminCopyField("manager", [Id(rootKey)])], []));
+        var bulk = (await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.Disable, [Id(rootKey)]))).PayloadAs<AdminBulkPlan>()!;
+
+        Assert.Equal(AdminErrorCodes.NotFound, create.ErrorCode);
+        Assert.False(organization.Success);
+        Assert.Equal(AdminErrorCodes.InvalidValue, copy.ErrorCode);
+        Assert.Equal(AdminBulkItemState.Skip, Assert.Single(bulk.Items).State);
+        Assert.Empty(Modifies());
+        Assert.Empty(_directory.CreateCalls);
     }
 
     [Fact]

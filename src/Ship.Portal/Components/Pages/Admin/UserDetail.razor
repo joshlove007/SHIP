@@ -59,6 +59,7 @@ else
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PhonelinkLock"
                                Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
                 }
+                <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
             </div>
         </div>
 
@@ -182,6 +183,15 @@ else
                 </MudItem>
             </MudGrid>
         </MudTabPanel>
+        @if (ObjectsOffered)
+        {
+            <MudTabPanel Text="Account" ID="@("account")">
+                <AccountTab TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
+            </MudTabPanel>
+            <MudTabPanel Text="Organization" ID="@("organization")">
+                <OrganizationTab TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
+            </MudTabPanel>
+        }
         <MudTabPanel Text="Groups" ID="@("groups")">
             @if (ObjectsOffered)
             {
@@ -229,28 +239,34 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
-    private static readonly string[] AllTabs = ["overview", "groups", "attributes"];
+    private static readonly string[] AllTabs = ["overview", "account", "organization", "groups", "attributes"];
 
-    // Brokers that don't report it offer everything; direct LDAP mode has no attribute editor.
+    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization or All attributes tabs
+    // (they all need to act as the admin).
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
-    private string[] Tabs => ObjectsOffered ? AllTabs : AllTabs[..2];
+    private string[] Tabs => ObjectsOffered ? AllTabs : ["overview", "groups"];
 
     private int TabIndex => Math.Max(0, Array.FindIndex(Tabs, tab => string.Equals(tab, Tab, StringComparison.OrdinalIgnoreCase)));
 
     private void OnTabChanged(int index) =>
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("tab", index > 0 && index < Tabs.Length ? Tabs[index] : null), replace: true);
 
-    /// <summary>Reads the user again after a change made in the Groups or All attributes tab.</summary>
+    /// <summary>Reads the user again after a change made in the Groups or All attributes tab, or a rename or move.</summary>
     private async Task ReloadAsync()
     {
+        var id = Id;
         var principal = await GetUserAsync();
-        var result = await Admin.GetUserAsync(principal, Id, CancellationToken.None);
+        var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
         if (result.Value is { } value && value.Summary.Id == Id)
         {
             User = value;
         }
     }
+
+    private static AdminObjectSummary AsObject(AdminUserDetails user) => new(
+        user.Summary.Id, AdminObjectKind.User, user.Summary.DisplayName, user.DistinguishedName, user.Summary.OrganizationalUnit,
+        user.Summary.SamAccountName, user.Description, user.Summary.UserPrincipalName, user.Summary.Enabled, user.Summary.IsProtected);
 
     private PasswordPolicy? _policy;
     private string? _error;

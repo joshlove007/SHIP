@@ -55,13 +55,15 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 ## Next up (wave 4 candidates, best value first)
 
 ADUC replacement:
-- [ ] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
-- [ ] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M)
-- [ ] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
-- [ ] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
-- [ ] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M)
-- [ ] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
-- [ ] A34 Bulk actions with dry-run preview (M)
+- [~] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
+- [~] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M): New menus, wizards with
+      ADUC-style names and live uniqueness checks, AdminTemplates in Settings (computer "who may join" is a follow-up)
+- [~] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
+- [~] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
+- [~] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M): LAPS and BitLocker tabs on
+      computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
+- [~] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
+- [~] A34 Bulk actions with dry-run preview (M), including expiring LAPS passwords (A26's Expire now)
 - [ ] A36 AD Recycle Bin browse and restore (M)
 - [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
 - [ ] A39 Per-attribute change history from replication metadata (M)
@@ -70,12 +72,14 @@ ADUC replacement:
 PWM parity:
 - [ ] B1 Helpdesk module and B2 caller verification (M + M)
 - [ ] B7 Forced enrollment and profile completeness at sign-in (S-M)
-- [ ] B10 Extra password rules beyond AD's (M) · B19 Recovery method matrix and unlock-only path (M)
+- [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
+      repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
+- [ ] B19 Recovery method matrix and unlock-only path (M)
 - [ ] B13 Password and account expiry reminder emails (M)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
 
 Beyond:
-- [ ] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
+- [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
 - [ ] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M)
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
@@ -87,7 +91,7 @@ Beyond:
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
-properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates, telephones, address) · A15
+properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates; telephones and address are in the Organization tab) · A15
 PowerShell equivalent of each action · A16 deep links by GUID · A18 profile tab (paths; no folder creation) · A21 mail
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
 duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
@@ -141,9 +145,64 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       recovery email with a code; pwmOtpSecret listed but never shown in All attributes; direct LDAP authenticator set-up,
       sign-in and an admin reset inside and outside AdminOus, security answers with BrokerFiles in /config/keys; Install it
       for me against a real DC, then direct LDAP refused; a half set up Authenticator section with and without SignIn Off
+- [ ] LAPS and BitLocker: Windows LAPS in clear text and encrypted (NCryptUnprotectSecret under S4U as an authorized
+      decryptor, then as an admin who isn't one: error 7304 and the Get-LapsADPassword hint), legacy LAPS, an admin without
+      read permission (nothing stored), Expire now with and without Set-LapsADResetPasswordPermission and the client rotating
+      afterwards, BitLocker keys under a computer as a delegated admin, Find by key ID across the domain (speed of the
+      name=*{XXXXXXXX* search on a big domain), a DC refused, events 7300 to 7306
+- [ ] Password rules: Have I Been Pwned online from the DC (outbound HTTPS, proxy, timeout), an offline --single file and
+      a range folder on the DC, Test the breach check; with rules on, a password change checks the rules inside its one
+      bind (a wrong one still counts once toward lockout, an expired one still works, an OpenLDAP grace login is used once); recovery, registration, and an admin
+      reset that was warned and then done anyway (event 1303)
+- [ ] Account and Organization tabs: userAccountControl swap with a concurrent change, pwdLastSet 0/-1, cannot-change-password
+      DACL (deny Everyone and SELF, then allow again; ADUC shows the same), DACL read refused for a delegated admin,
+      msDS-SupportedEncryptionTypes, logonHours from a non-UTC browser (check ADUC shows the same hours), accountExpires end of
+      day against ADUC, userWorkstations, manager picker and directReports, msDS-ResultantPSO read as a domain admin and as a
+      delegated admin, reset notice mail to the recovery email
+- [ ] Creating objects as a delegated admin: user add disabled, unicodePwd as the admin with 0000052D, the uac swap and
+      pwdLastSet 0, delete on failure; duplicate sAMAccountName/UPN answers (EntryAlreadyExists, 000021C8) racing ADUC; group
+      add with member and managedBy; OU deny-delete ACEs on the OU and its parent OU (ADUC and SHIP both show it protected, a
+      Domain Admin's delete refuses; what deleting the parent's other children needs afterwards, as a delegated admin);
+      pre-staged computer joining; uPNSuffixes in the suffix list; templates resolving OUs and groups as the admin
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root
+- [ ] Copy, rename, move and delete as a delegated admin: copy through the New user pipeline (added disabled as the admin,
+      then the password with 0000052D removing it again, then the account options swap with pwdLastSet 0), a copy and a New
+      user wizard at the same time, UPN-in-use (000021C8) and sAMAccountName clashes on the add, implicit
+      UPN clashes, msDS-parentdistname with the extended DN control, modify DN by `<GUID=...>` for rename and move, a move
+      refused by "Protect from accidental deletion", clearing that flag (DACL-only write keeps owner and SACL; ADUC's deny
+      DeleteChild on the parent stays), tree delete of a small OU and of a computer with BitLocker recovery information, the
+      broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
+- [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
+      msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
+      Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
+      Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
+      and by AdminLifecycle:MaxBulkMove
+
+## Known issues (from review)
+
+Found in the last local reviews of PR #21 and left for later (none locks out a single admin, shows a secret or loses data
+in a one-admin homelab). Races between two writers at the same moment are left to the broker-wide directory-write lock on
+feature/beta-prep.
+
+- [ ] Putting back a removal runs as the admin: if their right to change the group's members also came through the
+      membership just removed (a delegation to the admin group itself), the put-back fails and says so. Refusing such
+      removals up front would need the group's permissions read first
+- [ ] Removing a user from a group can take away their only allow of "Change password" while they must change it at
+      next sign-in; adds are checked for this, removals aren't
+- [ ] Adding a must-change user whose permissions SHIP can't read before the add isn't watched (only users known to be
+      able to change it are), so an add that denies it goes unnoticed
+- [ ] A rename dialog opened before someone cleared a name (say the last name) doesn't notice the clear and writes its
+      value; only set values that differ count as changed, since unset ones may show a stand-in
+- [ ] A membership change that is partly done (some members added, others taken out again, or a partial strict removal)
+      reports the group as not done, so the group page doesn't reload the members that did change
+- [ ] A group whose member attribute the admin can't read (no policy hiding it, nothing truncated) looks empty, so a
+      removal from it reports done without sending anything; it should count as unconfirmed and remove strictly one by one
+- [ ] Queries: after the catalog first fails to load and "Try again" succeeds, a run URL's parameters (say days=180)
+      aren't put into the form and the breadcrumbs aren't rebuilt, so Run would use the defaults (Copilot, PR #21)
+- [ ] LAPS/BitLocker Show: if the tab is hidden while the reveal is still loading, the secret arrives unmasked and stays
+      for its 30 seconds; mask it on arrival when the page is already hidden (Copilot, PR #21)
 
 ## Follow-ups
 

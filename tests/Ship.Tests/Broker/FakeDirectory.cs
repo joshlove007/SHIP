@@ -85,25 +85,46 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     /// <summary>The password each account has after a successful change (accounts not listed use <see cref="Password"/>).</summary>
     public Dictionary<string, string> ChangedPasswords { get; } = new(StringComparer.Ordinal);
 
-    public Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
+    /// <summary>Like OpenLDAP's: one bind with the current password proves it, runs the check before the change and changes it.</summary>
+    public async Task<PasswordChangeOutcome> ChangePasswordAsync(
+        DirectoryAccount account, string currentPassword, string newPassword, Func<CancellationToken, Task<bool>>? beforeChange, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _passwordChecks);
         var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : RegisteredPassword(account.Sid) ?? Password;
         if (currentPassword != expected || !account.IsEnabled)
         {
-            return Task.FromResult(PasswordChangeOutcome.WrongCurrentPassword);
+            return PasswordChangeOutcome.WrongCurrentPassword;
+        }
+
+        if (ExpiredNoChange.Contains(account.Sid))
+        {
+            return PasswordChangeOutcome.ExpiredNoChange;
+        }
+
+        if (beforeChange is not null && !await beforeChange(cancellationToken))
+        {
+            return PasswordChangeOutcome.Stopped;
         }
 
         if (newPassword.Length < Policy.MinimumLength || newPassword == currentPassword)
         {
-            return Task.FromResult(PasswordChangeOutcome.Rejected);
+            return PasswordChangeOutcome.Rejected;
         }
 
         ChangedPasswords[account.Sid] = newPassword;
-        return Task.FromResult(PasswordChangeOutcome.Changed);
+        return PasswordChangeOutcome.Changed;
     }
 
+    /// <summary>Accounts whose (right) current password has expired past its grace logins, as OpenLDAP's ppolicy reports.</summary>
+    public HashSet<string> ExpiredNoChange { get; } = new(StringComparer.Ordinal);
+
     public Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken) => Task.FromResult(Policy);
+
+    /// <summary>First names and surnames by SID; accounts not listed have neither.</summary>
+    public Dictionary<string, PersonNames> Names { get; } = [];
+
+    public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        Task.FromResult(Names.GetValueOrDefault(account.Sid) ?? new PersonNames(null, null));
 
     public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
         Task.FromResult(new UserProfile(

@@ -1,0 +1,420 @@
+@inherits AdminPageBase
+
+@* A user's Organization tab, with ADUC's Telephones and Address tabs folded in: job, manager, phone numbers and address,
+   and the people who report to them. Editing changes the fields in place; the changes are reviewed old against new and
+   saved together, as the admin, like the All attributes tab. *@
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
+    </MudAlert>
+}
+else if (Tab is not { } tab)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="py-4" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading organization…</MudText>
+    </MudStack>
+}
+else
+{
+    @if (tab.EditingNote is { } note)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@note</MudAlert>
+    }
+
+    <form @onsubmit="ReviewAsync">
+        <div class="ship-panel-tools">
+            <MudText Typo="Typo.body2" Class="mud-text-secondary flex-grow-1">
+                @(_editing ? "Change the fields you need, then review the changes." : "Job, manager, phone numbers and address.")
+            </MudText>
+            @if (_editing)
+            {
+                <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Cancel">Cancel</MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || HasErrors)">
+                    @(_busy ? "Saving…" : "Review and save")
+                </MudButton>
+            }
+            else if (CanEdit)
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Edit" OnClick="StartEditing">Edit</MudButton>
+            }
+        </div>
+
+        <MudGrid Spacing="3">
+            @foreach (var (title, names) in Sections)
+            {
+                var rows = names.Select(Row).OfType<AdminAttributeRow>().ToList();
+                if (rows.Count == 0 && title != "Organization")
+                {
+                    continue;
+                }
+
+                <MudItem xs="12" md="@(title == "Telephones" ? 12 : 6)">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">@title</MudText>
+                        @if (_editing)
+                        {
+                            <div class="@(title == "Telephones" ? "ship-org-fields wide" : "ship-org-fields")">
+                                @foreach (var row in rows)
+                                {
+                                    @if (string.Equals(row.Name, "manager", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        <div class="ship-org-manager">
+                                            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Manager</MudText>
+                                            <span>@(ManagerText ?? "Not set")</span>
+                                            @if (row.IsWritable)
+                                            {
+                                                <MudStack Row="true" Spacing="1" Class="mt-1">
+                                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" OnClick="PickManagerAsync">Change…</MudButton>
+                                                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@(_busy || ManagerText is null)" OnClick="ClearManager">Clear</MudButton>
+                                                </MudStack>
+                                            }
+                                            else
+                                            {
+                                                <LockedNotes Reasons="@([row.ReadOnlyReason ?? "It can't be changed here."])" />
+                                            }
+                                        </div>
+                                    }
+                                    else if (row.IsWritable)
+                                    {
+                                        <MudTextField T="string" Value="@_text.GetValueOrDefault(row.Name)" ValueChanged="value => _text[row.Name] = value ?? string.Empty"
+                                                      Label="@Label(row.Name)" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                                                      Lines="@(row.IsSingleValued && row.Name != "info" && row.Name != "streetAddress" ? 1 : 2)" Sizing="@(!row.IsSingleValued || row.Name is "info" or "streetAddress" ? InputSizing.Auto : InputSizing.Fixed)"
+                                                      HelperText="@(row.IsSingleValued ? null : "One per line")" Error="@(Problem(row) is not null)" ErrorText="@Problem(row)"
+                                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
+                                    }
+                                    else
+                                    {
+                                        <div class="ship-org-readonly">
+                                            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">@Label(row.Name)</MudText>
+                                            <span>@Shown(row)</span>
+                                            @* The country (co) and its code (c) share one note. *@
+                                            @if (row.ReadOnlyReason is { } reason && tab.EditingNote is null && !(row.Name == "c" && Row("co")?.ReadOnlyReason == reason))
+                                            {
+                                                <LockedNotes Reasons="@([reason])" />
+                                            }
+                                        </div>
+                                    }
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <dl class="ship-details">
+                                @foreach (var row in rows)
+                                {
+                                    <dt>@Label(row.Name)</dt>
+                                    <dd>
+                                        @if (string.Equals(row.Name, "manager", StringComparison.OrdinalIgnoreCase) && row.Values is [{ Link: { } manager } value, ..])
+                                        {
+                                            <a href="@AdminObjectUi.Href(manager)">@AdminObjectUi.DnName(value.Text)</a>
+                                        }
+                                        else
+                                        {
+                                            @Shown(row)
+                                        }
+                                    </dd>
+                                }
+                            </dl>
+                        }
+
+                        @if (title == "Organization")
+                        {
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mt-4 mb-1">Direct reports</MudText>
+                            @if (tab.DirectReportsNote is { } reportsNote)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">@reportsNote</MudText>
+                            }
+                            else if (tab.DirectReports.Count == 0)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">Nobody has them as their manager.</MudText>
+                            }
+                            else
+                            {
+                                <ul class="ship-admin-group-list" aria-label="Direct reports">
+                                    @foreach (var report in tab.DirectReports)
+                                    {
+                                        <li>
+                                            <a href="@AdminObjectUi.Href(report.Kind, report.Id)">@report.Name</a>
+                                            @if (report.Detail is { } detail)
+                                            {
+                                                <span class="ship-admin-sub"> @detail</span>
+                                            }
+                                        </li>
+                                    }
+                                </ul>
+                                @if (tab.DirectReportsTruncated)
+                                {
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">There are more than SHIP lists here. Search the directory to find them all.</MudText>
+                                }
+                            }
+                        }
+                    </MudPaper>
+                </MudItem>
+            }
+        </MudGrid>
+    </form>
+}
+
+@code {
+    private static readonly (string Title, string[] Names)[] Sections =
+    [
+        ("Organization", ["title", "department", "company", "physicalDeliveryOfficeName", "manager"]),
+        ("Address", ["streetAddress", "postOfficeBox", "l", "st", "postalCode", "co", "c"]),
+        ("Telephones", ["telephoneNumber", "otherTelephone", "mobile", "otherMobile", "homePhone", "otherHomePhone", "pager", "otherPager",
+                        "facsimileTelephoneNumber", "otherFacsimileTelephoneNumber", "ipPhone", "otherIpPhone", "info"]),
+    ];
+
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    /// <summary>Raised after changes were saved, so the page can show the new details.</summary>
+    [Parameter]
+    public EventCallback OnSaved { get; set; }
+
+    [PersistentState]
+    public AdminOrganizationTab? Tab { get; set; }
+
+    private readonly Dictionary<string, string> _text = new(StringComparer.OrdinalIgnoreCase);
+    private DraftValue? _manager;
+    private bool _managerCleared;
+    private bool _editing;
+    private bool _busy;
+    private string? _error;
+    private int _generation;
+    private Guid? _loading;
+
+    private bool CanEdit => Tab is { EditingNote: null } tab && tab.Fields.Any(row => row.IsWritable);
+
+    private bool HasErrors => Tab?.Fields.Any(row => row.IsWritable && Problem(row) is not null) == true;
+
+    private AdminAttributeRow? Row(string name) => Tab?.Fields.FirstOrDefault(row => string.Equals(row.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private string? ManagerText => _manager?.Display ?? (_managerCleared ? null : Row("manager")?.Values is [var value, ..] ? AdminObjectUi.DnName(value.Text) : null);
+
+    private static string Label(string name) => name switch
+    {
+        "title" => "Job title",
+        "department" => "Department",
+        "company" => "Company",
+        "physicalDeliveryOfficeName" => "Office",
+        "manager" => "Manager",
+        "telephoneNumber" => "Phone",
+        "otherTelephone" => "Other phones",
+        "mobile" => "Mobile phone",
+        "otherMobile" => "Other mobile phones",
+        "homePhone" => "Home phone",
+        "otherHomePhone" => "Other home phones",
+        "pager" => "Pager",
+        "otherPager" => "Other pagers",
+        "facsimileTelephoneNumber" => "Fax",
+        "otherFacsimileTelephoneNumber" => "Other fax numbers",
+        "ipPhone" => "IP phone",
+        "otherIpPhone" => "Other IP phones",
+        "info" => "Notes",
+        "streetAddress" => "Street",
+        "postOfficeBox" => "P.O. box",
+        "l" => "City",
+        "st" => "State or province",
+        "postalCode" => "ZIP or postal code",
+        "co" => "Country",
+        "c" => "Country code",
+        _ => name,
+    };
+
+    private static string Shown(AdminAttributeRow row) =>
+        !row.IsLoaded ? row.ReadOnlyReason ?? "Not shown"
+        : row.Values.Count == 0 ? "Not set"
+        : string.Join(", ", row.Values.Select(value => value.Text));
+
+    /// <summary>Why the text in a field can't be saved, or null.</summary>
+    private string? Problem(AdminAttributeRow row)
+    {
+        var values = Values(row);
+        if (row.IsSingleValued && row.Name is not ("info" or "streetAddress") && values.Any(value => value.Contains('\n', StringComparison.Ordinal)))
+        {
+            return "Use one line.";
+        }
+
+        return row.RangeUpper is { } most && values.FirstOrDefault(value => value.Length > most) is not null ? $"At most {most} characters." : null;
+    }
+
+    /// <summary>
+    /// The values in a field as typed: the whole text for a single value (with Windows line breaks, as ADUC writes notes and
+    /// street addresses), one per line for several.
+    /// </summary>
+    private List<string> Values(AdminAttributeRow row)
+    {
+        var text = (_text.GetValueOrDefault(row.Name) ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (row.IsSingleValued)
+        {
+            return text.Trim() is { Length: > 0 } single ? [single.Replace("\n", "\r\n", StringComparison.Ordinal)] : [];
+        }
+
+        return [.. text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal)];
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Tab?.Target.Id != TargetId && _loading != TargetId)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var id = TargetId;
+        var generation = ++_generation;
+        _loading = id;
+        Tab = null;
+        _editing = false;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetOrganizationAsync(user, id, CancellationToken.None);
+        if (generation != _generation || id != TargetId)
+        {
+            // The page moved on (to another user, or back again, which started a newer load).
+            return;
+        }
+
+        _loading = null;
+        if (result.Value is { } tab)
+        {
+            Tab = tab;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _loading = null;
+        await LoadAsync();
+    }
+
+    private void StartEditing()
+    {
+        if (Tab is not { } tab)
+        {
+            return;
+        }
+
+        _text.Clear();
+        foreach (var row in tab.Fields.Where(row => row.IsWritable))
+        {
+            _text[row.Name] = string.Join("\n", row.Values.Select(value => value.Text));
+        }
+
+        _manager = null;
+        _managerCleared = false;
+        _editing = true;
+    }
+
+    private static bool SameText(string old, string typed) =>
+        string.Equals(old.Replace("\r\n", "\n", StringComparison.Ordinal), typed.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+
+    private void Cancel() => _editing = false;
+
+    private async Task PickManagerAsync()
+    {
+        var tab = Tab;
+        var picked = await PickAsync("Choose a manager", "Choose", [AdminObjectFilter.User, AdminObjectFilter.Contact], multiple: false,
+            exclude: tab is null ? null : new HashSet<Guid> { tab.Target.Id });
+        if (picked is [var manager, ..] && Tab == tab && _editing)
+        {
+            _manager = new DraftValue(manager.Id.ToString("D"), manager.Id, manager.Name);
+            _managerCleared = false;
+        }
+    }
+
+    private void ClearManager()
+    {
+        _manager = null;
+        _managerCleared = true;
+    }
+
+    /// <summary>The changes made, as the attribute editor's drafts (old values against new).</summary>
+    private List<AttributeDraft> Drafts()
+    {
+        var drafts = new List<AttributeDraft>();
+        foreach (var row in Tab?.Fields.Where(item => item.IsWritable) ?? [])
+        {
+            List<DraftValue> values;
+            if (string.Equals(row.Name, "manager", StringComparison.OrdinalIgnoreCase))
+            {
+                values = _manager is { } manager ? [manager] : _managerCleared ? [] : [.. row.Values.Select(DraftValue.From)];
+            }
+            else
+            {
+                values = [.. Values(row).Select(text => row.Values.FirstOrDefault(old => SameText(old.Text, text)) is { } old ? DraftValue.From(old) : new DraftValue(text))];
+            }
+
+            var draft = new AttributeDraft(row, values);
+            if (draft.Changes)
+            {
+                drafts.Add(draft);
+            }
+        }
+
+        return drafts;
+    }
+
+    private async Task ReviewAsync()
+    {
+        if (Tab is not { } tab || !_editing || _busy || HasErrors)
+        {
+            return;
+        }
+
+        var drafts = Drafts();
+        if (drafts.Count == 0)
+        {
+            _editing = false;
+            return;
+        }
+
+        var dialog = await Dialogs.ShowAsync<AttributeReviewDialog>("Review changes", new DialogParameters<AttributeReviewDialog>
+        {
+            { x => x.Drafts, drafts },
+            { x => x.ObjectName, tab.Target.Name },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false } || Tab != tab || !await EnsureRecentSignInAsync(drafts.Any(draft => draft.Attribute.NeedsRecentSignIn)))
+        {
+            return;
+        }
+
+        var id = TargetId;
+        var generation = _generation;
+        _busy = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.ChangeOrganizationAsync(user, id, [.. drafts.Select(draft => draft.ToEdit())], CancellationToken.None);
+            if (generation != _generation || id != TargetId)
+            {
+                return;
+            }
+
+            if (result.Value is { } updated)
+            {
+                Tab = updated;
+                _editing = false;
+                Snackbar.Add(drafts.Count == 1 ? $"{Label(drafts[0].Attribute.Name)} was changed." : $"{drafts.Count} fields were changed.", Severity.Success);
+                await OnSaved.InvokeAsync();
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

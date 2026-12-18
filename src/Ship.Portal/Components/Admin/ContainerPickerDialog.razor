@@ -1,0 +1,265 @@
+@inject AdminClient Admin
+
+@* Picks an OU or container from the directory tree (or by name): where to move objects, or where a new user goes. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.DriveFileMove" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@Title</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        @if (Explanation is { Length: > 0 })
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">@Explanation</MudText>
+        }
+
+        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Placeholder="Find an OU or container"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">
+                @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadRootAsync">Try again</MudButton>
+            </MudAlert>
+        }
+
+        <div class="ship-picker-results ship-container-picker mt-2" role="group" aria-label="OUs and containers">
+            @if (!string.IsNullOrWhiteSpace(_query))
+            {
+                @if (_found is null)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-2" />
+                }
+                else if (_found.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary pa-3">No OUs or containers match.</MudText>
+                }
+                else
+                {
+                    <ul class="ship-tree-list">
+                        @foreach (var item in _found)
+                        {
+                            <li>@Choice(item, item.Location)</li>
+                        }
+                    </ul>
+                }
+            }
+            else if (_root is null)
+            {
+                @if (_error is null)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-2" />
+                }
+            }
+            else
+            {
+                <ul class="ship-tree-list">@Node(_root, 0)</ul>
+            }
+        </div>
+
+        <MudText Typo="Typo.body2" Class="mt-3" aria-live="polite">
+            @if (_selected is { } selected)
+            {
+                <span>Chosen: <b>@Path(selected)</b></span>
+            }
+            else
+            {
+                <span class="mud-text-secondary">Choose where they go.</span>
+            }
+        </MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_selected is null)" OnClick="Choose">@ActionText</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const int PageSize = 200;
+
+    private sealed class Branch
+    {
+        public List<AdminObjectSummary> Items { get; } = [];
+
+        public bool Expanded { get; set; } = true;
+
+        public bool Loading { get; set; }
+
+        public bool Failed { get; set; }
+
+        public bool HasMore { get; set; }
+    }
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter]
+    public string Title { get; set; } = "Choose an OU";
+
+    [Parameter]
+    public string ActionText { get; set; } = "Choose";
+
+    [Parameter]
+    public string? Explanation { get; set; }
+
+    /// <summary>Containers that can't be chosen, for example the OU being moved (and so everything inside it).</summary>
+    [Parameter]
+    public IReadOnlySet<Guid> Exclude { get; set; } = new HashSet<Guid>();
+
+    private readonly Dictionary<Guid, Branch> _branches = [];
+    private AdminObjectSummary? _root;
+    private AdminObjectSummary? _selected;
+    private List<AdminObjectSummary>? _found;
+    private string? _query;
+    private string? _error;
+    private int _searchVersion;
+
+    private RenderFragment Node(AdminObjectSummary item, int depth) =>
+        @<li>
+            @{
+                var branch = _branches.GetValueOrDefault(item.Id);
+                var expanded = branch?.Expanded == true;
+                var listId = $"ship-pick-{item.Id:N}";
+            }
+            <div class="ship-tree-row" style="@($"--ship-tree-depth: {depth}")">
+                @if (!Exclude.Contains(item.Id))
+                {
+                    <button type="button" class="ship-tree-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@listId"
+                            aria-label="@($"{(expanded ? "Collapse" : "Expand")} {item.Name}")" @onclick="() => ToggleAsync(item)">
+                        <MudIcon Icon="@(expanded ? Icons.Material.Outlined.ExpandMore : Icons.Material.Outlined.ChevronRight)" Size="Size.Small" />
+                    </button>
+                }
+                else
+                {
+                    <span class="ship-tree-toggle" aria-hidden="true"></span>
+                }
+                @Choice(item, null)
+            </div>
+            @if (expanded && branch is not null)
+            {
+                <ul class="ship-tree-list" id="@listId">
+                    @foreach (var child in branch.Items)
+                    {
+                        @Node(child, depth + 1)
+                    }
+                    @if (branch.Loading)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">Loading…</li>
+                    }
+                    else if (branch.Failed)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">
+                            Couldn't load this.
+                            <button type="button" class="ship-tree-more" @onclick="() => LoadAsync(item, branch)">Try again</button>
+                        </li>
+                    }
+                    else if (branch.HasMore)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">More are inside than listed here; find them by name.</li>
+                    }
+                </ul>
+            }
+        </li>;
+
+    private RenderFragment Choice(AdminObjectSummary item, string? sub) =>
+        @<button type="button" class="ship-tree-item ship-tree-choice @(_selected?.Id == item.Id ? "current" : null)" aria-pressed="@(_selected?.Id == item.Id ? "true" : "false")"
+                 disabled="@Exclude.Contains(item.Id)" title="@item.DistinguishedName" @onclick="() => _selected = item">
+            <MudIcon Icon="@AdminObjectUi.Icon(item.Kind)" Size="Size.Small" />
+            <span class="ship-tree-text">
+                <span>@item.Name@(Exclude.Contains(item.Id) ? " (being moved)" : null)</span>
+                @if (sub is not null)
+                {
+                    <span class="ship-admin-sub">@sub</span>
+                }
+            </span>
+        </button>;
+
+    protected override Task OnInitializedAsync() => LoadRootAsync();
+
+    private async Task LoadRootAsync()
+    {
+        _error = null;
+        var result = await Admin.GetChildrenAsync(Principal, null, containersOnly: true, advanced: false, null, 0, PageSize, CancellationToken.None);
+        if (result.Value is { Parent: { } root } value)
+        {
+            var branch = new Branch { HasMore = value.HasMore };
+            branch.Items.AddRange(value.Items);
+            _branches[root.Id] = branch;
+            _root = root;
+        }
+        else
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task ToggleAsync(AdminObjectSummary item)
+    {
+        if (_branches.TryGetValue(item.Id, out var branch))
+        {
+            branch.Expanded = !branch.Expanded;
+            return;
+        }
+
+        branch = new Branch();
+        _branches[item.Id] = branch;
+        await LoadAsync(item, branch);
+    }
+
+    private async Task LoadAsync(AdminObjectSummary item, Branch branch)
+    {
+        branch.Loading = true;
+        branch.Failed = false;
+        var result = await Admin.GetChildrenAsync(Principal, item.Id, containersOnly: true, advanced: false, null, 0, PageSize, CancellationToken.None);
+        branch.Loading = false;
+        if (result.Value is { } value)
+        {
+            branch.Items.Clear();
+            branch.Items.AddRange(value.Items);
+            branch.HasMore = value.HasMore;
+        }
+        else
+        {
+            branch.Failed = true;
+        }
+    }
+
+    private async Task OnQueryChanged(string? value)
+    {
+        _query = value;
+        _found = null;
+        var version = ++_searchVersion;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var result = await Admin.SearchObjectsAsync(Principal, value.Trim(), AdminObjectFilter.Container, 0, CancellationToken.None, AdminObjectSearchRequest.MaxPageSize);
+        if (version != _searchVersion)
+        {
+            return;
+        }
+
+        _found = result.Value is { } found ? [.. found.Items] : [];
+        if (result.Value is null)
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private static string Path(AdminObjectSummary item) => item.Kind == AdminObjectKind.Domain ? item.Name : $"{item.Location}/{item.Name}";
+
+    private void Choose()
+    {
+        if (_selected is { } selected && !Exclude.Contains(selected.Id))
+        {
+            Dialog.Close(DialogResult.Ok(selected));
+        }
+    }
+}

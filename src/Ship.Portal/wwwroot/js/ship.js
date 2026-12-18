@@ -31,8 +31,49 @@ window.ship = {
     }
   },
 
+  // Downloads a file from this site without leaving the page: a link with the download attribute, clicked and removed.
+  // If the answer is an error instead of a file, the browser reports a failed download and the page stays as it is.
+  download: (url) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '';
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  },
+
   // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
   openFilePicker: (input) => input.click(),
+
+  // The browser's time zone: its name and how many minutes it is ahead of UTC right now.
+  timeZone: () => ({ name: Intl.DateTimeFormat().resolvedOptions().timeZone || '', offset: -new Date().getTimezoneOffset() }),
+
+  // Milliseconds since 1970 of the local midnight that ends the given day ("End of" a date, the way ADUC stores account expiry).
+  endOfLocalDay: (year, month, day) => new Date(year, month - 1, day + 1).getTime(),
+
+  // The local date and time of a moment (milliseconds since 1970): [year, month, day, hour, minute].
+  localParts: (ms) => {
+    const date = new Date(ms);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()];
+  },
+
+  // Keeps the keys a grid's cells use (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across
+  // cells: touch pointers are captured by the first cell they touch unless released. Only keys pressed on a cell are kept:
+  // the day and hour header buttons still need Space (and the rest) to work as buttons.
+  gridKeys: (element) => {
+    element.addEventListener('keydown', (event) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Home', 'End'].includes(event.key) &&
+          event.target && event.target.closest && event.target.closest('[role="gridcell"]')) {
+        event.preventDefault();
+      }
+    });
+    element.addEventListener('pointerdown', (event) => {
+      if (event.target.hasPointerCapture && event.target.hasPointerCapture(event.pointerId)) {
+        event.target.releasePointerCapture(event.pointerId);
+      }
+    });
+  },
 };
 
 // People photos sit on top of the person's initials. When someone has no photo (or it can't be read), the image is hidden
@@ -54,3 +95,46 @@ if (document.readyState === 'loading') {
 } else {
   hideMissingPhotos();
 }
+// A revealed secret (a LAPS password, a BitLocker recovery key) is marked with data-ship-secret-for (milliseconds) and
+// data-ship-secret-mask. The server drops it after that time, but only while the page is still connected to it, so the
+// browser removes it from the page too: after that time, and at once when the page is hidden or left. The element's
+// content is replaced by the mask; the server renders a new element for the next secret it shows.
+const hideSecret = (element) => {
+  if (element.dataset.shipSecretGone) {
+    return;
+  }
+
+  element.dataset.shipSecretGone = 'true';
+  element.replaceChildren(document.createTextNode(element.dataset.shipSecretMask || ''));
+  element.classList.add('masked');
+};
+const timeSecret = (element) => {
+  if (element.dataset.shipSecretTimed) {
+    return;
+  }
+
+  element.dataset.shipSecretTimed = 'true';
+  setTimeout(() => hideSecret(element), Number(element.dataset.shipSecretFor) || 30000);
+};
+const timeSecretsIn = (root) => {
+  if (root.matches && root.matches('[data-ship-secret-for]')) {
+    timeSecret(root);
+  }
+
+  if (root.querySelectorAll) {
+    root.querySelectorAll('[data-ship-secret-for]').forEach(timeSecret);
+  }
+};
+const hideAllSecrets = () => document.querySelectorAll('[data-ship-secret-for]').forEach(hideSecret);
+new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => {
+  if (node.nodeType === 1) {
+    timeSecretsIn(node);
+  }
+}))).observe(document.documentElement, { childList: true, subtree: true });
+timeSecretsIn(document);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    hideAllSecrets();
+  }
+});
+window.addEventListener('pagehide', hideAllSecrets);

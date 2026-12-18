@@ -9,7 +9,9 @@ namespace Ship.Broker.Core.Admin;
 /// modify, as the admin, so Active Directory's permissions decide. Every value is checked against the attribute's syntax
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
-public sealed partial class AdminAttributeChangeOperation(AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects) : IBrokerOperation
+public sealed partial class AdminAttributeChangeOperation(
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, IAdminAccountDirectory accounts, AdminAccountLocks locks,
+    AdminConsoleAccess access) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -41,7 +43,10 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
                 $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
         }
 
-        if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state!.Id), cancellationToken) is not { } source)
+        // Locked from the read to the write, like resets and the Account tab: whether an edit starts a must change at next
+        // logon depends on pwdLastSet and the flags as they are, and on whether the user may change their password.
+        using var held = await locks.EnterAsync(state!.Id, cancellationToken);
+        if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is not { } source)
         {
             return actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);
         }
@@ -53,9 +58,25 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
         }
 
+        if (state.Details.Summary.Kind == AdminObjectKind.Group && plan.Modifications.Any(modification => modification.Name.Equals("groupType", StringComparison.OrdinalIgnoreCase)) &&
+            await access.MayRunThroughAsync(admin, state.Details.Sid, cancellationToken))
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminConsoleAccess.GroupTypeMessage, "the type of a group the admin is in");
+        }
+
         if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
         {
             return stale;
+        }
+
+        // Like the Account tab: an edit that starts a must change at next logon for a user who may not change their password
+        // would leave them unable to sign in.
+        if (state.Details.Summary.Kind == AdminObjectKind.User && StartsMustChange(source.Values, plan.Modifications) &&
+            await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, state.Id, cancellationToken) != true)
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.ConflictingOptions,
+                "This would make the user change their password at next logon, but they may not be allowed to change it (\"User cannot change password\", or SHIP couldn't read their permissions), so they couldn't sign in.",
+                "the edit starts a must change for a user who may not change their password");
         }
 
         var outcome = await actions.ApplyAsync(admin, action, state,
@@ -71,10 +92,35 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             : AdminObjectActions.NotFound(request);
     }
 
+    /// <summary>
+    /// Whether the modifications make "must change password at next logon" count when it didn't: pwdLastSet becomes 0 or
+    /// "Password never expires" is turned off with one pending. Judged on the values as they'll be written (the editor
+    /// writes 00 or +0 as 0). A pwdLastSet SHIP can't read counts as maybe pending, and flags it can't read as expiring.
+    /// </summary>
+    internal static bool StartsMustChange(AdminEntry values, IReadOnlyList<AdminModification> modifications)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(modifications);
+        if (!modifications.Any(change => change.Name.Equals("userAccountControl", StringComparison.OrdinalIgnoreCase) || change.Name.Equals("pwdLastSet", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        string? Now(string name) => values.Text(name);
+        string? After(string name) => modifications.FirstOrDefault(change => change.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } change
+            ? (change.Add.Count > 0 ? System.Text.Encoding.UTF8.GetString(change.Add[0]) : null)
+            : Now(name);
+        static bool Counts(string? pwdLastSet, string? flags) =>
+            (pwdLastSet is null || pwdLastSet.Trim() == "0") &&
+            !(long.TryParse(flags, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) && (value & 0x10000) != 0);
+        return Counts(After("pwdLastSet"), After("userAccountControl")) && !Counts(Now("pwdLastSet"), Now("userAccountControl"));
+    }
+
     /// <summary>What could stop the admin's own account from signing in: account flags, expiry, workstations and logon hours.</summary>
     private static readonly HashSet<string> SelfLockout = new(StringComparer.OrdinalIgnoreCase) { "userAccountControl", "accountExpires", "userWorkstations", "logonHours" };
 
-    private static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)
+    /// <summary>The shape of a list of edits from the portal: bounded, one edit per attribute, attribute names that look like LDAP names, no NULs.</summary>
+    internal static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)
     {
         if (changes is not { Count: > 0 and <= AdminAttributeChangeRequest.MaxChanges } ||
             changes.Any(change => change is null || change.Name is null || !AttributeName().IsMatch(change.Name) || change.Remove is null || change.Add is null) ||

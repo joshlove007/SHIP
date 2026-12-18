@@ -2,16 +2,20 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.AdminCreate;
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.PwmImport;
+using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
@@ -73,6 +77,7 @@ public static class BrokerCoreServiceCollectionExtensions
 
         // Features, one line each. Each binds its own policy.json section and registers its services and operations.
         services.AddPasswords();
+        services.AddPasswordQuality(policy);
         services.AddMail(policy);
         services.AddEntraSignIn(policy);
         services.AddRegistration(policy);
@@ -82,6 +87,9 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddProfile(policy);
         services.AddContactVerification();
         services.AddAdmin(policy);
+        services.AddAdminCreate(policy);
+        services.AddQueries(policy);
+        services.AddAdminLifecycle(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddPwmImport();

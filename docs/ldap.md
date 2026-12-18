@@ -69,7 +69,8 @@ If you can install the broker, prefer it.
 - **The admin console manages users only.** Groups, computers, OUs, the domain tree and the All attributes editor read and
   change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
   Here the service account would decide instead, for any attribute of any object, so they aren't offered: the console
-  hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes.
+  hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes. Copying
+  users and renaming, moving and deleting objects build on the same pages and aren't offered either.
 - <a id="authenticator-apps"></a>**Authenticator apps** work, kept in SHIP's own encrypted files: one per user in
   `/config/keys/authenticators/`, each secret encrypted with `/config/keys/authenticator-key.bin` (created on first use).
   If `/config/keys` is lost, accounts listed in `/config/authenticators.json` are refused at sign-in until an admin resets
@@ -168,7 +169,7 @@ Grant only what the features you turn on need.
 | Everything | Read on users, groups and OUs under the base DN (Authenticated Users usually has it) |
 | Group checks (admin group, recovery profiles, protected groups, Entra `AllowedGroups`) | Optional: membership of **Windows Authorization Access Group**, so it can read `tokenGroups`. Without it SHIP asks for nested groups with an in-chain search instead |
 | Forgotten passwords | **Reset password**, and write `lockoutTime`, on user objects in the recovery OUs |
-| Admin console changes | **Reset password**, write `pwdLastSet`, `lockoutTime` and `userAccountControl`, on user objects in `DirectLdap:AdminOus` |
+| Admin console changes | **Reset password**, write `lockoutTime` and `userAccountControl`, on user objects in `DirectLdap:AdminOus`. A reset can't require a change at next sign-in against Active Directory in this mode: whether the user may change their password is in permissions direct LDAP can't read as the admin, so SHIP refuses rather than risk a user who can't sign in |
 | Profile editing | Write the attributes in `Profile:BrokerWritableAttributes` (for example `mobile`, `otherMailbox`, `jpegPhoto`, `thumbnailPhoto`) on user objects |
 | Security questions (stored in the directory) | Write the answers attribute (`pwmResponseSet` by default) on user objects |
 | Self-registration | **Create user objects** in the registration OU, plus reset password and write `userAccountControl` there |

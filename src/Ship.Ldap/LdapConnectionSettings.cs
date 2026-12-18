@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Ship.Broker.Core.DirectoryText;
 
 namespace Ship.Ldap;
 
