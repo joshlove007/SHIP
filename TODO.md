@@ -139,7 +139,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
 - [ ] Wave 3 together: import the real PwmConfiguration.xml's email checks and OTP settings, then register and change a
       recovery email with a code; pwmOtpSecret listed but never shown in All attributes; direct LDAP authenticator set-up,
-      sign-in and an admin reset inside and outside AdminOus; Install it for me against a real DC, then direct LDAP refused
+      sign-in and an admin reset inside and outside AdminOus, security answers with BrokerFiles in /config/keys; Install it
+      for me against a real DC, then direct LDAP refused; a half set up Authenticator section with and without SignIn Off
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root

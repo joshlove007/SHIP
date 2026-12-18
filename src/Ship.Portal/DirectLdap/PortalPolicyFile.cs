@@ -24,7 +24,8 @@ internal sealed class PortalPolicyFile(string path) : IPolicyFile, IDisposable
 
     public string Path { get; } = path;
 
-    public string? Read() => File.Exists(Path) ? File.ReadAllText(Path, Encoding.UTF8) : null;
+    // Only a file that isn't there means "no policy"; one that can't be read throws, so every feature refuses (as on a DC).
+    public string? Read() => PolicyFileText.ReadIfPresent(Path);
 
     public void Write(string text) => PrivateFile.Replace(Path, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(text));
 
