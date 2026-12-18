@@ -44,6 +44,15 @@ internal sealed class EnrollmentService(BrokerTrustStore trustStore, PortalChann
         }
     }
 
+    /// <summary>Drops the open code, for example because setup chose direct LDAP instead.</summary>
+    public void Cancel()
+    {
+        lock (_gate)
+        {
+            _pending = null;
+        }
+    }
+
     /// <summary>Uses up the code and trusts <paramref name="brokerFingerprint"/> if the code is the open, unexpired one.</summary>
     public bool TryEnroll(string? code, string brokerFingerprint)
     {

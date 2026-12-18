@@ -293,8 +293,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             }
 
             uids.UnionWith(groups.SelectMany(group => group.Texts("memberUid")));
-            // uniqueMember may carry a "#'0101'B" unique identifier after the DN.
-            var named = groups.SelectMany(group => group.Texts("member").Concat(group.Texts("uniqueMember").Select(dn => dn.Split('#')[0])))
+            var named = groups.SelectMany(group => group.Texts("member").Concat(group.Texts("uniqueMember").Select(WithoutUniqueId)))
                 .Where(LdapConnectionSettings.IsDistinguishedName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -309,6 +308,16 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
         return new OrFilter([.. people.Select(dn => LdapFilterNode.Equal("entryDN", dn)), .. uids.Select(uid => LdapFilterNode.Equal("uid", uid))]);
     }
+
+    /// <summary>
+    /// A uniqueMember value without its optional unique identifier (<c>cn=Ann,dc=example,dc=com#'0101'B</c>). Only a final
+    /// <c>#'bits'B</c> is one; a <c>#</c> anywhere else belongs to the DN (<c>cn=Team #2,...</c>).
+    /// </summary>
+    internal static string WithoutUniqueId(string value) =>
+        UniqueId().Match(value) is { Success: true } match ? value[..match.Index] : value;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"#'[01]*'B\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UniqueId();
 
     /// <summary>OpenLDAP: the groups among <paramref name="distinguishedNames"/>, asked for in batches.</summary>
     private async Task<List<LdapEntry>> GroupsNamedAsync(ILdapSession session, IReadOnlyList<string> distinguishedNames, string[] attributes, CancellationToken cancellationToken)

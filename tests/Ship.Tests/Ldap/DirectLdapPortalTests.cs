@@ -52,6 +52,8 @@ public sealed class DirectLdapPortalTests : IDisposable
         var setup = factory.Services.GetRequiredService<DirectLdapSetupService>();
         var options = factory.Services.GetRequiredService<DirectLdapOptions>();
         var ct = TestContext.Current.CancellationToken;
+        var enrollment = factory.Services.GetRequiredService<EnrollmentService>();
+        var pairing = enrollment.Create(new Uri("wss://192.0.2.10:8443/broker/channel"));
 
         var missingGroup = await setup.UseAsync(_server.Settings, "No Such Group", "192.0.2.1", ct);
         var used = await setup.UseAsync(_server.Settings, LdapBroker.AdminGroup, "192.0.2.1", ct);
@@ -60,6 +62,8 @@ public sealed class DirectLdapPortalTests : IDisposable
         Assert.Contains("wasn't found", missingGroup.Problem, StringComparison.Ordinal);
         Assert.True(used.Succeeded, used.Problem);
         Assert.Equal("Setup is closed.", again.Problem);
+        // A pairing command made before choosing direct LDAP no longer pairs a broker.
+        Assert.False(enrollment.TryEnroll(pairing.Code, new string('a', 64)));
         Assert.False(factory.Services.GetRequiredService<SetupCodeService>().IsSetupOpen);
         Assert.True(factory.Services.GetRequiredService<BrokerHub>().Status.IsDirectLdap);
         Assert.DoesNotContain("not-read-by-the-fake-server", File.ReadAllText(Path.Combine(options.DataPath, LdapModeStore.FileName)), StringComparison.Ordinal);

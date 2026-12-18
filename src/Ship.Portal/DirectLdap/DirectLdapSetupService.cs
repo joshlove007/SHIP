@@ -13,6 +13,7 @@ internal sealed partial class DirectLdapSetupService(
     LdapModeStore store,
     DirectLdapHost host,
     SetupCodeService setup,
+    EnrollmentService enrollment,
     DirectLdapOptions options,
     ILoggerFactory loggers,
     ILogger<DirectLdapSetupService> logger)
@@ -58,6 +59,8 @@ internal sealed partial class DirectLdapSetupService(
             }
         }
 
+        // A pairing command made earlier in setup must not pair a broker behind direct LDAP's back.
+        enrollment.Cancel();
         store.Save(settings);
         host.Activate(settings);
         LogTurnedOn(logger, settings.Flavor, settings.Server, client);

@@ -4,6 +4,7 @@
 @inject BrokerHub Hub
 @inject BrokerTrustStore Trust
 @inject SetupCodeService SetupCode
+@inject Ship.Portal.DirectLdap.DirectLdapOptions LdapOptions
 @inject AdminClient Admin
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
@@ -16,8 +17,22 @@
 @if (_setupCode is { } setupCode)
 {
     <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-        The broker is unpaired. To pair one again, open setup and enter this setup code: <b><code>@setupCode</code></b>
-        (it's also in the container log). Until a broker is paired again, nobody can sign in.
+        @if (_codeInLogOnly)
+        {
+            @* Setup also offers direct LDAP, which would bind with the mounted password file against whatever server is entered. *@
+            <text>
+                The broker is unpaired. To pair one again, open setup with the new setup code from the container log
+                (<code>docker logs ship</code>). It isn't shown here because a direct LDAP password file is mounted. Until a
+                broker is paired again, nobody can sign in.
+            </text>
+        }
+        else
+        {
+            <text>
+                The broker is unpaired. To pair one again, open setup and enter this setup code: <b><code>@setupCode</code></b>
+                (it's also in the container log). Until a broker is paired again, nobody can sign in.
+            </text>
+        }
     </MudAlert>
     <MudButton Href="/setup" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Open setup</MudButton>
 }
@@ -70,6 +85,7 @@ else
 @code {
     private BrokerStatus _status = BrokerStatus.Disconnected;
     private string? _setupCode;
+    private bool _codeInLogOnly;
     private string? _error;
     private bool _busy;
 
@@ -130,6 +146,7 @@ else
             Trust.Forget();
             Hub.Disconnect();
             _setupCode = SetupCode.Reopen();
+            _codeInLogOnly = LdapOptions.PasswordFile.Problem() is null;
         }
         finally
         {

@@ -80,6 +80,13 @@ public class LdapBuildingBlockTests
     }
 
     [Theory]
+    [InlineData("cn=Ann,dc=example,dc=test#'0101'B", "cn=Ann,dc=example,dc=test")]
+    [InlineData("cn=Team #2,dc=example,dc=test", "cn=Team #2,dc=example,dc=test")]
+    [InlineData("cn=\\#hash,dc=example,dc=test", "cn=\\#hash,dc=example,dc=test")]
+    public void Only_a_final_unique_identifier_is_cut_from_a_uniqueMember(string value, string member) =>
+        Assert.Equal(member, LdapDirectory.WithoutUniqueId(value));
+
+    [Theory]
     [InlineData("80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 773, v4563", "773")]
     [InlineData("80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 52e, v4563", "52e")]
     [InlineData("Invalid credentials", null)]
