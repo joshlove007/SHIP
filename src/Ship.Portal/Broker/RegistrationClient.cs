@@ -12,6 +12,14 @@ internal sealed class RegistrationClient(BrokerClient broker)
 
     public Task<BrokerResult<RegistrationResult>> RegisterAsync(RegistrationRequest request, CancellationToken cancellationToken) =>
         broker.CallAsync<RegistrationResult>(RegistrationOperations.Register, request, cancellationToken);
+
+    /// <summary>Asks the broker to email a code to <paramref name="email"/> for this browser session (when the address can get mail).</summary>
+    public Task<BrokerResult<ContactCodeSent>> SendEmailCodeAsync(string email, string portalSessionId, CancellationToken cancellationToken) =>
+        broker.CallAsync<ContactCodeSent>(ContactVerificationOperations.SendRegistrationCode, new RegistrationCodeRequest(email, portalSessionId), cancellationToken);
+
+    /// <summary>Trades the code for a proof that <see cref="RegisterAsync"/> sends along with the same address and session.</summary>
+    public Task<BrokerResult<RegistrationEmailProof>> ConfirmEmailAsync(string email, string code, string portalSessionId, CancellationToken cancellationToken) =>
+        broker.CallAsync<RegistrationEmailProof>(ContactVerificationOperations.ConfirmRegistration, new RegistrationConfirmRequest(email, code, portalSessionId), cancellationToken);
 }
 
 /// <summary>

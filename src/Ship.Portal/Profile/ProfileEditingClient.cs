@@ -8,6 +8,9 @@ namespace Ship.Portal.Profile;
 /// <summary>Broker calls for editing your own profile and photo.</summary>
 internal sealed class ProfileEditingClient(BrokerClient broker)
 {
+    // The broker waits for the mail server before it answers, so the user hears when an address can't take mail.
+    private static readonly TimeSpan SendCodeTimeout = TimeSpan.FromSeconds(60);
+
     public Task<BrokerResult<ProfileEditingOptions>> GetOptionsAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<ProfileEditingOptions>(ProfileOperations.GetOptions, ShipClaims.ToSessionRequest(user), cancellationToken);
 
@@ -20,6 +23,16 @@ internal sealed class ProfileEditingClient(BrokerClient broker)
     public Task<BrokerResult<ProfileChangeResult>> RemovePhotoAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<ProfileChangeResult>(ProfileOperations.RemovePhoto, ShipClaims.ToSessionRequest(user), cancellationToken);
 
+    /// <summary>Emails a code to <paramref name="address"/>; nothing is saved until <see cref="ConfirmRecoveryEmailAsync"/>.</summary>
+    public Task<BrokerResult<ContactCodeSent>> SendRecoveryEmailCodeAsync(ClaimsPrincipal user, string address, CancellationToken cancellationToken) =>
+        broker.CallAsync<ContactCodeSent>(ContactVerificationOperations.SendProfileCode,
+            new ContactCodeRequest(ShipClaims.ToSessionRequest(user), ProfileAttributes.RecoveryEmail, address), cancellationToken, SendCodeTimeout);
+
+    /// <summary>Saves <paramref name="address"/> as the recovery email if <paramref name="code"/> is the one sent to it.</summary>
+    public Task<BrokerResult<ProfileChangeResult>> ConfirmRecoveryEmailAsync(ClaimsPrincipal user, string address, string code, CancellationToken cancellationToken) =>
+        broker.CallAsync<ProfileChangeResult>(ContactVerificationOperations.ConfirmProfile,
+            new ContactConfirmRequest(ShipClaims.ToSessionRequest(user), ProfileAttributes.RecoveryEmail, address, code), cancellationToken);
+
     /// <summary>What to tell the user when a change didn't go through (the session case is handled by the caller).</summary>
     public static string Explain<T>(BrokerResult<T> result)
         where T : class
@@ -30,7 +43,8 @@ internal sealed class ProfileEditingClient(BrokerClient broker)
             BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
             BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before profiles can be edited.",
             BrokerErrorCodes.Denied or ProfileErrorCodes.NotEditable or ProfileErrorCodes.InvalidValue or ProfileErrorCodes.InvalidPhoto or ProfileErrorCodes.PhotoDisabled or
-                ProfileErrorCodes.PartlySaved
+                ProfileErrorCodes.PartlySaved or ProfileErrorCodes.VerificationRequired or BrokerErrorCodes.Throttled or ContactVerificationErrorCodes.InvalidCode or
+                ContactVerificationErrorCodes.Unavailable or ContactVerificationErrorCodes.SendFailed
                 when result.ErrorMessage is { Length: > 0 } message => message,
             _ => "Your change couldn't be saved. Try again in a moment.",
         };

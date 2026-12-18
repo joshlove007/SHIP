@@ -442,7 +442,8 @@ h1:focus {
   letter-spacing: .35em;
 }
 
-.ship-recovery-actions {
+.ship-recovery-actions,
+.ship-code-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
