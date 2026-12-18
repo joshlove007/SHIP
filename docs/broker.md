@@ -1025,6 +1025,9 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   resetting their own password with "must change") while "cannot change password" is on, or while SHIP can't read it or
   pwdLastSet. Changes to an account's password state (the Account tab, All attributes and resets) are made one at a time
   per account, each reading and checking the account again first, so two saves can't combine into a lockout.
+- turn on "User cannot change password" for themselves without proof their password won't have to be changed ("Password
+  never expires" on, or pwdLastSet set and `msDS-UserPasswordExpiryTimeComputed` later than now), or turn off "Password
+  never expires" while "cannot change password" is on or can't be read (the password could expire at once).
 
 And it asks them to confirm, with the reason, before saving a change to their own account that could lock them out:
 an expiry in the past, logon hours that allow no time (or not the current hour), any "Log on to" list (sign-ins to SHIP

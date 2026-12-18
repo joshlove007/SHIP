@@ -18,7 +18,7 @@ namespace Ship.Broker.Core.Admin;
 /// expiry, logon hours, "Log on to" and smart card changes that could lock them out need their confirmation.
 /// </summary>
 public sealed partial class AdminSelfChanges(
-    IOptionsMonitor<AdminPolicy> policy, IAdminAccountDirectory accounts, TimeProvider timeProvider, ILogger<AdminSelfChanges> logger)
+    IOptionsMonitor<AdminPolicy> policy, IAdminAccountDirectory accounts, AdminObjects objects, TimeProvider timeProvider, ILogger<AdminSelfChanges> logger)
 {
     /// <summary>What the Account tab says about the admin's own account while self changes are off.</summary>
     public const string OffNote =
@@ -55,19 +55,77 @@ public sealed partial class AdminSelfChanges(
     /// or <see cref="AdminErrorCodes.SelfLockoutUnconfirmed"/> when a risky change wasn't confirmed), or null with the risks the
     /// admin confirmed (for the audit log).
     /// </summary>
-    public (Refusal? Refused, IReadOnlyList<string> Confirmed) AccountGuard(AdminAccountTabs.Read read, AdminAccountTabs.Plan plan, bool confirmed)
+    public async Task<(Refusal? Refused, IReadOnlyList<string> Confirmed)> AccountGuardAsync(
+        AdminSession admin, AdminAccountTabs.Read read, AdminAccountTabs.Plan plan, bool confirmed, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(plan);
         // "Cannot change password" as it ends up: what this change sets, or what's there now (null when it can't be read).
-        if (BecomesMustChange(plan.Modifications, read.Source.Values.Text(AdminAccountFields.MustChangePassword), read.Tab.UserAccountControl) &&
-            MustChangeRefusal(plan.CannotChangePassword ?? read.Tab.State.CannotChangePassword) is { } refused)
+        var finalCannot = plan.CannotChangePassword ?? read.Tab.State.CannotChangePassword;
+        var pwdLastSet = read.Source.Values.Text(AdminAccountFields.MustChangePassword);
+        var flags = read.Tab.UserAccountControl;
+        if (BecomesMustChange(plan.Modifications, pwdLastSet, flags) && MustChangeRefusal(finalCannot) is { } refused)
         {
             return (refused, []);
         }
 
+        if (ClearsNeverExpires(plan.Modifications, flags) && finalCannot != false)
+        {
+            return (NeverExpiresRefusal, []);
+        }
+
+        if (plan.CannotChangePassword == true && !await StaysUnexpiredAsync(admin, read.Source.Summary.Id, plan.Modifications, pwdLastSet, flags, cancellationToken))
+        {
+            return (new Refusal(AdminErrorCodes.SelfAction,
+                "SHIP can't tell that your password won't have to be changed soon (or it already has to be), and with \"User cannot change password\" on you couldn't change it, so you couldn't sign in. Change your password first, or leave this off.",
+                "admin tried to deny themselves changing their password without knowing their password won't expire"), []);
+        }
+
         return Guard(plan.Modifications, confirmed);
     }
+
+    private static readonly Refusal NeverExpiresRefusal = new(AdminErrorCodes.SelfAction,
+        "With \"Password never expires\" off your password could expire at once, and with \"User cannot change password\" on (or SHIP can't read whether it is) you couldn't change it, so you couldn't sign in. Turn off \"User cannot change password\" first.",
+        "admin tried to turn off password never expires on their own account while it may not change its password, or that couldn't be read");
+
+    /// <summary>Whether the change turns "Password never expires" off (or SHIP can't tell it was on).</summary>
+    private static bool ClearsNeverExpires(IReadOnlyList<AdminModification> modifications, long? flags)
+    {
+        if (modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is not { } options)
+        {
+            return false;
+        }
+
+        var after = Number(Final(options));
+        return (after is not { } final || (final & PasswordFlags.DontExpirePassword) == 0) &&
+               (flags is not { } before || (before & PasswordFlags.DontExpirePassword) != 0);
+    }
+
+    /// <summary>
+    /// Affirmative evidence the password won't have to be changed: "Password never expires" ends up on, or pwdLastSet is set
+    /// (not 0) and msDS-UserPasswordExpiryTimeComputed says it expires later than now. Anything unreadable is no evidence.
+    /// </summary>
+    private async Task<bool> StaysUnexpiredAsync(
+        AdminSession admin, Guid account, IReadOnlyList<AdminModification> modifications, string? pwdLastSet, long? flags, CancellationToken cancellationToken)
+    {
+        var finalFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is { } options ? Number(Final(options)) : flags;
+        if (finalFlags is { } final && (final & PasswordFlags.DontExpirePassword) != 0)
+        {
+            return true;
+        }
+
+        if (pwdLastSet is null || pwdLastSet.Trim() == "0" || objects.Rules.NeverRead.Contains(ExpiryAttribute))
+        {
+            return false;
+        }
+
+        var entry = await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(account), [ExpiryAttribute], 1, cancellationToken);
+        return entry?.Number(ExpiryAttribute) is { } expires &&
+               (expires == long.MaxValue || (expires > 0 && DateTimeOffset.FromFileTime(expires) > timeProvider.GetUtcNow()));
+    }
+
+    private const string ExpiryAttribute = "msDS-UserPasswordExpiryTimeComputed";
 
     /// <summary>
     /// The same guards for an All attributes change to the admin's own account, plus the ones only that tab can reach: the
@@ -93,10 +151,20 @@ public sealed partial class AdminSelfChanges(
         }
 
         var flags = DirectoryText.AccountAttributeText.UserAccountControl(source.Head.Text("userAccountControl"));
-        if (BecomesMustChange(modifications, source.Values.Text("pwdLastSet"), flags) &&
-            MustChangeRefusal(await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken)) is { } refused)
+        var becomesMustChange = BecomesMustChange(modifications, source.Values.Text("pwdLastSet"), flags);
+        var clearsNeverExpires = ClearsNeverExpires(modifications, flags);
+        if (becomesMustChange || clearsNeverExpires)
         {
-            return (refused, []);
+            var cannotChange = await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken);
+            if (becomesMustChange && MustChangeRefusal(cannotChange) is { } refused)
+            {
+                return (refused, []);
+            }
+
+            if (clearsNeverExpires && cannotChange != false)
+            {
+                return (NeverExpiresRefusal, []);
+            }
         }
 
         return Guard(modifications, confirmed);

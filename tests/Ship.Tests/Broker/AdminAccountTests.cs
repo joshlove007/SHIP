@@ -501,6 +501,7 @@ public class AdminAccountTests
     public async Task A_change_to_your_own_account_that_only_partly_applies_is_still_recorded_with_what_you_confirmed()
     {
         _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(30));
         var session = await SignInAsync();
         var seen = (await TabAsync(session, Self)).State;
         _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
@@ -531,6 +532,48 @@ public class AdminAccountTests
         Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
         Assert.Contains("couldn't sign in again", renamed.ErrorMessage, StringComparison.Ordinal);
         Assert.True(fine.Success, fine.ErrorMessage);
+        Assert.Single(Modifies());
+    }
+
+    private string InDays(int days) => _time.GetUtcNow().AddDays(days).ToFileTime().ToString(CultureInfo.InvariantCulture);
+
+    [Fact]
+    public async Task Turning_on_cannot_change_password_for_yourself_needs_proof_your_password_wont_expire()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+        var cannot = seen with { CannotChangePassword = true };
+
+        var unknown = await ChangeAsync(session, Self, seen, cannot);
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(-1));
+        var expired = await ChangeAsync(session, Self, seen, cannot);
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(30));
+        var later = await ChangeAsync(session, Self, seen, cannot);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, unknown.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, expired.ErrorCode);
+        Assert.True(later.Success, later.ErrorMessage);
+        Assert.Contains(Self, _directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task Turning_off_password_never_expires_for_yourself_is_refused_while_you_may_not_change_it()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        _directory.CannotChangePassword.Add(Self);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+
+        var accountTab = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { PasswordNeverExpires = false } });
+        var attributes = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+        _directory.CannotChangePassword.Remove(Self);
+        var allowed = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, accountTab.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, attributes.ErrorCode);
+        Assert.True(allowed.Success, allowed.ErrorMessage);
         Assert.Single(Modifies());
     }
 
