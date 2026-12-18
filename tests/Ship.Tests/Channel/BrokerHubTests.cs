@@ -44,6 +44,37 @@ public class BrokerHubTests
     }
 
     [Fact]
+    public async Task A_broker_unpaired_while_its_hello_is_on_the_way_doesnt_become_the_session()
+    {
+        // The certificate passed when the connection arrived; then an admin unpaired, and the same broker enrolled again,
+        // before its hello came in. Only a connection made after the unpair may become the session.
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var hubTask = _hub.RunConnectionAsync(server, ct, () => true);
+        _hub.Disconnect();
+        var brokerTask = Broker(new PingHandler()).RunSessionAsync(client, Hello, ct);
+
+        await hubTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.False(_hub.Status.IsConnected);
+        await brokerTask.ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task A_broker_no_longer_trusted_when_its_hello_arrives_doesnt_become_the_session()
+    {
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var hubTask = _hub.RunConnectionAsync(server, ct, () => false);
+        var brokerTask = Broker(new PingHandler()).RunSessionAsync(client, Hello, ct);
+
+        await hubTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.False(_hub.Status.IsConnected);
+        await brokerTask.ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
     public async Task Waiting_requests_fail_when_the_broker_disconnects()
     {
         var (server, client) = WebSocketPair.Create();
