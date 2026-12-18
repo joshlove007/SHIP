@@ -189,6 +189,38 @@ public class PwmImportTests
     }
 
     [Fact]
+    public async Task Deeply_nested_files_are_refused_before_a_document_is_built()
+    {
+        // Nesting tens of thousands deep inside a value would make reading its text recurse until the broker died.
+        const int depth = 50_000;
+        var xml = new StringBuilder("<?xml version=\"1.0\"?><PwmConfiguration><settings><setting key=\"email.smtp.address\" syntax=\"STRING\"><value>");
+        xml.Insert(xml.Length, "<a>", depth).Append("mail.example").Insert(xml.Length, "</a>", depth);
+        xml.Append("</value></setting></settings></PwmConfiguration>");
+        Assert.True(xml.Length < PwmImportRequest.MaxBytes);
+
+        var response = await PreviewAsync(Encoding.UTF8.GetBytes(xml.ToString()));
+
+        Assert.Equal(PwmImportErrorCodes.NotPwmConfiguration, response.ErrorCode);
+        Assert.Contains($"more than {PwmConfiguration.MaxDepth} deep", response.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Only_text_directly_inside_a_value_is_read_and_reading_can_be_cancelled()
+    {
+        var file = Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\"?><PwmConfiguration><settings>" +
+            "<setting key=\"email.smtp.address\" syntax=\"STRING\"><value>mail.<b>example</b></value></setting>" +
+            "<setting key=\"email.smtp.port\" syntax=\"NUMERIC\"><value>587</value></setting>" +
+            "</settings></PwmConfiguration>");
+
+        var configuration = PwmConfiguration.Read(file, TestContext.Current.CancellationToken);
+
+        Assert.Empty(Assert.Single(configuration.Settings, setting => setting.Key == "email.smtp.address").Values);
+        Assert.Equal("587", Assert.Single(Assert.Single(configuration.Settings, setting => setting.Key == "email.smtp.port").Values).Text);
+        Assert.Throws<OperationCanceledException>(() => PwmConfiguration.Read(Sample(), new CancellationToken(canceled: true)));
+    }
+
+    [Fact]
     public async Task Only_admins_who_signed_in_recently_can_import()
     {
         var session = await Broker.SignInAsync(_time);
@@ -423,7 +455,7 @@ public class PwmImportTests
     [Fact]
     public void The_mapping_needs_no_broker_for_a_dry_run()
     {
-        var plan = PwmImportMapper.Map(PwmConfiguration.Read(Sample()));
+        var plan = PwmImportMapper.Map(PwmConfiguration.Read(Sample(), TestContext.Current.CancellationToken));
 
         Assert.Contains(plan.Proposals, proposal => proposal is { Section: "Mail", Setting: "Host" });
         Assert.Equal("Optional", PwmImportMapper.Describe(plan.Proposals.Single(proposal => proposal is { Section: "Recovery", Setting: "EmailCode" }).Value));

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -15,6 +16,13 @@ public sealed class PwmConfiguration
     // Long enough for custom CSS with a small logo built in; JSON values have their own, smaller limit.
     private const int MaxValueLength = 512 * 1024;
     private const int MaxNameLength = 200;
+
+    // PWM nests four deep (PwmConfiguration, settings, setting, value). Anything much deeper isn't PWM's, and unbounded nesting
+    // makes building the document slow and reading its text recurse until the process dies.
+    internal const int MaxDepth = 32;
+
+    // Reading even the largest file allowed takes well under a second; more means something is wrong with it.
+    internal static readonly TimeSpan MaxReadTime = TimeSpan.FromSeconds(10);
 
     // The kinds of settings whose values SHIP reads. Anything else (secrets, keys, certificates, files, actions and web
     // services, which can hold credentials) keeps no value at all.
@@ -41,7 +49,8 @@ public sealed class PwmConfiguration
 
     /// <summary>Reads a configuration file.</summary>
     /// <exception cref="PwmConfigurationException">It isn't a PWM configuration SHIP can read; the message says why, for the admin.</exception>
-    public static PwmConfiguration Read(byte[] file)
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static PwmConfiguration Read(byte[] file, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(file);
         if (file.Length == 0)
@@ -66,6 +75,9 @@ public sealed class PwmConfiguration
         };
         try
         {
+            // One forward-only pass first, which needs no memory per level: the document is only built once its nesting is
+            // known to be shallow, and reading stops when cancelled or when it takes too long.
+            CheckShape(file, settings, cancellationToken);
             using var stream = new MemoryStream(file, writable: false);
             using var reader = XmlReader.Create(stream, settings);
             document = XDocument.Load(reader, LoadOptions.None);
@@ -141,7 +153,13 @@ public sealed class PwmConfiguration
         var result = new List<PwmValue>();
         foreach (var value in values)
         {
-            var text = value.Value;
+            // Only text directly in <value>: PWM never nests elements there, and a value that does isn't read at all.
+            if (value.Elements().Any())
+            {
+                continue;
+            }
+
+            var text = string.Concat(value.Nodes().OfType<XText>().Select(node => node.Value));
             var locale = Attribute(value, "locale") ?? string.Empty;
             if (text.Length <= MaxValueLength && locale.Length <= 20 && !locale.Any(char.IsControl))
             {
@@ -150,6 +168,32 @@ public sealed class PwmConfiguration
         }
 
         return result;
+    }
+
+    /// <summary>Refuses a file nested deeper than <see cref="MaxDepth"/>, or that takes longer than <see cref="MaxReadTime"/> to read.</summary>
+    private static void CheckShape(byte[] file, XmlReaderSettings settings, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var started = Stopwatch.GetTimestamp();
+        using var stream = new MemoryStream(file, writable: false);
+        using var reader = XmlReader.Create(stream, settings);
+        var nodes = 0;
+        while (reader.Read())
+        {
+            if (reader.Depth > MaxDepth)
+            {
+                throw new PwmConfigurationException($"The file nests elements more than {MaxDepth} deep, which PWM never does, so SHIP won't read it.");
+            }
+
+            if (++nodes % 1024 == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Stopwatch.GetElapsedTime(started) > MaxReadTime)
+                {
+                    throw new PwmConfigurationException("Reading the file took too long, so it isn't a PWM configuration SHIP can read.");
+                }
+            }
+        }
     }
 
     private static string? Attribute(XElement element, string name) => element.Attribute(name)?.Value;

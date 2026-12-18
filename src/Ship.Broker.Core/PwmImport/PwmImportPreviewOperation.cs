@@ -50,7 +50,7 @@ public sealed partial class PwmImportPreviewOperation(AdminGate gate, SettingsSe
             PwmConfiguration configuration;
             try
             {
-                configuration = PwmConfiguration.Read(file);
+                configuration = PwmConfiguration.Read(file, cancellationToken);
             }
             catch (PwmConfigurationException ex)
             {
