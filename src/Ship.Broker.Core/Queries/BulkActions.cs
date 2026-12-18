@@ -60,7 +60,7 @@ internal sealed partial class BulkActions(
                 return PrepareAttribute(request, policy);
             default:
                 return _laps is null
-                    ? (null, (AdminQueryErrorCodes.ActionUnavailable, "Expiring LAPS passwords isn't available in SHIP yet.", "LAPS isn't available"))
+                    ? (null, (AdminQueryErrorCodes.ActionUnavailable, "Expiring LAPS passwords isn't available on this broker.", "LAPS isn't available"))
                     : (new BulkTarget(request, "Expire the LAPS password"), null);
         }
     }
@@ -142,7 +142,9 @@ internal sealed partial class BulkActions(
                     : Result(AdminBulkItemState.Change, $"Will move from {summary.Location} to {Path(container)}.");
 
             default:
-                return Result(AdminBulkItemState.Change, "Its LAPS password will expire, so Windows sets a new one at its next check.");
+                return await _laps!.IsManagedAsync(admin.Account, summary.Id, cancellationToken)
+                    ? Result(AdminBulkItemState.Change, "Its LAPS password will expire, so Windows sets a new one at its next check.")
+                    : Result(AdminBulkItemState.Skip, "LAPS doesn't manage its password (no expiry is set), or you can't read it.", AdminSecretErrorCodes.NotManaged);
         }
     }
 

@@ -1096,9 +1096,9 @@ shared with every admin.
   Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
   the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
 
-**Bulk actions** (enable, disable, unlock, add to or remove from a group, move to an OU, set an allow-listed attribute)
-always start with a dry run that lists, for each object, what would change, what's already that way, and what's skipped
-and why. Applying then needs that preview, from the same admin, within 30 minutes:
+**Bulk actions** (enable, disable, unlock, add to or remove from a group, move to an OU, set an allow-listed attribute,
+expire the LAPS password) always start with a dry run that lists, for each object, what would change, what's already
+that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes:
 
 - Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
   Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
@@ -1109,7 +1109,9 @@ and why. Applying then needs that preview, from the same admin, within 30 minute
 - Each object is read and checked again as it's applied, so a change made since the preview is respected. Account flags are
   changed by removing the exact value read and adding the new one, so a change someone else made meanwhile is never undone.
   One object failing doesn't stop the rest; each one's result is shown and logged, and every plan ends with one summary event.
-- Expiring LAPS passwords is listed but stays unavailable until SHIP manages Windows LAPS.
+- Expiring LAPS passwords runs the LAPS tab's Expire now on each computer (Windows LAPS, legacy LAPS or both), so each
+  one is also recorded as event 7302. Computers LAPS doesn't manage (no expiry set, or the admin can't read it) are skipped
+  in the preview.
 
 If the `Queries` section can't be used, every query and bulk request is refused (event 2006); the rest of the console keeps
 working.
@@ -1542,7 +1544,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | **7300s** | | **LAPS and BitLocker** |
 | 7300 | Information | An admin was shown a computer's LAPS password: the admin, the computer and which kind (Windows LAPS, encrypted or not, or legacy LAPS). Never the password |
 | 7301 | Information | An admin was shown a BitLocker recovery password: the admin, the computer and the key ID. Never the recovery password |
-| 7302 | Information | An admin expired a computer's LAPS password (Windows LAPS, legacy LAPS or both) |
+| 7302 | Information | An admin expired a computer's LAPS password (Windows LAPS, legacy LAPS or both), on its LAPS tab or with a bulk action |
 | 7303 | Warning | Showing a LAPS password or BitLocker key, or expiring the LAPS password, was refused, with the reason (turned off in the policy, old sign-in, a domain controller or other critical object, a protected computer, not a computer, nothing stored or not readable, encrypted and not decrypted, a key not under that computer, not managed by LAPS, or Active Directory said no) |
 | 7304 | Warning | Windows didn't decrypt an encrypted LAPS password for the admin, with its error code (not an authorized decryptor, or the domain's key couldn't be reached) |
 | 7305 | Error | A stored LAPS password or BitLocker recovery password isn't in the format Windows writes, so it wasn't shown |

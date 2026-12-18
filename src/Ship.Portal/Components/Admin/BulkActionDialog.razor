@@ -27,7 +27,7 @@
                         var unavailable = action == AdminBulkAction.ExpireLapsPassword && !Options.LapsAvailable ||
                                           action == AdminBulkAction.SetAttribute && Options.Attributes.Count == 0;
                         <MudRadio T="AdminBulkAction" Value="action" Disabled="unavailable" Color="Color.Primary" Class="d-flex">
-                            @label @(unavailable ? (action == AdminBulkAction.ExpireLapsPassword ? " (not available yet)" : " (no attributes allowed in Settings)") : null)
+                            @label @(unavailable ? (action == AdminBulkAction.ExpireLapsPassword ? " (not available)" : " (no attributes allowed in Settings)") : null)
                         </MudRadio>
                     }
                 </MudRadioGroup>

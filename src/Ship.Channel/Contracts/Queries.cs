@@ -299,7 +299,7 @@ public enum AdminBulkAction
     Move,
     SetAttribute,
 
-    /// <summary>Makes Windows LAPS rotate a computer's password. Offered once SHIP can manage LAPS (<see cref="AdminBulkOptions.LapsAvailable"/>).</summary>
+    /// <summary>Makes LAPS rotate a computer's password, like Expire now on its LAPS tab (<see cref="AdminBulkOptions.LapsAvailable"/>).</summary>
     ExpireLapsPassword,
 }
 

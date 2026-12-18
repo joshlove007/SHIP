@@ -35,6 +35,8 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
         services.AddSingleton<AdminSecretGate>();
+        services.AddSingleton<AdminLapsExpiry>();
+        services.AddSingleton<Queries.ILapsPasswordExpiry>(provider => provider.GetRequiredService<AdminLapsExpiry>());
         services.AddSingleton<IBrokerOperation, AdminLapsOperation>();
         services.AddSingleton<IBrokerOperation, AdminLapsRevealOperation>();
         services.AddSingleton<IBrokerOperation, AdminLapsExpireOperation>();

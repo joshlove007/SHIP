@@ -187,7 +187,7 @@ public sealed partial class AdminSecretGate(AdminGate gate, AdminObjects objects
     }
 
     /// <summary>Runs a directory change, logging a refusal (and passing the exception on) when the call itself fails.</summary>
-    public async Task<AdminChangeOutcome> ApplyAsync(AdminSession admin, string action, AdminObjectState state, Func<Task<AdminChangeOutcome>> change)
+    public async Task<T> ApplyAsync<T>(AdminSession admin, string action, AdminObjectState state, Func<Task<T>> change)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
@@ -238,12 +238,7 @@ public sealed partial class AdminSecretGate(AdminGate gate, AdminObjects objects
         LogBitLockerShown(logger, admin.Account.SamAccountName, computer.Label, key.KeyId, key.Id);
     }
 
-    public void LapsExpired(AdminSession admin, AdminObjectState computer, string which)
-    {
-        ArgumentNullException.ThrowIfNull(admin);
-        ArgumentNullException.ThrowIfNull(computer);
-        LogLapsExpired(logger, admin.Account.SamAccountName, computer.Label, which);
-    }
+    public void LapsExpired(string admin, string computer, string which) => LogLapsExpired(logger, admin, computer, which);
 
     public void Damaged(AdminSession admin, AdminObjectState computer, string what)
     {

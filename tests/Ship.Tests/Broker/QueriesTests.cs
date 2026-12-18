@@ -555,7 +555,7 @@ public class QueriesTests
     }
 
     [Fact]
-    public async Task Malformed_bulk_requests_and_actions_SHIP_cannot_do_yet_are_refused()
+    public async Task Malformed_bulk_requests_are_refused()
     {
         var session = await SignInAsync();
 
@@ -564,8 +564,30 @@ public class QueriesTests
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await PreviewAsync(session, AdminBulkAction.Enable, [Ann], container: FakeDirectory.GroupsOuId)).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest,
             (await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.Enable, [FakeDirectory.JoshAsTarget.Summary.Sid]))).ErrorCode);
-        Assert.Equal(AdminQueryErrorCodes.ActionUnavailable, (await PreviewAsync(session, AdminBulkAction.ExpireLapsPassword, [FakeDirectory.WorkstationId])).ErrorCode);
-        Assert.False((await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, session)).Bulk.LapsAvailable);
         Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Bulk_expire_laps_uses_the_laps_tabs_expire_now_on_computers_laps_manages()
+    {
+        var computer = FakeDirectory.WorkstationId;
+        var session = await SignInAsync();
+
+        var unmanaged = await PlanAsync(session, AdminBulkAction.ExpireLapsPassword, [computer, FakeDirectory.DomainControllerId, Ann]);
+        _directory.SetWindowsLaps(computer, "Administrator", "Laps-Secret-1", _time.GetUtcNow().AddDays(-1), _time.GetUtcNow().AddDays(20));
+        var plan = await PlanAsync(session, AdminBulkAction.ExpireLapsPassword, [computer, FakeDirectory.DomainControllerId]);
+        var applied = (await ApplyAsync(session, plan, computer)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.True((await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, session)).Bulk.LapsAvailable);
+        Assert.Equal(AdminBulkItemState.Skip, Item(unmanaged, computer).State);
+        Assert.Contains("LAPS doesn't manage", Item(unmanaged, computer).Detail, StringComparison.Ordinal);
+        Assert.Contains("critical", Item(unmanaged, FakeDirectory.DomainControllerId).Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkItemState.Skip, Item(unmanaged, Ann).State);
+        Assert.Equal(AdminBulkItemState.Change, Item(plan, computer).State);
+        Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
+        Assert.Equal([FileTime(_time.GetUtcNow())], Values(computer, AdminSecretText.WindowsLapsExpiry));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7302 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7361);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name is AdminSecretText.WindowsLapsPassword or AdminSecretText.WindowsLapsEncryptedPassword);
     }
 }
