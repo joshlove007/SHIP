@@ -72,6 +72,8 @@ public class HostRedirectsTests
     [InlineData("https://ship.example.com", "ad.example.com", "/admin?next=x")]
     [InlineData("https://ship.example.com", "ad.example.com:8443", "/admin")]
     [InlineData("https://ship.example.com", "ship.example.com", "/admin")]
+    [InlineData("https://ship.example.com.", "ship.example.com", "/admin")]
+    [InlineData("https://SHIP.example.com", "ship.example.com.", "/admin")]
     public void Settings_that_could_redirect_anywhere_unexpected_stop_the_portal_starting(string? publicUrl, string host, string path)
     {
         var options = new PortalHostingOptions { PublicUrl = publicUrl };

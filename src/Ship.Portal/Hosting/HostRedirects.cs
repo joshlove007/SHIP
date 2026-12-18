@@ -50,7 +50,7 @@ internal sealed partial class HostRedirects
                 throw Invalid($"HostRedirects: '{key}' isn't a host name. Use names like ad.example.com, without a scheme, port or path.");
             }
 
-            if (string.Equals(host, publicUrl.IdnHost, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(host, NormalizeHost(publicUrl.IdnHost), StringComparison.Ordinal))
             {
                 throw Invalid($"HostRedirects: '{key}' is PublicUrl's own host, which would redirect to itself.");
             }
