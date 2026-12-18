@@ -39,7 +39,11 @@ public static partial class ProfileFields
         All.FirstOrDefault(field => string.Equals(field.Attribute, attribute, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Trims the value and checks it. Empty means "clear this attribute" and is always allowed.</summary>
-    public static ProfileFieldCheck Check(ProfileField field, string? value)
+    /// <param name="ownDomains">
+    /// The organization's own mail domains (for example the user's sign-in name suffix). A recovery email there is refused,
+    /// because it's no use when the person can't sign in.
+    /// </param>
+    public static ProfileFieldCheck Check(ProfileField field, string? value, IEnumerable<string?>? ownDomains = null)
     {
         ArgumentNullException.ThrowIfNull(field);
         var trimmed = value?.Trim();
@@ -55,15 +59,34 @@ public static partial class ProfileFields
 
         return field.Kind switch
         {
-            ProfileFieldKind.Email => IsEmail(trimmed)
-                ? new(true, trimmed, null)
-                : new(false, null, "Enter an email address like name@example.com."),
+            ProfileFieldKind.Email when !IsEmail(trimmed) => new(false, null, "Enter an email address like name@example.com."),
+            ProfileFieldKind.Email when field.Attribute == ProfileAttributes.RecoveryEmail && OwnDomainError(trimmed, ownDomains) is { } error =>
+                new(false, null, error),
+            ProfileFieldKind.Email => new(true, trimmed, null),
             ProfileFieldKind.Phone => NormalizePhone(trimmed) is { } phone
                 ? new(true, phone, null)
                 : new(false, null, $"Enter a phone number with {MinPhoneDigits} to {MaxPhoneDigits} digits, for example +1 555 010 0100."),
             _ => new(false, null, $"{field.Label} can't be edited."),
         };
     }
+
+    /// <summary>
+    /// Why <paramref name="email"/> can't be a recovery address, or null: it's at one of <paramref name="ownDomains"/>
+    /// (compared without case; a leading @ is ignored).
+    /// </summary>
+    public static string? OwnDomainError(string email, IEnumerable<string?>? ownDomains)
+    {
+        ArgumentNullException.ThrowIfNull(email);
+        var domain = email[(email.LastIndexOf('@') + 1)..];
+        var match = ownDomains?
+            .Select(own => own?.Trim().TrimStart('@'))
+            .FirstOrDefault(own => !string.IsNullOrEmpty(own) && string.Equals(domain, own, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : $"Use a personal address, not an @{match.ToLowerInvariant()} one: you'll need it when you can't sign in.";
+    }
+
+    /// <summary>The part after the last @ of a sign-in name like name@example.com, or null.</summary>
+    public static string? DomainOf(string? userPrincipalName) =>
+        userPrincipalName?.LastIndexOf('@') is > 0 and var at && at < userPrincipalName.Length - 1 ? userPrincipalName[(at + 1)..] : null;
 
     private static bool IsEmail(string value)
     {
