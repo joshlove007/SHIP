@@ -257,6 +257,7 @@ public class SignInTests
         Assert.True(page.Length < 40_000, $"page is {page.Length} characters");
         Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
         Assert.Equal(40_000, (await photo.Content.ReadAsByteArrayAsync(ct)).Length);
+        Assert.True(photo.Headers.CacheControl?.NoStore, "a shared URL must not be cached across users");
     }
 
     [Fact]
