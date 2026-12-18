@@ -224,9 +224,16 @@ public static class PasswordSettingsText
 
     private static string Flag(bool value) => value ? "TRUE" : "FALSE";
 
-    /// <summary>An interval as Active Directory stores it: negative 100 ns ticks; null is "never" (the most negative value).</summary>
-    private static string IntervalText(TimeSpan? value) =>
-        value is { } span ? (-span.Ticks).ToString(CultureInfo.InvariantCulture) : long.MinValue.ToString(CultureInfo.InvariantCulture);
+    /// <summary>
+    /// An interval as Active Directory stores it: negative 100 ns ticks; null is "never" (the most negative value). The one
+    /// span whose ticks can't be negated isn't a valid interval; it gets text no stored value has, and the rules refuse it.
+    /// </summary>
+    private static string IntervalText(TimeSpan? value) => value switch
+    {
+        null => long.MinValue.ToString(CultureInfo.InvariantCulture),
+        { Ticks: long.MinValue } => "not an interval",
+        { } span => (-span.Ticks).ToString(CultureInfo.InvariantCulture),
+    };
 
     private static int? Integer(AdminEntry entry, string name, int min, int max) =>
         long.TryParse(entry.Text(name), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) && value >= min && value <= max ? (int)value : null;

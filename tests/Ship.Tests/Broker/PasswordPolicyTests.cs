@@ -259,6 +259,22 @@ public class PasswordPolicyTests
     }
 
     [Fact]
+    public async Task Times_that_arent_valid_intervals_are_refused_not_written()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var seen = (await GetAsync(session, Admins)).Summary;
+        var before = new PasswordSettingsValues(seen.Precedence!.Value, seen.Description, seen.Settings!);
+
+        var smallest = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"),
+            before, before with { Settings = before.Settings with { MaximumAge = TimeSpan.MinValue } }));
+        var negative = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"),
+            before, before with { Settings = before.Settings with { LockoutDuration = TimeSpan.FromMinutes(-5) } }));
+
+        Assert.All([smallest, negative], response => Assert.Equal(PasswordPolicyErrorCodes.InvalidSettings, response.ErrorCode));
+        Assert.Null(_directory.LastModifications);
+    }
+
+    [Fact]
     public async Task A_policy_applies_only_to_users_and_global_security_groups_never_to_critical_objects()
     {
         var session = await Broker.SignInAsync(_time);
