@@ -28,9 +28,10 @@ public sealed class PortalHostingOptions
     /// </summary>
     public string? ListenAddress { get; set; }
 
-    internal IPAddress GetListenAddress() =>
+    /// <summary>The configured or default address; null means every interface (IPv4 and IPv6, falling back to IPv4 only).</summary>
+    internal IPAddress? GetListenAddress() =>
         !string.IsNullOrWhiteSpace(ListenAddress) ? IPAddress.Parse(ListenAddress)
-        : string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase) ? IPAddress.IPv6Any
+        : string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase) ? null
         : IPAddress.Loopback;
 
     /// <summary>Where SHIP keeps its state. <c>/config</c> in the container image.</summary>
