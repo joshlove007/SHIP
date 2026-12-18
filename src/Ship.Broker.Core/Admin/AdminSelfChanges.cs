@@ -122,10 +122,13 @@ public sealed partial class AdminSelfChanges(
 
         var entry = await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(account), [ExpiryAttribute], 1, cancellationToken);
         return entry?.Number(ExpiryAttribute) is { } expires &&
-               (expires == long.MaxValue || (expires > 0 && DateTimeOffset.FromFileTime(expires) > timeProvider.GetUtcNow()));
+               (expires >= MaxFileTime || (expires > 0 && DateTimeOffset.FromFileTime(expires) > timeProvider.GetUtcNow()));
     }
 
     private const string ExpiryAttribute = "msDS-UserPasswordExpiryTimeComputed";
+
+    /// <summary>Later FILETIMEs (0x7FFFFFFFFFFFFFFF means never) are past what a date can hold, so they count as never.</summary>
+    private static readonly long MaxFileTime = DateTime.MaxValue.ToFileTimeUtc();
 
     /// <summary>
     /// The same guards for an All attributes change to the admin's own account, plus the ones only that tab can reach: the

@@ -464,6 +464,32 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_rename_racing_a_new_admin_group_is_judged_against_the_new_group()
+    {
+        _directory.GroupMembers["Staff"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+        Task<BrokerResponse>? rename = null;
+        var checks = 0;
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            // While Settings checks Josh is in Staff, about to make it the admin group, he renames Staff.
+            if (Interlocked.Increment(ref checks) == 3)
+            {
+                rename = SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, FakeDirectory.StaffGroupId.ToString("D"),
+                    [new AdminAttributeEdit("sAMAccountName", ["Staff"], ["Former Staff"])]));
+                await Task.Delay(100);
+            }
+        };
+
+        var saved = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var renamed = await rename!;
+
+        Assert.Empty(saved.Errors);
+        Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
+        Assert.Equal("Staff", _directory.Object(FakeDirectory.StaffGroupId).Text("sAMAccountName"));
+    }
+
+    [Fact]
     public async Task A_removal_racing_a_new_admin_group_is_judged_against_the_new_group()
     {
         // Josh is in Staff directly, and is about to make Staff the admin group.

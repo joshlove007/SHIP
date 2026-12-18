@@ -548,7 +548,8 @@ public class AdminAccountTests
         var unknown = await ChangeAsync(session, Self, seen, cannot);
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(-1));
         var expired = await ChangeAsync(session, Self, seen, cannot);
-        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(30));
+        // Later than a date can hold (a maximum password age of thousands of years) counts as never.
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", "2650467744000000001");
         var later = await ChangeAsync(session, Self, seen, cannot);
 
         Assert.Equal(AdminErrorCodes.SelfAction, unknown.ErrorCode);
