@@ -63,7 +63,8 @@ public sealed class RemoteInstallerTests : IDisposable
         Assert.Equal(new WinRmTarget("dc01.example.test", UseHttps: true, Certificate.Sha256), _connector.Target);
         Assert.Equal("powershell.exe", _connector.WinRm.Command);
         var script = DecodeScript(_connector.WinRm.Arguments!);
-        Assert.Contains(Factory.Services.GetRequiredService<BrokerRelease>().InstallCommand(token), script, StringComparison.Ordinal);
+        Assert.Contains(Factory.Services.GetRequiredService<BrokerRelease>().InstallCommand(token, unattended: true), script, StringComparison.Ordinal);
+        Assert.Contains($"-Token '{token}' -Unattended", script, StringComparison.Ordinal);
         Assert.Contains("exit 1", script, StringComparison.Ordinal);
         Assert.Equal(["Create", "Command", "Receive", "Receive", "Delete"], _connector.WinRm.Actions);
         Assert.True(_connector.WinRm.Disposed);
@@ -285,9 +286,10 @@ public sealed class RemoteInstallerTests : IDisposable
 
     private static string DecodeScript(string arguments)
     {
-        const string Marker = "-EncodedCommand ";
-        Assert.StartsWith("-NoProfile -NonInteractive -ExecutionPolicy Bypass ", arguments, StringComparison.Ordinal);
-        return Encoding.Unicode.GetString(Convert.FromBase64String(arguments[(arguments.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..]));
+        const string Start = "FromBase64String('";
+        Assert.StartsWith("-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create(", arguments, StringComparison.Ordinal);
+        var start = arguments.IndexOf(Start, StringComparison.Ordinal) + Start.Length;
+        return Encoding.Unicode.GetString(Convert.FromBase64String(arguments[start..arguments.IndexOf('\'', start)]));
     }
 
     private static async Task WaitForAsync(RemoteInstallRun run, RemoteInstallStage stage)

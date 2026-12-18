@@ -84,7 +84,7 @@ internal sealed partial class RemoteInstaller(
         }
 
         LogStarted(logger, host, credential.DisplayName, request.Client);
-        var command = release.InstallCommand(request.Token);
+        var command = release.InstallCommand(request.Token, unattended: true);
         _ = Task.Run(() => RunAsync(run, credential, request.AllowHttp, command, request.Token!));
         return run;
     }
@@ -248,14 +248,18 @@ internal sealed partial class RemoteInstaller(
 
     /// <summary>
     /// The arguments for <c>powershell.exe</c> (Windows PowerShell 5.1, on every DC): the install command, with progress bars
-    /// off and a failure reported on stderr with exit code 1. Encoded, so nothing in it is reinterpreted by cmd.exe.
+    /// off and any failure reported on stderr with exit code 1. The script travels as base64 so cmd.exe and the command line
+    /// parser leave it alone, and is decoded on the DC and run with <c>-Command</c>: with <c>-EncodedCommand</c> and its output
+    /// redirected, Windows PowerShell writes warnings and host output to stderr as CLIXML instead of text.
     /// </summary>
     internal static string PowerShellArguments(string installCommand)
     {
         var script = "$ProgressPreference = 'SilentlyContinue'\n" +
                      "try {\n" + installCommand + "\n}\n" +
                      "catch {\n    [Console]::Error.WriteLine($_.Exception.Message)\n    exit 1\n}\n";
-        return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        return "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command " +
+               $"\"& ([scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{encoded}'))))\"";
     }
 
     [GeneratedRegex(@"^SHIP1\.[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant)]

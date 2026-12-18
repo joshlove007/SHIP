@@ -151,6 +151,39 @@ public class BrokerInstallTests
         Assert.DoesNotContain(Token, output, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task Run_the_way_Install_it_for_me_runs_it_a_failure_ends_with_exit_code_1_only_when_unattended(bool unattended, int expectedExitCode)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        using var temp = new TempDirectory();
+        var exe = Path.Combine(temp.Path, "ship-broker.exe");
+        await File.WriteAllBytesAsync(exe, [1, 2, 3], TestContext.Current.CancellationToken);
+        // As a script block, like the pasted command; the hash doesn't match, so the script fails inside its own catch.
+        var command = $"& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '{InstallScriptPath}'))) -Version 1.2.3 -Sha256 {ExeHash} -Source '{exe}' -WhatIf" +
+                      (unattended ? " -Unattended" : string.Empty);
+
+        // WinRM starts it through cmd.exe with every stream redirected.
+        var start = new ProcessStartInfo("cmd.exe", "/c powershell.exe " + Ship.Portal.RemoteInstall.RemoteInstaller.PowerShellArguments(command))
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.Environment.Remove("PSModulePath");
+        using var process = Process.Start(start)!;
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(process.ExitCode == expectedExitCode, await output + await error);
+        Assert.Contains("doesn't match the expected SHA-256, so nothing was installed", await output, StringComparison.Ordinal);
+        Assert.DoesNotContain("CLIXML", await error, StringComparison.Ordinal);
+    }
+
     private static string InstallScriptPath
     {
         get

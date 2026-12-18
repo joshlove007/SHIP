@@ -113,10 +113,11 @@ What the DC needs:
 - The portal container must reach the DC on port 5986 (or 5985). The DC still needs what the pasted command needs: github.com
   over HTTPS and the portal's channel port.
 
-What SHIP runs is `powershell.exe -NoProfile -NonInteractive -EncodedCommand ...` with the command from the *Paste a command*
-tab inside, so the hash checks, the attestation check and the event log entries are the same as when you paste it (the
-installer's events name the domain admin account as who ran it). The portal writes its side to its own log (events 3301 to
-3309, see [section 7](#7-event-ids)), never the password or the pairing token.
+What SHIP runs is `powershell.exe -NoProfile -NonInteractive -Command ...` with the command from the *Paste a command* tab
+inside (sent as base64 and decoded on the DC), plus `-Unattended`, which makes the script end with exit code 1 when
+something fails so the setup page can tell. So the hash checks, the attestation check and the event log entries are the same
+as when you paste it (the installer's events name the domain admin account as who ran it). The portal writes its side to its
+own log (events 3301 to 3309, see [section 7](#7-event-ids)), never the password or the pairing token.
 
 To turn the option off, set `Ship__RemoteInstall__Enabled=false` in the container's environment. It is only offered by portal
 images built from a release, like the one-paste command.
