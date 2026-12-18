@@ -454,6 +454,31 @@ public class AdminObjectTests
         Assert.Empty(Modifies());
     }
 
+    [Theory]
+    [InlineData("Authenticator", "adminCount")]
+    [InlineData("Authenticator", "userAccountControl")]
+    [InlineData("SecurityQuestions", "isCriticalSystemObject")]
+    [InlineData("SecurityQuestions", "memberOf")]
+    public async Task A_secret_attribute_named_like_one_SHIP_decides_on_is_refused_not_hidden(string section, string attribute)
+    {
+        // Refused by the section's own rules, whether the feature is on or not...
+        object policy = section == "Authenticator"
+            ? new Ship.Broker.Core.Authenticator.AuthenticatorPolicy { Attribute = attribute }
+            : new Ship.Broker.Core.Questions.SecurityQuestionsPolicy { Attribute = attribute };
+        var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+        Assert.False(System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), results, validateAllProperties: true));
+        Assert.Contains(results, result => result.MemberNames.Contains("Attribute"));
+
+        // ...and when policy.json says so anyway (the section then can't be used), the console reads nothing rather than
+        // leave the attribute out and show a protected object as an ordinary one.
+        _policy[$"{section}:Attribute"] = attribute;
+        var session = await SignInAsync();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => SendAsync(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.DomainAdminsGroupId))));
+
+        Assert.Contains(attribute, refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Nothing_outside_the_domain_naming_context_is_read_listed_or_changed()
     {

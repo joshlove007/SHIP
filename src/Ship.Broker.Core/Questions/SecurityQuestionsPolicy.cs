@@ -130,6 +130,11 @@ public sealed class SecurityQuestionsPolicy : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+        if (Attribute?.Trim() is { Length: > 0 } attribute && Admin.AdminPolicy.NotForSecrets.Contains(attribute))
+        {
+            yield return new ValidationResult($"{attribute} can't hold security answers: SHIP reads it to decide what's allowed.", [nameof(Attribute)]);
+        }
+
         if (QuestionsToAsk > QuestionsToSet)
         {
             yield return new ValidationResult("Recovery can't ask more questions than users set up.", [nameof(QuestionsToAsk)]);

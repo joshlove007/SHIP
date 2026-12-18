@@ -34,6 +34,13 @@ public sealed class AdminReadRules(
             {
                 if (!string.IsNullOrWhiteSpace(attribute))
                 {
+                    // Hiding it would drop what the console decides on (protected, critical); read nothing instead.
+                    if (AdminPolicy.NotForSecrets.Contains(attribute.Trim()))
+                    {
+                        throw new InvalidOperationException(
+                            $"{attribute.Trim()} is named in {BrokerPolicy.FileName} as where secrets are kept, but SHIP reads it to decide what's allowed, so the console reads nothing.");
+                    }
+
                     set.Add(attribute.Trim());
                 }
             }

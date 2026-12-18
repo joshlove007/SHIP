@@ -117,6 +117,11 @@ public sealed class AuthenticatorPolicy : IValidatableObject
             yield return new ValidationResult("That isn't a date. Write it as 2027-03-31.", [nameof(EnrollmentDeadline)]);
         }
 
+        if (Attribute?.Trim() is { Length: > 0 } attribute && Admin.AdminPolicy.NotForSecrets.Contains(attribute))
+        {
+            yield return new ValidationResult($"{attribute} can't hold authenticators: SHIP reads it to decide what's allowed.", [nameof(Attribute)]);
+        }
+
         if (PwmFormat && Storage != AuthenticatorStorage.DirectoryAttribute)
         {
             yield return new ValidationResult("PWM's format only applies when authenticators are stored in an attribute.", [nameof(PwmFormat)]);
