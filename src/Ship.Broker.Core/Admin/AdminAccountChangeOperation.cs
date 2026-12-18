@@ -95,8 +95,9 @@ public sealed partial class AdminAccountChangeOperation(
             }
 
             // Letting the user change their password again goes first, and turning it off last (below): if the permissions
-            // can't be changed, the account never ends up having to change a password it isn't allowed to change.
-            if (plan.CannotChangePassword == false && !permissionsChanged)
+            // can't be changed, the account never ends up having to change a password it isn't allowed to change. On every
+            // attempt: the plan comes from a fresh read, so if someone denied it again meanwhile, it's allowed again first.
+            if (plan.CannotChangePassword == false)
             {
                 var allowed = await actions.ApplyAsync(admin, action, state,
                     () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange: false, cancellationToken));

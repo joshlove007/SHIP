@@ -146,6 +146,24 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task A_retry_allows_changing_the_password_again_when_someone_denied_it_meanwhile()
+    {
+        _directory.CannotChangePassword.Add(Ann);
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        // After SHIP allows it, another admin denies it again and the attribute write loses a race.
+        _directory.BeforeNextModify = () => _directory.CannotChangePassword.Add(Ann);
+        _directory.NextModifyOutcome = AdminChangeOutcome.Conflict;
+        var response = await ChangeAsync(session, Ann, seen, seen with { CannotChangePassword = false, MustChangePassword = true });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.DoesNotContain(Ann, _directory.CannotChangePassword);
+        Assert.Equal("0", Value(Ann, "pwdLastSet"));
+        Assert.Equal(2, _directory.AdminCalls.Count(call => call.Contains("cannot change password off", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Des_is_never_turned_on_and_options_that_contradict_each_other_are_refused()
     {
         var session = await SignInAsync();
