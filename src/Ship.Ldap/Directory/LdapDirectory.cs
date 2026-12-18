@@ -367,9 +367,14 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
             uids.UnionWith(groups.SelectMany(group => group.Texts("memberUid")));
             var named = groups.SelectMany(group => group.Texts("member").Concat(group.Texts("uniqueMember").Select(WithoutUniqueId)))
-                .Where(LdapConnectionSettings.IsDistinguishedName)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            if (named.FirstOrDefault(dn => !LdapConnectionSettings.IsDistinguishedName(dn)) is { } odd)
+            {
+                // A member that can't be read as a DN can't be left out quietly: it may be someone the filter must match.
+                throw new NotSupportedException($"A member of the groups nested in {groupDn} isn't a distinguished name ({odd}).");
+            }
+
             var nested = (await GroupsNamedAsync(session, named, ["cn"], cancellationToken)).Select(group => LdapDn.Normalize(group.DistinguishedName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             level = [.. named.Where(dn => nested.Contains(LdapDn.Normalize(dn)) && seen.Add(LdapDn.Normalize(dn)))];
             people.UnionWith(named.Where(dn => !nested.Contains(LdapDn.Normalize(dn))));
@@ -380,6 +385,47 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         }
 
         return new OrFilter([.. people.Select(dn => LdapFilterNode.Equal("entryDN", dn)), .. uids.Select(uid => LdapFilterNode.Equal("uid", uid))]);
+    }
+
+    /// <summary>
+    /// OpenLDAP: the groups with uniqueMember values that carry an optional unique identifier (<c>dn#'0101'B</c>), by the
+    /// member's DN (canonical). An equality search for a bare DN doesn't match those values (uniqueMemberMatch wants the
+    /// identifier too), so membership follows them from here. Null when there are too many such groups to read, or a value
+    /// can't be read as a DN: then membership is unknown.
+    /// </summary>
+    private async Task<Dictionary<string, List<LdapEntry>>?> UniqueMembersWithIdsAsync(ILdapSession session, CancellationToken cancellationToken)
+    {
+        var groups = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(uniqueMember=*))", ["entryUUID", "cn", "uniqueMember"], MaxGroups + 1, cancellationToken);
+        if (groups.Count > MaxGroups)
+        {
+            return null;
+        }
+
+        var byMember = new Dictionary<string, List<LdapEntry>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+        {
+            foreach (var value in group.Texts("uniqueMember"))
+            {
+                var dn = WithoutUniqueId(value);
+                if (!LdapConnectionSettings.IsDistinguishedName(dn))
+                {
+                    return null;
+                }
+
+                if (dn.Length != value.Length)
+                {
+                    var key = LdapDn.Normalize(dn);
+                    if (!byMember.TryGetValue(key, out var list))
+                    {
+                        byMember[key] = list = [];
+                    }
+
+                    list.Add(group);
+                }
+            }
+        }
+
+        return byMember;
     }
 
     /// <summary>
@@ -441,6 +487,13 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
             var groups = new List<(string, string?)>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (await UniqueMembersWithIdsAsync(session, cancellationToken) is not { } withIds)
+            {
+                LogUniqueMembersUnknown(_logger, user.DistinguishedName);
+                return null;
+            }
+
+            var frontier = new List<string> { user.DistinguishedName };
             var dn = LdapFilter.Escape(user.DistinguishedName);
             var terms = $"(member={dn})(uniqueMember={dn})";
             if (user.Text("uid") is { } uid)
@@ -451,7 +504,8 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             for (var depth = 0; terms.Length > 0; depth++)
             {
                 var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["entryUUID", "cn"], MaxGroups + 1, cancellationToken);
-                var level = found.Where(group => seen.Add(LdapDn.Normalize(group.DistinguishedName))).ToList();
+                var withId = frontier.SelectMany(member => withIds.TryGetValue(LdapDn.Normalize(member), out var named) ? named : []);
+                var level = found.Concat(withId).Where(group => seen.Add(LdapDn.Normalize(group.DistinguishedName))).ToList();
                 if (level.Count == 0)
                 {
                     break;
@@ -464,6 +518,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
                 }
 
                 groups.AddRange(level.Select(group => (SidText.StandInFor(ReadId(group)), (string?)group.DistinguishedName)));
+                frontier = [.. level.Select(group => group.DistinguishedName)];
                 terms = string.Concat(level.Select(group => LdapFilter.Escape(group.DistinguishedName)).Select(escaped => $"(member={escaped})(uniqueMember={escaped})"));
             }
 
@@ -674,6 +729,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         string[] formats = ["yyyyMMddHHmmss'Z'", "yyyyMMddHHmmss.f'Z'", "yyyyMMddHHmmss.ff'Z'", "yyyyMMddHHmmss.fff'Z'", "yyyyMMddHHmmss.ffffff'Z'"];
         return DateTimeOffset.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time : null;
     }
+
+    [LoggerMessage(EventId = 3213, Level = LogLevel.Warning, Message = "The groups of {User} count as unknown: uniqueMember values with a unique identifier (dn#'bits'B) couldn't all be read (too many groups, or a value that isn't a DN). The account counts as protected, and group checks for it are refused.")]
+    private static partial void LogUniqueMembersUnknown(ILogger logger, string user);
 
     [LoggerMessage(EventId = 3212, Level = LogLevel.Warning, Message = "The groups of {User} go deeper than {Depth} levels or number more than {Count}, so they count as unknown: the account counts as protected, and group checks for it are refused.")]
     private static partial void LogGroupsUnknown(ILogger logger, string user, int depth, int count);

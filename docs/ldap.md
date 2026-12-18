@@ -39,6 +39,9 @@ do whatever the service account can. That is exactly what the broker design avoi
   The same goes for one account whose groups can't all be read: in OpenLDAP SHIP follows nesting up to 10 levels and
   2000 groups, and past that (or past 2000 groups from Active Directory's in-chain search) the account's membership counts
   as unknown (event 3212): it counts as protected, isn't an admin, and no recovery profile or `AllowedGroups` matches it.
+  OpenLDAP `uniqueMember` values may carry a unique identifier (`uid=ann,dc=example,dc=com#'0101'B`); SHIP matches them
+  on the DN part. If those can't all be read (more than 2000 such groups, or a value that isn't a DN), membership counts
+  as unknown the same way (event 3213).
 
 If you can install the broker, prefer it.
 

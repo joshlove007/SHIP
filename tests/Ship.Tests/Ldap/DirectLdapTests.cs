@@ -262,6 +262,31 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task UniqueMember_values_with_a_unique_identifier_still_count_as_membership()
+    {
+        // Jane is in Uniques as "her DN#'0101'B", which an equality search for her bare DN doesn't match; Uniques is in Outer.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Uniques,{LdapBroker.Other}", ("objectClass", ["top", "groupOfUniqueNames"]), ("cn", ["Uniques"]), ("uniqueMember", [$"{LdapBroker.Jane(server)}#'0101'B"]));
+        server.AddGroup("Outer", $"cn=Outer,{LdapBroker.Other}", 1600, $"cn=Uniques,{LdapBroker.Other}");
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Outer" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Uniques,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains(server.SidOf($"cn=Outer,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Equal(0, ann!.AdminCount);
+
+        // A value that can't be read as a DN makes membership unknown rather than quietly leaving someone out.
+        server[$"cn=Uniques,{LdapBroker.Other}"].Set("uniqueMember", $"{LdapBroker.Jane(server)}#'0101'B", "not a dn#'1'B");
+        var unknown = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        Assert.Equal(1, unknown!.AdminCount);
+        Assert.Null(unknown.GroupSids);
+    }
+
+    [Fact]
     public async Task A_protected_group_that_isnt_found_protects_everyone()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
