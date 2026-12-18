@@ -32,7 +32,8 @@ public static class PwnedPasswordsFile
             throw new ArgumentException("A SHA-1 hash is 40 hex characters.", nameof(hash));
         }
 
-        path = path.Trim();
+        // Checked before anything touches the path: even asking whether a network path exists connects to that machine.
+        path = Settings.LocalFilePath.EnsureLocal(path);
         if (Directory.Exists(path))
         {
             return FindInRangeFolder(path, hash);

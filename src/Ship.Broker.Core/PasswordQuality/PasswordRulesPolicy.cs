@@ -91,7 +91,7 @@ public sealed class PasswordRulesPolicy : IValidatableObject
     /// either the single sorted file (HASH:COUNT lines) or the folder of 5-character prefix files. On the domain controller,
     /// or in the portal's container in direct LDAP mode. Default: none.
     /// </summary>
-    [Display(Name = "Hash file", Description = "The full path of the sorted SHA-1 file (or folder of range files) from the Have I Been Pwned downloader, on the domain controller.", GroupName = "Breached passwords", Order = 64)]
+    [Display(Name = "Hash file", Description = "The full path of the sorted SHA-1 file (or folder of range files) from the Have I Been Pwned downloader, on a local drive of the domain controller (not a network share).", GroupName = "Breached passwords", Order = 64)]
     [MaxLength(1024)]
     public string? OfflineFile { get; set; }
 
@@ -143,15 +143,9 @@ public sealed class PasswordRulesPolicy : IValidatableObject
         {
             yield return new ValidationResult("Enter the path of the hash file, or choose another way to check.", [nameof(OfflineFile)]);
         }
-        else if (!string.IsNullOrWhiteSpace(OfflineFile) && !IsFullPath(OfflineFile))
+        else if (!string.IsNullOrWhiteSpace(OfflineFile) && !Settings.LocalFilePath.IsLocal(OfflineFile))
         {
-            yield return new ValidationResult("Enter the full path, for example C:\\HIBP\\pwnedpasswords.txt.", [nameof(OfflineFile)]);
+            yield return new ValidationResult(Settings.LocalFilePath.Problem, [nameof(OfflineFile)]);
         }
-    }
-
-    private static bool IsFullPath(string path)
-    {
-        var trimmed = path.Trim();
-        return trimmed.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathFullyQualified(trimmed);
     }
 }

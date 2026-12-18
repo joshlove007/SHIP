@@ -259,6 +259,11 @@ public sealed class PasswordQualityTests : IDisposable
     [InlineData("PasswordRules:BannedWords:0", "ab")]
     [InlineData("PasswordRules:BreachCheck", "Offline")]
     [InlineData("PasswordRules:OfflineFile", "relative\\pwned.txt")]
+    [InlineData("PasswordRules:OfflineFile", "\\\\attacker.example\\share\\pwned.txt")]
+    [InlineData("PasswordRules:OfflineFile", "//attacker.example/share/pwned.txt")]
+    [InlineData("PasswordRules:OfflineFile", "\\\\?\\UNC\\attacker.example\\share\\pwned.txt")]
+    [InlineData("PasswordRules:OfflineFile", "\\\\.\\C:\\HIBP\\pwned.txt")]
+    [InlineData("PasswordRules:OfflineFile", "C:pwned.txt")]
     [InlineData("PasswordRules:MinimumStrength", "3")]
     public async Task Unusable_rules_stop_new_passwords_for_everyone_alike_but_not_signing_in(string setting, string value)
     {
@@ -316,6 +321,16 @@ public sealed class PasswordQualityTests : IDisposable
         Assert.Equal(0, PwnedPasswordsFile.Find(path, FakePwnedPasswords.Sha1(Good)));
         Assert.Equal(0, PwnedPasswordsFile.Find(path, new string('0', 40)));
         Assert.Equal(0, PwnedPasswordsFile.Find(path, new string('F', 40)));
+    }
+
+    [Theory]
+    [InlineData(@"\\127.0.0.1\pwned$\pwnedpasswords.txt")]
+    [InlineData(@"\\?\UNC\127.0.0.1\pwned$\pwnedpasswords.txt")]
+    [InlineData(@"\\.\pipe\pwned")]
+    public void A_hash_file_off_this_machine_is_refused_before_anything_connects_to_it(string path)
+    {
+        // A policy.json edited by hand skips the Settings check; the read checks again.
+        Assert.Throws<Ship.Broker.Core.Settings.NotLocalPathException>(() => PwnedPasswordsFile.Find(path, FakePwnedPasswords.Sha1(Breached)));
     }
 
     [Fact]
