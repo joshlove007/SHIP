@@ -108,19 +108,19 @@
                                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
                     </MudStack>
 
-                    <ul class="ship-checklist" aria-label="Password rules">
+                    <ul class="ship-checklist" aria-label="Password rules" aria-live="polite">
                         @foreach (var rule in Rules)
                         {
                             <li class="@(rule.IsMet ? "met" : null)">
                                 <MudIcon Icon="@(rule.IsMet ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Size="Size.Small"
-                                         Color="@(rule.IsMet ? Color.Success : Color.Default)" />
-                                <span>@rule.Description</span>
+                                         Color="@(rule.IsMet ? Color.Success : Color.Default)" aria-hidden="true" />
+                                <span>@rule.Description<span class="ship-sr-only">: @(rule.IsMet ? "met" : "not met yet")</span></span>
                             </li>
                         }
                         @if (Policy is { HistoryLength: > 0 } policy)
                         {
                             <li class="note">
-                                <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" />
+                                <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" aria-hidden="true" />
                                 <span>Not one of your last @policy.HistoryLength passwords</span>
                             </li>
                         }
