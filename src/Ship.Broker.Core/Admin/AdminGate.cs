@@ -52,16 +52,17 @@ public sealed partial class AdminGate(
         }
     }
 
-    public DateTimeOffset RecentSignInUntil(SessionTicket ticket)
+    /// <summary>Until when the session counts as a recent sign-in; null when it never does (an Entra sign-in without auth_time).</summary>
+    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.IssuedAt + Policy.ProtectedActionMaxSignInAge;
+        return ticket.SignedInAt + Policy.ProtectedActionMaxSignInAge;
     }
 
     public bool HasRecentSignIn(AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return timeProvider.GetUtcNow() <= RecentSignInUntil(admin.Ticket);
+        return RecentSignInUntil(admin.Ticket) is { } until && timeProvider.GetUtcNow() <= until;
     }
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]

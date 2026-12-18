@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
@@ -18,6 +19,7 @@ internal static class BrokerServices
     {
         services.AddSingleton<ActiveDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
+        services.AddSingleton<IEntraDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
         services.AddSingleton<IRecoveryDirectory>(Instance);
         services.AddSingleton<IProfileDirectory>(Instance);
