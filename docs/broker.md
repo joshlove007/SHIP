@@ -107,6 +107,17 @@ What the broker lets people do is set on the DC in `C:\ProgramData\SHIP Broker\p
     "EditableAttributes": [ "otherMailbox", "mobile" ],
     "PhotoEnabled": true,
     "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
+## Turn on the directory admin console
+
+The admin console is off until you name the AD group whose members may use it. Create
+`C:\ProgramData\SHIP Broker\policy.json` (or add to it) and restart the service:
+
+```json
+{
+  "Admin": {
+    "Group": "SHIP Admins",
+    "ProtectedActionMaxSignInAge": "00:15:00",
+    "AllowProtectedAccounts": true
   }
 }
 ```
@@ -200,6 +211,16 @@ rejected the new password. Codes, passwords and tokens are never logged.
   only on that user's own account. `[]` means users can only change what AD already lets them change.
 
 The event log records who changed which attributes (never the values), with event IDs in the 5000 range.
+| Setting | Default | Meaning |
+|---|---|---|
+| `Group` | empty (console off) | sAMAccountName or distinguished name of the group. Nested membership counts. |
+| `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first. |
+| `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts (members of groups like Domain Admins) from the console. |
+
+Being in the group only opens the console. Every search, read and change runs as the signed-in admin, so each admin can do
+exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Every change is logged with event IDs in
+the 7000 range (7001 done, 7002 refused, 7003 not an admin, 7004 partly applied, 7005 refused by AD, 7006 admin group not
+found).
 
 ## Troubleshooting
 

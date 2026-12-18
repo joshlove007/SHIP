@@ -35,6 +35,7 @@ builder.Services.AddSingleton<ActiveDirectory>();
 builder.Services.AddSingleton<IAccountDirectory>(services => services.GetRequiredService<ActiveDirectory>());
 builder.Services.AddSingleton<IRegistrationDirectory>(services => services.GetRequiredService<ActiveDirectory>());
 builder.Services.AddSingleton<IProfileEditingDirectory>(services => services.GetRequiredService<ActiveDirectory>());
+builder.Services.AddSingleton<IAdminDirectory>(services => services.GetRequiredService<ActiveDirectory>());
 // Broker policy (registration OU, admin group, ...) lives in the locked-down settings folder, next to broker.json.
 var policy = new ConfigurationBuilder()
     .AddJsonFile(Path.Combine(BrokerDataDirectory.Path, "policy.json"), optional: true, reloadOnChange: false)

@@ -49,6 +49,7 @@ builder.AddShipAuthentication();
 builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
+builder.Services.AddSingleton<AdminClient>();
 
 var app = builder.Build();
 
