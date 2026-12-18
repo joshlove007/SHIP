@@ -31,6 +31,10 @@ public sealed partial class BrokerOperationHandler(
     private const string InvalidSessionMessage = "Your session has ended. Sign in again.";
     private const int MaxPasswordLength = 512;
 
+    // Windows' password APIs take NUL-terminated strings, so "Good-1!\0rest" would quietly become "Good-1!".
+    private static bool IsUsablePassword(string? password) =>
+        !string.IsNullOrEmpty(password) && password.Length <= MaxPasswordLength && !password.Contains('\0', StringComparison.Ordinal);
+
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -49,7 +53,7 @@ public sealed partial class BrokerOperationHandler(
     {
         if (!TryRead<PasswordSignInRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
-            string.IsNullOrEmpty(input.Password) || input.Password.Length > MaxPasswordLength ||
+            !IsUsablePassword(input.Password) ||
             !IsPortalSessionId(input.PortalSessionId))
         {
             return InvalidRequest(request);
@@ -119,8 +123,7 @@ public sealed partial class BrokerOperationHandler(
     {
         if (!TryRead<PasswordChangeRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
-            string.IsNullOrEmpty(input.CurrentPassword) || input.CurrentPassword.Length > MaxPasswordLength ||
-            string.IsNullOrEmpty(input.NewPassword) || input.NewPassword.Length > MaxPasswordLength)
+            !IsUsablePassword(input.CurrentPassword) || !IsUsablePassword(input.NewPassword))
         {
             return InvalidRequest(request);
         }

@@ -160,6 +160,7 @@ public class BrokerOperationHandlerTests
     [InlineData("josh.lovelace", "", PortalSession)]
     [InlineData("josh.lovelace", FakeDirectory.Password, "short")]
     [InlineData("bad\nname", FakeDirectory.Password, PortalSession)]
+    [InlineData("josh.lovelace", FakeDirectory.Password + "\0anything", PortalSession)]
     public async Task Malformed_sign_in_requests_are_rejected_before_any_lookup(string? username, string password, string portalSession)
     {
         var response = await SignInAsync(username!, password, portalSession);
@@ -231,6 +232,15 @@ public class BrokerOperationHandlerTests
         }
 
         Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1")).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_new_password_with_an_embedded_nul_is_refused_instead_of_being_cut_short()
+    {
+        var response = await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1\0ignored");
+
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode);
+        Assert.True((await SignInAsync("josh.lovelace", FakeDirectory.Password)).Success);
     }
 
     [Fact]
