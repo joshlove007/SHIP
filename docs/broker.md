@@ -435,7 +435,7 @@ set it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `MinimumLength` | `0` | At least this many characters. Only counts when it's more than the domain's own minimum |
-| `RejectAccountNames` | `false` | Refuses passwords containing the username, given name, surname or any part of the display name of 3 or more characters, ignoring case and look-alikes (`L0v3l@ce` contains `lovelace`). Stricter than the domain's own check, which only looks at the username and display name as typed |
+| `RejectAccountNames` | `false` | Refuses passwords containing the username, given name, surname or any part of the display name of 3 or more characters, ignoring case and look-alikes (`L0v3l@ce` contains `lovelace`). Stricter than the domain's own check, which only looks at the username and display name as typed. For an existing account (a change or a forgotten password) the broker reads `givenName` and `sn` with its own rights; a name it can't read just isn't checked |
 | `MaxCharacterRun` | `0` (off) | The longest run of repeated or consecutive characters allowed: `3` allows `aaa` and `123` but not `aaaa`, `1234` or `dcba`. 1 is refused (every password has runs of 1) |
 | `MinimumStrength` | `Off` | `Weak`, `Fair`, `Good` or `Strong`: the weakest score on the strength meter the broker accepts (see below). `Good` is a sensible choice |
 | `BannedWords` | `[]` | Words no password may contain, ignoring case, spaces in the word and look-alikes (`C0nt0s0` contains `contoso`): your organization's name, products, the town. Each needs 3 or more letters; at most 1,000 |

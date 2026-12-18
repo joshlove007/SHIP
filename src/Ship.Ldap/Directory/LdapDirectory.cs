@@ -92,6 +92,11 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         AsServiceAccount(async session => await FindUserBySidAsync(session, sid, AccountAttributes, cancellationToken) is { } entry ? ToAccount(entry) : null, cancellationToken);
 
+    public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        AsServiceAccount(async session => await FindUserBySidAsync(session, account.Sid, ["givenName", "sn"], cancellationToken) is { } entry
+            ? new PersonNames(entry.Text("givenName"), entry.Text("sn"))
+            : new PersonNames(null, null), cancellationToken);
+
     /// <summary>
     /// Runs <paramref name="action"/> on a session bound as the service account. In direct LDAP mode this is the only
     /// identity there is, so each feature file says what limits its use.

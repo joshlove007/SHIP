@@ -13,6 +13,7 @@ namespace Ship.Broker.Core.Recovery;
 public sealed partial class RecoveryResetOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
+    IAccountDirectory accounts,
     RecoveryProfiles profiles,
     RecoveryProgress progress,
     RecoveryThrottle throttle,
@@ -81,7 +82,9 @@ public sealed partial class RecoveryResetOperation(
             }
 
             // Like a password the domain rejects, one that breaks SHIP's rules leaves the token for another try.
-            var verdict = await quality.CheckAsync(input.NewPassword, PasswordOwner.From(account), "recovery", cancellationToken);
+            var rules = quality.Rules;
+            var owner = await PasswordOwner.ReadAsync(accounts, account, rules, cancellationToken);
+            var verdict = await quality.CheckAsync(rules, input.NewPassword, owner, "recovery", cancellationToken);
             if (!verdict.IsAllowed)
             {
                 LogResetRefused(logger, name, "the new password breaks the password rules: " + verdict.Codes);

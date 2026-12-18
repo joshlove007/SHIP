@@ -8,10 +8,33 @@ namespace Ship.Broker.Core.PasswordQuality;
 /// </summary>
 public sealed record PasswordOwner(string Label, string? SamAccountName, string? DisplayName, string? GivenName = null, string? Surname = null)
 {
-    public static PasswordOwner From(DirectoryAccount account)
+    public static PasswordOwner From(DirectoryAccount account, PersonNames? names = null)
     {
         ArgumentNullException.ThrowIfNull(account);
-        return new(account.SamAccountName, account.SamAccountName, account.DisplayName);
+        return new(account.SamAccountName, account.SamAccountName, account.DisplayName, names?.GivenName, names?.Surname);
+    }
+
+    /// <summary>
+    /// The owner of an existing account, with its first name and surname read from the directory when
+    /// <paramref name="rules"/> keep names out of passwords. Names that can't be read just aren't checked.
+    /// </summary>
+    public static async Task<PasswordOwner> ReadAsync(IAccountDirectory directory, DirectoryAccount account, PasswordRulesPolicy? rules, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(directory);
+        ArgumentNullException.ThrowIfNull(account);
+        if (rules is not { HasRules: true, RejectAccountNames: true })
+        {
+            return From(account);
+        }
+
+        try
+        {
+            return From(account, await directory.ReadNamesAsync(account, cancellationToken));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return From(account);
+        }
     }
 
     /// <summary>Each name, and each part of one, of at least three characters.</summary>
