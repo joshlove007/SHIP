@@ -72,6 +72,28 @@ exist, then restart the service):
     "UpnSuffix": "example.com",
     "RequireApproval": false,
     "MaxPerHour": 10
+## 5. Policy (`policy.json`)
+
+Settings an admin controls on the DC live in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`. Only SYSTEM
+and Administrators can change that folder, so edit the file from an elevated editor. The broker reads it at startup:
+restart the service after a change (`Restart-Service 'SHIP Broker'`). Each feature has its own section; anything you leave
+out keeps its default. A complete example for mail and password recovery:
+
+```json
+{
+  "Mail": {
+    "Host": "mail.josh-nas.com",
+    "Port": 587,
+    "Security": "StartTls",
+    "From": "ship@josh-nas.com",
+    "FromName": "SHIP",
+    "Username": "ship@josh-nas.com"
+  },
+  "Recovery": {
+    "Enabled": true,
+    "AllowedOus": [ "OU=People,DC=example,DC=com" ],
+    "UnlockOnReset": true,
+    "NotifyOnReset": true
   }
 }
 ```
@@ -87,6 +109,76 @@ exist, then restart the service):
 - `MaxPerHour` caps new accounts for everyone together; the portal also limits attempts per visitor.
 - Accounts are created with the broker's own rights (LocalSystem on the DC). Events 4001 to 4007 in the Application log
   record every registration and refusal.
+## 6. Mail
+
+The broker sends mail itself (one-time codes, notices), so the portal never sees a code. Use a dedicated, low-privilege
+mailbox for it, for example a MailPlus account on a Synology NAS that can only send.
+
+| `Mail` setting | Meaning |
+|---|---|
+| `Host` | SMTP server, for example `mail.josh-nas.com` |
+| `Port` | Optional. Defaults to 587 for `StartTls`, 465 for `SslOnConnect`, 25 for `None` |
+| `Security` | `StartTls` (default: upgrade a plain connection, refusing servers that don't offer it), `SslOnConnect` (TLS from the start), or `None` (no encryption; only if you set it explicitly) |
+| `From`, `FromName` | Sender address and display name |
+| `Username` | SMTP sign-in. Leave it out for a relay that doesn't need one |
+
+The server's certificate is always validated (trusted chain, matching host name, not revoked); there is no switch to turn
+that off. Use the name on the certificate as `Host`.
+
+The SMTP password is **not** in `policy.json`. Store it from an elevated PowerShell window on the DC:
+
+```powershell
+& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" mail set-password
+& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" mail test you@example.com
+```
+
+`set-password` asks for the password twice without showing it, encrypts it with DPAPI for this machine (plus SHIP's own
+entropy) and saves it as `mail-password.bin` in `C:\ProgramData\SHIP Broker`, readable only by SYSTEM and Administrators.
+The service picks up a new password on its next message; no restart needed. To remove it, delete that file. `mail test`
+sends a test message with the current settings and prints the server's error if it fails.
+
+Features that need mail tell the user to contact an administrator until `Host` and `From` are set (and, with a `Username`,
+the password is stored).
+
+## 7. Forgotten passwords
+
+Off until you turn it on. Users enter their username, the broker emails an 8-digit code to the account's recovery email
+(the `otherMailbox` attribute), and after entering it they choose a new password.
+
+| `Recovery` setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns the feature on. It also needs mail (above) |
+| `AllowedOus` | empty | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Empty means the whole domain |
+| `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
+| `NotifyOnReset` | `true` | Emails the recovery address after a reset, so the owner notices a reset they didn't make |
+
+Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with PowerShell:
+
+```powershell
+Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
+```
+
+How it's protected:
+
+- **No account discovery.** Asking for a code always gets the same answer after the same time, whether or not the account
+  exists, may use recovery or has a recovery email. The address is never shown, not even masked.
+- **Who can never use it:** disabled accounts, the built-in Administrator, Guest and krbtgt, any account with
+  `adminCount=1`, members (direct or nested) of Administrators, Domain Admins, Enterprise Admins, Schema Admins, Account,
+  Server, Print and Backup Operators, Replicator, Key Admins, Enterprise Key Admins, Group Policy Creator Owners and the
+  domain controller groups, and anyone outside `AllowedOus`. This is checked again right before the reset.
+- **Codes:** 8 digits, valid 15 minutes, 5 wrong tries, one active code per account (a new request replaces it, at most once
+  a minute). Codes only exist in the broker's memory, as keyed hashes. Restarting the broker cancels them.
+- **Reset:** a correct code gives the portal a reset token that works once, for 10 minutes, only in the browser session that
+  entered the code and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes, and each
+  visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor limit for
+  password attempts (shared with sign-in and password changes).
+- The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
+  complexity and history rules apply.
+
+Events are written to the Application log in the 6000 range: 6001 code sent, 6002 no code sent (with the reason, for
+example "protected (administrative) account"), 6003 sending failed, 6004 code verified, 6005 code refused, 6006 password
+reset, 6007 reset refused, 6008 recovery turned off or mail missing, 6009 notice failed, 6010 unlock failed, 6011 the domain
+rejected the new password. Codes, passwords and tokens are never logged.
 
 ## Troubleshooting
 
@@ -95,5 +187,8 @@ exist, then restart the service):
 - **The remote certificate is invalid**: the address reaches something other than this SHIP portal (or a different
   container instance). Check the host and port.
 - Broker logs go to the Windows **Application** event log (source *SHIP Broker*).
+- **mail test fails with a certificate error**: `Host` must match a name on the mail server's certificate, and the DC must
+  trust its issuer and be able to check revocation (CRL/OCSP over HTTP).
+- **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused).
 - To pair with a different portal, run `enroll` again with a new command. To pair a different broker with the portal,
   delete `broker.json` from the portal's config folder and restart the container (an admin option in the UI will replace this).

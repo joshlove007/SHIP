@@ -299,6 +299,118 @@ h1:focus {
   text-align: left;
 }
 
+/* Sign-in: "Forgot password?" next to the password label */
+.ship-auth-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: .5rem;
+}
+
+.ship-auth-label-row label {
+  margin-top: 0;
+}
+
+.ship-auth-label-row a {
+  font-size: .8rem;
+  color: var(--mud-palette-primary);
+  text-decoration: none;
+}
+
+.ship-auth-label-row a:hover {
+  text-decoration: underline;
+}
+
+/* Forgot password */
+.ship-recovery-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.ship-steps {
+  display: flex;
+  gap: .5rem;
+  list-style: none;
+  margin: 0 0 1.25rem;
+  padding: 0;
+}
+
+.ship-steps li {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding-top: .6rem;
+  border-top: 3px solid var(--mud-palette-lines-default);
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+  transition: border-color .2s ease, color .2s ease;
+}
+
+.ship-steps li.current,
+.ship-steps li.done {
+  border-top-color: var(--mud-palette-primary);
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-step-dot {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  font-size: .8rem;
+  font-weight: 600;
+  border: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-steps li.current .ship-step-dot {
+  border-color: var(--mud-palette-primary);
+  color: var(--mud-palette-primary);
+}
+
+.ship-steps li.done .ship-step-dot {
+  border-color: transparent;
+  color: #fff;
+  background: var(--mud-palette-primary);
+}
+
+.ship-code-input input {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 1.4rem;
+  letter-spacing: .35em;
+}
+
+.ship-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.ship-recovery-footer {
+  margin-top: 1.25rem;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .ship-recovery-head h1 {
+    font-size: 1.6rem;
+  }
+
+  .ship-step-label {
+    display: none;
+  }
+
+  .ship-steps li.current .ship-step-label {
+    display: inline;
+  }
+}
+
 .ship-sr-only {
   position: absolute;
   width: 1px;

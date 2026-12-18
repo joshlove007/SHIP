@@ -42,34 +42,11 @@ internal sealed class RegistrationLimiter : IDisposable
     public void Dispose() => _limiter.Dispose();
 }
 
-/// <summary>The address of the browser behind the current circuit (after the trusted proxy's X-Forwarded-For).</summary>
-internal sealed class ClientAddress
-{
-    public string? Value { get; set; }
-}
-
-/// <summary>Records the client address when a circuit connects, while the connection's HTTP request is still at hand.</summary>
-internal sealed class ClientAddressCircuitHandler(IHttpContextAccessor accessor, ClientAddress address) : CircuitHandler
-{
-    public override Task OnConnectionUpAsync(Circuit circuit, CancellationToken cancellationToken)
-    {
-        if (accessor.HttpContext?.Connection.RemoteIpAddress is { } remote)
-        {
-            address.Value = remote.ToString();
-        }
-
-        return Task.CompletedTask;
-    }
-}
-
 internal static class RegistrationServices
 {
     public static void AddShipRegistration(this WebApplicationBuilder builder)
     {
-        builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton<RegistrationClient>();
         builder.Services.AddSingleton<RegistrationLimiter>();
-        builder.Services.AddScoped<ClientAddress>();
-        builder.Services.AddScoped<CircuitHandler, ClientAddressCircuitHandler>();
     }
 }

@@ -34,8 +34,16 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
 
+        services.AddSingleton<OneTimeCodeService>();
+
         // Feature policy sections, one line per feature.
         services.Configure<RegistrationPolicy>(policy.GetSection(RegistrationPolicy.SectionName));
+        services.Configure<RecoveryPolicy>(policy.GetSection(RecoveryPolicy.SectionName));
+
+        // Feature services.
+        services.AddSingleton<ResetTokenService>();
+        services.AddSingleton<RecoveryThrottle>();
+        services.AddSingleton<RecoveryCoordinator>();
 
         // Operations, one line per feature.
         services.AddSingleton<IBrokerOperation, PingOperation>();
@@ -46,6 +54,9 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<RegistrationThrottle>();
         services.AddSingleton<IBrokerOperation, RegistrationSettingsOperation>();
         services.AddSingleton<IBrokerOperation, RegistrationCreateOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryStartOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryVerifyOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryResetOperation>();
         return services;
     }
 }

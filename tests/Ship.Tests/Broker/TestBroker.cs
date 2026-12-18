@@ -24,9 +24,10 @@ internal static class TestBroker
         collection.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         collection.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         collection.AddSingleton(directory);
-        if (directory is IRegistrationDirectory registration)
+        // The fake also stands in for each feature's directory interface (IRecoveryDirectory, ...).
+        foreach (var contract in directory.GetType().GetInterfaces().Where(type => type != typeof(IAccountDirectory)))
         {
-            collection.AddSingleton(registration);
+            collection.AddSingleton(contract, directory);
         }
 
         // Feature tests register their fake directory interfaces (and a fake mailer) here.

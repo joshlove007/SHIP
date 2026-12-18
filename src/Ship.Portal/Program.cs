@@ -46,6 +46,7 @@ builder.Services.AddHealthChecks();
 builder.AddShipBrokerChannel(hosting, channel);
 builder.AddShipAuthentication();
 builder.AddShipRegistration();
+builder.Services.AddSingleton<RecoveryClient>();
 
 var app = builder.Build();
 

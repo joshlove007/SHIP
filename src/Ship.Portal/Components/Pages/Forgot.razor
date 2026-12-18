@@ -1,0 +1,353 @@
+@page "/forgot"
+@using System.Buffers.Text
+@using System.Security.Cryptography
+@using Ship.Core.Passwords
+@inject RecoveryClient Recovery
+@inject BrokerClient Broker
+
+<PageTitle>Forgot password · SHIP</PageTitle>
+
+<div class="ship-narrow">
+    <div class="ship-recovery-head">
+        <MudAvatar Color="Color.Primary" Variant="Variant.Outlined" Size="Size.Large">
+            <MudIcon Icon="@StepIcon" />
+        </MudAvatar>
+        <div>
+            <MudText Typo="Typo.h4" HtmlTag="h1">@StepTitle</MudText>
+            <MudText Class="mud-text-secondary">@StepSubtitle</MudText>
+        </div>
+    </div>
+
+    <ol class="ship-steps" aria-label="Progress">
+        @foreach (var (step, label) in Steps)
+        {
+            <li class="@StepClass(step)" aria-current="@(step == _step ? "step" : null)">
+                <span class="ship-step-dot">
+                    @if (step < _step)
+                    {
+                        <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" />
+                    }
+                    else
+                    {
+                        @((int)step + 1)
+                    }
+                </span>
+                <span class="ship-step-label">@label</span>
+            </li>
+        }
+    </ol>
+
+    <MudPaper Class="pa-6" Outlined="true">
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+        }
+
+        @switch (_step)
+        {
+            case Step.Account:
+                <form @onsubmit="StartAsync">
+                    <MudStack Spacing="3">
+                        <MudTextField @bind-Value="_username" Label="Username" Variant="Variant.Outlined" Immediate="true"
+                                      HelperText="For example jane.doe or jane.doe@example.com"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "username", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || string.IsNullOrWhiteSpace(_username))">
+                            @if (_busy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Sending…</span>
+                            }
+                            else
+                            {
+                                <span>Send me a code</span>
+                            }
+                        </MudButton>
+                    </MudStack>
+                </form>
+                break;
+
+            case Step.Code:
+                @if (_notice is not null)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">@_notice</MudAlert>
+                }
+
+                <form @onsubmit="VerifyAsync">
+                    <MudStack Spacing="3">
+                        <MudTextField @bind-Value="_code" Label="@($"{_codeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || !CodeComplete)">
+                            @if (_busy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Checking…</span>
+                            }
+                            else
+                            {
+                                <span>Continue</span>
+                            }
+                        </MudButton>
+                    </MudStack>
+                </form>
+
+                <div class="ship-recovery-actions">
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="ResendAsync">Send a new code</MudButton>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+                </div>
+                break;
+
+            case Step.Password:
+                <MudText Class="mb-4">Choose a new password for <strong>@_verified?.SamAccountName</strong>.</MudText>
+                <form @onsubmit="ResetAsync">
+                    <MudStack Spacing="3">
+                        <MudTextField @bind-Value="_new" Label="New password" InputType="@(_showNew ? InputType.Text : InputType.Password)" Variant="Variant.Outlined" Immediate="true"
+                                      Adornment="Adornment.End" AdornmentIcon="@(_showNew ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                      AdornmentAriaLabel="Show or hide the new password" OnAdornmentClick="() => _showNew = !_showNew"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
+                        <MudTextField @bind-Value="_confirm" Label="Confirm new password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
+                    </MudStack>
+
+                    <ul class="ship-checklist" aria-label="Password rules" aria-live="polite">
+                        @foreach (var rule in Rules)
+                        {
+                            <li class="@(rule.IsMet ? "met" : null)">
+                                <MudIcon Icon="@(rule.IsMet ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Size="Size.Small"
+                                         Color="@(rule.IsMet ? Color.Success : Color.Default)" aria-hidden="true" />
+                                <span>@rule.Description<span class="ship-sr-only">: @(rule.IsMet ? "met" : "not met yet")</span></span>
+                            </li>
+                        }
+                        @if (Policy is { HistoryLength: > 0 } policy)
+                        {
+                            <li class="note">
+                                <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" aria-hidden="true" />
+                                <span>Not one of your last @policy.HistoryLength passwords</span>
+                            </li>
+                        }
+                    </ul>
+
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="@(!CanReset)">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Resetting…</span>
+                        }
+                        else
+                        {
+                            <span>Reset password</span>
+                        }
+                    </MudButton>
+                </form>
+                break;
+
+            case Step.Done:
+                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+                    Your password has been reset. Use the new one everywhere you sign in, including on your phone and other devices.
+                </MudAlert>
+                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
+                break;
+        }
+    </MudPaper>
+
+    @if (_step != Step.Done)
+    {
+        <div class="ship-recovery-footer">
+            <MudLink Href="/signin" Typo="Typo.body2">Back to sign in</MudLink>
+        </div>
+    }
+</div>
+
+@code {
+    private enum Step
+    {
+        Account,
+        Code,
+        Password,
+        Done,
+    }
+
+    private static readonly (Step Step, string Label)[] Steps = [(Step.Account, "Account"), (Step.Code, "Code"), (Step.Password, "New password")];
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    /// <summary>The visitor's address, captured while the page is first rendered (the live connection has no HttpContext).</summary>
+    [PersistentState]
+    public string? ClientAddress { get; set; }
+
+    [PersistentState]
+    public PasswordPolicy? Policy { get; set; }
+
+    // Ties the broker's reset token to this page: it is never sent to the browser.
+    private readonly string _portalSessionId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+    private Step _step;
+    private string? _username;
+    private string? _code;
+    private string? _new;
+    private string? _confirm;
+    private bool _showNew;
+    private bool _busy;
+    private string? _error;
+    private string? _notice;
+    private int _codeLength = 8;
+    private RecoveryVerifyResult? _verified;
+
+    private string StepTitle => _step switch
+    {
+        Step.Account => "Forgot your password?",
+        Step.Code => "Check your email",
+        Step.Password => "Choose a new password",
+        _ => "All done",
+    };
+
+    private string StepSubtitle => _step switch
+    {
+        Step.Account => "Enter your username and we'll email a one-time code to the recovery address on your account.",
+        Step.Code => "Enter the code from the email. It expires 15 minutes after it was sent.",
+        Step.Password => "Pick something you haven't used before.",
+        _ => "You can sign in with your new password now.",
+    };
+
+    private string StepIcon => _step switch
+    {
+        Step.Account => Icons.Material.Outlined.LockReset,
+        Step.Code => Icons.Material.Outlined.MarkEmailRead,
+        Step.Password => Icons.Material.Outlined.Password,
+        _ => Icons.Material.Outlined.TaskAlt,
+    };
+
+    private string StepClass(Step step) => step < _step ? "done" : step == _step ? "current" : "upcoming";
+
+    private bool CodeComplete => (_code ?? string.Empty).Count(char.IsAsciiDigit) == _codeLength;
+
+    private IReadOnlyList<PasswordRuleResult> Rules
+    {
+        get
+        {
+            var rules = Policy is null ? [] : PasswordRules.Evaluate(Policy, _new, _verified?.SamAccountName, _verified?.DisplayName).ToList();
+            rules.Add(new PasswordRuleResult("Both new password fields match", !string.IsNullOrEmpty(_new) && _new == _confirm));
+            return rules;
+        }
+    }
+
+    private bool CanReset => !_busy && _verified is not null && PasswordRules.AllMet(Rules);
+
+    protected override void OnInitialized() =>
+        ClientAddress ??= HttpContext?.Connection.RemoteIpAddress?.ToString();
+
+    private async Task StartAsync()
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_username))
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Recovery.StartAsync(ClientAddress, _username.Trim(), _portalSessionId, CancellationToken.None);
+            if (result.Value is { } started)
+            {
+                _codeLength = started.CodeLength;
+                _notice = started.Message;
+                _code = null;
+                _step = Step.Code;
+                return;
+            }
+
+            _error = Describe(result.ErrorCode, result.ErrorMessage);
+        });
+    }
+
+    private async Task ResendAsync()
+    {
+        await StartAsync();
+        if (_error is null)
+        {
+            _notice = "If the account can use recovery, a new code is on its way unless one was sent in the last minute. Only the newest code works.";
+        }
+    }
+
+    private void StartOver()
+    {
+        _step = Step.Account;
+        _code = null;
+        _notice = null;
+        _error = null;
+    }
+
+    private async Task VerifyAsync()
+    {
+        if (_busy || !CodeComplete)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Recovery.VerifyAsync(ClientAddress, _username!.Trim(), _code!, _portalSessionId, CancellationToken.None);
+            _code = null;
+            if (result.Value is { } verified)
+            {
+                _verified = verified;
+                _notice = null;
+                _step = Step.Password;
+                Policy ??= (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+                return;
+            }
+
+            _error = Describe(result.ErrorCode, result.ErrorMessage);
+        });
+    }
+
+    private async Task ResetAsync()
+    {
+        if (!CanReset)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Recovery.ResetAsync(ClientAddress, _verified!.ResetToken, _portalSessionId, _new!, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                _new = _confirm = null;
+                _verified = null;
+                _step = Step.Done;
+                return;
+            }
+
+            _error = Describe(result.ErrorCode, result.ErrorMessage);
+            if (result.ErrorCode is RecoveryErrorCodes.InvalidToken or BrokerErrorCodes.Denied)
+            {
+                _new = _confirm = null;
+                _verified = null;
+                _step = Step.Account;
+            }
+        });
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Describe(string? errorCode, string? message) => errorCode switch
+    {
+        BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
+        BrokerErrorCodes.InvalidRequest => "Check what you entered and try again.",
+        RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or
+            BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied
+            => message ?? "Something went wrong. Try again.",
+        _ => "Something went wrong. Try again.",
+    };
+}

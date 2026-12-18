@@ -30,8 +30,10 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
 
     public FakeDirectory Directory { get; }
 
-    /// <param name="policy">Broker policy settings, like policy.json on a DC.</param>
-    public static async Task<PortalWithBroker> StartAsync(TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null)
+    /// <param name="policy">Broker policy, as for <see cref="TestBroker.Create"/>.</param>
+    /// <param name="brokerServices">Broker-side registrations such as a fake mailer.</param>
+    public static async Task<PortalWithBroker> StartAsync(
+        TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null, Action<IServiceCollection>? brokerServices = null)
     {
         var factory = new PortalFactory
         {
@@ -42,7 +44,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         var (server, client) = WebSocketPair.Create();
         // Portal and broker share one clock, as they effectively do in real life.
         var time = portalTime ?? TimeProvider.System;
-        var handler = TestBroker.Create(directory, time, policy: policy);
+        var handler = TestBroker.Create(directory, time, policy: policy, services: brokerServices);
         var broker = new BrokerChannelClient(handler, new ReplayGuard(time), NullLogger<BrokerChannelClient>.Instance);
         var hubTask = hub.RunConnectionAsync(server, CancellationToken.None);
         var brokerTask = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, "test", "DC1", "example.test"), CancellationToken.None);
