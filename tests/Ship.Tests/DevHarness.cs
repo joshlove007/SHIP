@@ -26,12 +26,16 @@ namespace Ship.Tests.Hosting;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
 /// "Password123!" and "Brand-New-Pass-1" as breached.
+/// The helpdesk (/helpdesk) is on for kim.helpdesk: Ann Example and Bob Locked can be helped after a code (in the mail file),
+/// and set-password links (in the mail file too) open on this harness.
 /// </summary>
 public class DevHarness
 {
     [Fact(Explicit = true)]
     public async Task Serve_the_portal_for_manual_testing()
     {
+        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
         var policy = new Dictionary<string, string?>
         {
             ["Admin:Group"] = FakeDirectory.AdminGroup,
@@ -92,9 +96,13 @@ public class DevHarness
             ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
             // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
             ["AdminLifecycle:AllowSubtreeDelete"] = "true",
+            // The helpdesk: kim.helpdesk helps people in OU=Staff; set-password links come back to this harness.
+            ["Helpdesk:Enabled"] = "true",
+            ["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup,
+            ["Helpdesk:ScopeOus:0"] = "OU=Staff,DC=example,DC=test",
+            ["Helpdesk:SetPasswordLinkAddress"] = $"http://127.0.0.1:{port}",
+            ["Helpdesk:AllowTypedPassword"] = "true",
         };
-        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
-        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
         var factory = new PortalFactory(
             ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -135,6 +143,12 @@ public class DevHarness
         portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
         portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
+        // The helpdesk: kim.helpdesk can help Ann and Bob (Josh is an admin, Dana protected), checking them by code or questions.
+        var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
+        portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.LockedBob, "bob@personal.example");
+        portal.Directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);

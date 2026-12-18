@@ -5,6 +5,7 @@ using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
@@ -41,6 +42,7 @@ internal static class BrokerServices
         services.AddSingleton<IQueryDirectory>(Instance);
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
+        services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         return services;
 

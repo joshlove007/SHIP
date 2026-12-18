@@ -48,6 +48,7 @@ Ship.Broker.Core/
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -119,7 +120,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog; 7560 to 7599: the helpdesk) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 

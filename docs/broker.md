@@ -250,7 +250,7 @@ How Settings is protected:
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
+  (registration, recovery, the admin console, the helpdesk, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
   else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]`, `{}` or blank text inside the array) is refused
   rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
@@ -386,6 +386,16 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxSubtreeDelete": 500,
     "MaxBulkMove": 100,
     "CopyAttributes": [ "company", "department", "title", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "c", "co", "countryCode", "manager", "profilePath", "homeDirectory", "homeDrive", "scriptPath" ]
+  },
+  "Helpdesk": {
+    "Enabled": true,
+    "Groups": [ "Helpdesk" ],
+    "ScopeOus": [ "OU=People,DC=example,DC=com" ],
+    "ProfileFields": [ "title", "department", "mail", "telephoneNumber" ],
+    "UnlockVerification": "AnyMethod",
+    "ResetAuthenticatorVerification": "CodeOrAuthenticator",
+    "SetPasswordLinkAddress": "https://passwords.example.com",
+    "AllowTypedPassword": false
   },
   "People": {
     "Enabled": true,
@@ -1195,6 +1205,65 @@ own permissions decide; these settings and the rules below only narrow them. Non
   passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
   and the rest of the console don't depend on it.
 
+### Helpdesk: helping callers
+
+Members of a helpdesk group get a **Helpdesk** page: they find the person who called, check it's really them, and then
+reset their password, unlock their account, or clear their security questions or authenticator app. It replaces PWM's
+Helpdesk, with the caller check built in. Every change runs as the helpdesk user (S4U), so what Active Directory
+delegated to them decides; these settings only narrow it, never widen it. Delegate "Reset password" and "Read and write
+lockoutTime" on the helpdesk's OUs to the helpdesk group (and write access to the answers or authenticator attribute when
+SHIP keeps them in an attribute), and nothing more.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns the helpdesk on |
+| `Groups` | `[]` | Groups (sAMAccountName or distinguished name) whose members, nested ones included, may use the helpdesk. At least one is needed while it's on; a group that can't be found lets nobody in |
+| `ScopeOus` | `[]` | OUs (sub-OUs included) whose users the helpdesk finds and helps. At least one is needed while it's on; nobody outside them is shown or changed, and OUs outside the domain's own partition are never searched |
+| `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused |
+| `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
+| `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
+| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
+| `VerifyByEmailCode` | `true` | Check callers with a code SHIP emails to their recovery email, which they read back. The code only works for the helpdesk user who sent it |
+| `VerifyByAuthenticator` | `true` | Check callers with a current code from their authenticator app (recovery codes aren't taken). Wrong codes count against the account's recovery budget |
+| `VerifyBySecurityQuestions` | `true` | Check callers with their security questions: the helpdesk sees the questions (the same ones password recovery asks) and types the answers; all of them must be right. Wrong answers count against the account's own limit, shared with recovery |
+| `PasswordResetVerification`, `UnlockVerification` | `AnyMethod` | How the caller must be checked first: `AnyMethod` (any check that's on), `CodeOrAuthenticator` (a code by email or from the app; answers alone aren't enough) or `NotNeeded` |
+| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app. An action needing a check that's turned off is refused when saving |
+| `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
+| `SetPasswordLinkAddress` | none | The address people open SHIP at (`https://...`), for set-password links. Empty turns links off. Plain `http://` is only accepted for this machine, for testing |
+| `SetPasswordLinkLifetime` | `01:00:00` | How long a set-password link works (10 minutes to 1 day) |
+| `AllowGeneratedPassword` | `true` | The broker generates a random password (from the domain's rules and SHIP's), shown to the helpdesk once |
+| `AllowTypedPassword` | `false` | The helpdesk types the new password |
+| `RequireMustChange` | `true` | A generated or typed password always has to be changed at the next sign-in |
+| `MaxActionsPerHour` | `30` | The most actions one helpdesk user may take per hour (1 to 1000) |
+| `MaxVerificationsPerHour` | `30` | The most caller checks (codes sent, codes and answers checked) one helpdesk user may make per hour (1 to 1000) |
+
+How it works:
+
+- **Who may help whom.** The broker checks the helpdesk group on every request. The helpdesk searches only under
+  `ScopeOus`, as the helpdesk user, and never lists or changes its own account, the built-in Administrator, Guest and
+  krbtgt, accounts with `adminCount=1` or in a protected group (Domain Admins and the like), members of the admin group
+  (`Admin:Group`), or members of a helpdesk group. Membership is read from the account's token groups with the broker's
+  rights, which works for locked-out accounts too; when it can't be read, or one of those groups can't be found, the
+  account counts as protected. While the `Admin` section can't be used, nobody can be shown not to be an admin, so the
+  helpdesk changes nothing.
+- **Checking the caller first.** Every action needs the check its setting asks for, done by the same helpdesk user for
+  the same account within `VerificationLifetime`. The event log records which method was used for every action (7560).
+  A manager's approval is reserved as a later method and isn't offered yet. Phone numbers wait for a text-message
+  channel (TODO B18): codes go to the recovery email only.
+- **Password resets.** The preferred way is a **set-password link**: SHIP emails the user a link that works once, until
+  `SetPasswordLinkLifetime`, and their password doesn't change until they use it, so the helpdesk never knows it. The
+  token is in the part of the link after `#`, which browsers never send to a server; the broker keeps only a hash of it,
+  in memory (restarting the broker ends every link), and a new link for the same account ends the earlier one. When the
+  user opens it, everything is checked again (the helpdesk is still on with links, the helpdesk user who sent it is still
+  enabled and on the helpdesk, the account is the same one, in scope and not protected) and the password is set as the
+  helpdesk user who sent it, so Active Directory's delegation still decides. Any link that doesn't work gets the same
+  answer. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
+  must be changed at the next sign-in unless `RequireMustChange` is off.
+- **Limits.** Each helpdesk user has hourly limits for actions and for caller checks; an account gets at most five codes
+  or links per hour from the helpdesk, and a code can be sent again after a minute.
+- If this section can't be used (it breaks its rules), every helpdesk request is refused (event 2006), and links stop
+  working until it's fixed; nothing else depends on it.
+
 ### People: finding colleagues
 
 Signed-in users search the directory by name, email address, job title and so on, and open a card with the person's
@@ -1601,6 +1670,27 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
+| **7560 to 7599** | | **Helpdesk** |
+| 7560 | Information | A helpdesk user did something for a caller (reset a password, sent a set-password link, unlocked, cleared security questions, reset an authenticator app), with how the caller was checked |
+| 7561 | Warning | A helpdesk action was refused, with the reason (not allowed, outside the helpdesk's OUs, protected, caller not checked, no recent sign-in, hourly limit, Active Directory denied it) |
+| 7562 | Warning | Someone was refused the helpdesk: it's off, not allowed in direct LDAP mode, or they aren't in a helpdesk group |
+| 7563 | Information | A helpdesk user checked a caller, with the method (a code by email, the authenticator app or the security questions) |
+| 7564 | Warning | Checking a caller failed or was refused, with the method and the reason (wrong code or answers, not set up, paused, hourly limit) |
+| 7565 | Information | A code to check a caller was sent to the user's recovery email |
+| 7566 | Error | Sending that code failed; the code was dropped |
+| 7567 | Information | A set-password link was sent to the user's recovery email, with when it stops working |
+| 7568 | Error | Sending that link failed; the link was ended |
+| 7569 | Information | A user set their password with a set-password link, as the helpdesk user who sent it |
+| 7570 | Warning | A set-password link was checked but doesn't work (unknown, expired, used, or links turned off) |
+| 7571 | Warning | A helpdesk password reset only partly applied: the password was set, "must change" or the unlock wasn't |
+| 7572 | Information | A helpdesk user opened someone's card |
+| 7573 | Warning | Clearing a user's security answers for the helpdesk failed: the store refused it |
+| 7574 | Error | Whether an account is protected couldn't be read, so the helpdesk may not change it |
+| 7575 | Error | Whether a user has security answers or an authenticator app couldn't be read for their card, so it can't be used to check the caller |
+| 7576 | Error | A user's security answers couldn't be read to check a caller |
+| 7577 | Warning | Resetting a user's authenticator app for the helpdesk failed: the store refused it |
+| 7578 | Warning | Setting a password with a set-password link was refused, with the reason (the link doesn't work, the helpdesk user who sent it left the helpdesk, the account is protected or out of scope now, the password breaks a rule) |
+| 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

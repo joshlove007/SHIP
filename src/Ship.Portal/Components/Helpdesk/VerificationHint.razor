@@ -1,0 +1,26 @@
+@* Under an action on the helpdesk card: what it still needs before it can be done. *@
+
+@if (Missing.Count > 0)
+{
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">
+        Check it's them first with @Ways(Missing).
+    </MudText>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public HelpdeskActionState State { get; set; } = default!;
+
+    /// <summary>A second action done along with it (unlocking with a reset), whose check counts too.</summary>
+    [Parameter]
+    public HelpdeskActionState? Unlock { get; set; }
+
+    private IReadOnlyList<HelpdeskVerificationMethod> Missing =>
+        [.. new[] { State, Unlock }.OfType<HelpdeskActionState>().Where(state => !state.Verified).SelectMany(state => state.AcceptedMethods).Distinct()];
+
+    private static string Ways(IReadOnlyList<HelpdeskVerificationMethod> methods)
+    {
+        var names = methods.Select(method => Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.MethodName(method).ToLowerInvariant()).ToList();
+        return names.Count == 1 ? names[0] : string.Join(", ", names[..^1]) + " or " + names[^1];
+    }
+}

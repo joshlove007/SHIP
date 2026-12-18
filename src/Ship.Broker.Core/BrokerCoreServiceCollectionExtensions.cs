@@ -7,6 +7,7 @@ using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
@@ -90,6 +91,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdminCreate(policy);
         services.AddQueries(policy);
         services.AddAdminLifecycle(policy);
+        services.AddHelpdesk(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddPwmImport();

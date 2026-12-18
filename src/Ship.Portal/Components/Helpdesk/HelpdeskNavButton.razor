@@ -1,0 +1,27 @@
+@inject HelpdeskClient Helpdesk
+
+@if (_isHelpdesk)
+{
+    <MudTooltip Text="Helpdesk">
+        <MudButton Href="/helpdesk" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.SupportAgent"
+                   Class="ship-user-button" aria-label="Helpdesk">
+            <span class="ship-hide-sm">Helpdesk</span>
+        </MudButton>
+    </MudTooltip>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private bool _isHelpdesk;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthenticationState).User;
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            _isHelpdesk = (await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsHelpdesk == true;
+        }
+    }
+}

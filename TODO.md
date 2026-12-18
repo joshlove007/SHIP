@@ -70,7 +70,9 @@ ADUC replacement:
 - [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
 
 PWM parity:
-- [ ] B1 Helpdesk module and B2 caller verification (M + M)
+- [~] B1 Helpdesk module and B2 caller verification (M + M): a helpdesk group helps users in chosen OUs (search, a limited
+      card, reset password, unlock, clear questions, reset authenticator) as itself (S4U), after checking the caller by an
+      emailed code, their authenticator app or their security questions; set-password links (manager approval is a later method)
 - [ ] B7 Forced enrollment and profile completeness at sign-in (S-M)
 - [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
       repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
@@ -80,6 +82,7 @@ PWM parity:
 
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
+- [~] C14 Helpdesk roles, basics: the Helpdesk section in Settings (groups, scope OUs, allowed actions, checks per action)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
 - [ ] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M)
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
