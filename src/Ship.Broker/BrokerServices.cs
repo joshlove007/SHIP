@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
 
@@ -19,12 +20,25 @@ internal static class BrokerServices
         services.AddSingleton<ActiveDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
+        services.AddSingleton<IQuestionsDirectory>(Instance);
         services.AddSingleton<IRecoveryDirectory>(Instance);
         services.AddSingleton<IProfileDirectory>(Instance);
         services.AddSingleton<IAdminDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
+    }
+
+    /// <summary>
+    /// Security answers' secrets on this DC: the answer pepper, and the encrypted answer files for
+    /// <see cref="ResponseStorage.BrokerFiles"/>. Registered before the broker core, which only adds an in-memory pepper
+    /// when the host has none.
+    /// </summary>
+    public static IServiceCollection AddBrokerSecrets(this IServiceCollection services)
+    {
+        services.AddSingleton<IAnswerPepper, AnswerPepperFile>();
+        services.AddSingleton<IResponseStore, BrokerResponseFiles>();
+        return services;
     }
 
     /// <summary>Mail over SMTP, configured by the <c>Mail</c> section of policy.json.</summary>

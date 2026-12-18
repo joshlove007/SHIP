@@ -1,0 +1,132 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Operations;
+
+namespace Ship.Broker.Core.Questions;
+
+/// <summary>
+/// What the questions setup and recovery share: reading a user's stored answers, choosing which questions recovery asks
+/// (and decoys for everyone else), checking answers and hashing new ones.
+/// </summary>
+public sealed partial class SecurityQuestions(
+    ResponseStores stores,
+    IAnswerPepper pepper,
+    IOptionsMonitor<SecurityQuestionsPolicy> policy,
+    BrokerOperationOptions options,
+    ILogger<SecurityQuestions> logger)
+{
+    private readonly Lazy<byte[]> _selectionKey = new(() => HMACSHA256.HashData(pepper.Value.Span, "SHIP question selection v1"u8));
+
+    public SecurityQuestionsPolicy Policy => policy.CurrentValue;
+
+    public IResponseStore Store => stores.Current;
+
+    /// <summary>The user's stored answers and the raw value they came from, or nulls when there are none (or SHIP can't read them).</summary>
+    public async Task<(StoredResponseSet? Set, string? Raw)> ReadAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var raw = await Store.ReadAsync(account, cancellationToken);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        var set = StoredResponseSet.Parse(raw);
+        if (set is null)
+        {
+            LogUnreadable(logger, account.SamAccountName);
+        }
+
+        return (set, raw);
+    }
+
+    /// <summary>
+    /// The questions recovery asks this user: <see cref="SecurityQuestionsPolicy.QuestionsToAsk"/> of their answers, picked
+    /// at random but the same every time until the answers change, so asking again can't be used to wait for easier ones.
+    /// Null when the user has fewer answers SHIP can check than that.
+    /// </summary>
+    public IReadOnlyList<StoredResponse>? Select(DirectoryAccount account, StoredResponseSet set, string raw)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(set);
+        ArgumentNullException.ThrowIfNull(raw);
+        var usable = set.Usable;
+        var count = Policy.EffectiveQuestionsToAsk;
+        if (usable.Count < count)
+        {
+            return null;
+        }
+
+        var seed = $"real\n{account.Sid.ToUpperInvariant()}\n{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))}";
+        return [.. Shuffle(usable, seed).Take(count)];
+    }
+
+    /// <summary>
+    /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
+    /// from the admin's list the same way every time for that username, so they look like a real account's.
+    /// </summary>
+    public IReadOnlyList<string> Decoys(string login)
+    {
+        ArgumentNullException.ThrowIfNull(login);
+        var pool = Policy.Pool.Count >= Policy.EffectiveQuestionsToAsk ? Policy.Pool : new SecurityQuestionsPolicy().Pool;
+        return [.. Shuffle(pool, "decoy\n" + login.ToUpperInvariant()).Take(Policy.EffectiveQuestionsToAsk)];
+    }
+
+    /// <summary>
+    /// How many of the <paramref name="asked"/> questions were answered right. Every answer is checked, even after a wrong
+    /// one, so the time taken doesn't say which was wrong.
+    /// </summary>
+    public int CountCorrect(IReadOnlyList<StoredResponse> asked, IReadOnlyDictionary<string, string> answers)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+        ArgumentNullException.ThrowIfNull(answers);
+        var correct = 0;
+        foreach (var response in asked)
+        {
+            var typed = answers.TryGetValue(response.Question, out var answer) ? answer : string.Empty;
+            if (response.Answer.Matches(typed, pepper))
+            {
+                correct++;
+            }
+        }
+
+        return correct;
+    }
+
+    /// <summary>Hashes the answers like a real check would, for requests that are refused anyway, so they take as long.</summary>
+    public void SpendDecoyWork(int answers)
+    {
+        var salt = new byte[ShipResponseSet.SaltBytes];
+        for (var i = 0; i < Math.Clamp(answers, 1, 10); i++)
+        {
+            _ = ShipResponseSet.Hash("decoy", salt, options.AnswerHashIterations, pepper);
+        }
+    }
+
+    /// <summary>The value to store for these answers, in SHIP's format. The answers must already have passed the policy.</summary>
+    public string Hash(IReadOnlyList<(string Question, bool AdminDefined, string Answer)> answers, DateTimeOffset now) =>
+        ShipResponseSet.Create(answers, Policy.CaseInsensitive, now, pepper, options.AnswerHashIterations);
+
+    // A Fisher-Yates shuffle driven by HMAC(selection key, seed), so it's stable for a seed and unpredictable without the pepper.
+    private T[] Shuffle<T>(IReadOnlyList<T> items, string seed)
+    {
+        var order = items.ToArray();
+        var key = HMACSHA256.HashData(_selectionKey.Value, Encoding.UTF8.GetBytes(seed));
+        Span<byte> counter = stackalloc byte[4];
+        for (var i = order.Length - 1; i > 0; i--)
+        {
+            BinaryPrimitives.WriteInt32BigEndian(counter, i);
+            var draw = BinaryPrimitives.ReadUInt64BigEndian(HMACSHA256.HashData(key, counter));
+            var j = (int)(draw % (ulong)(i + 1));
+            (order[i], order[j]) = (order[j], order[i]);
+        }
+
+        return order;
+    }
+
+    [LoggerMessage(EventId = 6108, Level = LogLevel.Error, Message = "The stored security answers of {Account} couldn't be read: the value is damaged or in a format SHIP doesn't know.")]
+    private static partial void LogUnreadable(ILogger logger, string account);
+}

@@ -1,0 +1,11 @@
+namespace Ship.Broker.Core.Questions;
+
+/// <summary>Where security answers are kept.</summary>
+public enum ResponseStorage
+{
+    /// <summary>An attribute on the user in Active Directory (<see cref="SecurityQuestionsPolicy.Attribute"/>), where PWM keeps them.</summary>
+    DirectoryAttribute,
+
+    /// <summary>Encrypted files on the domain controller the broker runs on, one per user, readable only by SYSTEM and Administrators.</summary>
+    BrokerFiles,
+}

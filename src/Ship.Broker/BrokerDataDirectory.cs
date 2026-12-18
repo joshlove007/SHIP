@@ -4,8 +4,9 @@ using System.Security.Principal;
 namespace Ship.Broker;
 
 /// <summary>
-/// <c>C:\ProgramData\SHIP Broker</c>, which holds the portal address, its certificate pin and the broker's certificate
-/// thumbprint. The LocalSystem service trusts these files, so only SYSTEM and Administrators may change them.
+/// <c>C:\ProgramData\SHIP Broker</c>, which holds the portal address, its certificate pin, the broker's certificate
+/// thumbprint, the policy, the encrypted mail password and answer pepper, and (if configured) the <c>responses</c> folder of
+/// encrypted security answers. The LocalSystem service trusts these files, so only SYSTEM and Administrators may change them.
 /// </summary>
 internal static class BrokerDataDirectory
 {
@@ -40,8 +41,7 @@ internal static class BrokerDataDirectory
             throw new InvalidOperationException($"{Path} is a link to another location. Delete it and run the broker again.");
         }
 
-        if (IsTrusted(directory.GetAccessControl()) &&
-            directory.EnumerateFileSystemInfos().All(entry => entry is FileInfo file && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) && IsTrusted(file.GetAccessControl())))
+        if (IsTrusted(directory.GetAccessControl()) && directory.EnumerateFileSystemInfos().All(IsTrustedEntry))
         {
             return false;
         }
@@ -89,6 +89,15 @@ internal static class BrokerDataDirectory
 
         return security;
     }
+
+    /// <summary>A file, or a folder whose contents are all trusted too, that isn't a link and passes <see cref="IsTrusted"/>.</summary>
+    private static bool IsTrustedEntry(FileSystemInfo entry) =>
+        !entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry switch
+        {
+            FileInfo file => IsTrusted(file.GetAccessControl()),
+            DirectoryInfo folder => IsTrusted(folder.GetAccessControl()) && folder.EnumerateFileSystemInfos().All(IsTrustedEntry),
+            _ => false,
+        };
 
     /// <summary>Owned by SYSTEM or Administrators, and nobody else is allowed to write to it.</summary>
     private static bool IsTrusted(FileSystemSecurity security)

@@ -9,4 +9,10 @@ public sealed class BrokerOperationOptions
     /// (measured on a Server 2025 DC), so the floor has to sit above that.
     /// </summary>
     public TimeSpan MinimumFailureDuration { get; set; } = TimeSpan.FromSeconds(3.5);
+
+    /// <summary>
+    /// PBKDF2-SHA512 iterations for security answers SHIP saves (OWASP's 2023 figure). Stored with each answer, so changing
+    /// it only affects answers saved afterwards. Tests lower it to stay fast.
+    /// </summary>
+    public int AnswerHashIterations { get; set; } = Questions.ShipResponseSet.DefaultIterations;
 }

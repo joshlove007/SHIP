@@ -32,6 +32,7 @@ var policy = PolicyFile.Load();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddActiveDirectory();
+builder.Services.AddBrokerSecrets();
 builder.Services.AddSmtpMail(policy);
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();

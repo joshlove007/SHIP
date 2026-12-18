@@ -6,6 +6,7 @@ using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
 using Ship.Broker.Core.Sessions;
@@ -46,6 +47,7 @@ public static class BrokerCoreServiceCollectionExtensions
         // Features, one line each. Each binds its own policy.json section and registers its services and operations.
         services.AddPasswords();
         services.AddRegistration(policy);
+        services.AddQuestions(policy);
         services.AddRecovery(policy);
         services.AddProfile(policy);
         services.AddAdmin(policy);

@@ -20,6 +20,9 @@ internal static class TestBroker
     /// <summary>A portal session id that passes the broker's checks.</summary>
     public const string PortalSession = "portal-session-0123456789";
 
+    /// <summary>Security answers are hashed with far fewer iterations than on a DC, to keep tests fast.</summary>
+    public const int AnswerHashIterations = 1000;
+
     /// <summary>A clock that only moves when the test says so, starting at the same moment in every test.</summary>
     public static FakeTimeProvider Clock() => new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
 
@@ -55,7 +58,11 @@ internal static class TestBroker
 
         services?.Invoke(collection);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(policy ?? new Dictionary<string, string?>()).Build();
-        collection.AddShipBrokerCore(configuration, options => options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero);
+        collection.AddShipBrokerCore(configuration, options =>
+        {
+            options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
+            options.AnswerHashIterations = AnswerHashIterations;
+        });
         return collection.BuildServiceProvider().GetRequiredService<IBrokerRequestHandler>();
     }
 
