@@ -24,4 +24,10 @@ public sealed record NewDirectoryUser(
     string? Description)
 {
     public string DistinguishedName => $"CN={RelativeDistinguishedName.EscapeValue(Names.CommonName)},{Container}";
+
+    /// <summary>
+    /// Written to <c>adminDescription</c> and unique to this attempt, so an account whose creation had no clear answer can be
+    /// told apart from one someone else made with the same name.
+    /// </summary>
+    public string Marker { get; init; } = $"SHIP self-registration {Guid.NewGuid():N}";
 }

@@ -107,7 +107,11 @@ public sealed partial class RegistrationCreateOperation(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    // The add may have reached AD even though no answer came back. Count it toward the hourly limit, and
+                    // remove the account if it exists and carries this attempt's marker.
                     LogCreateFailed(logger, ex, names.SamAccountName, container);
+                    throttle.RecordAttempt();
+                    await RemoveIfCreatedAsync(user);
                     return BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError, FailedMessage);
                 }
 
@@ -181,6 +185,24 @@ public sealed partial class RegistrationCreateOperation(
             LogCleanupFailed(logger, ex, distinguishedName);
         }
     }
+
+    private async Task RemoveIfCreatedAsync(NewDirectoryUser user)
+    {
+        try
+        {
+            if (await directory.DeleteIfCreatedAsync(user, CancellationToken.None))
+            {
+                LogOrphanRemoved(logger, user.DistinguishedName);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogCleanupFailed(logger, ex, user.DistinguishedName);
+        }
+    }
+
+    [LoggerMessage(EventId = 4008, Level = LogLevel.Warning, Message = "Creating {DistinguishedName} had no clear answer, but the account had been created. It was removed.")]
+    private static partial void LogOrphanRemoved(ILogger logger, string distinguishedName);
 
     [LoggerMessage(EventId = 4001, Level = LogLevel.Information, Message = "Self-registration created {Account} ({DisplayName}) in {Container}, {State}.")]
     private static partial void LogRegistered(ILogger logger, string account, string displayName, string container, string state);

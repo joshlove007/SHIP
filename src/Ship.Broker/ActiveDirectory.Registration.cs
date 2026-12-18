@@ -70,6 +70,7 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             Set("co", user.Country.Name);
             Set("countryCode", user.Country.NumericCode.ToString(CultureInfo.InvariantCulture));
             Set("description", user.Description);
+            Set("adminDescription", user.Marker);
             // Disabled until it has a password (and, with approval on, until an administrator enables it).
             Set("userAccountControl", (NormalAccount | AccountDisabled).ToString(CultureInfo.InvariantCulture));
 
@@ -122,4 +123,25 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
 
     public Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection => connection.SendRequest(new DeleteRequest(distinguishedName))), cancellationToken);
+
+    public Task<bool> DeleteIfCreatedAsync(NewDirectoryUser user, CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
+        {
+            try
+            {
+                var filter = $"(&(objectCategory=person)(objectClass=user)(adminDescription={LdapFilter.Escape(user.Marker)}))";
+                var response = (SearchResponse)connection.SendRequest(new SearchRequest(user.DistinguishedName, filter, SearchScope.Base, "objectGUID"));
+                if (response.Entries.Count == 0)
+                {
+                    return false;
+                }
+            }
+            catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
+            {
+                return false;
+            }
+
+            connection.SendRequest(new DeleteRequest(user.DistinguishedName));
+            return true;
+        }), cancellationToken);
 }

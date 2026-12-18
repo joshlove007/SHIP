@@ -260,6 +260,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1005 | Information | Password changed by its owner |
 | 1006 | Warning | Password change refused, with the reason |
 | 1007 | Warning | Windows refused the password change with an unexpected error |
+| 1008 | Error | The Windows (S4U) logon for an account resolved to a different account, so the request was refused. Usually another account's UPN equals `name@<AD DNS domain>` |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -281,6 +282,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 4004 | Error | Creating the account failed |
 | 4005 | Error | A step after creating the account failed; the account is being removed |
 | 4006 | Critical | A half-created account couldn't be removed. Delete it by hand |
+| 4008 | Warning | Creating an account had no clear answer from AD, but the account existed with this attempt's `adminDescription` marker, so it was removed |
 | 4007 | Error | Registration is enabled but its settings can't be used, with what's wrong |
 | **5000s** | | **Profile editing** |
 | 5001 | Information | A user changed their own attributes |

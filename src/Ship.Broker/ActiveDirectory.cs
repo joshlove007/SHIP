@@ -62,7 +62,26 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         return WindowsIdentity.RunImpersonated(identity.AccessToken, () => AsBroker(action));
     }
 
-    private WindowsIdentity S4UIdentity(DirectoryAccount account) => new($"{account.SamAccountName}@{_dnsDomain}");
+    /// <summary>
+    /// The S4U logon for <paramref name="account"/>. Windows resolves <c>sam@dns-domain</c> itself, and another account
+    /// whose explicit UPN is that same name would win, so the token's SID must match the account the session proved.
+    /// </summary>
+    private WindowsIdentity S4UIdentity(DirectoryAccount account)
+    {
+        var identity = new WindowsIdentity($"{account.SamAccountName}@{_dnsDomain}");
+        if (string.Equals(identity.User?.Value, account.Sid, StringComparison.OrdinalIgnoreCase))
+        {
+            return identity;
+        }
+
+        var resolved = identity.User?.Value ?? "no SID";
+        identity.Dispose();
+        LogS4UMismatch(_logger, account.SamAccountName, account.Sid, resolved);
+        throw new InvalidOperationException($"The Windows logon for {account.SamAccountName} resolved to another account.");
+    }
+
+    [LoggerMessage(EventId = 1008, Level = LogLevel.Error, Message = "The Windows logon for {Account} ({Sid}) resolved to another account ({Resolved}), so the request was refused. Another account's UPN probably equals {Account}@ the AD DNS domain.")]
+    private static partial void LogS4UMismatch(ILogger logger, string account, string sid, string resolved);
 
     /// <summary>LDAP to the local DC with Kerberos/NTLM as the current (or impersonated) identity, signed and sealed.</summary>
     private static LdapConnection Open()
