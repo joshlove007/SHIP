@@ -27,7 +27,7 @@ internal sealed partial class LdapDirectory : IAdminLifecycleDirectory
 
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, bool subtree, CancellationToken cancellationToken) => throw LifecycleUnavailable();
 
-    public Task<AdminSubtree> ReadSubtreeAsync(DirectoryAccount admin, Guid root, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken) =>
+    public Task<AdminSubtree> ReadSubtreeAsync(Guid root, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken) =>
         throw LifecycleUnavailable();
 
     public Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) => throw LifecycleUnavailable();

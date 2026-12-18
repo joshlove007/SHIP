@@ -10,9 +10,9 @@ using Ship.Broker.Core.DirectoryText;
 namespace Ship.Broker;
 
 // Copying users and renaming, moving and deleting objects. Changes run as the signed-in admin (S4U), so Active Directory's
-// own permissions decide; only the name check and the UPN suffixes are read as the broker, so a name used where the admin
-// can't look still counts as taken. Targets are named by objectGUID; the containers and DNs passed in were read as the
-// admin by the broker core, never taken from the portal.
+// own permissions decide. The name check, the UPN suffixes and what's inside an object are read as the broker, so a name in
+// use, or an object inside an OU, that the admin can't see still counts. Targets are named by objectGUID; the containers and
+// DNs passed in were read as the admin by the broker core, never taken from the portal.
 internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
 {
     // Windows error code inside the LDAP message when a UPN is already in use (Windows Server 2012 R2 and later).
@@ -136,10 +136,12 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
             return AdminChangeOutcome.Done;
         }), cancellationToken);
 
-    public Task<AdminSubtree> ReadSubtreeAsync(DirectoryAccount admin, Guid root, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken) =>
-        Task.Run(() => AsUser(admin, connection =>
+    // As the broker: Active Directory moves and tree-deletes everything inside an object, whatever the admin can see, so the
+    // core checks all of it. Only the attributes the core asks for (never secrets) and the DACL are read.
+    public Task<AdminSubtree> ReadSubtreeAsync(Guid root, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
         {
-            var request = new SearchRequest(GuidDn(root), "(objectClass=*)", SearchScope.Subtree, [.. Requested(attributes).Where(name => name != "1.1"), "nTSecurityDescriptor"]);
+            var request = new SearchRequest(GuidDn(root), ldapFilter, SearchScope.Subtree, [.. Requested(attributes).Where(name => name != "1.1"), "nTSecurityDescriptor"]);
             request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
             request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
             var paging = new PageResultRequestControl(Math.Min(SearchPageSize, maxEntries + 2));
@@ -269,7 +271,13 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
         {
             var code = ex.Response?.ResultCode;
             LogLifecycleChangeFailed(_logger, admin.SamAccountName, action, target.ToString("D"), code?.ToString() ?? "unknown", ex.Response?.ErrorMessage ?? ex.Message);
-            return code == ResultCode.EntryAlreadyExists ? AdminChangeOutcome.NameTaken : Outcome(code);
+            return code switch
+            {
+                ResultCode.EntryAlreadyExists => AdminChangeOutcome.NameTaken,
+                // Something was put inside it after SHIP looked: it's no longer what the admin confirmed.
+                ResultCode.NotAllowedOnNonLeaf => AdminChangeOutcome.Conflict,
+                _ => Outcome(code),
+            };
         }
         catch (LdapException ex)
         {
@@ -283,7 +291,7 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
         ResultCode.InsufficientAccessRights => AdminChangeOutcome.AccessDenied,
         ResultCode.NoSuchObject => AdminChangeOutcome.NotFound,
         ResultCode.ConstraintViolation or ResultCode.UnwillingToPerform or ResultCode.InvalidAttributeSyntax or ResultCode.ObjectClassViolation
-            or ResultCode.NamingViolation or ResultCode.NotAllowedOnRdn or ResultCode.NotAllowedOnNonLeaf or ResultCode.UndefinedAttributeType
+            or ResultCode.NamingViolation or ResultCode.NotAllowedOnRdn or ResultCode.UndefinedAttributeType
             or ResultCode.AttributeOrValueExists or ResultCode.InvalidDNSyntax or ResultCode.AffectsMultipleDsas => AdminChangeOutcome.ValueRejected,
         _ => AdminChangeOutcome.Failed,
     };

@@ -47,7 +47,9 @@ public sealed partial class AdminLifecycleActions(
         ArgumentNullException.ThrowIfNull(target);
         if (await objects.ReadAsync(admin.Account, target, cancellationToken) is { } state)
         {
-            return (state, null);
+            return await PlaceProblemAsync(admin, state, cancellationToken) is { } elsewhere
+                ? (null, Refuse(request, admin, action, state, AdminErrorCodes.WrongKind, elsewhere, "not in the domain partition"))
+                : (state, null);
         }
 
         LogRefused(logger, admin.Account.SamAccountName, action, target.ToString(), "no such object, or not visible to the admin");
@@ -202,6 +204,133 @@ public sealed partial class AdminLifecycleActions(
     {
         ArgumentNullException.ThrowIfNull(state);
         return $"{state.Details.Summary.SamAccountName ?? state.Details.Summary.Name} ({state.Id:D}, {state.Entry.DistinguishedName})";
+    }
+
+    /// <summary>Everything inside an object, for deleting it.</summary>
+    public const string EverythingInside = "(objectClass=*)";
+
+    /// <summary>
+    /// What inside an OU makes moving or renaming it sensitive: protected accounts (adminCount=1) and objects that may be
+    /// critical (marked so by Windows, krbtgt accounts, domain controllers and read-only DCs). Each match is then checked
+    /// exactly like a target.
+    /// </summary>
+    public const string RiskyInside =
+        "(|(adminCount=1)(isCriticalSystemObject=TRUE)(sAMAccountName=krbtgt*)(userAccountControl:1.2.840.113556.1.4.804:=67117056))";
+
+    /// <summary>The most sensitive objects inside an OU SHIP checks before moving or renaming it; more are refused.</summary>
+    public const int MaxRiskyInside = 1000;
+
+    /// <summary>What's inside an object (every level), as far as SHIP's rules go.</summary>
+    /// <param name="Ids">The objectGUIDs found, to compare with what the admin can see.</param>
+    public sealed record Inside(
+        int Count, bool Truncated, int ProtectedFromDeletion, int Critical, int ProtectedAccounts, bool HoldsAdminGroup, bool HoldsAdmin, IReadOnlySet<Guid> Ids)
+    {
+        public bool Any => Count > 0 || Truncated;
+    }
+
+    /// <summary>
+    /// What's inside <paramref name="state"/> that matches <paramref name="filter"/>, read as the broker: Active Directory
+    /// moves and tree-deletes everything inside an object whatever the admin can see, so the rules must see it all too.
+    /// Protection from accidental deletion that can't be read counts as set.
+    /// </summary>
+    public async Task<Inside> InsideAsync(AdminSession admin, AdminObjectState state, string filter, int maxEntries, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        var subtree = await directory.ReadSubtreeAsync(state.Id, filter, objects.Rules.Without(AdminObjects.SummaryAttributes), maxEntries, cancellationToken);
+        var (guarded, critical, protectedAccounts, holdsGroup, holdsAdmin) = (0, 0, 0, false, false);
+        var ids = new HashSet<Guid>();
+        foreach (var child in subtree.Entries)
+        {
+            var entry = child.Entry;
+            guarded += child.ProtectedFromDeletion != false ? 1 : 0;
+            if (AdminObjects.ToSummary(entry) is not { } item)
+            {
+                // Something SHIP can't make out counts as critical: it isn't moved or deleted blind.
+                critical++;
+                continue;
+            }
+
+            ids.Add(item.Id);
+            var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
+            protectedAccounts += item.IsProtected ? 1 : 0;
+            holdsGroup |= IsAdminGroup(item.Kind, item.SamAccountName, entry.DistinguishedName);
+            holdsAdmin |= string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+            critical += AdminObjectText.IsCriticalObject(item.Kind, entry.DistinguishedName, sid, item.SamAccountName, entry.Number("userAccountControl"),
+                entry.Flag("isCriticalSystemObject")) ? 1 : 0;
+        }
+
+        return new Inside(subtree.Entries.Count, subtree.More, guarded, critical, protectedAccounts, holdsGroup, holdsAdmin, ids);
+    }
+
+    /// <summary>
+    /// For an OU or container being moved or renamed (which moves everything inside it): the refusal when something inside is
+    /// critical, protected while the policy turns that off, or too much to check; whether it needs a recent sign-in because
+    /// protected accounts are inside; and whether the admin's own account is inside. Other objects get none of these.
+    /// </summary>
+    public async Task<InsideRule> InsideRuleAsync(AdminSession admin, AdminObjectState state, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        if (!AdminObjectText.IsContainer(state.Details.Summary.Kind))
+        {
+            return new InsideRule(null, false, false);
+        }
+
+        // The admin's own account by SID too, wherever it is inside (AD takes SIDs as text in filters).
+        var filter = $"(|{RiskyInside}(objectSid={Ship.Broker.Core.DirectoryText.LdapFilter.Escape(admin.Account.Sid)}))";
+        var inside = await InsideAsync(admin, state, filter, MaxRiskyInside, cancellationToken);
+        if (inside.Truncated)
+        {
+            return new InsideRule((AdminLifecycleErrorCodes.TooMany, $"More than {MaxRiskyInside} protected accounts are inside it, more than SHIP checks. Move them in smaller steps.",
+                "too many protected objects inside to check"), false, inside.HoldsAdmin);
+        }
+
+        if (inside.Critical > 0)
+        {
+            return new InsideRule((AdminErrorCodes.ProtectedAccount, "Something inside it is critical to the domain (such as a domain controller), so SHIP doesn't move or rename it.",
+                "critical objects inside"), false, inside.HoldsAdmin);
+        }
+
+        if (inside.ProtectedAccounts > 0 && !gate.Policy.AllowProtectedAccounts)
+        {
+            return new InsideRule((AdminErrorCodes.ProtectedAccount, "Protected accounts or groups (such as Domain Admins members) are inside it, and changes to them are turned off on this broker.",
+                "protected accounts inside and the policy doesn't allow changing them"), false, inside.HoldsAdmin);
+        }
+
+        return new InsideRule(null, inside.ProtectedAccounts > 0, inside.HoldsAdmin);
+    }
+
+    /// <param name="Refusal">Why it can't move or be renamed because of what's inside, or null.</param>
+    public sealed record InsideRule((string Code, string Message, string Reason)? Refusal, bool NeedsRecentSignIn, bool HoldsAdmin);
+
+    /// <summary>
+    /// Why SHIP leaves the object alone because of where it is, or null: it must be in this domain's own part of the directory
+    /// (not Configuration, Schema or the DNS application partitions, which a GUID can name too), outside System and Domain
+    /// Controllers.
+    /// </summary>
+    public async Task<string?> PlaceProblemAsync(AdminSession admin, AdminObjectState state, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var dn = state.Entry.DistinguishedName;
+        return !AdminLifecycleText.IsInDomainPartition(dn, await DomainDnAsync(admin, cancellationToken))
+            ? "SHIP only works with objects in the domain itself, not in other parts of the directory."
+            : null;
+    }
+
+    private string? _domainDn;
+
+    /// <summary>The domain's DN, read once (as the first admin who needs it).</summary>
+    private async Task<string> DomainDnAsync(AdminSession admin, CancellationToken cancellationToken)
+    {
+        if (_domainDn is { } known)
+        {
+            return known;
+        }
+
+        var domain = await objects.Directory.ReadAsync(admin.Account, null, ["objectGUID"], 1, cancellationToken)
+            ?? throw new InvalidOperationException("The domain object couldn't be read.");
+        return _domainDn = domain.DistinguishedName;
     }
 
     [LoggerMessage(EventId = 7201, Level = LogLevel.Information, Message = "Admin {Admin}: {Action} of {Target} succeeded: {Details}.")]

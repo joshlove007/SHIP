@@ -67,13 +67,22 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions) : IBrokerO
                 $"Move at most {policy.MaxBulkMove} objects at once.", $"{found.Count} objects, more than MaxBulkMove ({policy.MaxBulkMove})");
         }
 
-        if (found.Any(state => state.Details.Summary.IsProtected) && !actions.Gate.HasRecentSignIn(admin))
+        // An OU moves with everything inside it, so what's inside counts as much as the OU itself.
+        var inside = new Dictionary<Guid, AdminLifecycleActions.InsideRule>();
+        foreach (var state in found)
         {
-            var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
-            return actions.Refuse(request, admin, Action, where, code, message, reason + " (protected objects among them)");
+            inside[state.Id] = await actions.PlaceProblemAsync(admin, state, cancellationToken) is null
+                ? await actions.InsideRuleAsync(admin, state, cancellationToken)
+                : new AdminLifecycleActions.InsideRule(null, false, false);
         }
 
-        if (!input.ConfirmSelf && found.FirstOrDefault(state => IsOrHoldsAdmin(state, admin)) is { } self)
+        if (found.Any(state => state.Details.Summary.IsProtected || inside[state.Id].NeedsRecentSignIn) && !actions.Gate.HasRecentSignIn(admin))
+        {
+            var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
+            return actions.Refuse(request, admin, Action, where, code, message, reason + " (protected objects among them or inside them)");
+        }
+
+        if (!input.ConfirmSelf && found.FirstOrDefault(state => IsOrHoldsAdmin(state, admin) || inside[state.Id].HoldsAdmin) is { } self)
         {
             return actions.Refuse(request, admin, Action, self, AdminLifecycleErrorCodes.SelfMoveUnconfirmed,
                 "This includes your own account. Moving it can change which group policies and delegated permissions apply to you, including the ones that let you manage the directory. Confirm to move it anyway.",
@@ -82,13 +91,14 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions) : IBrokerO
 
         foreach (var state in found)
         {
-            outcomes.Add(await MoveAsync(admin, state, destination, cancellationToken));
+            outcomes.Add(await MoveAsync(admin, state, inside[state.Id], destination, cancellationToken));
         }
 
         return BrokerResponse.Ok(request.Id, new AdminLifecycleResult(outcomes));
     }
 
-    private async Task<AdminLifecycleOutcome> MoveAsync(AdminSession admin, AdminObjectState state, AdminObjectState destination, CancellationToken cancellationToken)
+    private async Task<AdminLifecycleOutcome> MoveAsync(
+        AdminSession admin, AdminObjectState state, AdminLifecycleActions.InsideRule inside, AdminObjectState destination, CancellationToken cancellationToken)
     {
         var dn = state.Entry.DistinguishedName;
         var destinationDn = destination.Entry.DistinguishedName;
@@ -97,9 +107,19 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions) : IBrokerO
             return actions.Skipped(admin, Action, state, refused.Code, refused.Message, refused.Reason);
         }
 
+        if (await actions.PlaceProblemAsync(admin, state, cancellationToken) is { } elsewhere)
+        {
+            return actions.Skipped(admin, Action, state, AdminErrorCodes.WrongKind, elsewhere, "not in the domain partition");
+        }
+
         if (!AdminLifecycleText.IsLifecycleKind(state.Details.Summary.Kind) || AdminLifecycleText.IsInSystemArea(dn))
         {
             return actions.Skipped(admin, Action, state, AdminErrorCodes.WrongKind, "SHIP doesn't move this kind of object.", "not something SHIP moves");
+        }
+
+        if (inside.Refusal is { } insideRefused)
+        {
+            return actions.Skipped(admin, Action, state, insideRefused.Code, insideRefused.Message, insideRefused.Reason);
         }
 
         if (actions.MovesAdminGroup(state))

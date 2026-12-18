@@ -94,8 +94,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     {
         RequestedAttributes.AddRange(attributes);
         var found = target is null ? Object(DomainId)
-            : _objects.FirstOrDefault(item => item.Id == target.ObjectGuid ||
-                (target.Sid is not null && string.Equals(item.Text("objectSid"), target.Sid, StringComparison.OrdinalIgnoreCase)));
+            : _objects.FirstOrDefault(item => !HiddenFromAdmins.Contains(item.Id) && (item.Id == target.ObjectGuid ||
+                (target.Sid is not null && string.Equals(item.Text("objectSid"), target.Sid, StringComparison.OrdinalIgnoreCase))));
         return Task.FromResult(found is null ? null : ToEntry(found, attributes, maxValues));
     }
 
@@ -109,7 +109,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             return Task.FromResult(new AdminEntryPage([], false));
         }
 
-        var matches = _objects.Where(item =>
+        var matches = _objects.Where(item => !HiddenFromAdmins.Contains(item.Id) &&
                 (search.Subtree ? item.DistinguishedName.EndsWith(baseDn, StringComparison.OrdinalIgnoreCase) : string.Equals(Parent(item.DistinguishedName), baseDn, StringComparison.OrdinalIgnoreCase)) &&
                 (search.Ids is null ? Matches(item, search) : search.Ids.Contains(item.Id)))
             .ToList();

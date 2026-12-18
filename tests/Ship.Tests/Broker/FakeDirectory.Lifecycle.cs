@@ -186,8 +186,11 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 
-    public Task<AdminSubtree> ReadSubtreeAsync(DirectoryAccount admin, Guid root, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken)
+    public Task<AdminSubtree> ReadSubtreeAsync(Guid root, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken)
     {
+        // As the broker: everything inside, hidden from admins or not. The filter only narrows what AD returns; the core
+        // checks every entry the same way, so returning everything is what a superset filter would.
+        SubtreeFilters.Add(ldapFilter);
         RequestedAttributes.AddRange(attributes);
         if (_objects.FirstOrDefault(item => item.Id == root) is not { } top)
         {
@@ -196,9 +199,15 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
 
         var inside = _objects.Where(item => item != top && AdminLifecycleText.IsAtOrUnder(item.DistinguishedName, top.DistinguishedName)).ToList();
         return Task.FromResult(new AdminSubtree(
-            [.. inside.Take(maxEntries).Select(item => new AdminSubtreeEntry(ToEntry(item, attributes, int.MaxValue), item.ProtectedFromDeletion))],
+            [.. inside.Take(maxEntries).Select(item => new AdminSubtreeEntry(ToEntry(item, attributes, int.MaxValue), item.ProtectedFromDeletion ?? false))],
             inside.Count > maxEntries));
     }
+
+    /// <summary>The filters the core asked for what's inside an object with.</summary>
+    public List<string> SubtreeFilters { get; } = [];
+
+    /// <summary>Objects admins can't see (reads and searches as an admin skip them); the broker still can.</summary>
+    public HashSet<Guid> HiddenFromAdmins { get; } = [];
 
     public Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
     {
@@ -213,6 +222,22 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
     }
 
     public Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken) => Task.FromResult<bool?>(RecycleBinEnabled);
+
+    /// <summary>Adds a plain container (objectClass container), anywhere, including outside the domain partition.</summary>
+    public Guid AddContainer(string distinguishedName)
+    {
+        var id = ObjectId(Interlocked.Increment(ref _nextCreated));
+        _objects.Add(Container(id, distinguishedName, "container"));
+        return id;
+    }
+
+    /// <summary>Adds an object of a class SHIP doesn't know, such as BitLocker recovery information under a computer.</summary>
+    public Guid AddChildObject(string distinguishedName, string objectClass)
+    {
+        var id = ObjectId(Interlocked.Increment(ref _nextCreated));
+        _objects.Add(Make(id, distinguishedName, ["top", objectClass]));
+        return id;
+    }
 
     /// <summary>Adds a plain OU, for tests that need somewhere empty or deep.</summary>
     public Guid AddOu(string distinguishedName, bool protectedFromDeletion = false)

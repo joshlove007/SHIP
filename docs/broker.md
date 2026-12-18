@@ -821,7 +821,7 @@ own permissions decide; these settings and the rules below only narrow them. Non
 | Setting | Default | Meaning |
 |---|---|---|
 | `AllowDelete` | `true` | Lets admins delete users, groups, computers, contacts and empty OUs. `false` refuses every delete |
-| `AllowSubtreeDelete` | `false` | Lets admins delete an OU or container together with everything inside it |
+| `AllowSubtreeDelete` | `false` | Lets admins delete an OU or container together with everything inside it (a user or computer with objects of its own, such as BitLocker recovery information, can always go with them after the same checks) |
 | `MaxSubtreeDelete` | `500` | The most objects (every level) an OU may hold to be deleted with what's inside; 1 to 5000 |
 | `MaxBulkMove` | `100` | The most objects one move takes, counted after duplicates and objects the admin can't see are dropped; 1 to 500 |
 | `CopyAttributes` | ADUC's list plus job title: `company`, `department`, `title`, `physicalDeliveryOfficeName`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co`, `countryCode`, `manager`, `profilePath`, `homeDirectory`, `homeDrive`, `scriptPath` | What a copy of a user takes from the original. Names, sign-in names, SIDs, email, phone numbers, the recovery email, passwords, security answers and authenticator secrets (`pwm*` and the attributes the policy names), photos, certificates and keys, account flags and memberships are refused here (the section doesn't load with them). Attributes `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes` name, and ones the schema doesn't let SHIP write on a user (only text, numbers and links to objects), are left out |
@@ -845,17 +845,24 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - **Move** takes one or more objects to an OU or container picked in the tree, with a modify DN each. Never into System or
   Domain Controllers (Users and Computers are fine). Objects SHIP never changes, objects protected from accidental deletion
   (which Active Directory won't move either; clear that on the object's page first), and the admin group when `Admin:Group`
-  names it by DN, stay where they are and are reported; the rest move. Moving the admin's own account (or an OU holding it)
-  asks the admin to confirm first, since it can change which policies and delegated permissions apply to them.
-- **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside an OU)
+  names it by DN, stay where they are and are reported; the rest move. An OU moves with everything inside it, so the broker
+  looks inside first (with its own rights, since the admin may not see everything): it isn't moved or renamed when something
+  inside is critical, or holds protected accounts while `Admin:AllowProtectedAccounts` is off, and protected accounts inside
+  need a recent sign-in. Moving the admin's own account (or an OU holding it) asks the admin to confirm first, since it can
+  change which policies and delegated permissions apply to them.
+- **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside it)
   and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
   name typed. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
   OU holding it). An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
-  recent sign-in and is recorded on its own (event 7201). An OU with objects inside is only deleted with
-  `AllowSubtreeDelete`, when nothing inside is critical or protected from deletion, with no more than `MaxSubtreeDelete`
-  objects, after the admin confirms the count (which must still match), and with a recent sign-in; it uses Active
-  Directory's tree delete, which stops at the first object it can't delete, so what came before it may already be gone.
-  Deleting a protected account needs a recent sign-in too.
+  recent sign-in and is recorded on its own (event 7201). Active Directory's tree delete removes everything inside an
+  object without checking each one, so the broker reads what's inside with its own rights first: nothing inside may be
+  critical, protected from accidental deletion, protected while `Admin:AllowProtectedAccounts` is off, or hidden from the
+  admin, and there may be no more than `MaxSubtreeDelete` objects. The admin confirms the count (which must still match) and
+  needs a recent sign-in. OUs and containers are only deleted with what's inside when `AllowSubtreeDelete` is on; a user
+  or computer with objects of its own (devices, BitLocker recovery information) goes with them after the same checks, as in
+  ADUC. Deleting a protected account needs a recent sign-in too.
+- Only objects in the domain's own partition are renamed, moved, deleted or used as a destination: never Configuration,
+  Schema or the DNS application partitions, which an objectGUID can also name.
 - Events 7201 to 7205 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
   passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
   and the rest of the console don't depend on it.
@@ -1208,7 +1215,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, or copying, renaming, moving or deleting objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | 7201 | Information | An admin copied a user, renamed, moved or deleted an object, or cleared its protection from accidental deletion: the action and the object's name, objectGUID and DN (for a copy, the new user and the original), never values or passwords |
-| 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, the typed name or count didn't match, too many objects, or Active Directory said no) |
+| 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, objects inside hidden from the admin, outside the domain partition, the typed name or count didn't match, too many objects, or Active Directory said no) |
 | 7203 | Warning | Active Directory refused creating, renaming, moving or deleting an object, or clearing its protection, with its result code and message |
 | 7204 | Warning | A copy or rename only partly applied: the new user stays disabled or wasn't added to a group, or the other names changed but the DN didn't |
 | 7205 | Critical | A copied user couldn't be removed again after its password was refused. Delete it by hand (it's disabled and has no password) |

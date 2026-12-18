@@ -360,23 +360,72 @@ public class AdminLifecycleTests
     [Fact]
     public async Task Objects_move_in_bulk_and_the_ones_that_cannot_are_reported_and_left_alone()
     {
+        var locked = _directory.AddOu($"OU=Locked,{Domain}", protectedFromDeletion: true);
         var session = await SignInAsync();
 
         var result = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session,
-            [Id(Ann), Id(FakeDirectory.VendorContactId), Id(FakeDirectory.StaffOuId), Id(FakeDirectory.DomainControllerId), Id(FakeDirectory.Krbtgt.Summary.Id), Id(Guid.NewGuid())],
+            [Id(Ann), Id(FakeDirectory.VendorContactId), Id(locked), Id(FakeDirectory.DomainControllerId), Id(FakeDirectory.Krbtgt.Summary.Id), Id(Guid.NewGuid())],
             Id(FakeDirectory.GroupsOuId)));
 
         var outcomes = result.Objects.ToDictionary(outcome => outcome.Id);
         Assert.True(outcomes[Ann].Done);
         Assert.True(outcomes[FakeDirectory.VendorContactId].Done);
-        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, outcomes[FakeDirectory.StaffOuId].ErrorCode);
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, outcomes[locked].ErrorCode);
         Assert.Equal(AdminErrorCodes.ProtectedAccount, outcomes[FakeDirectory.DomainControllerId].ErrorCode);
         Assert.Equal(AdminErrorCodes.ProtectedAccount, outcomes[FakeDirectory.Krbtgt.Summary.Id].ErrorCode);
         Assert.Single(result.Objects, outcome => outcome.ErrorCode == AdminErrorCodes.NotFound);
         Assert.Equal($"CN=Ann Example,OU=Groups,{Domain}", AnnObject.DistinguishedName);
-        Assert.Equal($"OU=Staff,{Domain}", _directory.Object(FakeDirectory.StaffOuId).DistinguishedName);
+        Assert.Equal($"OU=Locked,{Domain}", _directory.Object(locked).DistinguishedName);
         Assert.Equal(2, Events(7201).Count());
         Assert.Equal(2, _directory.LifecycleCalls.Count);
+    }
+
+    [Fact]
+    public async Task Moving_or_renaming_an_ou_follows_the_rules_for_what_is_inside_it_even_if_the_admin_cannot_see_it()
+    {
+        var admins = _directory.AddOu($"OU=Admins Here,{Domain}");
+        var dana = _directory.AddObjectUser($"CN=Dana Two,OU=Admins Here,{Domain}", "dana.two", isProtected: true);
+        _directory.HiddenFromAdmins.Add(dana);
+        var mine = _directory.AddOu($"OU=Mine,{Domain}");
+        _directory.Object(_directory.AddObjectUser($"CN=Josh Again,OU=Mine,{Domain}", "josh.again")).Values["objectSid"] = [FakeDirectory.Josh.Sid];
+        var session = await SignInAsync();
+
+        // Staff holds krbtgt, which SHIP never moves, so the OU doesn't move or get renamed either.
+        var staff = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(FakeDirectory.StaffOuId), "People"));
+        var self = await SendAsync(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(mine)], Id(FakeDirectory.GroupsOuId)));
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var stale = await SendAsync(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(admins)], Id(FakeDirectory.GroupsOuId)));
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, staff.ErrorCode);
+        Assert.Equal(AdminLifecycleErrorCodes.SelfMoveUnconfirmed, self.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.Contains(_directory.SubtreeFilters, filter => filter.Contains("(adminCount=1)", StringComparison.Ordinal) && filter.Contains(FakeDirectory.Josh.Sid, StringComparison.Ordinal));
+        Assert.Empty(Changes());
+
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        _broker = null;
+        var off = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(await SignInAsync(), [Id(admins)], Id(FakeDirectory.GroupsOuId)));
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, Assert.Single(off.Objects).ErrorCode);
+        Assert.Empty(Changes());
+    }
+
+    [Fact]
+    public async Task Objects_outside_the_domain_partition_are_left_alone()
+    {
+        var pki = _directory.AddContainer($"CN=Public Key Services,CN=Services,CN=Configuration,{Domain}");
+        var dns = _directory.AddContainer($"CN=MicrosoftDNS,DC=DomainDnsZones,{Domain}");
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var session = await SignInAsync();
+
+        Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(pki), "Keys"))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(dns)))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(dns), "MicrosoftDNS"))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(pki)))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(Ann)], Id(dns)))).ErrorCode);
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(pki)], Id(FakeDirectory.GroupsOuId)));
+        Assert.Equal(AdminErrorCodes.WrongKind, Assert.Single(moved.Objects).ErrorCode);
+        Assert.Empty(Changes());
     }
 
     [Fact]
@@ -548,6 +597,42 @@ public class AdminLifecycleTests
         Assert.Equal(AdminLifecycleErrorCodes.TooMany,
             (await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(big), "Big", true, 2))).ErrorCode);
         Assert.Empty(Changes());
+    }
+
+    [Fact]
+    public async Task Objects_inside_that_the_admin_cannot_see_are_never_deleted_unseen()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Mixed,{Domain}");
+        _directory.AddObjectUser($"CN=Seen,OU=Mixed,{Domain}", "seen.user");
+        _directory.HiddenFromAdmins.Add(_directory.AddObjectUser($"CN=Unseen,OU=Mixed,{Domain}", "unseen.user"));
+        var session = await SignInAsync();
+
+        var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(ou)));
+        var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Mixed", Subtree: true, ConfirmChildCount: 1));
+
+        Assert.Equal(1, preview.ChildCount);
+        Assert.Contains("hidden from you", preview.Blocker, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.AccessDenied, delete.ErrorCode);
+        Assert.Empty(Changes());
+    }
+
+    [Fact]
+    public async Task A_computer_with_objects_of_its_own_is_deleted_with_them_once_the_count_is_confirmed()
+    {
+        _directory.AddChildObject($"CN=2026-12-01 Key,CN=WS-ANN,OU=Computers,{Domain}", "msFVE-RecoveryInformation");
+        var session = await SignInAsync();
+
+        var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.WorkstationId)));
+        var plain = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(FakeDirectory.WorkstationId), "WS-ANN"));
+        var confirmed = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(FakeDirectory.WorkstationId), "WS-ANN", Subtree: true, ConfirmChildCount: 1));
+
+        Assert.Equal(1, preview.ChildCount);
+        Assert.True(preview.SubtreeAllowed);
+        Assert.Null(preview.Blocker);
+        Assert.Equal(AdminLifecycleErrorCodes.NotEmpty, plain.ErrorCode);
+        Assert.True(confirmed.Success, confirmed.ErrorMessage);
+        Assert.Equal($"tree delete {FakeDirectory.WorkstationId} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
     }
 
     [Fact]

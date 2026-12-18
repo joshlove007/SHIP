@@ -90,7 +90,14 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
 
         var newSam = Added(modifications, "sAMAccountName");
         var newUpn = Added(modifications, "userPrincipalName");
-        if (actions.Check(request, admin, state, Action, needsRecentSignIn: newSam is not null || newUpn is not null) is { } refused)
+        // Renaming an OU changes the DN of everything inside it, so what's inside follows the same rules as the OU.
+        var inside = renames ? await actions.InsideRuleAsync(admin, state, cancellationToken) : new AdminLifecycleActions.InsideRule(null, false, false);
+        if (inside.Refusal is { } insideRefused)
+        {
+            return actions.Refuse(request, admin, Action, state, insideRefused.Code, insideRefused.Message, insideRefused.Reason);
+        }
+
+        if (actions.Check(request, admin, state, Action, needsRecentSignIn: newSam is not null || newUpn is not null || inside.NeedsRecentSignIn) is { } refused)
         {
             return refused;
         }

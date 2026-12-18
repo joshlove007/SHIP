@@ -114,6 +114,24 @@ public static partial class AdminLifecycleText
     }
 
     /// <summary>
+    /// Whether the object is in the domain's own naming context: at or under the domain's DN, with no other DC= part in between
+    /// (the DNS application partitions, child domains) and not under CN=Configuration (Configuration and Schema).
+    /// </summary>
+    public static bool IsInDomainPartition(string distinguishedName, string domainDn)
+    {
+        ArgumentNullException.ThrowIfNull(distinguishedName);
+        ArgumentNullException.ThrowIfNull(domainDn);
+        if (!IsAtOrUnder(distinguishedName, domainDn))
+        {
+            return false;
+        }
+
+        var below = AdminDirectoryText.SplitRdns(distinguishedName).SkipLast(AdminDirectoryText.SplitRdns(domainDn).Count).ToList();
+        return !below.Any(part => part.StartsWith("DC=", StringComparison.OrdinalIgnoreCase)) &&
+               !(below.Count > 0 && below[^1].Equals("CN=Configuration", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Whether the object lives in a part of the domain SHIP leaves alone: CN=System (and everything in it) or the Domain
     /// Controllers OU, directly under the domain.
     /// </summary>

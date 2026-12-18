@@ -148,7 +148,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       0000052D removing it again, then the enable swap), UPN-in-use (000021C8) and sAMAccountName clashes on the add, implicit
       UPN clashes, msDS-parentdistname with the extended DN control, modify DN by `<GUID=...>` for rename and move, a move
       refused by "Protect from accidental deletion", clearing that flag (DACL-only write keeps owner and SACL; ADUC's deny
-      DeleteChild on the parent stays), tree delete of a small OU, msDS-EnabledFeature for the Recycle Bin
+      DeleteChild on the parent stays), tree delete of a small OU and of a computer with BitLocker recovery information, the
+      broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
 
 ## Follow-ups
 

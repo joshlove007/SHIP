@@ -4,8 +4,9 @@ namespace Ship.Broker.Core.AdminLifecycle;
 
 /// <summary>
 /// The directory side of copying users and renaming, moving and deleting objects. Changes run as the admin (S4U), so Active
-/// Directory's own permissions decide; only the name checks and the list of UPN suffixes are read with the broker's rights,
-/// so a name in use somewhere the admin can't see still counts as taken. What may be done, to what, is decided in the core.
+/// Directory's own permissions decide; the name checks, the list of UPN suffixes and what's inside an object are read with
+/// the broker's rights, so a name in use, or an object inside an OU, that the admin can't see still counts. What may be done,
+/// to what, is decided in the core.
 /// </summary>
 public interface IAdminLifecycleDirectory
 {
@@ -41,11 +42,12 @@ public interface IAdminLifecycleDirectory
     Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, bool subtree, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Everything inside <paramref name="root"/> (every level, not the root itself) that the admin can see, with
-    /// <paramref name="attributes"/> and whether each is protected from accidental deletion, up to
-    /// <paramref name="maxEntries"/>; <see cref="AdminSubtree.More"/> when there were more.
+    /// What's inside <paramref name="root"/> (every level, not the root itself) matching <paramref name="ldapFilter"/> (built
+    /// by the core), read as the broker: Active Directory moves and tree-deletes everything inside an object, whatever the
+    /// admin can see. With <paramref name="attributes"/> and whether each object is protected from accidental deletion (null
+    /// when that can't be read), up to <paramref name="maxEntries"/>; <see cref="AdminSubtree.More"/> when there were more.
     /// </summary>
-    Task<AdminSubtree> ReadSubtreeAsync(DirectoryAccount admin, Guid root, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken);
+    Task<AdminSubtree> ReadSubtreeAsync(Guid root, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken);
 
     /// <summary>Removes the "Deny Everyone delete" entries ADUC's "Protect object from accidental deletion" puts on the object, as the admin.</summary>
     Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken);
