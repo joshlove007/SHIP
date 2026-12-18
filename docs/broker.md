@@ -1723,6 +1723,7 @@ reading the file. It adds no settings to `policy.json`.
 | `otp.secret.readPreference`, `otp.secret.writePreference`, `otp.secret.encrypt`, `otp.secret.ldap.attribute` | `Authenticator`: `Storage` (`DirectoryAttribute`) and `Attribute`, only when PWM kept unencrypted secrets in LDAP, and never picked for you (see below) |
 | `email.smtp.address`, `email.smtp.port`, `email.smtp.type`, `email.smtp.username`, `email.default.fromAddress` | `Mail`: `Host`, `Port`, `Security`, `Username`, `From` and `FromName` |
 | Display text `Title_Application`, a background color and a `data:` image in `display.css.customStyle` | General: site name, accent color and logo |
+| `pwm.selfURL` (Site URL; `pwm.siteURL` in some files) | `Notifications:PortalAddress` and `Helpdesk:SetPasswordLinkAddress`: the same site without PWM's path (SHIP runs at the root of its site), picked only while SHIP has no address yet |
 
 The preview also says what doesn't carry over and why: password rules (SHIP uses the domain's password policy), the idle
 timeout (SHIP's is 30 minutes), code length and lifetime (SHIP's codes are 8 digits for 15 minutes), registration form
@@ -1748,8 +1749,8 @@ How it's protected:
   PWM did (a recovery method SHIP can't check was required, which also leaves recovery itself unpicked; mail without
   encryption; registration where PWM checked phone numbers or asked an outside service first; profile
   editing PWM only allowed for some people; question counts when some of PWM's questions aren't imported or it used its own
-  sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain,
-  when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
+  sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain, or
+  PWM's address for emails and helpdesk links, when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
   save would refuse it (the reason is shown). Recovery isn't offered at all when PWM limited it to a group or an LDAP filter
   that `AllowedOus` can't express.
 - **Only the first PWM profile.** For each kind of PWM profile (recovery, challenge, new user, update profile, email), only
