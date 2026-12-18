@@ -146,6 +146,12 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
                     var request = new ModifyRequest(GuidDn(target));
                     foreach (var modification in modifications)
                     {
+                        if (modification.Replace)
+                        {
+                            request.Modifications.Add(Values(modification.Name, DirectoryAttributeOperation.Replace, modification.Add));
+                            continue;
+                        }
+
                         if (modification.Remove.Count > 0)
                         {
                             request.Modifications.Add(Values(modification.Name, DirectoryAttributeOperation.Delete, modification.Remove));

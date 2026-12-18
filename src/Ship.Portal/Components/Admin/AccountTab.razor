@@ -1,0 +1,482 @@
+@inherits AdminPageBase
+@using Ship.Core.Directory
+@inject IJSRuntime Browser
+
+@* A user's Account tab, like ADUC's: account options, expiry, logon hours and "Log on to". Changes wait until they're
+   reviewed and saved together, as the admin. Logon hours and expiry show in the admin's own time zone once the page is
+   interactive (the browser says which one that is). *@
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
+    </MudAlert>
+}
+else if (Tab is not { } tab || _draft is not { } draft)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="py-4" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading account settings…</MudText>
+    </MudStack>
+}
+else
+{
+    @if (tab.EditingNote is { } note)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@note</MudAlert>
+    }
+
+    <form @onsubmit="ReviewAsync">
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-6 ship-card" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Password</MudText>
+                    <MudCheckBox T="bool" @bind-Value="draft.MustChangePassword" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.MustChangePassword)"
+                                 Label="User must change password at next logon" />
+                    <MudCheckBox T="bool" @bind-Value="draft.CannotChangePassword" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.CannotChangePassword)"
+                                 Label="User cannot change password" />
+                    <MudCheckBox T="bool" @bind-Value="draft.PasswordNeverExpires" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
+                                 Label="Password never expires" />
+                    <MudCheckBox T="bool" @bind-Value="draft.ReversibleEncryption" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
+                                 Label="Store password using reversible encryption" />
+                    @if (draft.Conflict is { } conflict)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@conflict</MudAlert>
+                    }
+                    @if (draft.ReversibleEncryption && !tab.State.Options.ReversibleEncryption)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">
+                            Reversible encryption keeps a copy of the password that can be turned back into the password itself, the next time it's set.
+                            Anyone who gets hold of the domain's data can read it. Only use it for an old app that can't work without it.
+                        </MudAlert>
+                    }
+                    <LockedNotes Reasons="@LockedReasons(AdminAccountFields.MustChangePassword, AdminAccountFields.CannotChangePassword, AdminAccountFields.Options)" />
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+                        "User cannot change password" is kept in the account's permissions, as ADUC does it. "Must change" doesn't apply while the password never expires.
+                    </MudText>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-6 ship-card" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Account options</MudText>
+                    <MudCheckBox T="bool" @bind-Value="draft.Disabled" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)" Label="Account is disabled" />
+                    <MudCheckBox T="bool" @bind-Value="draft.SmartCardRequired" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
+                                 Label="Smart card is required for interactive logon" />
+                    <MudCheckBox T="bool" @bind-Value="draft.NotDelegated" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
+                                 Label="Account is sensitive and cannot be delegated" />
+                    <MudCheckBox T="bool" @bind-Value="draft.UseDesKeyOnly" Color="Color.Primary" Dense="true"
+                                 Disabled="@(Locked(AdminAccountFields.Options) || !tab.State.Options.UseDesKeyOnly)"
+                                 Label="Use only Kerberos DES encryption types for this account" />
+                    <MudCheckBox T="bool" @bind-Value="draft.NoPreauthRequired" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.Options)"
+                                 Label="Do not require Kerberos preauthentication" />
+                    <MudCheckBox T="bool" @bind-Value="draft.Aes128" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.EncryptionTypes)"
+                                 Label="This account supports Kerberos AES 128 bit encryption" />
+                    <MudCheckBox T="bool" @bind-Value="draft.Aes256" Color="Color.Primary" Dense="true" Disabled="@Locked(AdminAccountFields.EncryptionTypes)"
+                                 Label="This account supports Kerberos AES 256 bit encryption" />
+                    @if (!tab.State.Options.UseDesKeyOnly)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">DES is broken and Windows no longer uses it, so SHIP never turns it on. It's shown so you can turn it off where it's set.</MudText>
+                    }
+                    @if (draft.NoPreauthRequired && !tab.State.Options.NoPreauthRequired)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">
+                            Without Kerberos preauthentication, anyone on the network can ask for data encrypted with this account's password and try to crack it offline
+                            ("AS-REP roasting"). Only use it for an old system that needs it, with a long random password.
+                        </MudAlert>
+                    }
+                    <LockedNotes Reasons="@LockedReasons(AdminAccountFields.EncryptionTypes)" />
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-6 ship-card" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Account expires</MudText>
+                    <MudRadioGroup T="bool" @bind-Value="draft.NeverExpires" Disabled="@Locked(AdminAccountFields.AccountExpires)">
+                        <MudRadio T="bool" Value="true" Color="Color.Primary" Dense="true">Never</MudRadio>
+                        <MudRadio T="bool" Value="false" Color="Color.Primary" Dense="true">At the end of a day</MudRadio>
+                    </MudRadioGroup>
+                    @if (!draft.NeverExpires)
+                    {
+                        <MudDatePicker Label="Last day the account works" Date="draft.ExpiresAfter" DateChanged="date => draft.ExpiresAfter = date" Variant="Variant.Outlined"
+                                       Margin="Margin.Dense" Disabled="@Locked(AdminAccountFields.AccountExpires)" Class="mt-2" DateFormat="MMM d, yyyy" Editable="true"
+                                       HelperText="@ExpiryHelp" />
+                    }
+                    @if (_expiresAt is { } at && draft.ExpiresAfter == draft.ReadExpiresAfter && !draft.NeverExpires)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-2">Expires @at.ToString("MMM d, yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) @ZoneText.</MudText>
+                    }
+                    <LockedNotes Reasons="@LockedReasons(AdminAccountFields.AccountExpires)" />
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-6 ship-card" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Where and when they can sign in</MudText>
+                    <MudText Typo="Typo.subtitle2">Logon hours</MudText>
+                    @if (tab.Unread.Contains(AdminAccountFields.LogonHours))
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Hidden by the broker policy.</MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2">@HoursSummary(draft.LogonHours)</MudText>
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Schedule" Class="mt-2"
+                                   Disabled="@Locked(AdminAccountFields.LogonHours)" OnClick="EditHoursAsync">Logon hours…</MudButton>
+                    }
+
+                    <MudText Typo="Typo.subtitle2" Class="mt-4">Log on to</MudText>
+                    @if (tab.Unread.Contains(AdminAccountFields.Workstations))
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Hidden by the broker policy.</MudText>
+                    }
+                    else
+                    {
+                        <MudRadioGroup T="bool" @bind-Value="draft.AllComputers" Disabled="@Locked(AdminAccountFields.Workstations)">
+                            <MudRadio T="bool" Value="true" Color="Color.Primary" Dense="true">All computers</MudRadio>
+                            <MudRadio T="bool" Value="false" Color="Color.Primary" Dense="true">These computers only</MudRadio>
+                        </MudRadioGroup>
+                        @if (!draft.AllComputers)
+                        {
+                            <MudTextField T="string" @bind-Value="draft.Workstations" Label="Computer names" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                          Disabled="@Locked(AdminAccountFields.Workstations)" Error="@(draft.WorkstationsProblem is not null)" ErrorText="@draft.WorkstationsProblem"
+                                          HelperText="NetBIOS names separated by commas, for example WS-ANN, LAB-01" Class="mt-2"
+                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                        }
+                    }
+                    <LockedNotes Reasons="@LockedReasons(AdminAccountFields.LogonHours, AdminAccountFields.Workstations)" />
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+
+        @if (Changes.Count > 0)
+        {
+            <div class="ship-attr-pending mt-4" role="status">
+                <MudIcon Icon="@Icons.Material.Outlined.EditNote" />
+                <span class="flex-grow-1">@(Changes.Count == 1 ? "1 change waiting" : $"{Changes.Count} changes waiting")</span>
+                <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="DiscardAsync">Discard</MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanSave)">
+                    @(_busy ? "Saving…" : "Review and save")
+                </MudButton>
+            </div>
+        }
+    </form>
+}
+
+@code {
+    private static readonly string[] Days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    /// <summary>Raised after changes were saved, so the page can show the new details.</summary>
+    [Parameter]
+    public EventCallback OnSaved { get; set; }
+
+    [PersistentState]
+    public AdminAccountTab? Tab { get; set; }
+
+    private AccountDraft? _draft;
+    private BrowserTime _zone = BrowserTime.Utc;
+    private DateTime? _expiresAt;
+    private string? _error;
+    private bool _busy;
+    private bool _interactive;
+    private int _generation;
+    private Guid? _loading;
+
+    private bool CanSave => _draft is { Conflict: null, WorkstationsProblem: null } draft && (draft.NeverExpires || draft.ExpiresAfter is not null) && Tab?.EditingNote is null;
+
+    private string ZoneText => _zone.Known ? $"({_zone.Name})" : "(UTC)";
+
+    private string ExpiryHelp => _zone.Known
+        ? $"It stops working at midnight after this day, in your time zone ({_zone.Name})."
+        : "It stops working at midnight after this day (UTC until the page finishes loading).";
+
+    private bool Locked(string field) => _busy || Tab is null || Tab.EditingNote is not null || Tab.Locked.ContainsKey(field);
+
+    private IReadOnlyList<string> LockedReasons(params string[] fields) =>
+        Tab is { EditingNote: null } tab ? [.. fields.Where(tab.Locked.ContainsKey).Select(field => $"{Label(field)}: {tab.Locked[field]}").Distinct()] : [];
+
+    private static string Label(string field) => field switch
+    {
+        AdminAccountFields.MustChangePassword => "Must change password",
+        AdminAccountFields.CannotChangePassword => "Cannot change password",
+        AdminAccountFields.Options => "Account options",
+        AdminAccountFields.EncryptionTypes => "Kerberos AES support",
+        AdminAccountFields.AccountExpires => "Expiry",
+        AdminAccountFields.LogonHours => "Logon hours",
+        AdminAccountFields.Workstations => "Log on to",
+        _ => field,
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Tab?.Target.Id == TargetId)
+        {
+            if (_draft is null)
+            {
+                await ResetDraftAsync();
+            }
+
+            return;
+        }
+
+        if (_loading != TargetId)
+        {
+            await LoadAsync();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _interactive = true;
+            _zone = await BrowserTime.ReadAsync(Browser);
+            if (Tab is not null && Changes.Count == 0)
+            {
+                await ResetDraftAsync();
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var id = TargetId;
+        var generation = ++_generation;
+        _loading = id;
+        Tab = null;
+        _draft = null;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetAccountAsync(user, id, CancellationToken.None);
+        if (generation != _generation || id != TargetId)
+        {
+            // The page moved on (to another user, or back again, which started a newer load).
+            return;
+        }
+
+        _loading = null;
+        if (result.Value is { } tab)
+        {
+            Tab = tab;
+            await ResetDraftAsync();
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _loading = null;
+        await LoadAsync();
+    }
+
+    /// <summary>Starts editing from the tab as read, with the expiry as a day in the admin's time zone.</summary>
+    private async Task ResetDraftAsync()
+    {
+        if (Tab is not { } tab)
+        {
+            return;
+        }
+
+        var generation = _generation;
+        DateTime? expiresAfter = null;
+        DateTime? expiresAt = null;
+        if (AccountRestrictions.Expires(tab.State.AccountExpires) is { } expires)
+        {
+            var ms = expires.ToUnixTimeMilliseconds();
+            if (_interactive && await BrowserTime.LocalAsync(Browser, ms) is { } local && await BrowserTime.LocalAsync(Browser, ms - 1) is { } before)
+            {
+                expiresAt = local;
+                expiresAfter = before.Date;
+            }
+            else
+            {
+                expiresAt = expires.UtcDateTime;
+                expiresAfter = expires.AddMilliseconds(-1).UtcDateTime.Date;
+            }
+        }
+
+        if (generation != _generation || Tab != tab)
+        {
+            return;
+        }
+
+        _expiresAt = expiresAt is { Hour: 0, Minute: 0 } ? null : expiresAt;
+        _draft = AccountDraft.From(tab.State, expiresAfter);
+    }
+
+    private async Task DiscardAsync() => await ResetDraftAsync();
+
+    /// <summary>What the admin changed, as lines for the review.</summary>
+    private List<(string Text, bool Warning)> Changes
+    {
+        get
+        {
+            if (Tab is not { } tab || _draft is not { } draft)
+            {
+                return [];
+            }
+
+            var seen = tab.State;
+            var options = seen.Options;
+            var lines = new List<(string, bool)>();
+            void Flag(bool before, bool after, string label, bool weakWhenOn = false, bool weakWhenOff = false)
+            {
+                if (before != after)
+                {
+                    lines.Add(($"{label}: {(after ? "on" : "off")}", (after && weakWhenOn) || (!after && weakWhenOff)));
+                }
+            }
+
+            Flag(seen.MustChangePassword, draft.MustChangePassword, "User must change password at next logon");
+            Flag(seen.CannotChangePassword == true, draft.CannotChangePassword, "User cannot change password");
+            Flag(options.PasswordNeverExpires, draft.PasswordNeverExpires, "Password never expires");
+            Flag(options.ReversibleEncryption, draft.ReversibleEncryption, "Store password using reversible encryption", weakWhenOn: true);
+            Flag(options.Disabled, draft.Disabled, "Account is disabled");
+            Flag(options.SmartCardRequired, draft.SmartCardRequired, "Smart card is required", weakWhenOff: true);
+            Flag(options.NotDelegated, draft.NotDelegated, "Account is sensitive and cannot be delegated", weakWhenOff: true);
+            Flag(options.UseDesKeyOnly, draft.UseDesKeyOnly, "Use only Kerberos DES encryption types");
+            Flag(options.NoPreauthRequired, draft.NoPreauthRequired, "Do not require Kerberos preauthentication", weakWhenOn: true);
+            Flag(options.Aes128, draft.Aes128, "Supports Kerberos AES 128 bit encryption");
+            Flag(options.Aes256, draft.Aes256, "Supports Kerberos AES 256 bit encryption");
+
+            var neverBefore = AccountRestrictions.Expires(seen.AccountExpires) is null;
+            if (draft.NeverExpires != neverBefore || (!draft.NeverExpires && draft.ExpiresAfter != draft.ReadExpiresAfter))
+            {
+                lines.Add((draft.NeverExpires || draft.ExpiresAfter is not { } day
+                    ? "Account expires: never"
+                    : $"Account expires: at the end of {day.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}{(day.Date < Time.GetUtcNow().UtcDateTime.Date ? " (already past, so it stops working right away)" : string.Empty)}", false));
+            }
+
+            if (!string.Equals(draft.LogonHours, seen.LogonHours, StringComparison.OrdinalIgnoreCase))
+            {
+                lines.Add(($"Logon hours: {HoursSummary(draft.LogonHours)}", draft.LogonHours is { } hours && AccountRestrictions.Hours(hours).All(allowed => !allowed)));
+            }
+
+            if (!draft.WorkstationList.SequenceEqual(seen.Workstations, StringComparer.Ordinal))
+            {
+                lines.Add((draft.AllComputers ? "Log on to: all computers" : $"Log on to: {string.Join(", ", draft.WorkstationList)}", false));
+            }
+
+            return lines;
+        }
+    }
+
+    /// <summary>"Any time", "Never", or the hours a week and the days they fall on, in the admin's time zone.</summary>
+    private string HoursSummary(string? hex)
+    {
+        if (hex is null || !AccountRestrictions.IsLogonHours(hex))
+        {
+            return hex is null ? "Any time." : "An unusual value SHIP can't show. Setting new hours replaces it.";
+        }
+
+        var local = AccountRestrictions.Shift(AccountRestrictions.Hours(hex), _zone.GridShift);
+        var count = local.Count(allowed => allowed);
+        if (count == 0)
+        {
+            return "Never: the account can't sign in at any time.";
+        }
+
+        var days = Enumerable.Range(0, 7).Where(day => local.Skip(day * 24).Take(24).Any(allowed => allowed)).Select(day => Days[day][..3]);
+        return $"{count} hours a week, on {string.Join(", ", days)} ({(_zone.Known ? _zone.Name : "UTC")}).";
+    }
+
+    private async Task EditHoursAsync()
+    {
+        if (_draft is not { } draft || Tab is null)
+        {
+            return;
+        }
+
+        var dialog = await Dialogs.ShowAsync<LogonHoursDialog>("Logon hours", new DialogParameters<LogonHoursDialog>
+        {
+            { x => x.LogonHours, AccountRestrictions.IsLogonHours(draft.LogonHours) ? draft.LogonHours : null },
+            { x => x.Zone, _zone },
+            { x => x.Name, Tab.Target.Name },
+        }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: LogonHoursDialog.Result result } && _draft == draft)
+        {
+            draft.LogonHours = result.LogonHours;
+        }
+    }
+
+    private async Task ReviewAsync()
+    {
+        if (Tab is not { } tab || _draft is not { } draft || !CanSave || _busy)
+        {
+            return;
+        }
+
+        var lines = Changes;
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        var sensitive = lines.Any(line => line.Text.StartsWith("User cannot", StringComparison.Ordinal)) ||
+                        !draft.ToState(tab.State, null).Options.Equals(tab.State.Options);
+        var dialog = await Dialogs.ShowAsync<AccountReviewDialog>("Review changes", new DialogParameters<AccountReviewDialog>
+        {
+            { x => x.Lines, lines },
+            { x => x.Name, tab.Target.Name },
+            { x => x.NeedsRecentSignIn, sensitive || tab.Target.IsProtected },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false } || _draft != draft || Tab != tab ||
+            !await EnsureRecentSignInAsync(sensitive || tab.Target.IsProtected))
+        {
+            return;
+        }
+
+        var id = TargetId;
+        var generation = _generation;
+        _busy = true;
+        try
+        {
+            long? endOfDay = null;
+            if (draft.NeedsEndOfDay(tab.State) && draft.ExpiresAfter is { } day)
+            {
+                if (await BrowserTime.EndOfDayAsync(Browser, day) is not { } ms)
+                {
+                    Snackbar.Add("Your browser didn't say which time zone it's in, so SHIP can't work out when that day ends. Reload the page and try again.", Severity.Warning);
+                    return;
+                }
+
+                endOfDay = BrowserTime.FileTime(ms);
+            }
+
+            var user = await GetUserAsync();
+            var result = await Admin.ChangeAccountAsync(user, id, tab.State, draft.ToState(tab.State, endOfDay), CancellationToken.None);
+            if (generation != _generation || id != TargetId)
+            {
+                return;
+            }
+
+            if (result.Value is { } updated)
+            {
+                Tab = updated;
+                await ResetDraftAsync();
+                Snackbar.Add($"The account settings of {updated.Target.Name} were saved.", Severity.Success);
+                await OnSaved.InvokeAsync();
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                if (result.ErrorCode is AdminErrorCodes.PartiallyApplied or AdminErrorCodes.ChangedMeanwhile)
+                {
+                    await ReloadAsync();
+                    await OnSaved.InvokeAsync();
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

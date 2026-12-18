@@ -120,6 +120,7 @@ public class AdminPortalTests
         var users = await GetAsync("/admin/users");
         var groupsTab = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{ann}?tab=groups"));
         var attributesTab = await GetAsync($"/admin/users/{ann}?tab=attributes");
+        var accountTab = await GetAsync($"/admin/users/{ann}?tab=account");
         var groups = WebUtility.HtmlDecode(await GetAsync("/admin/groups"));
 
         Assert.Contains($"href=\"/admin/users/{ann}\"", users, StringComparison.Ordinal);
@@ -127,6 +128,7 @@ public class AdminPortalTests
         Assert.DoesNotContain("Browse the directory", users, StringComparison.Ordinal);
         Assert.Contains("the groups are shown only", groupsTab, StringComparison.Ordinal);
         Assert.DoesNotContain("All attributes", attributesTab, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account options", accountTab, StringComparison.Ordinal);
         Assert.Contains("ann.example@example.test", attributesTab, StringComparison.Ordinal);
         Assert.Contains("need the SHIP broker on a domain controller", groups, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.ObjectSearches);
@@ -150,6 +152,31 @@ public class AdminPortalTests
         Assert.DoesNotContain("JBSWY3DPEHPK3PXP", ann, StringComparison.Ordinal);
         Assert.Contains("No authenticator", bob, StringComparison.Ordinal);
         Assert.DoesNotContain("Reset authenticator app", bob, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_users_account_and_organization_tabs_show_their_settings_manager_and_direct_reports()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.Object(FakeDirectory.LockedBob.Summary.Id).Values["userWorkstations"] = ["WS-BOB,LAB-01"];
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        var account = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{bob:D}?tab=account", UriKind.Relative), ct));
+        var organization = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri($"/admin/users/{bob:D}?tab=organization", UriKind.Relative), ct));
+        var annOrganization = await browser.GetStringAsync(new Uri($"/admin/users/{ann:D}?tab=organization", UriKind.Relative), ct);
+
+        Assert.Contains("User must change password at next logon", account, StringComparison.Ordinal);
+        Assert.Contains("Do not require Kerberos preauthentication", account, StringComparison.Ordinal);
+        Assert.Contains("Logon hours", account, StringComparison.Ordinal);
+        Assert.Contains("WS-BOB, LAB-01", account, StringComparison.Ordinal);
+        Assert.Contains("Support Engineer", organization, StringComparison.Ordinal);
+        Assert.Contains("Building 2", organization, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{ann:D}\"", organization, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/users/{bob:D}\"", annOrganization, StringComparison.Ordinal);
+        Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
     }
 
     [Fact]

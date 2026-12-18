@@ -3,12 +3,19 @@ using Ship.Broker.Core.Admin;
 
 namespace Ship.Ldap.Directory;
 
-// Groups, computers, OUs, the domain tree and the attribute editor read and write as the admin through S4U, so Active
-// Directory's own permissions decide what each admin sees and changes. Direct LDAP has no way to act as the admin: the
-// service account would decide instead, for any attribute of any object. So none of it is offered in this mode.
-internal sealed partial class LdapDirectory : IAdminObjectDirectory
+// Groups, computers, OUs, the domain tree, the attribute editor and the Account and Organization tabs of a user's page read
+// and write as the admin through S4U, so Active Directory's own permissions decide what each admin sees and changes. Direct
+// LDAP has no way to act as the admin: the service account would decide instead, for any attribute of any object. So none
+// of it is offered in this mode.
+internal sealed partial class LdapDirectory : IAdminObjectDirectory, IAdminAccountDirectory
 {
     bool IAdminObjectDirectory.IsAvailable => false;
+
+    public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
+        throw ObjectsUnavailable();
+
+    public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken) =>
+        throw ObjectsUnavailable();
 
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();

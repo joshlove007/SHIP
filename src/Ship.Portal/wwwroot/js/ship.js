@@ -33,6 +33,33 @@ window.ship = {
 
   // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
   openFilePicker: (input) => input.click(),
+
+  // The browser's time zone: its name and how many minutes it is ahead of UTC right now.
+  timeZone: () => ({ name: Intl.DateTimeFormat().resolvedOptions().timeZone || '', offset: -new Date().getTimezoneOffset() }),
+
+  // Milliseconds since 1970 of the local midnight that ends the given day ("End of" a date, the way ADUC stores account expiry).
+  endOfLocalDay: (year, month, day) => new Date(year, month - 1, day + 1).getTime(),
+
+  // The local date and time of a moment (milliseconds since 1970): [year, month, day, hour, minute].
+  localParts: (ms) => {
+    const date = new Date(ms);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()];
+  },
+
+  // Keeps the keys a grid uses (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across cells:
+  // touch pointers are captured by the first cell they touch unless released.
+  gridKeys: (element) => {
+    element.addEventListener('keydown', (event) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+      }
+    });
+    element.addEventListener('pointerdown', (event) => {
+      if (event.target.hasPointerCapture && event.target.hasPointerCapture(event.pointerId)) {
+        event.target.releasePointerCapture(event.pointerId);
+      }
+    });
+  },
 };
 
 // People photos sit on top of the person's initials. When someone has no photo (or it can't be read), the image is hidden

@@ -1,0 +1,557 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
+using Ship.Channel;
+using Ship.Core.Directory;
+
+namespace Ship.Tests.Broker;
+
+public class AdminAccountTests
+{
+    private const string WorkdayHours = "00FF0000FF0000FF0000FF0000FF0000FF0000FF00";
+
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly FakeLogCollector _logs = new();
+    private readonly FakeMailer _mailer = new();
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private IBrokerRequestHandler? _broker;
+
+    private static readonly Guid Ann = FakeDirectory.Ann.Summary.Id;
+    private static readonly Guid Bob = FakeDirectory.LockedBob.Summary.Id;
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
+        services: services => services.AddSingleton<IBrokerMailer>(_mailer));
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private Task<SessionRequest> SignInAsync() => Broker.SignInAsync(_time);
+
+    private static string Id(Guid id) => id.ToString("D");
+
+    private async Task<T> OkAsync<T>(string operation, object payload)
+        where T : class
+    {
+        var response = await SendAsync(operation, payload);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<T>()!;
+    }
+
+    private Task<AdminAccountTab> TabAsync(SessionRequest session, Guid user) =>
+        OkAsync<AdminAccountTab>(AdminAccountOperations.Get, new AdminObjectRequest(session, Id(user)));
+
+    private Task<BrokerResponse> ChangeAsync(SessionRequest session, Guid user, AdminAccountState seen, AdminAccountState wanted) =>
+        SendAsync(AdminAccountOperations.Change, new AdminAccountChangeRequest(session, Id(user), seen, wanted));
+
+    private List<string> Modifies() => [.. _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal))];
+
+    private string? Value(Guid user, string name) => _directory.Object(user).Text(name);
+
+    private void Set(Guid user, string name, string value) => _directory.Object(user).Values[name] = [value];
+
+    [Fact]
+    public async Task The_account_tab_reads_options_expiry_logon_hours_workstations_and_cannot_change_password()
+    {
+        Set(Ann, "userAccountControl", "66048");
+        Set(Ann, "msDS-SupportedEncryptionTypes", "24");
+        Set(Ann, "accountExpires", "134102304000000000");
+        Set(Ann, "logonHours", WorkdayHours);
+        Set(Ann, "userWorkstations", "WS-ANN,LAB-01");
+        Set(Ann, "pwdLastSet", "0");
+        _directory.CannotChangePassword.Add(Ann);
+
+        var tab = await TabAsync(await SignInAsync(), Ann);
+
+        Assert.Equal(new AdminAccountOptions(PasswordNeverExpires: true, Aes128: true, Aes256: true), tab.State.Options);
+        // pwdLastSet is 0, but Windows ignores it while the password never expires.
+        Assert.False(tab.State.MustChangePassword);
+        Assert.True(tab.State.CannotChangePassword);
+        Assert.Equal(134102304000000000, tab.State.AccountExpires);
+        Assert.Equal(WorkdayHours, tab.State.LogonHours);
+        Assert.Equal(["WS-ANN", "LAB-01"], tab.State.Workstations);
+        Assert.Equal(66048, tab.UserAccountControl);
+        Assert.Null(tab.EditingNote);
+        Assert.Empty(tab.Locked);
+        Assert.Empty(tab.Unread);
+    }
+
+    [Fact]
+    public async Task Options_change_bit_by_bit_on_the_value_read_now_so_a_change_made_meanwhile_is_kept()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        // Someone else requires a smart card after the admin opened the tab.
+        Set(Ann, "userAccountControl", "262656");
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { PasswordNeverExpires = true } });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal((0x200 | 0x40000 | 0x10000).ToString(CultureInfo.InvariantCulture), Value(Ann, "userAccountControl"));
+        var swap = Assert.Single(_directory.LastModifications!);
+        Assert.Equal(["262656"], swap.Remove.Select(System.Text.Encoding.UTF8.GetString));
+        Assert.True(response.PayloadAs<AdminAccountTab>()!.State.Options is { PasswordNeverExpires: true, SmartCardRequired: true });
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7101 && record.Message.Contains("password never expires on", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_swap_that_loses_a_race_is_read_again_and_tried_again()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        _directory.NextModifyOutcome = AdminChangeOutcome.Conflict;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { NotDelegated = true } });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(2, Modifies().Count);
+        Assert.Equal((0x200 | 0x100000).ToString(CultureInfo.InvariantCulture), Value(Ann, "userAccountControl"));
+    }
+
+    [Fact]
+    public async Task Des_is_never_turned_on_and_options_that_contradict_each_other_are_refused()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var des = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { UseDesKeyOnly = true } });
+        var neverExpires = await ChangeAsync(session, Ann, seen, seen with { MustChangePassword = true, Options = seen.Options with { PasswordNeverExpires = true } });
+        var cannotChange = await ChangeAsync(session, Ann, seen, seen with { MustChangePassword = true, CannotChangePassword = true });
+        var nothing = await ChangeAsync(session, Ann, seen, seen);
+
+        Assert.Equal(AdminErrorCodes.InvalidValue, des.ErrorCode);
+        Assert.Contains("DES", des.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, neverExpires.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, cannotChange.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, nothing.ErrorCode);
+        Assert.Empty(Modifies());
+        Assert.DoesNotContain(_directory.AdminCalls, call => call.StartsWith("permissions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Des_can_be_turned_off()
+    {
+        Set(Ann, "userAccountControl", (0x200 | 0x200000).ToString(CultureInfo.InvariantCulture));
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { UseDesKeyOnly = false } });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal("512", Value(Ann, "userAccountControl"));
+    }
+
+    [Fact]
+    public async Task Expiry_logon_hours_and_workstations_are_written_and_must_still_be_what_the_admin_saw()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Bob)).State;
+        var endOfMarch = new DateTime(2027, 4, 1, 0, 0, 0, DateTimeKind.Utc).ToFileTimeUtc();
+
+        var response = await ChangeAsync(session, Bob, seen, seen with { AccountExpires = endOfMarch, LogonHours = WorkdayHours, Workstations = ["WS-BOB", "LAB-01"] });
+        Assert.True(response.Success, response.ErrorMessage);
+        var changed = response.PayloadAs<AdminAccountTab>()!.State;
+        Set(Bob, "userWorkstations", "WS-OTHER");
+        var stale = await ChangeAsync(session, Bob, changed, changed with { Workstations = [] });
+        var cleared = await ChangeAsync(session, Bob, changed with { Workstations = ["WS-OTHER"] }, changed with { LogonHours = null, Workstations = [], AccountExpires = AccountRestrictions.NeverExpires });
+
+        Assert.Equal(endOfMarch, changed.AccountExpires);
+        Assert.Equal(WorkdayHours, changed.LogonHours);
+        Assert.Equal(["WS-BOB", "LAB-01"], changed.Workstations);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, stale.ErrorCode);
+        Assert.True(cleared.Success, cleared.ErrorMessage);
+        Assert.Null(Value(Bob, "logonHours"));
+        Assert.Null(Value(Bob, "userWorkstations"));
+        Assert.Equal("9223372036854775807", Value(Bob, "accountExpires"));
+        // None of these need a recent sign-in, and Bob's other attributes are left alone.
+        Assert.Equal("Support Engineer", Value(Bob, "title"));
+    }
+
+    [Theory]
+    [InlineData("WS ANN")]
+    [InlineData("WORKSTATION-NUMBER-1")]
+    [InlineData(".hidden")]
+    [InlineData("a\\b")]
+    public async Task Log_on_to_takes_netbios_names_only(string name)
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Workstations = [name] });
+        var tooMany = await ChangeAsync(session, Ann, seen, seen with { Workstations = [.. Enumerable.Range(1, 65).Select(i => $"WS-{i}")] });
+        var twice = await ChangeAsync(session, Ann, seen, seen with { Workstations = ["WS-1", "ws-1"] });
+
+        Assert.Equal(AdminErrorCodes.InvalidValue, response.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, tooMany.ErrorCode);
+        Assert.Equal(AdminErrorCodes.InvalidValue, twice.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(-5L)]
+    public async Task Expiry_must_be_never_or_a_real_date(long value)
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { AccountExpires = value });
+
+        Assert.Equal(AdminErrorCodes.InvalidValue, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Must_change_writes_pwdLastSet_and_cannot_change_edits_the_permissions_with_a_recent_sign_in()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var mustChange = await ChangeAsync(session, Ann, seen, seen with { MustChangePassword = true });
+        var pwdLastSet = Value(Ann, "pwdLastSet");
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var afterMustChange = mustChange.PayloadAs<AdminAccountTab>()!.State;
+        var stale = await ChangeAsync(session, Ann, afterMustChange, afterMustChange with { MustChangePassword = false, CannotChangePassword = true });
+        var expiryOnly = await ChangeAsync(session, Ann, afterMustChange, afterMustChange with { MustChangePassword = false });
+        var fresh = await SignInAsync();
+        var current = (await TabAsync(fresh, Ann)).State;
+        var cannotChange = await ChangeAsync(fresh, Ann, current, current with { CannotChangePassword = true });
+
+        Assert.True(mustChange.Success, mustChange.ErrorMessage);
+        Assert.Equal("0", pwdLastSet);
+        Assert.True(afterMustChange.MustChangePassword);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.True(expiryOnly.Success, expiryOnly.ErrorMessage);
+        Assert.Equal("-1", Value(Ann, "pwdLastSet"));
+        Assert.True(cannotChange.Success, cannotChange.ErrorMessage);
+        Assert.Contains(Ann, _directory.CannotChangePassword);
+        Assert.True(cannotChange.PayloadAs<AdminAccountTab>()!.State.CannotChangePassword);
+        Assert.Single(_directory.AdminCalls, call => call.StartsWith("permissions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_permissions_change_that_fails_after_saved_attributes_is_reported_as_partial()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { LogonHours = WorkdayHours, CannotChangePassword = true });
+
+        Assert.Equal(AdminErrorCodes.PartiallyApplied, response.ErrorCode);
+        Assert.Contains("permission", response.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(WorkdayHours, Value(Ann, "logonHours"));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7402);
+    }
+
+    [Fact]
+    public async Task Admins_cant_change_their_own_account_settings()
+    {
+        var session = await SignInAsync();
+        var self = FakeDirectory.JoshAsTarget.Summary.Id;
+        var tab = await TabAsync(session, self);
+
+        var response = await ChangeAsync(session, self, tab.State, tab.State with { LogonHours = WorkdayHours });
+
+        Assert.Equal(AdminAccountTabs.SelfNote, tab.EditingNote);
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Options_that_make_an_account_easier_to_attack_are_logged_as_a_warning()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { NoPreauthRequired = true, ReversibleEncryption = true } });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        var warning = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7401);
+        Assert.Contains("do not require Kerberos preauthentication on", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("store password using reversible encryption on", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_policy_hides_and_locks_attributes_and_ad_permissions_still_apply()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "logonHours";
+        _policy["Admin:ReadOnlyAttributes:0"] = "userWorkstations";
+        _directory.Object(Ann).DenyWrite.Add("accountExpires");
+        _directory.PermissionsUnreadable.Add(Ann);
+        Set(Ann, "logonHours", WorkdayHours);
+        var session = await SignInAsync();
+
+        var tab = await TabAsync(session, Ann);
+        var hours = await ChangeAsync(session, Ann, tab.State, tab.State with { LogonHours = "00" + WorkdayHours[2..] });
+        var expiry = await ChangeAsync(session, Ann, tab.State, tab.State with { AccountExpires = 0 });
+
+        Assert.Null(tab.State.LogonHours);
+        Assert.Equal(["logonHours"], tab.Unread);
+        Assert.Equal("Hidden by the broker policy.", tab.Locked[AdminAccountFields.LogonHours]);
+        Assert.Equal("Read-only in the broker policy.", tab.Locked[AdminAccountFields.Workstations]);
+        Assert.Equal("Active Directory doesn't let you change it.", tab.Locked[AdminAccountFields.AccountExpires]);
+        Assert.Null(tab.State.CannotChangePassword);
+        Assert.True(tab.Locked.ContainsKey(AdminAccountFields.CannotChangePassword));
+        Assert.Equal(AdminErrorCodes.NotEditable, hours.ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotEditable, expiry.ErrorCode);
+        Assert.DoesNotContain("logonHours", _directory.RequestedAttributes);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Only_users_have_account_and_organization_tabs_and_direct_ldap_mode_has_neither()
+    {
+        var session = await SignInAsync();
+
+        var computer = await SendAsync(AdminAccountOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.WorkstationId)));
+        var computerOrganization = await SendAsync(AdminAccountOperations.GetOrganization, new AdminObjectRequest(session, Id(FakeDirectory.WorkstationId)));
+        var critical = await TabAsync(session, FakeDirectory.Krbtgt.Summary.Id);
+        _directory.ObjectsAvailable = false;
+        var unavailable = await SendAsync(AdminAccountOperations.Get, new AdminObjectRequest(session, Id(Ann)));
+        var organization = await SendAsync(AdminAccountOperations.GetOrganization, new AdminObjectRequest(session, Id(Ann)));
+
+        Assert.Equal(AdminErrorCodes.WrongKind, computer.ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, computerOrganization.ErrorCode);
+        Assert.NotNull(critical.EditingNote);
+        Assert.Equal(AdminErrorCodes.ObjectsUnavailable, unavailable.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ObjectsUnavailable, organization.ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_organization_tab_shows_the_fields_the_manager_and_the_direct_reports()
+    {
+        var session = await SignInAsync();
+
+        var ann = await OkAsync<AdminOrganizationTab>(AdminAccountOperations.GetOrganization, new AdminObjectRequest(session, Id(Ann)));
+        var bob = await OkAsync<AdminOrganizationTab>(AdminAccountOperations.GetOrganization, new AdminObjectRequest(session, Id(Bob)));
+
+        Assert.Equal(["Bob Locked"], ann.DirectReports.Select(report => report.Name));
+        Assert.False(ann.DirectReportsTruncated);
+        Assert.Empty(bob.DirectReports);
+        var manager = bob.Fields.Single(field => field.Name == "manager");
+        Assert.Equal(Ann, manager.Values.Single().Link);
+        Assert.True(manager.IsWritable);
+        Assert.Equal("Building 2", bob.Fields.Single(field => field.Name == "physicalDeliveryOfficeName").Values.Single().Text);
+        Assert.Equal(AdminOrganizationTabs.ShownOnlyReason, bob.Fields.Single(field => field.Name == "co").ReadOnlyReason);
+        Assert.DoesNotContain(bob.Fields, field => field.Name is "description" or "userAccountControl");
+        Assert.Equal("title", bob.Fields[0].Name);
+    }
+
+    [Fact]
+    public async Task Organization_changes_take_organization_attributes_only_and_pick_managers_by_guid()
+    {
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob),
+        [
+            new AdminAttributeEdit("title", ["Support Engineer"], ["Support Lead"]),
+            new AdminAttributeEdit("manager", [FakeDirectory.Ann.DistinguishedName], [Id(FakeDirectory.JoshAsTarget.Summary.Id)]),
+            new AdminAttributeEdit("otherTelephone", [], ["+1 555 0199"]),
+        ]));
+        var description = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob), [new AdminAttributeEdit("description", [], ["x"])]));
+        var country = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob), [new AdminAttributeEdit("c", [], ["NL"])]));
+        var managerByDn = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Ann),
+            [new AdminAttributeEdit("manager", [], [FakeDirectory.JoshAsTarget.DistinguishedName])]));
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal("Support Lead", Value(Bob, "title"));
+        Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, Value(Bob, "manager"));
+        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id, response.PayloadAs<AdminOrganizationTab>()!.Fields.Single(field => field.Name == "manager").Values.Single().Link);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, description.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, country.ErrorCode);
+        Assert.Equal(AdminErrorCodes.InvalidValue, managerByDn.ErrorCode);
+        Assert.Single(Modifies());
+        var done = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7101);
+        Assert.Contains("title, manager, otherTelephone", done.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Support Lead", done.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Organization_edits_work_with_the_attribute_editor_off_but_follow_read_only_attributes()
+    {
+        _policy["Admin:AllowAttributeEditing"] = "false";
+        _policy["Admin:ReadOnlyAttributes:0"] = "department";
+        var session = await SignInAsync();
+
+        var title = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob), [new AdminAttributeEdit("title", ["Support Engineer"], ["Support Lead"])]));
+        var department = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Bob), [new AdminAttributeEdit("department", [], ["Support"])]));
+
+        Assert.True(title.Success, title.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.NotEditable, department.ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_reset_dialog_gets_the_fine_grained_policy_that_applies_or_the_domains_rules()
+    {
+        _directory.Add("2001", "ann.example", "ann@personal.example");
+        var session = await SignInAsync();
+
+        var dana = await OkAsync<AdminPasswordRules>(AdminAccountOperations.PasswordRules, new AdminUserRequest(session, Id(FakeDirectory.ProtectedDana.Summary.Id)));
+        var ann = await OkAsync<AdminPasswordRules>(AdminAccountOperations.PasswordRules, new AdminUserRequest(session, Id(Ann)));
+        _mailer.IsConfigured = false;
+        var noMail = await OkAsync<AdminPasswordRules>(AdminAccountOperations.PasswordRules, new AdminUserRequest(session, Id(Ann)));
+        _directory.ObjectsAvailable = false;
+        var direct = await OkAsync<AdminPasswordRules>(AdminAccountOperations.PasswordRules, new AdminUserRequest(session, Id(FakeDirectory.ProtectedDana.Summary.Id)));
+
+        Assert.Equal(new PasswordPolicy(16, true, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(30)), dana.Policy);
+        Assert.Equal("Admins", dana.FineGrainedPolicy);
+        Assert.Null(dana.NotifyAddress);
+        Assert.Equal(FakeDirectory.Policy, ann.Policy);
+        Assert.Null(ann.FineGrainedPolicy);
+        Assert.Equal("a***@personal.example", ann.NotifyAddress);
+        Assert.Null(noMail.NotifyAddress);
+        Assert.Equal(FakeDirectory.Policy, direct.Policy);
+    }
+
+    [Fact]
+    public async Task A_fine_grained_policy_the_admin_cant_read_falls_back_to_the_domains_rules_with_a_note()
+    {
+        _directory.Object(FakeDirectory.AdminsPasswordPolicyId).Values.Remove("msDS-MinimumPasswordLength");
+        var session = await SignInAsync();
+
+        var dana = await OkAsync<AdminPasswordRules>(AdminAccountOperations.PasswordRules, new AdminUserRequest(session, Id(FakeDirectory.ProtectedDana.Summary.Id)));
+
+        Assert.Equal(FakeDirectory.Policy, dana.Policy);
+        Assert.True(dana.FineGrainedPolicyUnreadable);
+    }
+
+    [Fact]
+    public async Task A_reset_can_notify_the_users_recovery_email_without_the_password()
+    {
+        _directory.Add("2001", "ann.example", "ann@personal.example");
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminOperations.ResetPassword,
+            new AdminPasswordResetRequest(session, Id(Ann), "Brand-New-Passw0rd", MustChangeAtNextSignIn: true, Unlock: false, Notify: true));
+        var mail = await _mailer.NextAsync();
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal("ann@personal.example", mail.To);
+        Assert.Contains("Josh Lovelace", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("choose your own", mail.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("Brand-New-Passw0rd", mail.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("Brand-New-Passw0rd", mail.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("notify the user", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_notice_that_cant_be_sent_never_stops_the_reset()
+    {
+        var session = await SignInAsync();
+
+        // Bob has no recovery email.
+        var response = await SendAsync(AdminOperations.ResetPassword,
+            new AdminPasswordResetRequest(session, Id(Bob), "Brand-New-Passw0rd", MustChangeAtNextSignIn: false, Unlock: true, Notify: true));
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7405 && record.Message.Contains("bob.locked", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Cannot_change_password_denies_everyone_and_self_first_and_clearing_it_allows_them_after_the_explicit_denies()
+    {
+        var other = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 1111));
+        var oldAllow = Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Everyone);
+        var wider = Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x130, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self);
+        var inherited = Entry(ChangePasswordRights.AccessAllowedObject, ChangePasswordRights.InheritedAce, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Everyone);
+        var owner = Sid(1, 5, 32, 544);
+        var descriptor = Descriptor(owner, other, oldAllow, wider, inherited);
+
+        var denied = ChangePasswordRights.Apply(descriptor, deny: true);
+        var allowed = ChangePasswordRights.Apply(denied, deny: false);
+
+        Assert.False(ChangePasswordRights.IsDenied(descriptor));
+        Assert.True(ChangePasswordRights.IsDenied(denied));
+        Assert.False(ChangePasswordRights.IsDenied(allowed));
+        var deniedEntries = ChangePasswordRights.Read(denied).Dacl;
+        Assert.Equal([ChangePasswordRights.AccessDeniedObject, ChangePasswordRights.AccessDeniedObject], deniedEntries.Take(2).Select(entry => entry.Type));
+        Assert.All(deniedEntries.Take(2), entry => Assert.True(entry.IsChangePassword));
+        Assert.Equal([other, wider, inherited], deniedEntries.Skip(2).Select(entry => entry.Raw));
+        var allowedEntries = ChangePasswordRights.Read(allowed).Dacl;
+        Assert.Equal(other, allowedEntries[0].Raw);
+        Assert.Equal([ChangePasswordRights.AccessAllowedObject, ChangePasswordRights.AccessAllowedObject], allowedEntries.Skip(1).Take(2).Select(entry => entry.Type));
+        Assert.Equal([wider, inherited], allowedEntries.Skip(3).Select(entry => entry.Raw));
+        Assert.Equal(owner, ChangePasswordRights.Read(allowed).Owner);
+    }
+
+    [Fact]
+    public void Logon_hours_are_a_utc_week_and_shift_into_the_admins_time_zone()
+    {
+        var hours = AccountRestrictions.Hours(WorkdayHours);
+        var local = AccountRestrictions.Shift(hours, -5);
+
+        Assert.Equal(WorkdayHours, AccountRestrictions.LogonHours(hours));
+        // Bit 0 of byte 0 is Sunday 00:00 UTC; the first allowed hour here is Sunday 08:00 UTC, which is 03:00 at UTC-5.
+        Assert.Equal(8, Array.IndexOf(hours, true));
+        Assert.Equal(3, Array.IndexOf(local, true));
+        Assert.Equal(hours, AccountRestrictions.Shift(local, 5));
+        Assert.Null(AccountRestrictions.LogonHours(AccountRestrictions.Hours(null)));
+    }
+
+    private static byte[] Sid(byte revision, byte authority, params uint[] subAuthorities)
+    {
+        var bytes = new byte[8 + (4 * subAuthorities.Length)];
+        bytes[0] = revision;
+        bytes[1] = (byte)subAuthorities.Length;
+        bytes[7] = authority;
+        for (var i = 0; i < subAuthorities.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8 + (4 * i)), subAuthorities[i]);
+        }
+
+        return bytes;
+    }
+
+    private static byte[] Entry(byte type, byte flags, int mask, Guid? objectType, byte[] sid)
+    {
+        var isObject = type is ChangePasswordRights.AccessAllowedObject or ChangePasswordRights.AccessDeniedObject;
+        var bytes = new byte[8 + (isObject ? 4 + (objectType is null ? 0 : 16) : 0) + sid.Length];
+        bytes[0] = type;
+        bytes[1] = flags;
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2), (ushort)bytes.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), mask);
+        var offset = 8;
+        if (isObject)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), objectType is null ? 0 : ChangePasswordRights.ObjectTypePresent);
+            offset = 12;
+            if (objectType is { } guid)
+            {
+                guid.TryWriteBytes(bytes.AsSpan(12));
+                offset = 28;
+            }
+        }
+
+        sid.CopyTo(bytes, offset);
+        return bytes;
+    }
+
+    /// <summary>A self-relative security descriptor with an owner and a DACL of <paramref name="entries"/>.</summary>
+    private static byte[] Descriptor(byte[] owner, params byte[][] entries)
+    {
+        var aclLength = 8 + entries.Sum(entry => entry.Length);
+        var bytes = new byte[20 + owner.Length + aclLength];
+        bytes[0] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2), 0x8004);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 20);
+        owner.CopyTo(bytes, 20);
+        var acl = 20 + owner.Length;
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), (uint)acl);
+        bytes[acl] = 4;
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(acl + 2), (ushort)aclLength);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(acl + 4), (ushort)entries.Length);
+        var offset = acl + 8;
+        foreach (var entry in entries)
+        {
+            entry.CopyTo(bytes, offset);
+            offset += entry.Length;
+        }
+
+        return bytes;
+    }
+}

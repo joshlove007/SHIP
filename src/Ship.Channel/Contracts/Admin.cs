@@ -88,6 +88,9 @@ public static class AdminErrorCodes
 
     /// <summary>Groups, computers, OUs, the tree and the attribute editor aren't available with this directory connection (direct LDAP mode).</summary>
     public const string ObjectsUnavailable = "admin_objects_unavailable";
+
+    /// <summary>Account options that can't be used together (for example "must change password" and "cannot change password"). The message says which.</summary>
+    public const string ConflictingOptions = "admin_conflicting_options";
 }
 
 /// <summary>What the signed-in user may do in the console. The broker still checks every call.</summary>
@@ -136,10 +139,11 @@ public sealed record AdminUserRequest(SessionRequest Session, string Target);
 public sealed record AdminSetEnabledRequest(SessionRequest Session, string Target, bool Enabled);
 
 /// <summary>Payload of <see cref="AdminOperations.ResetPassword"/>.</summary>
-public sealed record AdminPasswordResetRequest(SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock)
+/// <param name="Notify">Email the user's recovery address that their password was reset (never the password itself), when mail is set up.</param>
+public sealed record AdminPasswordResetRequest(SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock, bool Notify = false)
 {
     public override string ToString() =>
-        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock} }}";
+        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock}, Notify = {Notify} }}";
 }
 
 public sealed record AdminGroupMembership(string Name, string DistinguishedName);

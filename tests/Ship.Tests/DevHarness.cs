@@ -16,7 +16,8 @@ namespace Ship.Tests.Hosting;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
 /// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
-/// attribute schema, and a "Big Group" with 2,500 members.
+/// attribute schema, and a "Big Group" with 2,500 members. Bob Locked reports to Ann Example (the Organization tab), and Dana
+/// Admin has a fine-grained password policy (the rules the reset dialog shows).
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.

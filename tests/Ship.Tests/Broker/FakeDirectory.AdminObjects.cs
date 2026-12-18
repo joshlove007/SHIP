@@ -150,7 +150,14 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             }
 
             var values = copy.TryGetValue(modification.Name, out var existing) ? existing : copy[modification.Name] = [];
-            foreach (var value in modification.Remove.Select(Encoding.UTF8.GetString))
+            if (modification.Replace)
+            {
+                values.Clear();
+                values.AddRange(modification.Add.Select(raw => Stored(modification.Name, raw)));
+                continue;
+            }
+
+            foreach (var value in modification.Remove.Select(raw => Stored(modification.Name, raw)))
             {
                 var index = values.FindIndex(current => string.Equals(current, value, StringComparison.OrdinalIgnoreCase));
                 if (index < 0 && !permissive)
@@ -164,7 +171,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 }
             }
 
-            foreach (var value in modification.Add.Select(Encoding.UTF8.GetString))
+            foreach (var value in modification.Add.Select(raw => Stored(modification.Name, raw)))
             {
                 if (values.Contains(value, StringComparer.OrdinalIgnoreCase))
                 {
@@ -193,6 +200,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>A value as this fake keeps it: binary (octet string) values as hex, everything else as text.</summary>
+    private static string Stored(string name, byte[] raw) => Schema.Attribute(name)?.Syntax == "2.5.5.10" ? Convert.ToHexString(raw) : Encoding.UTF8.GetString(raw);
 
     private static bool Matches(FakeObject item, AdminEntrySearch search)
     {
@@ -225,6 +235,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 "ALLOWEDATTRIBUTES" => [.. allowed],
                 "ALLOWEDATTRIBUTESEFFECTIVE" => [.. allowed.Where(attribute => Schema.Attribute(attribute) is { IsSystemOnly: false, IsConstructed: false, IsBackLink: false } && !item.DenyWrite.Contains(attribute))],
                 "MEMBEROF" => [.. _objects.Where(group => group.Values.GetValueOrDefault("member")?.Contains(item.DistinguishedName, StringComparer.OrdinalIgnoreCase) == true).Select(group => group.DistinguishedName)],
+                "DIRECTREPORTS" => [.. _objects.Where(report => report.Values.GetValueOrDefault("manager")?.Contains(item.DistinguishedName, StringComparer.OrdinalIgnoreCase) == true).Select(report => report.DistinguishedName)],
                 "CANONICALNAME" => [AdminDirectoryText.ContainerPath(item.DistinguishedName) + "/" + item.Text("name")],
                 _ => item.Values.GetValueOrDefault(name) ?? [],
             };
@@ -362,8 +373,23 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         Add(objects.Single(item => item.Id == DomainAdminsGroupId), "member", ProtectedDana.DistinguishedName);
         Add(objects.Single(item => item.Id == AllStaffListId), "member", StaffGroupDn);
         Add(objects.Single(item => item.Id == AllStaffListId), "mail", "all-staff@example.test");
+        // The Account and Organization tabs: Bob reports to Ann, works in an office with a phone, and Dana has an admins' password policy.
+        var bob = objects.Single(item => item.Id == LockedBob.Summary.Id);
+        Add(bob, "manager", Ann.DistinguishedName);
+        Add(bob, "title", "Support Engineer");
+        Add(bob, "telephoneNumber", "+1 555 0102");
+        Add(bob, "physicalDeliveryOfficeName", "Building 2");
+        Add(bob, "accountExpires", "9223372036854775807");
+        objects.Add(Make(AdminsPasswordPolicyId, AdminsPasswordPolicyDn, ["top", "msDS-PasswordSettings"],
+            ("msDS-MinimumPasswordLength", "16"), ("msDS-PasswordComplexityEnabled", "TRUE"), ("msDS-PasswordHistoryLength", "24"),
+            ("msDS-MinimumPasswordAge", "-864000000000"), ("msDS-MaximumPasswordAge", "-25920000000000"), ("showInAdvancedViewOnly", "TRUE")));
+        Add(objects.Single(item => item.Id == ProtectedDana.Summary.Id), "msDS-ResultantPSO", AdminsPasswordPolicyDn);
         return objects;
     }
+
+    public static readonly Guid AdminsPasswordPolicyId = ObjectId(940);
+
+    private const string AdminsPasswordPolicyDn = "CN=Admins,CN=Password Settings Container,CN=System," + DomainDn;
 
     private static readonly string[] SearchedAttributes = ["name", "displayName", "sAMAccountName", "dNSHostName", "mail"];
 
@@ -378,11 +404,14 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 ["objectClass", "objectCategory", "instanceType", "nTSecurityDescriptor"]),
             new ClassDefinition("person", "top", [], ["sn", "telephoneNumber", "userPassword"], ["cn"]),
             new ClassDefinition("organizationalPerson", "person", [],
-                ["givenName", "initials", "title", "department", "company", "physicalDeliveryOfficeName", "mobile", "manager", "mail", "displayName"], []),
+                ["givenName", "initials", "title", "department", "company", "physicalDeliveryOfficeName", "mobile", "manager", "mail", "displayName",
+                 "directReports", "otherTelephone", "homePhone", "otherHomePhone", "pager", "otherPager", "otherMobile", "facsimileTelephoneNumber",
+                 "otherFacsimileTelephoneNumber", "ipPhone", "otherIpPhone", "streetAddress", "postOfficeBox", "l", "st", "postalCode", "c", "co", "countryCode"], []),
             new ClassDefinition("user", "organizationalPerson", ["securityPrincipal", "mailRecipient"],
                 ["userAccountControl", "pwdLastSet", "lastLogonTimestamp", "accountExpires", "userPrincipalName", "servicePrincipalName",
                  "msDS-SupportedEncryptionTypes", "unicodePwd", "lockoutTime", "primaryGroupID", "msDS-User-Account-Control-Computed",
-                 "msDS-AllowedToDelegateTo", "info", "pwmResponseSet", "employeeNumber", "scriptPath", "logonCount", "otherMailbox"], []),
+                 "msDS-AllowedToDelegateTo", "info", "pwmResponseSet", "employeeNumber", "scriptPath", "logonCount", "otherMailbox",
+                 "logonHours", "userWorkstations", "msDS-ResultantPSO"], []),
             new ClassDefinition("securityPrincipal", "top", [], ["sIDHistory", "tokenGroups", "sAMAccountType"], ["objectSid", "sAMAccountName"]),
             new ClassDefinition("mailRecipient", "top", [], ["thumbnailPhoto"], []),
             new ClassDefinition("computer", "user", [], ["dNSHostName", "operatingSystem", "operatingSystemVersion", "location", "msLAPS-Password", "ms-Mcs-AdmPwd"], []),
@@ -393,8 +422,24 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new ClassDefinition("domain", "top", [], [], ["dc"]),
             new ClassDefinition("domainDNS", "domain", [], ["maxPwdAge", "minPwdLength"], []),
             new ClassDefinition("contact", "organizationalPerson", ["mailRecipient"], [], []),
+            new ClassDefinition("msDS-PasswordSettings", "top", [],
+                ["msDS-MinimumPasswordLength", "msDS-PasswordComplexityEnabled", "msDS-PasswordHistoryLength", "msDS-MinimumPasswordAge", "msDS-MaximumPasswordAge"], []),
         ],
         [
+            Text("otherTelephone", 64, single: false), Text("homePhone", 64), Text("otherHomePhone", 64, single: false), Text("pager", 64),
+            Text("otherPager", 64, single: false), Text("otherMobile", 64, single: false), Text("facsimileTelephoneNumber", 64),
+            Text("otherFacsimileTelephoneNumber", 64, single: false), Text("ipPhone", 64), Text("otherIpPhone", 64, single: false),
+            Text("streetAddress", 1024), Text("postOfficeBox", 40, single: false), Text("l", 128), Text("st", 128), Text("postalCode", 40),
+            Text("c", 3), Text("co", 128), Text("userWorkstations", 1024),
+            new AttributeDefinition("countryCode", "2.5.5.9", 2, true),
+            new AttributeDefinition("logonHours", "2.5.5.10", 4, true),
+            new AttributeDefinition("directReports", "2.5.5.1", 127, false, IsSystemOnly: true, LinkId: 43),
+            new AttributeDefinition("msDS-ResultantPSO", "2.5.5.1", 127, true, SystemFlags: 0x4),
+            new AttributeDefinition("msDS-MinimumPasswordLength", "2.5.5.9", 2, true),
+            new AttributeDefinition("msDS-PasswordComplexityEnabled", "2.5.5.8", 1, true),
+            new AttributeDefinition("msDS-PasswordHistoryLength", "2.5.5.9", 2, true),
+            new AttributeDefinition("msDS-MinimumPasswordAge", "2.5.5.16", 65, true),
+            new AttributeDefinition("msDS-MaximumPasswordAge", "2.5.5.16", 65, true),
             Text("cn", 64), Text("name", 255, systemOnly: true), Text("description", 1024, single: false), Text("displayName", 256), Text("sn", 64),
             Text("givenName", 64), Text("initials", 6), Text("title", 128), Text("department", 64), Text("company", 64), Text("physicalDeliveryOfficeName", 128),
             Text("telephoneNumber", 64), Text("mobile", 64), Text("mail", 256), Text("info", 1024), Text("employeeNumber", 16), Text("ou", 64), Text("dc", 255),

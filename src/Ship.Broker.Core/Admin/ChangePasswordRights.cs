@@ -1,0 +1,230 @@
+using System.Buffers.Binary;
+
+namespace Ship.Broker.Core.Admin;
+
+/// <summary>
+/// "User cannot change password" the way ADUC does it: Active Directory ignores the PASSWD_CANT_CHANGE bit of
+/// userAccountControl, so ADUC denies the Change Password extended right to Everyone and to SELF in the account's
+/// permissions, and allows it again to clear the option. This works on the security descriptor as Active Directory returns
+/// it (self-relative, usually with only the DACL asked for) and touches only the account's own (not inherited) entries for
+/// that one right. It reads the binary format itself, so the decision can be tested on any platform.
+/// </summary>
+public static class ChangePasswordRights
+{
+    /// <summary>The User-Change-Password extended right.</summary>
+    public static readonly Guid ChangePassword = new("ab721a53-1e2f-11d0-9819-00aa0040529f");
+
+    /// <summary>ADS_RIGHT_DS_CONTROL_ACCESS: the right to perform an extended right.</summary>
+    internal const int ControlAccess = 0x100;
+
+    internal const byte AccessAllowed = 0x00;
+    internal const byte AccessDenied = 0x01;
+    internal const byte AccessAllowedObject = 0x05;
+    internal const byte AccessDeniedObject = 0x06;
+    internal const byte InheritedAce = 0x10;
+    internal const int ObjectTypePresent = 0x1;
+
+    private const ushort SelfRelative = 0x8000;
+    private const ushort DaclPresent = 0x0004;
+    private const byte AclRevisionDs = 4;
+    private const int HeaderLength = 20;
+
+    /// <summary>S-1-1-0 and S-1-5-10 in their binary form.</summary>
+    internal static readonly byte[] Everyone = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+
+    internal static readonly byte[] Self = [1, 1, 0, 0, 0, 0, 0, 5, 10, 0, 0, 0];
+
+    /// <summary>One access control entry as read: its type, flags, access mask, object type (for object entries) and trustee.</summary>
+    internal sealed record Entry(byte Type, byte Flags, int Mask, Guid? ObjectType, bool HasInheritedObjectType, byte[] Sid, byte[] Raw)
+    {
+        public bool IsInherited => (Flags & InheritedAce) != 0;
+
+        public bool IsDeny => Type is AccessDenied or AccessDeniedObject or 0x0A or 0x0C;
+
+        /// <summary>Everyone's or SELF's entry for the Change Password right (alone or with other rights).</summary>
+        public bool IsChangePassword =>
+            Type is AccessAllowedObject or AccessDeniedObject && (Mask & ControlAccess) != 0 && ObjectType == ChangePassword &&
+            (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self));
+    }
+
+    /// <summary>Whether Everyone or SELF is denied changing the password, by the account's own entries or inherited ones.</summary>
+    public static bool IsDenied(byte[] descriptor)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return Read(descriptor).Dacl.Any(entry => entry.IsDeny && entry.IsChangePassword);
+    }
+
+    /// <summary>
+    /// The descriptor with the account's own Change Password entries for Everyone and SELF replaced by deny entries (placed
+    /// first, as Windows orders them) or, with <paramref name="deny"/> false, by allow entries placed after the account's own
+    /// deny entries. Entries that grant or deny more than this one right, and inherited ones, are left alone.
+    /// </summary>
+    public static byte[] Apply(byte[] descriptor, bool deny)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        var (control, owner, group, sacl, dacl) = Read(descriptor);
+        var entries = dacl.Where(entry => !(entry.IsChangePassword && !entry.IsInherited && entry.Mask == ControlAccess && !entry.HasInheritedObjectType)).ToList();
+        var at = deny ? 0 : entries.TakeWhile(entry => entry.IsDeny && !entry.IsInherited).Count();
+        var type = deny ? AccessDeniedObject : AccessAllowedObject;
+        entries.InsertRange(at, [NewEntry(type, Self), NewEntry(type, Everyone)]);
+
+        var aclLength = 8 + entries.Sum(entry => entry.Raw.Length);
+        if (aclLength > ushort.MaxValue)
+        {
+            throw new InvalidOperationException("The account's permissions would be too large.");
+        }
+
+        var acl = new byte[aclLength];
+        acl[0] = AclRevisionDs;
+        BinaryPrimitives.WriteUInt16LittleEndian(acl.AsSpan(2), (ushort)aclLength);
+        BinaryPrimitives.WriteUInt16LittleEndian(acl.AsSpan(4), (ushort)entries.Count);
+        var offset = 8;
+        foreach (var entry in entries)
+        {
+            entry.Raw.CopyTo(acl, offset);
+            offset += entry.Raw.Length;
+        }
+
+        // Self-relative: the header, then each part that's there, with offsets to them.
+        var parts = new[] { sacl, acl, owner, group };
+        var result = new byte[HeaderLength + parts.Sum(part => part?.Length ?? 0)];
+        result[0] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(2), (ushort)(control | SelfRelative | DaclPresent));
+        var next = HeaderLength;
+        foreach (var (part, field) in new[] { (sacl, 12), (acl, 16), (owner, 4), (group, 8) })
+        {
+            if (part is null)
+            {
+                continue;
+            }
+
+            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(field), (uint)next);
+            part.CopyTo(result, next);
+            next += part.Length;
+        }
+
+        return result;
+    }
+
+    /// <summary>The parts of a self-relative security descriptor; the DACL as its entries.</summary>
+    internal static (ushort Control, byte[]? Owner, byte[]? Group, byte[]? Sacl, List<Entry> Dacl) Read(byte[] descriptor)
+    {
+        var span = descriptor.AsSpan();
+        if (span.Length < HeaderLength || span[0] != 1)
+        {
+            throw new FormatException("Not a security descriptor.");
+        }
+
+        var control = BinaryPrimitives.ReadUInt16LittleEndian(span[2..]);
+        if ((control & SelfRelative) == 0 || (control & DaclPresent) == 0)
+        {
+            throw new FormatException("The security descriptor isn't self-relative or has no DACL.");
+        }
+
+        var owner = Sid(descriptor, Offset(span, 4));
+        var group = Sid(descriptor, Offset(span, 8));
+        var sacl = Acl(descriptor, Offset(span, 12));
+        var dacl = Acl(descriptor, Offset(span, 16)) ?? throw new FormatException("The security descriptor has no DACL.");
+        return (control, owner, group, sacl, Entries(dacl));
+    }
+
+    private static int Offset(ReadOnlySpan<byte> span, int field) => checked((int)BinaryPrimitives.ReadUInt32LittleEndian(span[field..]));
+
+    private static byte[]? Sid(byte[] descriptor, int offset)
+    {
+        if (offset == 0)
+        {
+            return null;
+        }
+
+        if (offset + 8 > descriptor.Length)
+        {
+            throw new FormatException("A SID runs past the end of the security descriptor.");
+        }
+
+        var length = 8 + (4 * descriptor[offset + 1]);
+        return offset + length <= descriptor.Length ? descriptor[offset..(offset + length)] : throw new FormatException("A SID runs past the end of the security descriptor.");
+    }
+
+    private static byte[]? Acl(byte[] descriptor, int offset)
+    {
+        if (offset == 0)
+        {
+            return null;
+        }
+
+        var length = offset + 8 <= descriptor.Length ? BinaryPrimitives.ReadUInt16LittleEndian(descriptor.AsSpan(offset + 2)) : 0;
+        return length >= 8 && offset + length <= descriptor.Length ? descriptor[offset..(offset + length)] : throw new FormatException("An ACL runs past the end of the security descriptor.");
+    }
+
+    private static List<Entry> Entries(byte[] acl)
+    {
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(acl.AsSpan(4));
+        var entries = new List<Entry>(count);
+        var offset = 8;
+        for (var i = 0; i < count; i++)
+        {
+            if (offset + 4 > acl.Length)
+            {
+                throw new FormatException("An entry runs past the end of the ACL.");
+            }
+
+            var size = BinaryPrimitives.ReadUInt16LittleEndian(acl.AsSpan(offset + 2));
+            if (size < 8 || offset + size > acl.Length)
+            {
+                throw new FormatException("An entry runs past the end of the ACL.");
+            }
+
+            var raw = acl[offset..(offset + size)];
+            entries.Add(Parse(raw));
+            offset += size;
+        }
+
+        return entries;
+    }
+
+    private static Entry Parse(byte[] raw)
+    {
+        var type = raw[0];
+        var mask = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(4));
+        var body = 8;
+        Guid? objectType = null;
+        var inheritedObjectType = false;
+        if (type is AccessAllowedObject or AccessDeniedObject or 0x07 or 0x08 or 0x0B or 0x0C or 0x0F or 0x10)
+        {
+            if (raw.Length < 12)
+            {
+                throw new FormatException("An object entry is too short.");
+            }
+
+            var flags = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(8));
+            body = 12;
+            if ((flags & ObjectTypePresent) != 0)
+            {
+                objectType = raw.Length >= body + 16 ? new Guid(raw.AsSpan(body, 16)) : throw new FormatException("An object entry is too short.");
+                body += 16;
+            }
+
+            if ((flags & 0x2) != 0)
+            {
+                inheritedObjectType = true;
+                body += 16;
+            }
+        }
+
+        var sid = body + 8 <= raw.Length && body + 8 + (4 * raw[body + 1]) <= raw.Length ? raw[body..(body + 8 + (4 * raw[body + 1]))] : [];
+        return new Entry(type, raw[1], mask, objectType, inheritedObjectType, sid, raw);
+    }
+
+    private static Entry NewEntry(byte type, byte[] sid)
+    {
+        var raw = new byte[8 + 4 + 16 + sid.Length];
+        raw[0] = type;
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(2), (ushort)raw.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(4), ControlAccess);
+        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(8), ObjectTypePresent);
+        ChangePassword.TryWriteBytes(raw.AsSpan(12));
+        sid.CopyTo(raw, 28);
+        return Parse(raw);
+    }
+}
