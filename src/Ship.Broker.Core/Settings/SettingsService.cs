@@ -54,13 +54,8 @@ public sealed partial class SettingsService : IDisposable
         _checks = [.. checks];
         _logger = logger;
 
-        var problems = new List<string>();
-        if (document.Problem is { } problem)
-        {
-            problems.Add(problem + " Every setting is at its default until it's fixed.");
-        }
-
-        problems.AddRange(Problems(document.Snapshot()));
+        // A file that couldn't be read at all is the host's to report (it decides whether that's worth stopping for).
+        var problems = Problems(document.Snapshot());
         if (problems.Count > 0)
         {
             LogStartupProblems(_logger, BrokerPolicy.FileName, string.Join(" ", problems));

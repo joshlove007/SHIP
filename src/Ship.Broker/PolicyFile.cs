@@ -26,9 +26,21 @@ internal sealed class PolicyFile(string path) : IPolicyFile, IDisposable
 
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, BrokerPolicy.FileName);
 
-    /// <summary>Reads the file as configuration, for the command line (the service uses <see cref="IPolicyFile"/>).</summary>
-    public static IConfiguration LoadConfiguration() =>
-        new ConfigurationBuilder().AddJsonFile(DefaultPath, optional: true, reloadOnChange: false).Build();
+    /// <summary>
+    /// Reads the file as configuration, for the command line (the service uses <see cref="IPolicyFile"/>). A file that isn't
+    /// valid JSON leaves the defaults in place and is reported as the error.
+    /// </summary>
+    public static (IConfiguration Policy, string? Error) Load()
+    {
+        try
+        {
+            return (new ConfigurationBuilder().AddJsonFile(DefaultPath, optional: true, reloadOnChange: false).Build(), null);
+        }
+        catch (InvalidDataException exception)
+        {
+            return (new ConfigurationBuilder().Build(), exception.InnerException?.Message ?? exception.Message);
+        }
+    }
 
     public string? Read() => File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
 

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.EventLog;
 using Ship.Broker;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 switch (args)
@@ -27,9 +28,14 @@ builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker
 builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = EventLogSource.Name);
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
-// Broker policy (registration OU, admin group, mail, ...) lives in the locked-down settings folder, next to broker.json.
-// Settings saves changes to it, and edits made by hand apply as soon as the file is saved.
-using var policy = new PolicyFile();
+// Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
+// policy (registration OU, admin group, mail, ...) that lives there next to broker.json. A file that can't be used leaves
+// the defaults in place rather than stopping the service; BrokerService reports both. Settings saves changes to the file,
+// and edits made by hand apply as soon as the file is saved (a bad edit keeps the last good settings).
+var discardedUntrusted = BrokerDataDirectory.Ensure();
+using var policyFile = new PolicyFile();
+var policy = new BrokerPolicyDocument(policyFile);
+builder.Services.AddSingleton(new BrokerStartup(discardedUntrusted, policy.Problem));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddActiveDirectory();

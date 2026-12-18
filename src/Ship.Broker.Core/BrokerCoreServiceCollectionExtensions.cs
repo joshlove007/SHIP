@@ -42,8 +42,10 @@ public static class BrokerCoreServiceCollectionExtensions
         return services.AddShipBrokerCore(new BrokerPolicyDocument(policyFile), configure);
     }
 
-    private static IServiceCollection AddShipBrokerCore(this IServiceCollection services, BrokerPolicyDocument document, Action<BrokerOperationOptions>? configure)
+    /// <param name="document">The broker's policy, already read from its file (so the host can report a file it couldn't use).</param>
+    public static IServiceCollection AddShipBrokerCore(this IServiceCollection services, BrokerPolicyDocument document, Action<BrokerOperationOptions>? configure = null)
     {
+        ArgumentNullException.ThrowIfNull(document);
         var options = new BrokerOperationOptions();
         configure?.Invoke(options);
         var policy = document.Configuration;

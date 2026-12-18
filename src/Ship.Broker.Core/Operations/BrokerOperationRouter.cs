@@ -22,7 +22,8 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return _operations.TryGetValue(request.Operation, out var operation)
+        // A request without an operation name (it can arrive as JSON null) is just another unknown operation.
+        return request.Operation is not null && _operations.TryGetValue(request.Operation, out var operation)
             ? operation.HandleAsync(request, cancellationToken)
             : Task.FromResult(BrokerResponse.Fail(request.Id, BrokerErrorCodes.UnknownOperation, $"This broker doesn't support '{request.Operation}'. Update the broker."));
     }
