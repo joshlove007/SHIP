@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using Ship.Channel;
 
 namespace Ship.Broker;
@@ -6,6 +7,7 @@ namespace Ship.Broker;
 internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -46,9 +48,20 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
 
             try
             {
-                using var socket = await BrokerChannelClient.ConnectAsync(settings.ChannelUrl, settings.PortalFingerprint, certificate, enrollmentCode: null, stoppingToken);
-                backoff = TimeSpan.FromSeconds(1);
-                await client.RunSessionAsync(socket, BrokerRequestHandler.CreateHello(), stoppingToken);
+                WebSocket socket;
+                // A host that accepts TCP but never finishes the TLS handshake would otherwise stall the broker forever.
+                using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+                {
+                    connectTimeout.CancelAfter(ConnectTimeout);
+                    socket = await BrokerChannelClient.ConnectAsync(settings.ChannelUrl, settings.PortalFingerprint, certificate, enrollmentCode: null, connectTimeout.Token);
+                }
+
+                using (socket)
+                {
+                    backoff = TimeSpan.FromSeconds(1);
+                    await client.RunSessionAsync(socket, BrokerRequestHandler.CreateHello(), stoppingToken);
+                }
+
                 LogDisconnected(logger);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
