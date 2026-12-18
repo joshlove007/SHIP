@@ -161,6 +161,23 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
 
     public Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken) => Task.FromResult<bool?>(RecycleBinEnabled);
 
+    /// <summary>When set, reading an account's group SIDs throws.</summary>
+    public bool GroupSidsThrow { get; set; }
+
+    /// <summary>The SIDs of the groups whose <see cref="GroupMembers"/> entry (by DN or sAMAccountName) lists the account.</summary>
+    public Task<IReadOnlySet<string>> GroupSidsAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        if (GroupSidsThrow)
+        {
+            throw new InvalidOperationException("The token couldn't be read.");
+        }
+
+        var names = GroupMembers.Where(pair => pair.Value.Contains(account.Sid)).Select(pair => pair.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Task.FromResult<IReadOnlySet<string>>(_objects
+            .Where(item => names.Contains(item.DistinguishedName) || (item.Text("sAMAccountName") is { } sam && names.Contains(sam)))
+            .Select(item => item.Text("objectSid")).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
+
     /// <summary>Adds a plain container (objectClass container), anywhere, including outside the domain partition.</summary>
     public Guid AddContainer(string distinguishedName)
     {

@@ -146,6 +146,15 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
             updated => WriteDacl(connection, target, updated),
             AdminChangeOutcome.AccessDenied)), cancellationToken);
 
+    public Task<IReadOnlySet<string>> GroupSidsAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        Task.Run<IReadOnlySet<string>>(() =>
+        {
+            // The S4U token lists every group the account belongs to as the DC computes them, nested groups included.
+            using var identity = S4UIdentity(account);
+            return (identity.Groups ?? throw new InvalidOperationException($"The Windows logon for {account.SamAccountName} has no group list."))
+                .Select(group => group.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }, cancellationToken);
+
     public Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken) =>
         Task.Run(() => AsUser<bool?>(admin, connection =>
         {

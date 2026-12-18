@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// and, for OUs and containers, <see cref="AdminLifecyclePolicy.AllowSubtreeDelete"/> is on. What's inside is read as the
 /// broker, since Active Directory's tree delete removes it all whatever the admin can see.
 /// </summary>
-public sealed class AdminDeletions(AdminLifecycleActions actions, IAdminDirectory admins)
+public sealed class AdminDeletions(AdminLifecycleActions actions)
 {
     /// <summary>The preview, and the refusal when SHIP won't delete it (as it is now).</summary>
     public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker);
@@ -165,35 +165,46 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, IAdminDirector
     /// <summary>
     /// Why not, when the object is (or holds) a group the admin is in, directly or through other groups: deleting it could
     /// take away their own access to the console (their membership of the admin group may run through it), and unlike a
-    /// member removal it can't simply be put back. A membership that can't be checked counts as one.
+    /// member removal it can't simply be put back. The admin's groups are read once, by SID as the DC computes them, and
+    /// compared with the groups' SIDs (stable across renames); a group whose SID can't be read, or groups that can't be
+    /// read for the admin, count as theirs.
     /// </summary>
     private async Task<(string Code, string Message, string Reason)?> InOwnGroupAsync(
         AdminSession admin, AdminObjectState state, AdminLifecycleActions.Inside inside, CancellationToken cancellationToken)
     {
-        var groups = state.Details.Summary.Kind == AdminObjectKind.Group ? inside.Groups.Prepend(state.Entry.DistinguishedName) : inside.Groups;
-        foreach (var group in groups)
+        var self = state.Details.Summary.Kind == AdminObjectKind.Group;
+        if (!self && inside.Groups.Count == 0)
         {
-            bool member;
-            try
-            {
-                member = await admins.IsMemberOfGroupAsync(admin.Account, group, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                member = true;
-            }
-
-            if (member)
-            {
-                var self = AdminDirectoryText.SameDn(group, state.Entry.DistinguishedName);
-                return (AdminErrorCodes.SelfAction,
-                    (self ? "You're a member of this group" : "You're a member of a group inside it") +
-                    " (perhaps through another group), so SHIP doesn't delete it: that could take away your own access to the console. Ask another admin.",
-                    self ? "a group the admin is in" : "holds a group the admin is in");
-            }
+            return null;
         }
 
-        return null;
+        IReadOnlySet<string>? mine;
+        try
+        {
+            mine = await actions.Directory.GroupSidsAsync(admin.Account, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            mine = null;
+        }
+
+        if (mine is null)
+        {
+            return (AdminErrorCodes.SelfAction,
+                "SHIP couldn't read which groups you're in, so it won't delete " + (self ? "a group" : "an OU holding groups") +
+                " that your access to the console might depend on. Try again, or ask another admin.", "the admin's groups can't be read");
+        }
+
+        bool Mine(string? sid) => sid is null || mine.Contains(sid);
+        if (self && Mine(state.Details.Sid))
+        {
+            return Refusal("You're a member of this group", "a group the admin is in");
+        }
+
+        return inside.Groups.Any(Mine) ? Refusal("You're a member of a group inside it", "holds a group the admin is in") : null;
+
+        static (string, string, string) Refusal(string start, string reason) => (AdminErrorCodes.SelfAction,
+            start + " (perhaps through another group), so SHIP doesn't delete it: that could take away your own access to the console. Ask another admin.", reason);
     }
 
     private static readonly (string Code, string Message, string Reason) OwnProtection = (AdminLifecycleErrorCodes.ProtectedFromDeletion,

@@ -593,6 +593,13 @@ public class AdminLifecycleTests
         _directory.GroupMembers.Remove(staff);
         var other = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
         Assert.Null(other.Blocker);
+
+        // Fail closed: groups that can't be read for the admin count as theirs.
+        _directory.GroupSidsThrow = true;
+        var unread = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        var user = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(Ann)));
+        Assert.Contains("couldn't read which groups you're in", unread.Blocker, StringComparison.Ordinal);
+        Assert.Null(user.Blocker);
     }
 
     [Fact]

@@ -216,10 +216,10 @@ public sealed partial class AdminLifecycleActions(
 
     /// <summary>What's inside an object (every level), as far as SHIP's rules go.</summary>
     /// <param name="Ids">The objectGUIDs found, to compare with what the admin can see.</param>
-    /// <param name="Groups">The DNs of the groups found.</param>
+    /// <param name="Groups">The SIDs of the groups found; null for a group whose SID couldn't be read.</param>
     public sealed record Inside(
         int Count, bool Truncated, int ProtectedFromDeletion, int Critical, int ProtectedAccounts, bool HoldsAdminGroup, bool HoldsAdmin, IReadOnlySet<Guid> Ids,
-        IReadOnlyList<string> Groups)
+        IReadOnlyList<string?> Groups)
     {
         public bool Any => Count > 0 || Truncated;
     }
@@ -236,7 +236,7 @@ public sealed partial class AdminLifecycleActions(
         var subtree = await directory.ReadSubtreeAsync(state.Id, filter, objects.Rules.Without(AdminObjects.SummaryAttributes), maxEntries, cancellationToken);
         var (guarded, critical, protectedAccounts, holdsGroup, holdsAdmin) = (0, 0, 0, false, false);
         var ids = new HashSet<Guid>();
-        var groups = new List<string>();
+        var groups = new List<string?>();
         foreach (var child in subtree.Entries)
         {
             var entry = child.Entry;
@@ -249,12 +249,12 @@ public sealed partial class AdminLifecycleActions(
             }
 
             ids.Add(item.Id);
+            var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
             if (item.Kind == AdminObjectKind.Group)
             {
-                groups.Add(entry.DistinguishedName);
+                groups.Add(sid);
             }
 
-            var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
             protectedAccounts += item.IsProtected ? 1 : 0;
             holdsGroup |= IsAdminGroup(item.Kind, item.SamAccountName, entry.DistinguishedName);
             holdsAdmin |= string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
