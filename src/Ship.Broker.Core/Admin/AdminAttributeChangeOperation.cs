@@ -22,7 +22,7 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         }
 
         var action = $"change attributes ({string.Join(", ", input.Changes.Select(change => change.Name))})";
-        var (admin, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, cancellationToken);
+        var (admin, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, ownAccountTab: true, cancellationToken);
         if (refusal is not null)
         {
             return refusal;
@@ -33,11 +33,14 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             return actions.Refuse(request, admin!, action, state!, AdminErrorCodes.EditingDisabled, "Editing attributes is turned off in the broker policy.", "attribute editing is turned off");
         }
 
-        // As with the Disable button: an admin can't lock themselves out through their own account.
-        if (string.Equals(state!.Details.Sid, admin!.Account.Sid, StringComparison.OrdinalIgnoreCase) &&
-            input.Changes.FirstOrDefault(change => SelfLockout.Contains(change.Name)) is { } lockout)
+        // As with the Disable button: an admin can't lock themselves out through their own account. With self changes off,
+        // nothing that could stop it signing in changes here; the primary group never does.
+        var self = AdminSelfChanges.IsSelf(admin!, state!.Details.Sid);
+        if (self && input.Changes.FirstOrDefault(change =>
+                string.Equals(change.Name, "primaryGroupID", StringComparison.OrdinalIgnoreCase) ||
+                (!actions.SelfChanges.Allowed && AdminSelfChanges.LockoutAttributes.Contains(change.Name))) is { } lockout)
         {
-            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction,
+            return actions.Refuse(request, admin!, action, state, AdminErrorCodes.SelfAction,
                 $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
         }
 
@@ -47,13 +50,26 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         }
 
         var plan = await sheets.PlanAsync(source, input.Changes, async id =>
-            await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null);
+            await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null,
+            editor: admin);
         if (plan.Refusal is { } refused)
         {
             return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
         }
 
-        if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
+        IReadOnlyList<string> confirmed = [];
+        if (self)
+        {
+            var (guarded, risks) = await actions.SelfChanges.AttributeGuardAsync(admin, state.Id, plan.Modifications, input.ConfirmSelfLockout, cancellationToken);
+            if (guarded is not null)
+            {
+                return actions.Refuse(request, admin, action, state, guarded.Code, guarded.Message, guarded.Reason);
+            }
+
+            confirmed = risks;
+        }
+
+        if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
         {
             return stale;
         }
@@ -66,13 +82,15 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         }
 
         actions.Done(admin, action, state);
+        if (self)
+        {
+            actions.SelfChanges.Changed(admin, action, confirmed);
+        }
+
         return await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
-            ? BrokerResponse.Ok(request.Id, sheets.Build(updated))
+            ? BrokerResponse.Ok(request.Id, sheets.Build(updated, editor: admin))
             : AdminObjectActions.NotFound(request);
     }
-
-    /// <summary>What could stop the admin's own account from signing in: account flags, expiry, workstations and logon hours.</summary>
-    private static readonly HashSet<string> SelfLockout = new(StringComparer.OrdinalIgnoreCase) { "userAccountControl", "accountExpires", "userWorkstations", "logonHours" };
 
     /// <summary>The shape of a list of edits from the portal: bounded, one edit per attribute, attribute names that look like LDAP names, no NULs.</summary>
     internal static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)

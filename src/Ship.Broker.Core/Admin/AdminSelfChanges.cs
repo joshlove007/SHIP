@@ -1,0 +1,192 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Ship.Channel;
+using Ship.Core.Directory;
+
+namespace Ship.Broker.Core.Admin;
+
+/// <summary>
+/// The one rule for an admin changing their own account in the Account, Organization and All attributes tabs.
+/// With <see cref="AdminPolicy.AllowSelfChanges"/> on, those tabs may change it even though it's protected and
+/// <see cref="AdminPolicy.AllowProtectedAccounts"/> is off; it always needs a recent sign-in, and each change is recorded as
+/// event 7602. With it off, the Account tab stays locked and the All attributes tab refuses what could lock the admin out.
+/// The lockout guards here (<see cref="AccountGuard"/>, <see cref="AttributeGuardAsync"/>) apply either way: SHIP never lets
+/// an admin disable their own account, take away their own primary group or set "must change" with "cannot change", and
+/// expiry, logon hours, "Log on to" and smart card changes that could lock them out need their confirmation.
+/// </summary>
+public sealed partial class AdminSelfChanges(
+    IOptionsMonitor<AdminPolicy> policy, IAdminAccountDirectory accounts, TimeProvider timeProvider, ILogger<AdminSelfChanges> logger)
+{
+    /// <summary>What the Account tab says about the admin's own account while self changes are off.</summary>
+    public const string OffNote =
+        "These are your own account's settings. Change them from another admin account, so you can't lock yourself out, or turn on \"Let admins change their own account\" in Settings.";
+
+    private const long AccountDisabled = 0x2;
+    private const long SmartCardRequired = 0x40000;
+
+    /// <summary>The account-type bits of userAccountControl (temporary duplicate, normal, the trust accounts).</summary>
+    private const long AccountTypes = 0x100 | 0x200 | 0x800 | 0x1000 | 0x2000;
+
+    /// <summary>What could stop the admin's own account from signing in, which the All attributes tab doesn't change while self changes are off.</summary>
+    public static IReadOnlySet<string> LockoutAttributes { get; } =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "userAccountControl", "accountExpires", "userWorkstations", "logonHours" };
+
+    /// <summary>Whether admins may change their own account in the tabs (<see cref="AdminPolicy.AllowSelfChanges"/>), as the policy says now.</summary>
+    public bool Allowed => policy.CurrentValue.AllowSelfChanges;
+
+    /// <summary>Whether <paramref name="sid"/> is the admin's own account.</summary>
+    public static bool IsSelf(AdminSession admin, string? sid)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        return !string.IsNullOrEmpty(sid) && string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Whether a tab change to <paramref name="sid"/> is the admin changing their own account with self changes on: then the
+    /// protected-account switch doesn't apply, and a recent sign-in always does.
+    /// </summary>
+    public bool Applies(AdminSession? admin, string? sid) => admin is not null && IsSelf(admin, sid) && Allowed;
+
+    /// <summary>
+    /// The lockout guards for an Account tab change to the admin's own account: a refusal (<see cref="AdminErrorCodes.SelfAction"/>,
+    /// or <see cref="AdminErrorCodes.SelfLockoutUnconfirmed"/> when a risky change wasn't confirmed), or null with the risks the
+    /// admin confirmed (for the audit log).
+    /// </summary>
+    public (Refusal? Refused, IReadOnlyList<string> Confirmed) AccountGuard(IReadOnlyList<AdminModification> modifications, bool confirmed)
+    {
+        ArgumentNullException.ThrowIfNull(modifications);
+        return Guard(modifications, confirmed);
+    }
+
+    /// <summary>
+    /// The same guards for an All attributes change to the admin's own account, plus the ones only that tab can reach: the
+    /// primary group, and "must change" (pwdLastSet 0) while "cannot change" is set. Run whether self changes are on or off.
+    /// </summary>
+    public async Task<(Refusal? Refused, IReadOnlyList<string> Confirmed)> AttributeGuardAsync(
+        AdminSession admin, Guid target, IReadOnlyList<AdminModification> modifications, bool confirmed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(modifications);
+        if (modifications.Any(modification => Is(modification, "primaryGroupID")))
+        {
+            return (new Refusal(AdminErrorCodes.SelfAction,
+                "You can't change your own primary group here: changing it takes you out of the old one, and SHIP can't be sure you'd stay in the admin group. Ask another admin.",
+                "admin tried to change their own primary group"), []);
+        }
+
+        if (modifications.FirstOrDefault(modification => Is(modification, "pwdLastSet")) is { } pwdLastSet && Final(pwdLastSet) is "0")
+        {
+            var cannotChange = await accounts.ReadCannotChangePasswordAsync(admin.Account, target, cancellationToken);
+            if (cannotChange != false)
+            {
+                return (new Refusal(AdminErrorCodes.SelfAction,
+                    cannotChange is null
+                        ? "SHIP couldn't read whether you may change your own password, so it doesn't make you change it at next logon."
+                        : "You'd have to change your password at next logon but wouldn't be allowed to, so you couldn't sign in. Turn off \"User cannot change password\" first.",
+                    "admin tried to set must change password on their own account while it can't change its password, or that couldn't be read"), []);
+            }
+        }
+
+        return Guard(modifications, confirmed);
+    }
+
+    private (Refusal? Refused, IReadOnlyList<string> Confirmed) Guard(IReadOnlyList<AdminModification> modifications, bool confirmed)
+    {
+        var risks = new List<(string Message, string Reason)>();
+        if (modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is { } options)
+        {
+            var before = options.Remove.Count > 0 ? Number(options.Remove[0]) : null;
+            if (Number(Final(options)) is not { } after)
+            {
+                return (new Refusal(AdminErrorCodes.SelfAction, "Your own account's options (userAccountControl) can't be cleared.", "admin tried to clear their own userAccountControl"), []);
+            }
+
+            if ((after & AccountDisabled) != 0)
+            {
+                return (new Refusal(AdminErrorCodes.SelfAction, "You can't disable your own account.", "admin tried to disable their own account"), []);
+            }
+
+            if (before is not { } old || (old & AccountTypes) != (after & AccountTypes))
+            {
+                return (new Refusal(AdminErrorCodes.SelfAction, "You can't change what kind of account your own account is.", "admin tried to change their own account type"), []);
+            }
+
+            if ((after & SmartCardRequired) != 0 && (old & SmartCardRequired) == 0)
+            {
+                risks.Add(("With \"Smart card is required\" on, Active Directory gives your account a random password, so signing in to SHIP with your password would stop working.",
+                    "smart card required"));
+            }
+        }
+
+        if (modifications.FirstOrDefault(modification => Is(modification, "accountExpires")) is { } expiry)
+        {
+            var value = Final(expiry);
+            if (value is not null && (!long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var expires) ||
+                                      AccountRestrictions.Expires(expires) is { } at && at <= timeProvider.GetUtcNow()))
+            {
+                risks.Add(("Your account would expire right away, so you couldn't sign in anywhere, SHIP included.", "account expiry in the past"));
+            }
+        }
+
+        if (modifications.FirstOrDefault(modification => Is(modification, "logonHours")) is { Add: var hoursValues } && hoursValues.Count > 0)
+        {
+            var hex = Convert.ToHexString(hoursValues[0]);
+            var week = AccountRestrictions.IsLogonHours(hex) ? AccountRestrictions.Hours(hex) : null;
+            if (week is null || week.All(allowed => !allowed))
+            {
+                risks.Add(("Your logon hours wouldn't allow any time at all, so you couldn't sign in anywhere, SHIP included.", "logon hours deny every hour"));
+            }
+            else
+            {
+                var now = timeProvider.GetUtcNow().UtcDateTime;
+                if (!week[((int)now.DayOfWeek * 24) + now.Hour])
+                {
+                    risks.Add(("Your logon hours wouldn't include this hour, so you couldn't sign in again until an allowed hour.", "logon hours deny the current hour"));
+                }
+            }
+        }
+
+        if (modifications.FirstOrDefault(modification => Is(modification, "userWorkstations")) is { } workstations &&
+            !string.IsNullOrWhiteSpace(Final(workstations)))
+        {
+            risks.Add(("Your account could only sign in on the computers you listed. Windows checks that list for sign-ins to SHIP too (they happen on the domain controller), so they may stop working if it isn't on the list.",
+                "log on to limited to some computers"));
+        }
+
+        if (risks.Count > 0 && !confirmed)
+        {
+            return (new Refusal(AdminErrorCodes.SelfLockoutUnconfirmed,
+                "This could lock you out of your own account. " + string.Join(" ", risks.Select(risk => risk.Message)) + " Confirm to save it anyway.",
+                "a change that could lock the admin out of their own account wasn't confirmed (" + string.Join(", ", risks.Select(risk => risk.Reason)) + ")"), []);
+        }
+
+        return (null, [.. risks.Select(risk => risk.Reason)]);
+    }
+
+    /// <summary>Records a change an admin made to their own account (event 7602), with any lockout risks they confirmed.</summary>
+    public void Changed(AdminSession admin, string action, IReadOnlyList<string> confirmed)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(confirmed);
+        LogChanged(logger, admin.Account.SamAccountName, action, confirmed.Count == 0 ? "none" : string.Join(", ", confirmed));
+    }
+
+    private static bool Is(AdminModification modification, string name) => string.Equals(modification.Name, name, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The single value an attribute ends up with, or null when the change clears it.</summary>
+    private static string? Final(AdminModification modification) =>
+        modification.Add.Count > 0 ? Encoding.UTF8.GetString(modification.Add[0]) : null;
+
+    private static long? Number(string? text) =>
+        long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    private static long? Number(byte[]? raw) => raw is null ? null : Number(Encoding.UTF8.GetString(raw));
+
+    /// <summary>Why a change to the admin's own account is refused: the code and message for the portal, the reason for the log.</summary>
+    public sealed record Refusal(string Code, string Message, string Reason);
+
+    [LoggerMessage(EventId = 7602, Level = LogLevel.Warning, Message = "Admin {Admin} changed their own account: {Action}. Lockout risks they confirmed: {Confirmed}.")]
+    private static partial void LogChanged(ILogger logger, string admin, string action, string confirmed);
+}

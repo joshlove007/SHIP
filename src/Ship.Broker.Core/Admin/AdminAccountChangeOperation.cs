@@ -31,24 +31,28 @@ public sealed partial class AdminAccountChangeOperation(
         }
 
         var action = "change account settings";
-        var (admin, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, cancellationToken);
+        var (entered, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, ownAccountTab: true, cancellationToken);
         if (refusal is not null)
         {
             return refusal;
         }
 
+        var admin = entered!;
         if (state!.Details.Summary.Kind != AdminObjectKind.User)
         {
-            return actions.Refuse(request, admin!, action, state, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user");
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user");
         }
 
-        // Expiry, logon hours, workstations and options like "disabled" could lock the admin out of their own account.
-        if (string.Equals(state.Details.Sid, admin!.Account.Sid, StringComparison.OrdinalIgnoreCase))
+        // Expiry, logon hours, workstations and options like "disabled" could lock the admin out of their own account: with
+        // self changes off they're not changed here at all, and with them on the lockout guards check the plan below.
+        var self = AdminSelfChanges.IsSelf(admin, state.Details.Sid);
+        if (self && !actions.SelfChanges.Allowed)
         {
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminAccountTabs.SelfNote, "admin tried to change their own account settings");
         }
 
         AdminAccountTabs.Plan plan;
+        IReadOnlyList<string> confirmed = [];
         var permissionsChanged = false;
         var attributesChanged = false;
         for (var attempt = 1; ; attempt++)
@@ -60,7 +64,7 @@ public sealed partial class AdminAccountChangeOperation(
                 var reread = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken);
                 var again = reread is null ? actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound)
                     : reread.Details.Summary.Kind != AdminObjectKind.User ? actions.Refuse(request, admin, action, reread, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user")
-                    : actions.Check(request, admin, reread, action, needsRecentSignIn: false);
+                    : actions.Check(request, admin, reread, action, needsRecentSignIn: false, ownAccountTab: true);
                 if (again is not null)
                 {
                     return permissionsChanged
@@ -86,10 +90,24 @@ public sealed partial class AdminAccountChangeOperation(
                     : actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
             }
 
+            if (self)
+            {
+                // Checked on every attempt: the plan is worked out again on the account as read now.
+                var (guarded, risks) = actions.SelfChanges.AccountGuard(plan.Modifications, input.ConfirmSelfLockout);
+                if (guarded is not null)
+                {
+                    return permissionsChanged
+                        ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                        : actions.Refuse(request, admin, action, state, guarded.Code, guarded.Message, guarded.Reason);
+                }
+
+                confirmed = risks;
+            }
+
             action = $"change account settings ({string.Join(", ", plan.Changes)})";
             // Checked once, before anything is written: what needs it doesn't change between attempts, and a sign-in that
             // grows old during a retry mustn't hide that part of the change was already made.
-            if (attempt == 1 && plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
+            if (attempt == 1 && plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
             {
                 return stale;
             }
@@ -148,6 +166,11 @@ public sealed partial class AdminAccountChangeOperation(
             }
         }
         actions.Done(admin, action, state);
+        if (self)
+        {
+            actions.SelfChanges.Changed(admin, action, confirmed);
+        }
+
         if (plan.Weakened.Count > 0)
         {
             LogWeakened(logger, admin.Account.SamAccountName, state.Label, string.Join(", ", plan.Weakened));

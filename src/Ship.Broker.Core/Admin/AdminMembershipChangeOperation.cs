@@ -75,7 +75,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
                 return actions.Refuse(request, admin, action, group, BrokerErrorCodes.InvalidRequest, "A group can't be a member of itself.", "a group can't contain itself");
             }
 
-            if (!input.Add && IsAdminGroup(group) && members.Any(member => string.Equals(member.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase)))
+            if (!input.Add && IsAdminGroup(group) && members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Sid)))
             {
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction,
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");

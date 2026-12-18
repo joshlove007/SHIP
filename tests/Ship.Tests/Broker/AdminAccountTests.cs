@@ -356,6 +356,111 @@ public class AdminAccountTests
         Assert.Empty(Modifies());
     }
 
+    private static readonly Guid Self = FakeDirectory.JoshAsTarget.Summary.Id;
+
+    private Task<BrokerResponse> EditAsync(SessionRequest session, Guid target, bool confirm, params AdminAttributeEdit[] edits) =>
+        SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, Id(target), edits, confirm));
+
+    [Fact]
+    public async Task With_self_changes_on_admins_change_their_own_protected_account_and_other_protected_accounts_stay_off()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        Set(Self, "adminCount", "1");
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+        var dana = await TabAsync(session, FakeDirectory.ProtectedDana.Summary.Id);
+
+        var response = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { Aes256 = true } });
+        var title = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
+        var other = await ChangeAsync(session, FakeDirectory.ProtectedDana.Summary.Id, dana.State, dana.State with { Options = dana.State.Options with { Aes256 = true } });
+
+        Assert.True(tab.OwnAccount);
+        Assert.Null(tab.EditingNote);
+        Assert.NotNull(dana.EditingNote);
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.True(title.Success, title.ErrorMessage);
+        Assert.Equal("16", Value(Self, "msDS-SupportedEncryptionTypes"));
+        Assert.Equal("Owner", Value(Self, "title"));
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, other.ErrorCode);
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7602));
+    }
+
+    [Fact]
+    public async Task Changes_to_your_own_account_always_need_a_recent_sign_in()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var own = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
+        var ann = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Ann), [new AdminAttributeEdit("title", [], ["Engineer"])]));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, own.ErrorCode);
+        Assert.True(ann.Success, ann.ErrorMessage);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Admins_still_cant_disable_themselves_change_their_primary_group_or_be_made_to_change_a_password_they_cant()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        _directory.CannotChangePassword.Add(Self);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+        var pwdLastSet = Value(Self, "pwdLastSet")!;
+
+        var disable = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { Disabled = true } });
+        var disableBit = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]));
+        var primaryGroup = await EditAsync(session, Self, true, new AdminAttributeEdit("primaryGroupID", ["513"], ["512"]));
+        var mustChange = await EditAsync(session, Self, true, new AdminAttributeEdit("pwdLastSet", [pwdLastSet], ["0"]));
+        var mustAndCannot = await ChangeAsync(session, Self, tab.State, tab.State with { MustChangePassword = true });
+
+        Assert.Equal(AdminErrorCodes.SelfAction, disable.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, disableBit.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, primaryGroup.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, mustChange.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, mustAndCannot.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task With_self_changes_off_the_primary_group_of_your_own_account_is_still_refused()
+    {
+        var session = await SignInAsync();
+
+        var primaryGroup = await EditAsync(session, Self, false, new AdminAttributeEdit("primaryGroupID", ["513"], ["512"]));
+        var title = await EditAsync(session, Self, false, new AdminAttributeEdit("title", [], ["Owner"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, primaryGroup.ErrorCode);
+        Assert.True(title.Success, title.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Changes_that_could_lock_you_out_of_your_own_account_need_your_confirmation()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+        var never = tab.State with { LogonHours = new string('0', 42) };
+
+        var hours = await ChangeAsync(session, Self, tab.State, never);
+        var expiry = await EditAsync(session, Self, false, new AdminAttributeEdit("accountExpires", [], ["1"]));
+        var workstations = await EditAsync(session, Self, false, new AdminAttributeEdit("userWorkstations", [], ["WS-JOSH"]));
+        Assert.Empty(Modifies());
+        var confirmed = await SendAsync(AdminAccountOperations.Change, new AdminAccountChangeRequest(session, Id(Self), tab.State, never, ConfirmSelfLockout: true));
+
+        Assert.Equal(AdminErrorCodes.SelfLockoutUnconfirmed, hours.ErrorCode);
+        Assert.Contains("logon hours", hours.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(AdminErrorCodes.SelfLockoutUnconfirmed, expiry.ErrorCode);
+        Assert.Contains("expire", expiry.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.SelfLockoutUnconfirmed, workstations.ErrorCode);
+        Assert.True(confirmed.Success, confirmed.ErrorMessage);
+        Assert.Single(Modifies());
+        var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7602);
+        Assert.Contains("logon hours deny every hour", audit.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Options_that_make_an_account_easier_to_attack_are_logged_as_a_warning()
     {

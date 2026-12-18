@@ -306,7 +306,26 @@ else
         try
         {
             var user = await GetUserAsync();
-            var result = await Admin.ChangeAttributesAsync(user, TargetId, [.. drafts.Select(draft => draft.ToEdit())], CancellationToken.None);
+            var id = TargetId;
+            var edits = drafts.Select(draft => draft.ToEdit()).ToList();
+            var result = await Admin.ChangeAttributesAsync(user, id, edits, confirmSelfLockout: false, CancellationToken.None);
+            if (result.ErrorCode == AdminErrorCodes.SelfLockoutUnconfirmed && id == TargetId)
+            {
+                // Saving could lock the admin out of their own account: the broker says why, and only a confirmation saves it.
+                if (await Dialogs.ShowMessageBoxAsync("Save changes to your own account?", result.ErrorMessage ?? "This could lock you out of your own account.",
+                        yesText: "Save anyway", cancelText: "Cancel") != true || id != TargetId)
+                {
+                    return;
+                }
+
+                result = await Admin.ChangeAttributesAsync(user, id, edits, confirmSelfLockout: true, CancellationToken.None);
+            }
+
+            if (id != TargetId)
+            {
+                return;
+            }
+
             if (result.Value is { } sheet)
             {
                 _sheet = sheet;

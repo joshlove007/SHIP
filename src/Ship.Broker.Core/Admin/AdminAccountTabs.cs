@@ -12,9 +12,11 @@ namespace Ship.Broker.Core.Admin;
 /// change password" (pwdLastSet), "cannot change password" (the account's permissions), expiry, logon hours and "Log on to".
 /// Everything is read and written as the admin, so Active Directory's own permissions decide; the rules here come on top.
 /// </summary>
-public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets sheets, IAdminAccountDirectory accounts, IOptionsMonitor<AdminPolicy> policy)
+public sealed class AdminAccountTabs(
+    AdminObjects objects, AdminAttributeSheets sheets, IAdminAccountDirectory accounts, AdminSelfChanges selfChanges, IOptionsMonitor<AdminPolicy> policy)
 {
-    public const string SelfNote = "These are your own account's settings. Change them from another admin account, so you can't lock yourself out.";
+    /// <summary>What the tab says about the admin's own account while self changes (<see cref="AdminPolicy.AllowSelfChanges"/>) are off.</summary>
+    public const string SelfNote = AdminSelfChanges.OffNote;
 
     /// <summary>The attributes the tab reads and writes.</summary>
     public static IReadOnlyList<string> Attributes { get; } =
@@ -98,8 +100,8 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         var encryption = values.Number(AdminAccountFields.EncryptionTypes);
         var neverRead = objects.Rules.NeverRead;
         var readOnly = policy.CurrentValue.ReadOnly;
-        var isSelf = string.Equals(AdminObjectText.SidText(source.Head.Bytes("objectSid")), admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
-        var note = isSelf ? SelfNote : sheets.EditingNote(source, curated: true);
+        var isSelf = AdminSelfChanges.IsSelf(admin, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
+        var note = isSelf && !selfChanges.Allowed ? SelfNote : sheets.EditingNote(source, curated: true, editor: admin);
 
         var locked = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var attribute in Attributes)
@@ -152,7 +154,8 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         return new AdminAccountTab(
             source.Summary, state, flags, encryption, note, locked,
             [.. Attributes.Where(neverRead.Contains)],
-            values.Text(AdminAccountFields.MustChangePassword) == "0" && Has(flags, DontExpirePassword));
+            values.Text(AdminAccountFields.MustChangePassword) == "0" && Has(flags, DontExpirePassword),
+            isSelf);
     }
 
     /// <summary>

@@ -13,6 +13,7 @@ namespace Ship.Broker.Core.Admin;
 ///   "Group": "SHIP Admins",
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
 ///   "AllowProtectedAccounts": true,
+///   "AllowSelfChanges": false,
 ///   "AllowAttributeEditing": true,
 ///   "ReadOnlyAttributes": [],
 ///   "HiddenAttributes": [ "employeeNumber" ],
@@ -47,6 +48,16 @@ public sealed class AdminPolicy : IValidatableObject
     /// <summary>Lets admins act on protected accounts (adminCount=1) at all. AD's own permissions still apply. Default: on.</summary>
     [Display(Name = "Allow changes to protected accounts", Description = "Accounts with adminCount=1, such as members of Domain Admins. Active Directory's own permissions still apply.", Order = 30)]
     public bool AllowProtectedAccounts { get; set; } = true;
+
+    /// <summary>
+    /// Lets an admin change their own account in the console's Account, Organization and All attributes tabs, even though it's
+    /// protected and <see cref="AllowProtectedAccounts"/> is off. It always needs a recent sign-in and is recorded (event
+    /// 7602). Whatever this says, SHIP never lets admins disable or delete their own account, take themselves out of the admin
+    /// group (directly or by changing their primary group), or make themselves change a password they can't change, and asks
+    /// them to confirm expiry, logon hours, "Log on to" and smart card changes that could lock them out. Default: off.
+    /// </summary>
+    [Display(Name = "Let admins change their own account", Description = "Lets an admin change their own account in the Account, Organization and All attributes tabs, even when it's protected and changes to protected accounts are off. It always needs a recent sign-in and is recorded in the event log. SHIP still never lets admins disable or delete their own account or take themselves out of the admin group, and asks them to confirm changes that could lock them out.", Order = 35)]
+    public bool AllowSelfChanges { get; set; }
 
     /// <summary>
     /// Lets admins change values in the All attributes tab. Active Directory's permissions still decide what each admin may

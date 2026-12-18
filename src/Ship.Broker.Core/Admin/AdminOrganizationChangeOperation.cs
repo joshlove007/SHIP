@@ -22,7 +22,7 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
         }
 
         var action = $"change organization ({string.Join(", ", input.Changes.Select(change => change.Name))})";
-        var (admin, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, cancellationToken);
+        var (admin, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, ownAccountTab: true, cancellationToken);
         if (refusal is not null)
         {
             return refusal;
@@ -40,13 +40,13 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
 
         var plan = await sheets.PlanAsync(source, input.Changes, async id =>
             await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null,
-            curated: true);
+            curated: true, editor: admin);
         if (plan.Refusal is { } refused)
         {
             return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
         }
 
-        if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
+        if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
         {
             return stale;
         }
@@ -59,7 +59,12 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
         }
 
         actions.Done(admin, action, state);
-        return await tabs.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is var (_, tab)
+        if (actions.SelfChanges.Applies(admin, state.Details.Sid))
+        {
+            actions.SelfChanges.Changed(admin, action, []);
+        }
+
+        return await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is var (_, tab)
             ? BrokerResponse.Ok(request.Id, tab)
             : AdminObjectActions.NotFound(request);
     }

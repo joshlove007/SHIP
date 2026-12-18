@@ -359,6 +359,7 @@ Here is a complete example with every section. Copy the parts you need:
     "Group": "SHIP Admins",
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true,
+    "AllowSelfChanges": false,
     "AllowAttributeEditing": true,
     "ReadOnlyAttributes": [],
     "HiddenAttributes": [],
@@ -890,6 +891,7 @@ The console is off until you name the AD group whose members may use it.
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
+| `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
 | `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing. Nor can that `Attribute` be one that holds another secret: passwords and keys (the never-read list below, apart from PWM's `pwmResponseSet` and `pwmOtpSecret`) or any LAPS (`msLAPS-*`, `ms-Mcs-AdmPwd*`), BitLocker (`msFVE-*`), KDS (`msKds-*`) or TPM (`msTPM-*`) attribute |
@@ -973,8 +975,8 @@ Besides users, the console has:
   - Logon hours are stored in UTC (bit 0 of the 21 bytes is Sunday 00:00 UTC); the grid shows them in the admin's time
     zone, as their browser reports it, and says so. Expiry is stored like ADUC does: the FILETIME of the midnight after the
     chosen day, in the admin's time zone. "Log on to" takes NetBIOS names (up to 15 characters, at most 64 computers).
-  - Changing account options, AES support or "cannot change password" needs a recent sign-in. Admins can't change their own
-    account's settings here (they could lock themselves out). `ReadOnlyAttributes` and `HiddenAttributes` apply (hide
+  - Changing account options, AES support or "cannot change password" needs a recent sign-in. Admins change their own
+    account's settings here only with `AllowSelfChanges` on (see "Your own account" below). `ReadOnlyAttributes` and `HiddenAttributes` apply (hide
     `logonHours` and the tab says it's hidden; make `nTSecurityDescriptor` read-only and "cannot change password" can't
     be changed), and `AllowAttributeEditing` doesn't: it's about the All attributes tab.
 - **A user's Organization tab** (with ADUC's Telephones and Address tabs folded in): job title, department, company,
@@ -995,6 +997,24 @@ Besides users, the console has:
 
 The Account and Organization tabs work as the admin (S4U), so like groups, computers and All attributes they aren't offered in
 direct LDAP mode; the reset dialog's rules there are the domain's.
+
+**Your own account.** With `AllowSelfChanges` off (the default), a user's Account tab is locked on the admin's own account
+and All attributes doesn't change its `userAccountControl`, `accountExpires`, `userWorkstations` or `logonHours`; the
+Organization tab and other attributes follow the usual rules (including `AllowProtectedAccounts`). With it on, all three
+tabs may change the admin's own account even when it's protected and `AllowProtectedAccounts` is off; every change needs a
+recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either way SHIP never lets admins:
+
+- disable their own account (the Disable button, the Account tab's "Account is disabled", or the disabled bit of
+  `userAccountControl`), change its account type bits, or delete it (or an OU it's in);
+- take themselves out of the admin group, directly (Members) or by changing their own `primaryGroupID` (refused outright:
+  the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group);
+- set "must change password" (pwdLastSet 0) while "cannot change password" is on, or while SHIP can't read it.
+
+And it asks them to confirm, with the reason, before saving a change to their own account that could lock them out:
+an expiry in the past, logon hours that allow no time (or not the current hour), any "Log on to" list (sign-ins to SHIP
+happen on the domain controller, so Windows checks that list for them too), or turning on "Smart card is required" (which
+gives the account a random password). The confirmation is recorded with the change in event 7602. Moving their own
+account already needs confirming (see AdminLifecycle); the admin group is a group, so a move never takes anyone out of it.
 
 What the console never does, whatever AD would allow:
 
@@ -1624,6 +1644,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
+| 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

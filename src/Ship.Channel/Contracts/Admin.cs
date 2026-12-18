@@ -65,6 +65,12 @@ public static class AdminErrorCodes
     /// <summary>Admins can't disable their own account from the console.</summary>
     public const string SelfAction = "admin_self_action";
 
+    /// <summary>
+    /// A change to the admin's own account could lock them out (expiry in the past, no logon hours, "Log on to", smart card
+    /// required). The message says why; the portal asks them to confirm and sends it again with the confirmation.
+    /// </summary>
+    public const string SelfLockoutUnconfirmed = "admin_self_lockout_unconfirmed";
+
     /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
     public const string MustChangeNotPossible = "admin_must_change_not_possible";
 

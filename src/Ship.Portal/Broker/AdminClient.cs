@@ -87,8 +87,9 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
     public Task<BrokerResult<AdminAccountTab>> GetAccountAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Get, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
-    public Task<BrokerResult<AdminAccountTab>> ChangeAccountAsync(ClaimsPrincipal user, Guid id, AdminAccountState seen, AdminAccountState wanted, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Change, new AdminAccountChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), seen, wanted), cancellationToken);
+    public Task<BrokerResult<AdminAccountTab>> ChangeAccountAsync(
+        ClaimsPrincipal user, Guid id, AdminAccountState seen, AdminAccountState wanted, bool confirmSelfLockout, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminAccountTab>(AdminAccountOperations.Change, new AdminAccountChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), seen, wanted, confirmSelfLockout), cancellationToken);
 
     public Task<BrokerResult<AdminOrganizationTab>> GetOrganizationAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminOrganizationTab>(AdminAccountOperations.GetOrganization, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
@@ -132,8 +133,9 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
     public Task<BrokerResult<AdminAttributeSheet>> GetAttributesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.Attributes, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
-    public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), edits), cancellationToken);
+    public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(
+        ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, bool confirmSelfLockout, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), edits, confirmSelfLockout), cancellationToken);
     public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
