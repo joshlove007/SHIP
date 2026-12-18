@@ -227,6 +227,29 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
             new AdminRestoreRequest(ShipClaims.ToSessionRequest(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName,
                 restoreParents?.Select(Target).ToList()), cancellationToken);
 
+    public Task<BrokerResult<PasswordPolicyOverview>> GetPasswordPoliciesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordPolicyOverview>(PasswordPolicyOperations.List, ShipClaims.ToSessionRequest(user), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> GetPasswordPolicyAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.Get, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsCreated>> CreatePasswordPolicyAsync(ClaimsPrincipal user, string name, PasswordSettingsValues values, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsCreated>(PasswordPolicyOperations.Create, new PasswordSettingsCreateRequest(ShipClaims.ToSessionRequest(user), name, values), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> ChangePasswordPolicyAsync(
+        ClaimsPrincipal user, Guid id, PasswordSettingsValues seen, PasswordSettingsValues wanted, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.Change,
+            new PasswordSettingsChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), seen, wanted), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDeleted>> DeletePasswordPolicyAsync(ClaimsPrincipal user, Guid id, string confirmName, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDeleted>(PasswordPolicyOperations.Delete,
+            new PasswordSettingsDeleteRequest(ShipClaims.ToSessionRequest(user), Target(id), confirmName), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> ChangePasswordPolicyAppliesToAsync(
+        ClaimsPrincipal user, Guid id, IEnumerable<Guid> principals, bool add, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo,
+            new PasswordSettingsAppliesToRequest(ShipClaims.ToSessionRequest(user), Target(id), [.. principals.Select(Target)], add), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).
