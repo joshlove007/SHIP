@@ -20,7 +20,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// }
 /// </code>
 /// </example>
-[SettingsSection("Copy, rename, move and delete", Description = "What the directory admin console may do when admins copy users and rename, move or delete objects. Active Directory's own permissions still apply.", Order = 11)]
+[SettingsSection("Copy, rename, move and delete", Description = "What the directory admin console may do when admins copy users and rename, move or delete objects. Active Directory's own permissions still apply.", Order = 12)]
 public sealed class AdminLifecyclePolicy : IValidatableObject
 {
     public const string SectionName = "AdminLifecycle";

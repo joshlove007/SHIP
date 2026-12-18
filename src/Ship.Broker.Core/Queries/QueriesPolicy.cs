@@ -20,7 +20,7 @@ namespace Ship.Broker.Core.Queries;
 /// }
 /// </code>
 /// </example>
-[SettingsSection("Queries and bulk actions", Description = "Saved queries and changes to many objects at once in the directory admin console. Everything runs with the signed-in admin's own Active Directory permissions.", Order = 11)]
+[SettingsSection("Queries and bulk actions", Description = "Saved queries and changes to many objects at once in the directory admin console. Everything runs with the signed-in admin's own Active Directory permissions.", Order = 13)]
 public sealed class QueriesPolicy : IValidatableObject
 {
     public const string SectionName = "Queries";

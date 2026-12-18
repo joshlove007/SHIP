@@ -21,7 +21,7 @@ namespace Ship.Broker.Core.AdminCreate;
 /// }
 /// </code>
 /// </example>
-[SettingsSection("Object templates", Description = "Templates the directory admin console offers when it creates users, groups, OUs, contacts and computers: where they go, values to fill in and groups to join.", Order = 15)]
+[SettingsSection("Object templates", Description = "Templates the directory admin console offers when it creates users, groups, OUs, contacts and computers: where they go, values to fill in and groups to join.", Order = 11)]
 public sealed class AdminTemplatesPolicy : IValidatableObject
 {
     public const string SectionName = "AdminTemplates";

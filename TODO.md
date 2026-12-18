@@ -167,12 +167,18 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root
-- [ ] Copy, rename, move and delete as a delegated admin: copy with the add as the admin (disabled, then password with
-      0000052D removing it again, then the enable swap), UPN-in-use (000021C8) and sAMAccountName clashes on the add, implicit
+- [ ] Copy, rename, move and delete as a delegated admin: copy through the New user pipeline (added disabled as the admin,
+      then the password with 0000052D removing it again, then the account options swap with pwdLastSet 0), a copy and a New
+      user wizard at the same time, UPN-in-use (000021C8) and sAMAccountName clashes on the add, implicit
       UPN clashes, msDS-parentdistname with the extended DN control, modify DN by `<GUID=...>` for rename and move, a move
       refused by "Protect from accidental deletion", clearing that flag (DACL-only write keeps owner and SACL; ADUC's deny
       DeleteChild on the parent stays), tree delete of a small OU and of a computer with BitLocker recovery information, the
       broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
+- [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
+      msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
+      Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
+      Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
+      and by AdminLifecycle:MaxBulkMove
 
 ## Follow-ups
 
