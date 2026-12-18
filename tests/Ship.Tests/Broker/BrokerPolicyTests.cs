@@ -1,0 +1,57 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Recovery;
+
+namespace Ship.Tests.Broker;
+
+public class BrokerPolicyTests
+{
+    private static TPolicy Bind<TPolicy>(string json, string sectionName)
+        where TPolicy : class
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+        var configuration = new ConfigurationBuilder().AddJsonStream(stream).Build();
+        using var services = new ServiceCollection().AddBrokerPolicy<TPolicy>(configuration, sectionName).BuildServiceProvider();
+        return services.GetRequiredService<IOptions<TPolicy>>().Value;
+    }
+
+    [Fact]
+    public void Lists_in_policy_json_replace_the_defaults_and_an_empty_list_means_none()
+    {
+        var policy = Bind<ProfilePolicy>(
+            """{ "Profile": { "EditableAttributes": [], "BrokerWritableAttributes": [ "jpegPhoto" ], "PhotoEnabled": false } }""",
+            ProfilePolicy.SectionName);
+
+        Assert.Empty(policy.Editable);
+        Assert.Equal(["jpegPhoto"], policy.BrokerWritable);
+        Assert.False(policy.PhotoEnabled);
+    }
+
+    [Fact]
+    public void Settings_that_are_left_out_keep_their_defaults()
+    {
+        var profile = Bind<ProfilePolicy>("""{ "Profile": { "PhotoEnabled": false } }""", ProfilePolicy.SectionName);
+        var recovery = Bind<RecoveryPolicy>("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test" ] } }""", RecoveryPolicy.SectionName);
+        var admin = Bind<AdminPolicy>("""{ "Admin": { "ProtectedActionMaxSignInAge": "00:05:00" } }""", AdminPolicy.SectionName);
+
+        Assert.Equal(new ProfilePolicy().EditableAttributes, profile.EditableAttributes);
+        Assert.Equal(["OU=Staff,DC=example,DC=test"], recovery.AllowedOus);
+        Assert.True(recovery.UnlockOnReset);
+        Assert.Equal(TimeSpan.FromMinutes(5), admin.ProtectedActionMaxSignInAge);
+        Assert.True(admin.AllowProtectedAccounts);
+    }
+
+    [Fact]
+    public void A_single_value_where_a_list_belongs_is_refused_rather_than_guessed_at()
+    {
+        // A DN contains commas, so splitting a string could silently widen or narrow who may use recovery.
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Bind<RecoveryPolicy>("""{ "Recovery": { "AllowedOus": "OU=Staff,DC=example,DC=test" } }""", RecoveryPolicy.SectionName));
+
+        Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
+    }
+}

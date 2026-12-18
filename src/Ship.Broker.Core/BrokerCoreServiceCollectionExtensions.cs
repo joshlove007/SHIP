@@ -44,15 +44,15 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<OneTimeCodeService>();
 
         // Feature policy sections, one line per feature.
-        services.Configure<RegistrationPolicy>(policy.GetSection(RegistrationPolicy.SectionName));
-        services.Configure<RecoveryPolicy>(policy.GetSection(RecoveryPolicy.SectionName));
+        services.AddBrokerPolicy<RegistrationPolicy>(policy, RegistrationPolicy.SectionName);
+        services.AddBrokerPolicy<RecoveryPolicy>(policy, RecoveryPolicy.SectionName);
 
         // Feature services.
         services.AddSingleton<ResetTokenService>();
         services.AddSingleton<RecoveryThrottle>();
         services.AddSingleton<RecoveryCoordinator>();
-        services.AddOptions<ProfilePolicy>().Configure(profile => profile.Load(policy.GetSection(ProfilePolicy.SectionName)));
-        services.Configure<AdminPolicy>(policy.GetSection(AdminPolicy.SectionName));
+        services.AddBrokerPolicy<ProfilePolicy>(policy, ProfilePolicy.SectionName);
+        services.AddBrokerPolicy<AdminPolicy>(policy, AdminPolicy.SectionName);
 
         // Operations, one line per feature.
         services.AddSingleton<IBrokerOperation, PingOperation>();

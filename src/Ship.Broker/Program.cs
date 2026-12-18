@@ -40,12 +40,10 @@ builder.Services.AddSingleton<IRegistrationDirectory>(services => services.GetRe
 builder.Services.AddSingleton<IProfileDirectory>(services => services.GetRequiredService<ActiveDirectory>());
 builder.Services.AddSingleton<IAdminDirectory>(services => services.GetRequiredService<ActiveDirectory>());
 // Broker policy (registration OU, admin group, ...) lives in the locked-down settings folder, next to broker.json.
-var policy = new ConfigurationBuilder()
-    .AddJsonFile(Path.Combine(BrokerDataDirectory.Path, "policy.json"), optional: true, reloadOnChange: false)
-    .Build();
+var policy = PolicyFile.Load();
 builder.Services.AddSingleton<IRecoveryDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-builder.Services.Configure<MailSettings>(policy.GetSection(MailSettings.SectionName));
-builder.Services.AddSingleton<IBrokerMailer>(services => new SmtpBrokerMailer(services.GetRequiredService<IOptions<MailSettings>>()));
+builder.Services.AddBrokerPolicy<MailPolicy>(policy, MailPolicy.SectionName);
+builder.Services.AddSingleton<IBrokerMailer>(services => new SmtpBrokerMailer(services.GetRequiredService<IOptions<MailPolicy>>()));
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();

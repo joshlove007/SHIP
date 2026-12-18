@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Profile;
@@ -346,20 +345,6 @@ public class ProfileEditingTests
 
         Assert.All([noValues, duplicate, noPhoto], response => Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode));
         Assert.Empty(_directory.WriteAttempts);
-    }
-
-    [Fact]
-    public void Lists_in_policy_json_replace_the_defaults_and_an_empty_list_means_none()
-    {
-        using var json = new MemoryStream("""{ "Profile": { "EditableAttributes": [], "BrokerWritableAttributes": [ "jpegPhoto" ], "PhotoEnabled": false } }"""u8.ToArray());
-        var configuration = new ConfigurationBuilder().AddJsonStream(json).Build();
-        var policy = new ProfilePolicy();
-
-        policy.Load(configuration.GetSection(ProfilePolicy.SectionName));
-
-        Assert.Empty(policy.Editable);
-        Assert.Equal(["jpegPhoto"], policy.BrokerWritable);
-        Assert.False(policy.PhotoEnabled);
     }
 
     [Theory]
