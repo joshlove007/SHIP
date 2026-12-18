@@ -33,8 +33,11 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     private static readonly IReadOnlyList<string> HeadAttributes =
         [.. AdminObjects.SummaryAttributes, "allowedAttributes", "allowedAttributesEffective"];
 
-    /// <summary>Reads the object's head (classes, allowed and writable attributes) and then the readable values, all as the admin.</summary>
-    public async Task<AdminSheetSource?> ReadAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads the object's head (classes, allowed and writable attributes) and then the readable values, all as the admin.
+    /// With <paramref name="only"/>, just those attributes are listed and read (for the user page's Account and Organization tabs).
+    /// </summary>
+    public async Task<AdminSheetSource?> ReadAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken, IReadOnlyCollection<string>? only = null)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(target);
@@ -54,6 +57,10 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
         var (allowed, required) = schema.AllowedFor(head.Texts("objectClass"));
         var all = new HashSet<string>(allowed, StringComparer.OrdinalIgnoreCase);
         all.UnionWith(head.Texts("allowedAttributes"));
+        if (only is not null)
+        {
+            all.IntersectWith(only);
+        }
         var neverRead = objects.Rules.NeverRead;
         var names = all.Where(name => schema.Attribute(name) is { } attribute && AdminAttributeRules.IsReadable(attribute, neverRead)).ToList();
         var values = names.Count == 0 ? new AdminEntry(head.DistinguishedName, []) :
@@ -75,21 +82,25 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             AdminObjectText.IsCriticalObject(summary.Kind, head.DistinguishedName, sid, summary.SamAccountName, head.Number("userAccountControl"), head.Flag("isCriticalSystemObject")));
     }
 
-    /// <summary>Why nothing on the object can be changed here, or null when its attributes can be edited (as far as SHIP goes).</summary>
-    public string? EditingNote(AdminSheetSource source)
+    /// <summary>
+    /// Why nothing on the object can be changed here, or null when its attributes can be edited (as far as SHIP goes). With
+    /// <paramref name="curated"/> (the user page's Account and Organization tabs, which edit a fixed list of attributes) the
+    /// All attributes switch (<see cref="AdminPolicy.AllowAttributeEditing"/>) doesn't apply.
+    /// </summary>
+    public string? EditingNote(AdminSheetSource source, bool curated = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         var current = policy.CurrentValue;
         return source.IsCritical ? "SHIP never changes this object. It's critical to the domain (for example krbtgt, a domain controller or a system container)."
-            : !current.AllowAttributeEditing ? "Editing attributes is turned off in the broker policy."
+            : !curated && !current.AllowAttributeEditing ? "Editing attributes is turned off in the broker policy."
             : source.Summary.IsProtected && !current.AllowProtectedAccounts ? "This is a protected account, and changes to protected accounts are turned off on this broker."
             : null;
     }
 
-    public AdminAttributeSheet Build(AdminSheetSource source)
+    public AdminAttributeSheet Build(AdminSheetSource source, bool curated = false)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var note = EditingNote(source);
+        var note = EditingNote(source, curated);
         var neverRead = objects.Rules.NeverRead;
         var hidden = objects.Rules.Hidden;
         var readOnly = policy.CurrentValue.ReadOnly;
@@ -179,12 +190,12 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     /// syntax and its range, single-valued attributes stay single) and turns it into a modification. DN values to add are
     /// objectGUIDs, looked up as the admin by <paramref name="resolve"/>; a DN from the portal is never written.
     /// </summary>
-    public async Task<AdminEditPlan> PlanAsync(AdminSheetSource source, IReadOnlyList<AdminAttributeEdit> edits, Func<Guid, Task<string?>> resolve)
+    public async Task<AdminEditPlan> PlanAsync(AdminSheetSource source, IReadOnlyList<AdminAttributeEdit> edits, Func<Guid, Task<string?>> resolve, bool curated = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(edits);
         ArgumentNullException.ThrowIfNull(resolve);
-        var sheet = Build(source);
+        var sheet = Build(source, curated);
         if (sheet.EditingNote is { } note)
         {
             return AdminEditPlan.Refused(source.IsCritical ? AdminErrorCodes.ProtectedAccount : AdminErrorCodes.EditingDisabled, note, note);

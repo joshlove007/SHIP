@@ -116,7 +116,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor; 7300s: LAPS and BitLocker) |
+| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor; 7300s: LAPS and BitLocker; 7400s: a user's Account and Organization tabs and the reset dialog) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 

@@ -2015,3 +2015,135 @@ img.ship-avatar {
 .ship-recovery-codes code {
   letter-spacing: .05em;
 }
+/* A user's Account and Organization tabs. */
+.ship-locked-notes {
+  list-style: none;
+  margin: .5rem 0 0;
+  padding: 0;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8rem;
+}
+
+.ship-locked-notes li {
+  display: flex;
+  align-items: flex-start;
+  gap: .35rem;
+}
+
+.ship-generated-password code {
+  font-size: 1.1rem;
+  letter-spacing: .05em;
+}
+
+.ship-org-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: .25rem 1rem;
+}
+
+.ship-org-fields.wide {
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+}
+
+.ship-org-manager,
+.ship-org-readonly {
+  padding: .5rem 0;
+}
+
+/* The logon hours grid: a day label and 24 hours a row, small enough for a phone. */
+.ship-hours {
+  display: grid;
+  gap: 2px;
+  touch-action: none;
+  user-select: none;
+}
+
+.ship-hours-row {
+  display: grid;
+  grid-template-columns: 2.75rem repeat(24, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.ship-hours-head,
+.ship-hours-day,
+.ship-hours-corner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: .7rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-hours-toggle {
+  width: 100%;
+  min-height: 1.5rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ship-hours-toggle:hover,
+.ship-hours-toggle:focus-visible {
+  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
+  outline: none;
+}
+
+.ship-hours-cell {
+  display: inline-block;
+  min-height: 1.6rem;
+  min-width: .6rem;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--mud-palette-text-secondary) 14%, transparent);
+  cursor: pointer;
+}
+
+.ship-hours-cell.on {
+  background: var(--mud-palette-primary);
+}
+
+.ship-hours-cell.active:focus-visible,
+.ship-hours-cell:focus-visible {
+  outline: 2px solid var(--mud-palette-secondary);
+  outline-offset: 1px;
+}
+
+.ship-hours-key {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: .8rem;
+}
+
+.ship-hours-key .ship-hours-cell {
+  width: 1rem;
+  min-height: 1rem;
+  cursor: default;
+}
+
+@media (max-width: 600px) {
+  .ship-hours-row {
+    grid-template-columns: 2.25rem repeat(24, minmax(0, 1fr));
+    gap: 1px;
+  }
+
+  .ship-hours-cell {
+    min-width: 0;
+    min-height: 1.4rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .mud-dialog.ship-hours-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    margin: 8px;
+  }
+
+  .mud-dialog.ship-hours-dialog .mud-dialog-content {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

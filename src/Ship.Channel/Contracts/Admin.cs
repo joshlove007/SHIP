@@ -88,6 +88,9 @@ public static class AdminErrorCodes
 
     /// <summary>Groups, computers, OUs, the tree and the attribute editor aren't available with this directory connection (direct LDAP mode).</summary>
     public const string ObjectsUnavailable = "admin_objects_unavailable";
+
+    /// <summary>Account options that can't be used together (for example "must change password" and "cannot change password"). The message says which.</summary>
+    public const string ConflictingOptions = "admin_conflicting_options";
 }
 
 /// <summary>What the signed-in user may do in the console. The broker still checks every call.</summary>
@@ -141,11 +144,12 @@ public sealed record AdminSetEnabledRequest(SessionRequest Session, string Targe
 /// chose to accept. The broker uses the password anyway only when everything it finds now is among them. Only counts when
 /// the policy warns about admin resets rather than enforcing the rules.
 /// </param>
+/// <param name="Notify">Email the user's recovery address that their password was reset (never the password itself), when mail is set up.</param>
 public sealed record AdminPasswordResetRequest(
-    SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock, IReadOnlyList<string>? AcceptProblems = null)
+    SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock, IReadOnlyList<string>? AcceptProblems = null, bool Notify = false)
 {
     public override string ToString() =>
-        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock}, AcceptProblems = {string.Join(", ", AcceptProblems ?? [])} }}";
+        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock}, AcceptProblems = {string.Join(", ", AcceptProblems ?? [])}, Notify = {Notify} }}";
 }
 
 public sealed record AdminGroupMembership(string Name, string DistinguishedName);

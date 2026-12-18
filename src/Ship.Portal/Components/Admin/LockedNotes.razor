@@ -1,0 +1,19 @@
+@* Why some settings in a card can't be changed, under the card. *@
+
+@if (Reasons.Count > 0)
+{
+    <ul class="ship-locked-notes">
+        @foreach (var reason in Reasons)
+        {
+            <li>
+                <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Small" aria-hidden="true" />
+                <span>@reason</span>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter]
+    public IReadOnlyList<string> Reasons { get; set; } = [];
+}

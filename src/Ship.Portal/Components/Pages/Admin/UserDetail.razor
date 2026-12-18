@@ -182,6 +182,15 @@ else
                 </MudItem>
             </MudGrid>
         </MudTabPanel>
+        @if (ObjectsOffered)
+        {
+            <MudTabPanel Text="Account" ID="@("account")">
+                <AccountTab TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
+            </MudTabPanel>
+            <MudTabPanel Text="Organization" ID="@("organization")">
+                <OrganizationTab TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
+            </MudTabPanel>
+        }
         <MudTabPanel Text="Groups" ID="@("groups")">
             @if (ObjectsOffered)
             {
@@ -229,12 +238,13 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
-    private static readonly string[] AllTabs = ["overview", "groups", "attributes"];
+    private static readonly string[] AllTabs = ["overview", "account", "organization", "groups", "attributes"];
 
-    // Brokers that don't report it offer everything; direct LDAP mode has no attribute editor.
+    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization or All attributes tabs
+    // (they all need to act as the admin).
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
-    private string[] Tabs => ObjectsOffered ? AllTabs : AllTabs[..2];
+    private string[] Tabs => ObjectsOffered ? AllTabs : ["overview", "groups"];
 
     private int TabIndex => Math.Max(0, Array.FindIndex(Tabs, tab => string.Equals(tab, Tab, StringComparison.OrdinalIgnoreCase)));
 

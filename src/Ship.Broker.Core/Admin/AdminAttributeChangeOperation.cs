@@ -74,7 +74,8 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
     /// <summary>What could stop the admin's own account from signing in: account flags, expiry, workstations and logon hours.</summary>
     private static readonly HashSet<string> SelfLockout = new(StringComparer.OrdinalIgnoreCase) { "userAccountControl", "accountExpires", "userWorkstations", "logonHours" };
 
-    private static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)
+    /// <summary>The shape of a list of edits from the portal: bounded, one edit per attribute, attribute names that look like LDAP names, no NULs.</summary>
+    internal static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)
     {
         if (changes is not { Count: > 0 and <= AdminAttributeChangeRequest.MaxChanges } ||
             changes.Any(change => change is null || change.Name is null || !AttributeName().IsMatch(change.Name) || change.Remove is null || change.Add is null) ||

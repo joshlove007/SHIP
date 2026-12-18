@@ -41,6 +41,14 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminBitLockerKeysOperation>();
         services.AddSingleton<IBrokerOperation, AdminBitLockerRevealOperation>();
         services.AddSingleton<IBrokerOperation, AdminBitLockerFindOperation>();
+        services.AddSingleton<AdminAccountTabs>();
+        services.AddSingleton<AdminOrganizationTabs>();
+        services.AddSingleton<AdminResetNotice>();
+        services.AddSingleton<IBrokerOperation, AdminAccountGetOperation>();
+        services.AddSingleton<IBrokerOperation, AdminAccountChangeOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOrganizationGetOperation>();
+        services.AddSingleton<IBrokerOperation, AdminOrganizationChangeOperation>();
+        services.AddSingleton<IBrokerOperation, AdminPasswordRulesOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }

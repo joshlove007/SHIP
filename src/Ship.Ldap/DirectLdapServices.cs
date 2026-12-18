@@ -51,6 +51,7 @@ public static class DirectLdapServices
         services.AddSingleton<IAdminDirectory>(Instance);
         services.AddSingleton<IAdminObjectDirectory>(Instance);
         services.AddSingleton<IAdminSecretsDirectory>(Instance);
+        services.AddSingleton<IAdminAccountDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();

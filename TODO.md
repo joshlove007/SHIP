@@ -57,8 +57,8 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 ADUC replacement:
 - [ ] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
 - [ ] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M)
-- [ ] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
-- [ ] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
+- [~] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
+- [~] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
 - [~] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M): LAPS and BitLocker tabs on
       computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
 - [ ] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
@@ -90,7 +90,7 @@ Beyond:
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
-properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates, telephones, address) · A15
+properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates; telephones and address are in the Organization tab) · A15
 PowerShell equivalent of each action · A16 deep links by GUID · A18 profile tab (paths; no folder creation) · A21 mail
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
 duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
@@ -153,6 +153,11 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       a range folder on the DC, Test the breach check; with rules on, a password change checks the current password first
       (a wrong one still counts once toward lockout, an expired one still works); recovery, registration, and an admin
       reset that was warned and then done anyway (event 1303)
+- [ ] Account and Organization tabs: userAccountControl swap with a concurrent change, pwdLastSet 0/-1, cannot-change-password
+      DACL (deny Everyone and SELF, then allow again; ADUC shows the same), DACL read refused for a delegated admin,
+      msDS-SupportedEncryptionTypes, logonHours from a non-UTC browser (check ADUC shows the same hours), accountExpires end of
+      day against ADUC, userWorkstations, manager picker and directReports, msDS-ResultantPSO read as a domain admin and as a
+      delegated admin, reset notice mail to the recovery email
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root

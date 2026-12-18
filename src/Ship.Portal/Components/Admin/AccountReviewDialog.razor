@@ -1,0 +1,60 @@
+@* The Account tab's changes, before they're saved together. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.Difference" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Review changes</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudText Class="mud-text-secondary mb-3">
+            These changes to <b>@Name</b> are saved with your own Active Directory permissions.
+        </MudText>
+        @if (NeedsRecentSignIn)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">Some of these change how the account signs in, so they need a recent sign-in.</MudAlert>
+        }
+        @if (Lines.Any(line => line.Warning))
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">The changes marked below make the account easier to attack or stop it from signing in. Make sure that's what you want.</MudAlert>
+        }
+        <ul class="ship-diff-values" aria-label="Changes">
+            @foreach (var (text, warning) in Lines)
+            {
+                <li class="@(warning ? "removed" : "added")">
+                    @if (warning)
+                    {
+                        <span class="ship-sr-only">Warning: </span>
+                        <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" Color="Color.Error" />
+                    }
+                    else
+                    {
+                        <MudIcon Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" />
+                    }
+                    <span>@text</span>
+                </li>
+            }
+        </ul>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Back</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">
+            @(Lines.Count == 1 ? "Save the change" : $"Save {Lines.Count} changes")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<(string Text, bool Warning)> Lines { get; set; } = [];
+
+    [Parameter]
+    public string Name { get; set; } = "this account";
+
+    [Parameter]
+    public bool NeedsRecentSignIn { get; set; }
+}

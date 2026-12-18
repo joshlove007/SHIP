@@ -904,6 +904,48 @@ Besides users, the console has:
   as pending changes, are shown old against new, and are applied together in one LDAP modify as the admin: values to
   remove must still be there (otherwise nothing changes and the admin is asked to reload), and DN values to add are picked
   by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour.
+- **A user's Account tab**, like ADUC's: "User must change password at next logon" (pwdLastSet 0, or -1 to clear it),
+  "User cannot change password", "Password never expires", reversible encryption, disabled, smart card required, "Account
+  is sensitive and cannot be delegated", "Do not require Kerberos preauthentication", Kerberos AES 128 and 256
+  (msDS-SupportedEncryptionTypes), the account's expiry, logon hours and "Log on to". Details:
+  - Account options are changed bit by bit: SHIP deletes the exact userAccountControl (or msDS-SupportedEncryptionTypes)
+    value it just read and adds the new one in one modify, which Active Directory refuses if the value changed meanwhile;
+    then it reads again and retries, up to three times. Options someone else changed in between are kept. Expiry, logon
+    hours and workstations are replaced only if they're still what the admin saw; otherwise the admin is asked to reload.
+  - "User cannot change password" isn't the PASSWD_CANT_CHANGE bit (Active Directory ignores it): exactly like ADUC, SHIP
+    denies the Change Password right to Everyone and SELF in the account's permissions (allowing it again to clear the
+    option), touching only the account's own entries for that right. The admin needs permission to read and change the
+    account's permissions; when they can't read them the option shows as unknown. That write replaces the DACL SHIP just
+    read, so (as in ADUC) a permission change someone else makes at the same moment can be lost. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change.
+  - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
+    turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
+    (the user couldn't sign in) is refused with an explanation. Reversible encryption and "no preauthentication" are allowed
+    with a strong warning, and event 7401 records them, as it does turning off smart card required or "sensitive".
+  - Logon hours are stored in UTC (bit 0 of the 21 bytes is Sunday 00:00 UTC); the grid shows them in the admin's time
+    zone, as their browser reports it, and says so. Expiry is stored like ADUC does: the FILETIME of the midnight after the
+    chosen day, in the admin's time zone. "Log on to" takes NetBIOS names (up to 15 characters, at most 64 computers).
+  - Changing account options, AES support or "cannot change password" needs a recent sign-in. Admins can't change their own
+    account's settings here (they could lock themselves out). `ReadOnlyAttributes` and `HiddenAttributes` apply (hide
+    `logonHours` and the tab says it's hidden; make `nTSecurityDescriptor` read-only and "cannot change password" can't
+    be changed), and `AllowAttributeEditing` doesn't: it's about the All attributes tab.
+- **A user's Organization tab** (with ADUC's Telephones and Address tabs folded in): job title, department, company,
+  office, manager (picked from the directory, or cleared), phone numbers (telephoneNumber, mobile, homePhone, pager, fax,
+  ipPhone and their "other" lists), notes and the address. Changes are reviewed old against new and applied together in
+  one modify as the admin, with the same checks as All attributes (values to remove must still be there; the manager is
+  picked by objectGUID). The country is shown; since c, co and countryCode belong together it's changed in All attributes.
+  Direct reports are listed (directReports, as the admin can see them, up to 200). Like the Account tab it follows
+  `ReadOnlyAttributes` and `HiddenAttributes`, not `AllowAttributeEditing`.
+- **Resetting a password** shows the rules that apply to that user: their fine-grained password policy (msDS-ResultantPSO,
+  read as the admin; by default only domain admins can read policies, so others see the domain's rules with a note), or
+  the domain's. "Generate" makes a random password with the system's cryptographic generator that meets those rules; it's
+  shown once more with a copy button after the reset, then never again. "Unlock" and "Must change at next sign-in" work as
+  before. "Notify the user" emails the user's recovery email (the address password recovery uses, looked up with the
+  broker's rights by SID and shown to the admin only partly hidden) that an admin, named, reset their password; the email
+  never contains the password, uses the same hourly notice limits as recovery email changes, and a notice that can't be
+  sent never stops the reset (events 7403 to 7406). It's offered only when mail is set up and the user has an address.
+
+The Account and Organization tabs work as the admin (S4U), so like groups, computers and All attributes they aren't offered in
+direct LDAP mode; the reset dialog's rules there are the domain's.
 
 What the console never does, whatever AD would allow:
 
@@ -1287,7 +1329,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
-| 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
+| 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
@@ -1299,6 +1341,14 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7304 | Warning | Windows didn't decrypt an encrypted LAPS password for the admin, with its error code (not an authorized decryptor, or the domain's key couldn't be reached) |
 | 7305 | Error | A stored LAPS password or BitLocker recovery password isn't in the format Windows writes, so it wasn't shown |
 | 7306 | Information | An admin searched BitLocker recovery keys by key ID, with the ID typed and how many were found |
+| 7401 | Warning | An admin made an account easier to attack: turned on reversible encryption or "Do not require Kerberos preauthentication", or turned off "Smart card is required", "Account is sensitive and cannot be delegated" or Kerberos AES support. The change itself is in 7101 |
+| 7402 | Warning | Account settings only partly applied: some of the attributes and "User cannot change password" (the account's permissions) changed and the rest didn't, with which |
+| 7403 | Information | A user was told at their recovery email that an admin reset their password (never the password) |
+| 7404 | Error | Sending that notice failed |
+| 7405 | Warning | That notice wasn't sent, with the reason (mail isn't set up, no recovery email, hourly notice limits); the reset still happened |
+| 7406 | Warning | The recovery email for that notice couldn't be looked up |
+| 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
+| 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

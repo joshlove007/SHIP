@@ -33,6 +33,7 @@ internal static class BrokerServices
         services.AddSingleton<IAdminDirectory>(Instance);
         services.AddSingleton<IAdminObjectDirectory>(Instance);
         services.AddSingleton<IAdminSecretsDirectory>(Instance);
+        services.AddSingleton<IAdminAccountDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         return services;

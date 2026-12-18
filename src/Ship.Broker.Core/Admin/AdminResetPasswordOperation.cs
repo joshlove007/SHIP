@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// records it), or not at all. They're checked after the admin and the target are, so they say nothing to anyone else.
 /// </summary>
 public sealed partial class AdminResetPasswordOperation(
-    AdminActions actions, IAdminDirectory directory, PasswordQualityChecker quality, ILogger<AdminResetPasswordOperation> logger) : IBrokerOperation
+    AdminActions actions, IAdminDirectory directory, PasswordQualityChecker quality, AdminResetNotice notice, ILogger<AdminResetPasswordOperation> logger) : IBrokerOperation
 {
     // There are fewer rules than this; anything longer isn't a list the portal showed.
     private const int MaxAcceptedProblems = 16;
@@ -28,10 +28,21 @@ public sealed partial class AdminResetPasswordOperation(
 
         var action = "reset password" +
             (input.MustChangeAtNextSignIn ? ", must change at next sign-in" : string.Empty) +
-            (input.Unlock ? ", unlock" : string.Empty);
+            (input.Unlock ? ", unlock" : string.Empty) +
+            (input.Notify ? ", notify the user" : string.Empty);
         return actions.RunAsync(request, input.Session, input.Target, action, alwaysNeedsRecentSignIn: true, check: null,
             (admin, user, ct) => ScreenAsync(admin, user, input, ct),
-            (admin, user, ct) => directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct),
+            async (admin, user, ct) =>
+            {
+                var outcome = await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
+                // The password changed in both cases, so the user hears about it either way.
+                if (input.Notify && outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
+                {
+                    await notice.SendAsync(admin, user, input.MustChangeAtNextSignIn && outcome == AdminChangeOutcome.Done);
+                }
+
+                return outcome;
+            },
             cancellationToken);
     }
 
