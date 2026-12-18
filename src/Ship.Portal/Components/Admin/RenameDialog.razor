@@ -134,14 +134,7 @@
         _logonName = at > 0 ? _originalUpn[..at] : _originalUpn;
         var current = at > 0 ? _originalUpn[(at + 1)..] : null;
         var result = await Admin.GetUpnSuffixesAsync(Principal, CancellationToken.None);
-        _suffixes = [.. result.Value?.Suffixes ?? []];
-        if (current is not null && !_suffixes.Contains(current, StringComparer.OrdinalIgnoreCase))
-        {
-            // Keep the current suffix choosable, so leaving the name alone never changes it.
-            _suffixes.Insert(0, current);
-        }
-
-        _suffix = _suffixes.FirstOrDefault(suffix => string.Equals(suffix, current, StringComparison.OrdinalIgnoreCase)) ?? _suffixes.FirstOrDefault();
+        (_suffixes, _suffix) = SuffixChoices(result.Value?.Suffixes ?? [], current);
         if (result.Value is null)
         {
             _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
@@ -186,6 +179,31 @@
     }
 
     // Only what the admin changed is sent, so untouched names stay exactly as they are.
+    /// <summary>
+    /// The suffixes to offer and the one picked: the current suffix is always there in its own spelling (replacing a
+    /// configured one that differs only in case), so leaving the sign-in name alone never changes it, not even its case.
+    /// </summary>
+    internal static (List<string> Suffixes, string? Selected) SuffixChoices(IReadOnlyList<string> configured, string? current)
+    {
+        var suffixes = configured.ToList();
+        if (current is null)
+        {
+            return (suffixes, suffixes.FirstOrDefault());
+        }
+
+        var index = suffixes.FindIndex(suffix => string.Equals(suffix, current, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0)
+        {
+            suffixes[index] = current;
+        }
+        else
+        {
+            suffixes.Insert(0, current);
+        }
+
+        return (suffixes, current);
+    }
+
     // What this dialog showed, so the broker keeps a name left alone and refuses one someone else changed meanwhile.
     private Dictionary<string, string?> Seen()
     {

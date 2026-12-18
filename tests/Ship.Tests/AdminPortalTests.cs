@@ -404,4 +404,16 @@ public class AdminPortalTests
         Assert.Contains("sign in again to continue", page, StringComparison.Ordinal);
         Assert.Contains($"value=\"{returnUrl}\"", page, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_rename_dialog_keeps_the_current_upn_suffix_in_its_own_spelling()
+    {
+        var (suffixes, selected) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test", "corp.example.test"], "EXAMPLE.TEST");
+        var (added, picked) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test"], "old.example");
+
+        Assert.Equal(["EXAMPLE.TEST", "corp.example.test"], suffixes);
+        Assert.Equal("EXAMPLE.TEST", selected);
+        Assert.Equal(["old.example", "example.test"], added);
+        Assert.Equal("old.example", picked);
+    }
 }
