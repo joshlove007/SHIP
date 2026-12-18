@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
 namespace Ship.Broker.Core;
@@ -34,6 +35,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
 
         // Feature policy sections, one line per feature.
+        services.Configure<RegistrationPolicy>(policy.GetSection(RegistrationPolicy.SectionName));
 
         // Operations, one line per feature.
         services.AddSingleton<IBrokerOperation, PingOperation>();
@@ -41,6 +43,9 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerOperation, MyProfileOperation>();
         services.AddSingleton<IBrokerOperation, PasswordPolicyOperation>();
         services.AddSingleton<IBrokerOperation, ChangePasswordOperation>();
+        services.AddSingleton<RegistrationThrottle>();
+        services.AddSingleton<IBrokerOperation, RegistrationSettingsOperation>();
+        services.AddSingleton<IBrokerOperation, RegistrationCreateOperation>();
         return services;
     }
 }

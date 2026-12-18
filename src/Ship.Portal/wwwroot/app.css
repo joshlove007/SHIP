@@ -263,6 +263,42 @@ h1:focus {
   margin-left: 1rem;
 }
 
+.ship-auth-register {
+  margin: 1.5rem 0 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--mud-palette-lines-default);
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-auth-register a {
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+}
+
+/* Registration */
+.ship-register {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.ship-register-section {
+  margin: 1.5rem 0 .5rem;
+  font-weight: 600;
+}
+
+.ship-register-section:first-child {
+  margin-top: 0;
+}
+
+.ship-register-done {
+  text-align: center;
+}
+
+.ship-register-done .text-left {
+  text-align: left;
+}
+
 .ship-sr-only {
   position: absolute;
   width: 1px;

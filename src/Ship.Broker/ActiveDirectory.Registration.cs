@@ -1,0 +1,129 @@
+using System.DirectoryServices.Protocols;
+using System.Globalization;
+using System.Text;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Registration;
+using Ship.Core.Naming;
+
+namespace Ship.Broker;
+
+// Self-registration. Registrants have no account yet, so these calls run as the broker itself, and the broker only ever
+// creates plain users in the OU from policy.json (the decisions are in RegistrationCreateOperation).
+internal sealed partial class ActiveDirectory : IRegistrationDirectory
+{
+    private const int NormalAccount = 0x200;
+    // Windows error codes inside LDAP error messages.
+    private const string ErrorPasswordRestriction = "0000052D";
+    private const string ErrorUpnNotUnique = "000021C8";
+
+    public Task<bool> IsNameTakenAsync(GeneratedAccountNames names, string container, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            using var connection = Open();
+            var sam = LdapFilter.Escape(names.SamAccountName);
+            var upn = LdapFilter.Escape(names.UserPrincipalName);
+            var mail = LdapFilter.Escape(names.Mail);
+            // Any kind of object (user, group, computer, contact) can hold these names.
+            var filter = $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}))";
+            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, filter, SearchScope.Subtree, "objectGUID"));
+            if (response.Entries.Count > 0)
+            {
+                return true;
+            }
+
+            try
+            {
+                var dn = $"CN={RelativeDistinguishedName.EscapeValue(names.CommonName)},{container}";
+                connection.SendRequest(new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, "objectGUID"));
+                return true;
+            }
+            catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
+            {
+                return false;
+            }
+        }, cancellationToken);
+
+    public Task<bool> CreateDisabledUserAsync(NewDirectoryUser user, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var request = new AddRequest(user.DistinguishedName, "user");
+            void Set(string name, string? value)
+            {
+                if (!string.IsNullOrEmpty(value))
+                {
+                    request.Attributes.Add(new DirectoryAttribute(name, value));
+                }
+            }
+
+            Set("sAMAccountName", user.Names.SamAccountName);
+            Set("userPrincipalName", user.Names.UserPrincipalName);
+            Set("mail", user.Names.Mail);
+            Set("displayName", user.Names.DisplayName);
+            Set("givenName", user.GivenName);
+            Set("initials", user.Initials);
+            Set("sn", user.Surname);
+            Set("otherMailbox", user.RecoveryEmail);
+            Set("mobile", user.MobilePhone);
+            Set("streetAddress", user.StreetAddress);
+            Set("l", user.City);
+            Set("st", user.State);
+            Set("postalCode", user.PostalCode);
+            Set("c", user.Country.Code);
+            Set("co", user.Country.Name);
+            Set("countryCode", user.Country.NumericCode.ToString(CultureInfo.InvariantCulture));
+            Set("description", user.Description);
+            // Disabled until it has a password (and, with approval on, until an administrator enables it).
+            Set("userAccountControl", (NormalAccount | AccountDisabled).ToString(CultureInfo.InvariantCulture));
+
+            using var connection = Open();
+            try
+            {
+                connection.SendRequest(request);
+                return true;
+            }
+            catch (DirectoryOperationException ex) when (
+                ex.Response?.ResultCode == ResultCode.EntryAlreadyExists ||
+                (ex.Response?.ResultCode == ResultCode.ConstraintViolation && ex.Response.ErrorMessage?.Contains(ErrorUpnNotUnique, StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return false;
+            }
+        }, cancellationToken);
+
+    public Task<InitialPasswordOutcome> SetInitialPasswordAsync(string distinguishedName, string password, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            // AD takes a new password only over an encrypted connection (Open() seals it), as the quoted UTF-16LE string.
+            var value = Encoding.Unicode.GetBytes($"\"{password}\"");
+            using var connection = Open();
+            try
+            {
+                connection.SendRequest(new ModifyRequest(distinguishedName, DirectoryAttributeOperation.Replace, "unicodePwd", value));
+                return InitialPasswordOutcome.Set;
+            }
+            catch (DirectoryOperationException ex) when (
+                ex.Response?.ResultCode is ResultCode.UnwillingToPerform or ResultCode.ConstraintViolation &&
+                ex.Response.ErrorMessage?.Contains(ErrorPasswordRestriction, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return InitialPasswordOutcome.Rejected;
+            }
+            finally
+            {
+                Array.Clear(value);
+            }
+        }, cancellationToken);
+
+    public Task EnableAsync(string distinguishedName, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            using var connection = Open();
+            connection.SendRequest(new ModifyRequest(
+                distinguishedName, DirectoryAttributeOperation.Replace, "userAccountControl", NormalAccount.ToString(CultureInfo.InvariantCulture)));
+        }, cancellationToken);
+
+    public Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            using var connection = Open();
+            connection.SendRequest(new DeleteRequest(distinguishedName));
+        }, cancellationToken);
+}
