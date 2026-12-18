@@ -14,13 +14,15 @@ public static class DeletionProtection
     internal const int DeleteTree = 0x40;
     internal const int DeleteAndDeleteTree = Delete | DeleteTree;
 
-    /// <summary>Whether the object is protected: an Everyone deny of both delete and delete subtree in effect on it, its own or inherited.</summary>
+    /// <summary>
+    /// Whether the object is protected: Everyone denied both delete and delete subtree by entries in effect on it, its own or
+    /// inherited, in one entry or split across several.
+    /// </summary>
     /// <exception cref="FormatException">The descriptor can't be read.</exception>
     public static bool IsProtected(byte[] descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-        return ChangePasswordRights.HasDacl(descriptor) &&
-               ChangePasswordRights.Read(descriptor).Dacl.Any(entry => DeniesDelete(entry) && (entry.Mask & DeleteAndDeleteTree) == DeleteAndDeleteTree);
+        return ChangePasswordRights.HasDacl(descriptor) && DenyBoth(ChangePasswordRights.Read(descriptor).Dacl);
     }
 
     /// <summary>
@@ -59,9 +61,13 @@ public static class DeletionProtection
             }
         }
 
-        stillProtected = entries.Any(entry => DeniesDelete(entry) && (entry.Mask & DeleteAndDeleteTree) == DeleteAndDeleteTree);
+        stillProtected = DenyBoth(entries);
         return changed ? ChangePasswordRights.Write(control, owner, group, sacl, entries) : null;
     }
+
+    /// <summary>Whether the entries that apply deny both rights between them.</summary>
+    private static bool DenyBoth(IEnumerable<ChangePasswordRights.Entry> entries) =>
+        (entries.Where(DeniesDelete).Aggregate(0, (mask, entry) => mask | entry.Mask) & DeleteAndDeleteTree) == DeleteAndDeleteTree;
 
     /// <summary>An Everyone deny of delete or delete subtree for the whole object (no object type), in effect on the object itself.</summary>
     private static bool DeniesDelete(ChangePasswordRights.Entry entry) =>

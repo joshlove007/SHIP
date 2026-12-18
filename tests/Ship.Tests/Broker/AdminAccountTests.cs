@@ -667,6 +667,26 @@ public class AdminAccountTests
         Assert.True(stillProtected);
     }
 
+    [Fact]
+    public void Deletion_protection_split_across_two_entries_still_counts()
+    {
+        var owner = Sid(1, 5, 32, 544);
+        var deleteOnly = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, ChangePasswordRights.Everyone);
+        var treeOnly = Entry(ChangePasswordRights.AccessDenied, 0, 0x40, null, ChangePasswordRights.Everyone);
+        var inheritedDelete = Entry(ChangePasswordRights.AccessDenied, ChangePasswordRights.InheritedAce, 0x10000, null, ChangePasswordRights.Everyone);
+        var inheritedTree = Entry(ChangePasswordRights.AccessDenied, ChangePasswordRights.InheritedAce, 0x40, null, ChangePasswordRights.Everyone);
+
+        Assert.True(DeletionProtection.IsProtected(Descriptor(owner, deleteOnly, treeOnly)));
+        Assert.False(DeletionProtection.IsProtected(Descriptor(owner, deleteOnly)));
+        var cleared = DeletionProtection.Clear(Descriptor(owner, deleteOnly, treeOnly), out var stillProtected)!;
+        Assert.False(stillProtected);
+        Assert.Empty(ChangePasswordRights.Read(cleared).Dacl);
+
+        // The object's own pair goes, but an inherited pair keeps protecting it.
+        DeletionProtection.Clear(Descriptor(owner, deleteOnly, treeOnly, inheritedDelete, inheritedTree), out stillProtected);
+        Assert.True(stillProtected);
+    }
+
     [Theory]
     [InlineData(0x7FFFFFFCu)]
     [InlineData(0x80000000u)]
