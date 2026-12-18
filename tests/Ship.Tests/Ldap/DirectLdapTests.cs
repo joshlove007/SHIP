@@ -575,7 +575,8 @@ public class DirectLdapTests
         var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
         async Task<Ship.Broker.Core.Entra.EntraAccountState?> StateAsync() => await broker.Directory.GetAccountStateAsync(account, ct);
 
-        // Passwords expire under her policy, but when hers was last changed can't be read (or isn't a time).
+        // Passwords expire under her policy, but hers has no pwdChangedTime: like ppolicy, that never expires. One that
+        // isn't a time can't be read.
         var noChangeTime = await StateAsync();
         jane.Set("pwdChangedTime", "yesterday");
         var badChangeTime = await StateAsync();
@@ -594,7 +595,7 @@ public class DirectLdapTests
         jane.Set("pwdStartTime", "soon");
         var badStart = await StateAsync();
 
-        Assert.Null(noChangeTime);
+        Assert.False(noChangeTime!.PasswordExpired);
         Assert.Null(badChangeTime);
         Assert.NotNull(known);
         Assert.False(known.PasswordExpired);
@@ -631,6 +632,31 @@ public class DirectLdapTests
         Assert.Null(badGid!.GroupSids);
         Assert.NotNull(notPosix!.GroupSids);
         Assert.Null(adJane!.GroupSids);
+    }
+
+    [Fact]
+    public async Task An_OpenLDAP_account_without_pwdChangedTime_signs_in_with_Microsoft()
+    {
+        // Added before passwords expired (or with slapadd): no pwdChangedTime, which ppolicy treats as never expiring.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["86400"]));
+        server.PasswordPolicyDn = $"cn=Strict,{LdapBroker.Other}";
+        server.AddGroup("Entra Users", $"cn=Entra Users,{LdapBroker.Other}", 1900, LdapBroker.Jane(server));
+        var entra = new FakeEntra();
+        var time = TestBroker.Clock();
+        var policy = FakeEntra.Policy();
+        policy["EntraSignIn:AccountMatching"] = "UserPrincipalName";
+        policy["EntraSignIn:AllowedGroups:0"] = "Entra Users";
+        var broker = LdapBroker.Create(server, policy, services: services =>
+            services.AddSingleton<Ship.Broker.Core.Entra.IEntraMetadata>(new Ship.Broker.Core.Entra.EntraMetadata(entra, time, Microsoft.Extensions.Logging.Abstractions.NullLogger<Ship.Broker.Core.Entra.EntraMetadata>.Instance)));
+        var claims = FakeEntra.Claims(broker.Time.GetUtcNow());
+        claims.Remove("onprem_sid");
+        claims["upn"] = claims["preferred_username"] = "jane@example.test";
+
+        var signIn = await broker.SendAsync(EntraOperations.SignIn, new EntraSignInRequest(entra.IdToken(claims), EntraSignIn.NonceFor(TestBroker.PortalSession), TestBroker.PortalSession));
+
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        Assert.Equal("jane.doe", signIn.PayloadAs<SignInResult>()!.Account.SamAccountName);
     }
 
     [Fact]

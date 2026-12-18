@@ -133,7 +133,7 @@ set it in the environment, which takes precedence and can't be changed from the 
 | `Ship__Ldap__BaseDn` | none | Where users, groups and OUs are, for example `DC=example,DC=com` |
 | `Ship__Ldap__BindDn` | none | The service account's distinguished name |
 | `Ship__Ldap__CaCertificateFile` | none | A PEM file with the CA that issued the server's certificate. When set, only that CA is trusted |
-| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy (the overlay's default can't be read over LDAP). It drives the change-password checklist and expiry: SHIP uses a user's own `pwdPolicySubentry` first, then this. If neither can be read (or its `pwdMaxAge` isn't a number, or a user's `pwdChangedTime` can't be read while passwords expire), password expiry is unknown, and Sign in with Microsoft is refused (event 1108) since no password is checked there; so is an account outside ppolicy's `pwdStartTime`/`pwdEndTime`, or with one that can't be read; for a server whose passwords don't expire, name a `pwdPolicy` entry without `pwdMaxAge` |
+| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy (the overlay's default can't be read over LDAP). It drives the change-password checklist and expiry: SHIP uses a user's own `pwdPolicySubentry` first, then this. If neither can be read (or its `pwdMaxAge` isn't a number, or a user's `pwdChangedTime` is there but isn't a time), password expiry is unknown, and Sign in with Microsoft is refused (event 1108) since no password is checked there; so is an account outside ppolicy's `pwdStartTime`/`pwdEndTime`, or with one that can't be read; for a server whose passwords don't expire, name a `pwdPolicy` entry without `pwdMaxAge` |
 
 Settings are read strictly: an unknown name (a password above all), a choice written as a number, or anything that isn't a
 host name or a DN stops direct LDAP from starting (event 3202) rather than being guessed at. Setup stays closed while
@@ -193,7 +193,7 @@ Users are `inetOrgPerson` entries, the login name is `uid` and the sign-in name 
 
 | For | Rights (slapd ACLs) |
 |---|---|
-| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID`, and on the ppolicy entries and users' `pwdChangedTime`, `pwdReset`, `pwdPolicySubentry`, `pwdStartTime`, `pwdEndTime`, `gidNumber` and `objectClass` |
+| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID`, and on the ppolicy entries and users' `pwdChangedTime` (a password without one never expires, as in ppolicy, and LDAP can't tell a missing value from one the service account may not read, so this right matters), `pwdReset`, `pwdPolicySubentry`, `pwdStartTime`, `pwdEndTime`, `gidNumber` and `objectClass` |
 | Forgotten passwords and admin resets | `write` on `userPassword` (the Password Modify operation) for the accounts concerned |
 | Admin unlock, enable, disable, must change | `manage` on `pwdAccountLockedTime` and `pwdReset` |
 | Profile editing, security questions | `write` on those attributes |

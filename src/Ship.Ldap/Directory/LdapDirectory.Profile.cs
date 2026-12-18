@@ -119,16 +119,21 @@ internal sealed partial class LdapDirectory : IProfileDirectory
         var state = entry.AttributeNames.Contains("pwdPolicySubentry", StringComparer.OrdinalIgnoreCase)
             ? entry
             : await ReadAsync(session, entry.DistinguishedName, "(objectClass=*)", ["pwdChangedTime", "pwdReset", "pwdPolicySubentry"], cancellationToken) ?? entry;
-        var changed = GeneralizedTime(state.Text("pwdChangedTime"));
+        var changedText = state.Text("pwdChangedTime");
+        var changed = GeneralizedTime(changedText);
         var reset = string.Equals(state.Text("pwdReset"), "TRUE", StringComparison.OrdinalIgnoreCase);
-        // Expiry needs both the policy's maximum age and when the password was last changed; without either it's unknown.
+        // Expiry needs the policy and, when it has a maximum age, when the password was last changed. ppolicy treats a
+        // password without pwdChangedTime as never expiring (it only sets it once an age is in force, so accounts added
+        // before that, or with slapadd, often have none), and so does SHIP; one that's there but can't be read is unknown.
+        // LDAP can't tell a missing pwdChangedTime from one the service account may not read, so it needs that read right.
         if (await ReadPasswordPolicyAsync(session, state.Text("pwdPolicySubentry"), cancellationToken) is not { } policy ||
-            (policy.MaximumAge is not null && changed is null))
+            (changedText is not null && changed is null))
         {
             return (changed, null, false, reset, true);
         }
 
-        return (changed, policy.MaximumAge is { } age && changed is { } at ? at + age : null, policy.MaximumAge is null && !reset, reset, false);
+        var expires = policy.MaximumAge is { } age && changed is { } at ? at + age : (DateTimeOffset?)null;
+        return (changed, expires, expires is null && !reset, reset, false);
     }
 
     [LoggerMessage(EventId = 5006, Level = LogLevel.Warning, Message = "The directory refused a profile change for {Account}: {Result} ({Reason}).")]
