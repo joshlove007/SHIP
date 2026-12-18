@@ -14,4 +14,11 @@ public interface ISettingsCheck
 
 /// <summary>A section's new values, already valid on their own, and the admin saving them.</summary>
 /// <param name="Policy">The new policy object, of the section's policy class.</param>
-public sealed record SettingsChange(string Section, object Policy, AdminSession Admin);
+public sealed record SettingsChange(string Section, object Policy, AdminSession Admin)
+{
+    /// <summary>The section as it was before this change.</summary>
+    public object? Previous { get; init; }
+
+    /// <summary>The write-only settings this save stores or clears, by key.</summary>
+    public IReadOnlyCollection<string> ChangedSecrets { get; init; } = [];
+}

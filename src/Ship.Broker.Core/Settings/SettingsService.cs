@@ -147,7 +147,9 @@ public sealed partial class SettingsService : IDisposable
             {
                 foreach (var check in _checks)
                 {
-                    errors.AddRange(await check.CheckAsync(new SettingsChange(section.Name, policy, admin), cancellationToken));
+                    errors.AddRange(await check.CheckAsync(
+                        new SettingsChange(section.Name, policy, admin) { Previous = before, ChangedSecrets = [.. secrets.Select(entry => entry.Secret.Setting)] },
+                        cancellationToken));
                 }
             }
 

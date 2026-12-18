@@ -36,12 +36,13 @@ internal static class BrokerServices
     /// </summary>
     public static IServiceCollection AddSmtpMail(this IServiceCollection services)
     {
+        services.AddMailPasswordStore(new MailPasswordFile());
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
-            return new SmtpBrokerMailer(() => policy.CurrentValue);
+            var credentials = provider.GetRequiredService<MailCredentials>();
+            return new SmtpBrokerMailer(() => policy.CurrentValue, credentials.PasswordFor, () => credentials.IsSet);
         });
-        services.AddSingleton<ISettingSecret, MailPasswordSecret>();
         return services;
     }
 }

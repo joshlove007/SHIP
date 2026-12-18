@@ -45,12 +45,16 @@
             @foreach (var action in Content.Actions ?? [])
             {
                 <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayArrow"
-                           Disabled="@(_running is not null || (action.NeedsSavedSettings && HasUnsavedChanges))" OnClick="() => RunAsync(action)">
+                           Disabled="@(_running is not null || NeedsSignIn || (action.NeedsSavedSettings && HasUnsavedChanges))" OnClick="() => RunAsync(action)">
                     @(_running == action ? "Working…" : action.Label)
                 </MudButton>
             }
         </div>
-        @if (HasUnsavedChanges && Content.Actions?.Any(action => action.NeedsSavedSettings) == true)
+        @if (NeedsSignIn && Content.Actions is { Count: > 0 })
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">These need a recent sign-in, like changes do.</MudText>
+        }
+        else if (HasUnsavedChanges && Content.Actions?.Any(action => action.NeedsSavedSettings) == true)
         {
             <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save your changes first; these use the saved settings.</MudText>
         }
@@ -72,6 +76,10 @@
 
     [Parameter]
     public bool HasUnsavedChanges { get; set; }
+
+    /// <summary>True while the admin's sign-in is too old for actions (they use stored settings and secrets, like changes).</summary>
+    [Parameter]
+    public bool NeedsSignIn { get; set; }
 
     private SettingsPanelAction? _running;
     private SettingsActionResult? _result;

@@ -40,7 +40,8 @@ internal static class MailCommand
             return 1;
         }
 
-        MailPassword.Save(MailPassword.DefaultPath, password);
+        // Bound to the server policy.json names now; changing it later means entering the password again.
+        MailCredentials.Save(new MailPasswordFile(), settings, password);
         Console.WriteLine($"Saved, encrypted, to {MailPassword.DefaultPath} (readable only by SYSTEM and Administrators).");
         if (string.IsNullOrWhiteSpace(settings.Username))
         {
@@ -70,7 +71,8 @@ internal static class MailCommand
             return 1;
         }
 
-        var mailer = new SmtpBrokerMailer(() => settings);
+        var store = new MailPasswordFile();
+        var mailer = new SmtpBrokerMailer(() => settings, mail => MailCredentials.PasswordFor(store, mail), () => store.Exists);
         if (!mailer.IsConfigured)
         {
             await Console.Error.WriteLineAsync(SmtpBrokerMailer.HasServer(settings)

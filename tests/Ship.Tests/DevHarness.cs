@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Mail;
-using Ship.Broker.Core.Settings;
 using Ship.Tests.Broker;
 
 namespace Ship.Tests.Hosting;
@@ -45,7 +44,7 @@ public class DevHarness
             brokerServices: services =>
             {
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
-                services.AddSingleton<ISettingSecret>(new FakeSecret(MailPolicy.SectionName, nameof(MailPolicy.Password)));
+                services.AddMailPasswordStore(new FakeMailPasswordStore());
             },
             factory: factory);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
