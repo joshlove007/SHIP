@@ -122,12 +122,8 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
                     return null;
                 }
 
-                var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
                 var descriptor = new RawSecurityDescriptor(bytes, 0);
-                return descriptor.DiscretionaryAcl?.OfType<QualifiedAce>().Any(ace =>
-                    ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == everyone &&
-                    (ace.AccessMask & DeleteAndDeleteTree) == DeleteAndDeleteTree &&
-                    !(ace is ObjectAce objectAce && objectAce.ObjectAceFlags.HasFlag(ObjectAceFlags.ObjectAceTypePresent))) ?? false;
+                return DeniesEveryoneDelete(descriptor);
             }
             catch (DirectoryOperationException)
             {

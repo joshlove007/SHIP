@@ -24,4 +24,7 @@ public enum AdminChangeOutcome
     /// <summary>Active Directory refused a value (a constraint of the attribute or the object).</summary>
     ValueRejected,
     Failed,
+
+    /// <summary>Another object already has the name (the DN, the sAMAccountName or the UPN).</summary>
+    NameTaken,
 }

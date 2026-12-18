@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
@@ -82,6 +83,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddProfile(policy);
         services.AddContactVerification();
         services.AddAdmin(policy);
+        services.AddAdminLifecycle(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddPwmImport();

@@ -124,7 +124,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             { IsSystemOnly: true } => "Only Active Directory changes it.",
             _ when string.Equals(name, "member", StringComparison.OrdinalIgnoreCase) => "Change members in the Members tab, where SHIP checks each one.",
             _ when string.Equals(name, rdn, StringComparison.OrdinalIgnoreCase) || string.Equals(name, "name", StringComparison.OrdinalIgnoreCase) =>
-                "It's the object's name; renaming isn't available here yet.",
+                "It's the object's name: use Rename on the object's page.",
             _ when AdminAttributeRules.NeverWrite.Contains(name) => "SHIP doesn't change it here.",
             _ when readOnly.Contains(name) => "Read-only in the broker policy.",
             _ when !AdminAttributeRules.IsEditable(syntax) => "SHIP shows this kind of value but doesn't edit it.",
@@ -279,6 +279,20 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
 
         static AdminEditPlan Invalid(string name, string message) =>
             AdminEditPlan.Refused(AdminErrorCodes.InvalidValue, $"{name}: {message}", $"a value for {name} doesn't fit: {message}");
+    }
+
+    /// <summary>
+    /// A value for an attribute that isn't on a sheet yet (a new object), checked the way the editor checks it: the encoded
+    /// value, or null with the reason it doesn't fit.
+    /// </summary>
+    internal static string? EncodeValue(AttributeDefinition schema, string? text, out string? problem)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        var syntax = AdminAttributeRules.SyntaxOf(schema);
+        var row = new AdminAttributeRow(schema.Name, syntax, AdminAttributeRules.FormatOf(schema.Name, syntax), schema.IsSingleValued, false, [], false, true, true, null, false);
+        var result = Encode(row, schema, text);
+        problem = result.Message;
+        return result.Value;
     }
 
     /// <summary>A value as Active Directory stores it, or the reason it doesn't fit.</summary>

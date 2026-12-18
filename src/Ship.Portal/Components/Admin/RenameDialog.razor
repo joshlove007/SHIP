@@ -1,0 +1,190 @@
+@inject AdminClient Admin
+
+@* Renames an object, like ADUC's rename dialog: the name in its DN, and for users their other names and sign-in names. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.DriveFileRenameOutline" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Rename</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <form id="ship-rename-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+            @if (Target.Kind is AdminObjectKind.Computer or AdminObjectKind.ServiceAccount)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                    This renames the object in Active Directory only. To rename the computer itself, rename it in Windows; that updates its account,
+                    including its pre-Windows 2000 and DNS names.
+                </MudAlert>
+            }
+
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+            }
+
+            <MudTextField @bind-Value="_name" Label="@(IsUser ? "Full name" : "Name")" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" Class="mb-3"
+                          MaxLength="64" Required="true" HelperText="@(IsUser ? "The name in Active Directory (CN)." : null)" AutoFocus="true" />
+
+            @if (IsUser)
+            {
+                <MudGrid Spacing="2" Class="mb-1">
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="_givenName" Label="First name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="_surname" Label="Last name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64" />
+                    </MudItem>
+                </MudGrid>
+                <MudTextField @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" Class="mb-3" MaxLength="256" />
+                <div class="ship-upn-row mb-3">
+                    <MudTextField @bind-Value="_logonName" Label="Sign-in name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                    <MudSelect T="string" @bind-Value="_suffix" Label="Suffix" Variant="Variant.Outlined" Disabled="@(_busy || _suffixes.Count == 0)" Dense="true">
+                        @foreach (var suffix in _suffixes)
+                        {
+                            <MudSelectItem T="string" Value="suffix">@($"@{suffix}")</MudSelectItem>
+                        }
+                    </MudSelect>
+                </div>
+            }
+
+            @if (HasSam)
+            {
+                <MudTextField @bind-Value="_sam" Label="Name (pre-Windows 2000)" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                              MaxLength="@(IsUser ? 20 : 64)" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+            }
+
+            @if (IsUser || HasSam)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+                    Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. SHIP checks nobody else uses the new one.
+                </MudText>
+            }
+        </form>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="_busy">Cancel</MudButton>
+        <MudButton ButtonType="ButtonType.Submit" form="ship-rename-form" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanSubmit)">
+            @(_busy ? "Renaming…" : "Rename")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>Answers the page acts on (navigate, reload) close the dialog with the result; others are shown here.</summary>
+    private static readonly HashSet<string> PageErrors =
+    [
+        BrokerErrorCodes.InvalidSession,
+        AdminErrorCodes.ReauthenticationRequired,
+        AdminErrorCodes.NotAdmin,
+        AdminErrorCodes.ConsoleDisabled,
+        AdminErrorCodes.NotFound,
+        AdminLifecycleErrorCodes.PartiallyApplied,
+    ];
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public AdminObjectSummary Target { get; set; } = default!;
+
+    /// <summary>For users: their current names.</summary>
+    [Parameter]
+    public AdminUserDetails? User { get; set; }
+
+    private string? _name;
+    private string? _givenName;
+    private string? _surname;
+    private string? _displayName;
+    private string? _logonName;
+    private string? _suffix;
+    private string? _sam;
+    private string? _error;
+    private bool _busy;
+    private List<string> _suffixes = [];
+    private string? _originalUpn;
+
+    private bool IsUser => Target.Kind == AdminObjectKind.User && User is not null;
+
+    private bool HasSam => IsUser || Target.Kind == AdminObjectKind.Group;
+
+    private bool CanSubmit => !_busy && !string.IsNullOrWhiteSpace(_name) && (!IsUser || (!string.IsNullOrWhiteSpace(_logonName) && _suffix is not null)) &&
+                              (!HasSam || !string.IsNullOrWhiteSpace(_sam));
+
+    protected override async Task OnInitializedAsync()
+    {
+        _name = AdminObjectUi.DnName(Target.DistinguishedName);
+        _sam = Target.SamAccountName;
+        if (User is not { } user)
+        {
+            return;
+        }
+
+        _givenName = user.GivenName;
+        _surname = user.Surname;
+        _displayName = user.Summary.DisplayName;
+        _sam = user.Summary.SamAccountName;
+        _originalUpn = user.Summary.UserPrincipalName;
+        var at = _originalUpn.LastIndexOf('@');
+        _logonName = at > 0 ? _originalUpn[..at] : _originalUpn;
+        var current = at > 0 ? _originalUpn[(at + 1)..] : null;
+        var result = await Admin.GetUpnSuffixesAsync(Principal, CancellationToken.None);
+        _suffixes = [.. result.Value?.Suffixes ?? []];
+        if (current is not null && !_suffixes.Contains(current, StringComparer.OrdinalIgnoreCase))
+        {
+            // Keep the current suffix choosable, so leaving the name alone never changes it.
+            _suffixes.Insert(0, current);
+        }
+
+        _suffix = _suffixes.FirstOrDefault(suffix => string.Equals(suffix, current, StringComparison.OrdinalIgnoreCase)) ?? _suffixes.FirstOrDefault();
+        if (result.Value is null)
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (!CanSubmit)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var upn = IsUser ? $"{_logonName!.Trim()}@{_suffix}" : null;
+            var request = new AdminRenameRequest(
+                ShipClaims.ToSessionRequest(Principal),
+                Target.Id.ToString("D"),
+                _name!.Trim(),
+                DisplayName: IsUser ? Changed(_displayName, User!.Summary.DisplayName) : null,
+                GivenName: IsUser ? Changed(_givenName, User!.GivenName) : null,
+                Surname: IsUser ? Changed(_surname, User!.Surname) : null,
+                SamAccountName: HasSam ? Changed(_sam, IsUser ? User!.Summary.SamAccountName : Target.SamAccountName) : null,
+                UserPrincipalName: IsUser && !string.Equals(upn, _originalUpn, StringComparison.Ordinal) ? upn : null);
+            var result = await Admin.RenameAsync(Principal, request, CancellationToken.None);
+            if (result.Value is not null || PageErrors.Contains(result.ErrorCode ?? string.Empty))
+            {
+                Dialog.Close(DialogResult.Ok(result));
+                return;
+            }
+
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Only what the admin changed is sent, so untouched names stay exactly as they are.
+    private static string? Changed(string? value, string? original) =>
+        string.Equals((value ?? string.Empty).Trim(), original ?? string.Empty, StringComparison.Ordinal) ? null : (value ?? string.Empty).Trim();
+}

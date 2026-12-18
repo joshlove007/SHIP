@@ -226,6 +226,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 "ALLOWEDATTRIBUTESEFFECTIVE" => [.. allowed.Where(attribute => Schema.Attribute(attribute) is { IsSystemOnly: false, IsConstructed: false, IsBackLink: false } && !item.DenyWrite.Contains(attribute))],
                 "MEMBEROF" => [.. _objects.Where(group => group.Values.GetValueOrDefault("member")?.Contains(item.DistinguishedName, StringComparer.OrdinalIgnoreCase) == true).Select(group => group.DistinguishedName)],
                 "CANONICALNAME" => [AdminDirectoryText.ContainerPath(item.DistinguishedName) + "/" + item.Text("name")],
+                "MSDS-PARENTDISTNAME" => Parent(item.DistinguishedName) is { } parent ? [parent] : [],
                 _ => item.Values.GetValueOrDefault(name) ?? [],
             };
             if (values.Count == 0)
@@ -382,7 +383,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new ClassDefinition("user", "organizationalPerson", ["securityPrincipal", "mailRecipient"],
                 ["userAccountControl", "pwdLastSet", "lastLogonTimestamp", "accountExpires", "userPrincipalName", "servicePrincipalName",
                  "msDS-SupportedEncryptionTypes", "unicodePwd", "lockoutTime", "primaryGroupID", "msDS-User-Account-Control-Computed",
-                 "msDS-AllowedToDelegateTo", "info", "pwmResponseSet", "employeeNumber", "scriptPath", "logonCount", "otherMailbox"], []),
+                 "msDS-AllowedToDelegateTo", "info", "pwmResponseSet", "employeeNumber", "scriptPath", "logonCount", "otherMailbox", "l", "profilePath", "homeDirectory"], []),
             new ClassDefinition("securityPrincipal", "top", [], ["sIDHistory", "tokenGroups", "sAMAccountType"], ["objectSid", "sAMAccountName"]),
             new ClassDefinition("mailRecipient", "top", [], ["thumbnailPhoto"], []),
             new ClassDefinition("computer", "user", [], ["dNSHostName", "operatingSystem", "operatingSystemVersion", "location", "msLAPS-Password", "ms-Mcs-AdmPwd"], []),
@@ -402,6 +403,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             Text("msDS-AllowedToDelegateTo", 2048, single: false), Text("dNSHostName", 2048), Text("operatingSystem", 256), Text("operatingSystemVersion", 256),
             Text("location", 1024), Text("msLAPS-Password", 1024), Text("pwmResponseSet", 65536), Text("gPLink", 1024), Text("adminDescription", 1024),
             Text("scriptPath", 260), Text("otherMailbox", 256, single: false), Text("canonicalName", 1024, constructed: true),
+            Text("l", 128), Text("profilePath", 260), Text("homeDirectory", 260),
             new AttributeDefinition("ms-Mcs-AdmPwd", "2.5.5.5", 19, true),
             new AttributeDefinition("objectClass", "2.5.5.2", 6, false),
             new AttributeDefinition("allowedAttributes", "2.5.5.2", 6, false, SystemFlags: 0x4),
@@ -412,6 +414,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new AttributeDefinition("memberOf", "2.5.5.1", 127, false, IsSystemOnly: true, LinkId: 3),
             new AttributeDefinition("managedBy", "2.5.5.1", 127, true, LinkId: 72),
             new AttributeDefinition("manager", "2.5.5.1", 127, true, LinkId: 42),
+            new AttributeDefinition("msDS-parentdistname", "2.5.5.1", 127, true, IsSystemOnly: true, SystemFlags: 0x4),
             new AttributeDefinition("seeAlso", "2.5.5.1", 127, false),
             new AttributeDefinition("instanceType", "2.5.5.9", 2, true, IsSystemOnly: true),
             new AttributeDefinition("nTSecurityDescriptor", "2.5.5.15", 66, true),

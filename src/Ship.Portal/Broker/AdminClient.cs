@@ -121,6 +121,34 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
     public Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
+    public Task<BrokerResult<AdminUserCopyTemplate>> GetCopyTemplateAsync(ClaimsPrincipal user, Guid source, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserCopyTemplate>(AdminLifecycleOperations.CopyTemplate, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(source)), cancellationToken);
+
+    /// <summary>Creates the copy; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminUserCopyResult>> CopyUserAsync(ClaimsPrincipal user, AdminUserCopyRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserCopyResult>(AdminLifecycleOperations.CopyUser, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminUpnSuffixes>> GetUpnSuffixesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUpnSuffixes>(AdminLifecycleOperations.UpnSuffixes, ShipClaims.ToSessionRequest(user), cancellationToken);
+
+    /// <summary>Renames an object; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminObjectDetails>> RenameAsync(ClaimsPrincipal user, AdminRenameRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminLifecycleResult>> MoveAsync(ClaimsPrincipal user, IEnumerable<Guid> targets, Guid destination, bool confirmSelf, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(ShipClaims.ToSessionRequest(user), [.. targets.Select(Target)], Target(destination), confirmSelf), cancellationToken);
+
+    public Task<BrokerResult<AdminDeletePreview>> GetDeletePreviewAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminLifecycleResult>> DeleteAsync(ClaimsPrincipal user, Guid id, string confirmText, bool subtree, int? confirmChildCount, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLifecycleResult>(AdminLifecycleOperations.Delete,
+            new AdminDeleteRequest(ShipClaims.ToSessionRequest(user), Target(id), confirmText, subtree, confirmChildCount), cancellationToken);
+
+    public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).

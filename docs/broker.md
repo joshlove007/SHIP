@@ -345,6 +345,13 @@ Here is a complete example with every section. Copy the parts you need:
     "ReadOnlyAttributes": [],
     "HiddenAttributes": []
   },
+  "AdminLifecycle": {
+    "AllowDelete": true,
+    "AllowSubtreeDelete": false,
+    "MaxSubtreeDelete": 500,
+    "MaxBulkMove": 100,
+    "CopyAttributes": [ "company", "department", "title", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "c", "co", "countryCode", "manager", "profilePath", "homeDirectory", "homeDrive", "scriptPath" ]
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
@@ -792,7 +799,7 @@ What the console never does, whatever AD would allow:
   from the directory; they're listed but can't be edited. Authenticators kept in the broker's files aren't attributes, so
   the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
 - **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
-  RDN attribute (renaming isn't available yet), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
+  RDN attribute (change those with **Rename**, below), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
   constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
   Members tab, where every member is checked), and binary, SID and DN-with-data values (shown only).
 - **Change critical objects:** `krbtgt` accounts, domain controllers, the domain object, `AdminSDHolder`, and containers
@@ -804,6 +811,54 @@ A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `
 `msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
 `msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
 groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
+
+### AdminLifecycle: copy, rename, move and delete
+
+The console's **More** menu on a user, group, computer, contact or OU page offers Copy (users only), Rename, Move and
+Delete; an OU's Contents tab moves several objects at once. Each runs as the signed-in admin (S4U), so Active Directory's
+own permissions decide; these settings and the rules below only narrow them. None of it is offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowDelete` | `true` | Lets admins delete users, groups, computers, contacts and empty OUs. `false` refuses every delete |
+| `AllowSubtreeDelete` | `false` | Lets admins delete an OU or container together with everything inside it |
+| `MaxSubtreeDelete` | `500` | The most objects (every level) an OU may hold to be deleted with what's inside; 1 to 5000 |
+| `MaxBulkMove` | `100` | The most objects one move takes, counted after duplicates and objects the admin can't see are dropped; 1 to 500 |
+| `CopyAttributes` | ADUC's list plus job title: `company`, `department`, `title`, `physicalDeliveryOfficeName`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co`, `countryCode`, `manager`, `profilePath`, `homeDirectory`, `homeDrive`, `scriptPath` | What a copy of a user takes from the original. Names, sign-in names, SIDs, email, phone numbers, the recovery email, passwords, security answers and authenticator secrets (`pwm*` and the attributes the policy names), photos, certificates and keys, account flags and memberships are refused here (the section doesn't load with them). Attributes `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes` name, and ones the schema doesn't let SHIP write on a user (only text, numbers and links to objects), are left out |
+
+- **Copy** opens a form filled from the original the way ADUC's Copy is: the same OU, the attributes above (profile and home
+  folder paths show the original's username as `%username%`, which becomes the new one) and the groups the original is
+  directly in that the admin can see (up to 100; the primary group isn't copied, new users start in Domain Users). The
+  admin can change or drop each before creating. Names start empty and nothing identifying is copied. The new
+  pre-Windows 2000 and sign-in names are checked the way self-registration checks them: nobody may use them, or answer to
+  them at sign-in (`name@suffix` for every UPN suffix the forest knows), and the suffix must be one of those. The user is
+  created disabled in one LDAP add, then gets its password (refused passwords, 0000052D, remove the new user again), is
+  turned on unless the admin keeps it disabled, and is added to the groups (each reported on its own). "Must change at
+  next sign-in" and "Password never expires" exclude each other. Copying a protected user or into a protected group, or
+  copying `scriptPath`, needs a recent sign-in.
+- **Rename** changes the name in the object's DN with a modify DN, and for users their first, last and display names,
+  pre-Windows 2000 name and sign-in name (groups: their pre-Windows 2000 name), checked for uniqueness like Copy. Each
+  name changes by removing the exact value read and adding the new one in one modify, so a change made meanwhile is refused
+  rather than overwritten. Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
+  pre-Windows 2000 and DNS names (renaming those in AD alone breaks the computer's trust with the domain; rename it in
+  Windows), and the admin group can't be renamed in a way that would stop `Admin:Group` finding it.
+- **Move** takes one or more objects to an OU or container picked in the tree, with a modify DN each. Never into System or
+  Domain Controllers (Users and Computers are fine). Objects SHIP never changes, objects protected from accidental deletion
+  (which Active Directory won't move either; clear that on the object's page first), and the admin group when `Admin:Group`
+  names it by DN, stay where they are and are reported; the rest move. Moving the admin's own account (or an OU holding it)
+  asks the admin to confirm first, since it can change which policies and delegated permissions apply to them.
+- **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside an OU)
+  and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
+  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
+  OU holding it). An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
+  recent sign-in and is recorded on its own (event 7201). An OU with objects inside is only deleted with
+  `AllowSubtreeDelete`, when nothing inside is critical or protected from deletion, with no more than `MaxSubtreeDelete`
+  objects, after the admin confirms the count (which must still match), and with a recent sign-in; it uses Active
+  Directory's tree delete, which stops at the first object it can't delete, so what came before it may already be gone.
+  Deleting a protected account needs a recent sign-in too.
+- Events 7201 to 7205 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
+  passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
+  and the rest of the console don't depend on it.
 
 ### People: finding colleagues
 
@@ -1151,7 +1206,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
-| 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, or copying, renaming, moving or deleting objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7201 | Information | An admin copied a user, renamed, moved or deleted an object, or cleared its protection from accidental deletion: the action and the object's name, objectGUID and DN (for a copy, the new user and the original), never values or passwords |
+| 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, the typed name or count didn't match, too many objects, or Active Directory said no) |
+| 7203 | Warning | Active Directory refused creating, renaming, moving or deleting an object, or clearing its protection, with its result code and message |
+| 7204 | Warning | A copy or rename only partly applied: the new user stays disabled or wasn't added to a group, or the other names changed but the DN didn't |
+| 7205 | Critical | A copied user couldn't be removed again after its password was refused. Delete it by hand (it's disabled and has no password) |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
