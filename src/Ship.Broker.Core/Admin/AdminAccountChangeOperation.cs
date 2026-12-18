@@ -7,8 +7,8 @@ namespace Ship.Broker.Core.Admin;
 /// <summary>
 /// <see cref="AdminAccountOperations.Change"/>: applies the Account tab's changes as the admin. Attribute changes go in one
 /// LDAP modify; account options are swapped bit by bit on the exact value read (delete it, add the new one, which Active
-/// Directory refuses if it changed meanwhile), read again and retried a few times. "User cannot change password" is a
-/// change to the account's permissions, made after the attributes.
+/// Directory refuses if it changed meanwhile), then read again, checked again (critical, protected) and retried a few
+/// times. "User cannot change password" is a change to the account's permissions, made after the attributes.
 /// </summary>
 public sealed partial class AdminAccountChangeOperation(
     AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, ILogger<AdminAccountChangeOperation> logger) : IBrokerOperation
@@ -53,6 +53,24 @@ public sealed partial class AdminAccountChangeOperation(
         var attributesChanged = false;
         for (var attempt = 1; ; attempt++)
         {
+            // After a conflict the account is read and checked again like the first time (it may have become critical, or
+            // protected, meanwhile), and only then planned and written again.
+            if (attempt > 1)
+            {
+                var reread = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken);
+                var again = reread is null ? actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound)
+                    : reread.Details.Summary.Kind != AdminObjectKind.User ? actions.Refuse(request, admin, action, reread, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user")
+                    : actions.Check(request, admin, reread, action, needsRecentSignIn: false);
+                if (again is not null)
+                {
+                    return permissionsChanged
+                        ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                        : again;
+                }
+
+                state = reread!;
+            }
+
             if (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is not { } read)
             {
                 return permissionsChanged

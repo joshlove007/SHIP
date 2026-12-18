@@ -43,6 +43,7 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
     ];
 
     private const long UseDesKeyOnly = 0x200000;
+    private const long AccountDisabled = 0x2;
     private const long DontExpirePassword = PasswordFlags.DontExpirePassword;
 
     /// <summary>
@@ -69,6 +70,12 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         public static Plan Refused(string code, string message, string reason) => new([], null, false, [], [], (code, message, reason));
     }
 
+    private const string UnreadableOptions = "SHIP couldn't read this account's options (userAccountControl), so it can't show or change them.";
+
+    /// <summary>The account's userAccountControl, or null when it's missing or can't be read (then nothing is decided from it).</summary>
+    private static long? OptionsFlags(AdminSheetSource source) =>
+        DirectoryText.AccountAttributeText.UserAccountControl(source.Head.Text(AdminAccountFields.Options)) is { } flags ? flags : null;
+
     /// <summary>The user's Account tab as <paramref name="admin"/> can read it; null when the user isn't there (or not visible).</summary>
     public async Task<Read?> ReadAsync(AdminSession admin, AdminTarget target, CancellationToken cancellationToken)
     {
@@ -85,7 +92,9 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
     private AdminAccountTab Describe(AdminSession admin, AdminSheetSource source, bool? cannotChange)
     {
         var values = source.Values;
-        var flags = source.Head.Number(AdminAccountFields.Options) ?? 0;
+        // A userAccountControl that can't be read is shown as disabled (the strict reading) and can't be changed here.
+        var readFlags = OptionsFlags(source);
+        var flags = readFlags ?? AccountDisabled;
         var encryption = values.Number(AdminAccountFields.EncryptionTypes);
         var neverRead = objects.Rules.NeverRead;
         var readOnly = policy.CurrentValue.ReadOnly;
@@ -114,6 +123,12 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         if (permissions is not null)
         {
             locked[AdminAccountFields.CannotChangePassword] = permissions;
+        }
+
+        if (readFlags is null && note is null)
+        {
+            locked[AdminAccountFields.Options] = UnreadableOptions;
+            locked[AdminAccountFields.MustChangePassword] = UnreadableOptions;
         }
 
         var hours = values.Bytes(AdminAccountFields.LogonHours);
@@ -158,6 +173,10 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
 
         var optionChanges = Delta(OptionBits, seen.Options, wanted.Options);
         var encryptionChanges = Delta(EncryptionBits, seen.Options, wanted.Options);
+        if (OptionsFlags(read.Source) is null && (optionChanges.Count > 0 || seen.MustChangePassword != wanted.MustChangePassword))
+        {
+            return Plan.Refused(AdminErrorCodes.AccessDenied, UnreadableOptions, "userAccountControl can't be read");
+        }
         var mustChange = seen.MustChangePassword != wanted.MustChangePassword;
         var expires = seen.AccountExpires != wanted.AccountExpires;
         var wantedHours = AccountRestrictions.NormalizeLogonHours(wanted.LogonHours);

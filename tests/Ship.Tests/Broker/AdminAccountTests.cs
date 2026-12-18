@@ -80,6 +80,40 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task An_account_that_became_protected_meanwhile_is_checked_again_before_the_retry()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        // Changing "Log on to" on an ordinary account needs no recent sign-in; any change to a protected one does.
+        _time.Advance(TimeSpan.FromMinutes(16));
+        // Between SHIP's read and its write someone adds Ann to Domain Admins, and the write conflicts.
+        _directory.BeforeNextModify = () => Set(Ann, "adminCount", "1");
+        _directory.NextModifyOutcome = AdminChangeOutcome.Conflict;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Workstations = ["WS-ANN"] });
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, response.ErrorCode);
+        Assert.Single(Modifies());
+        Assert.Null(Value(Ann, "userWorkstations"));
+    }
+
+    [Fact]
+    public async Task An_unreadable_userAccountControl_shows_the_account_disabled_and_locks_its_options()
+    {
+        Set(Ann, "userAccountControl", "not-a-number");
+        var session = await SignInAsync();
+
+        var tab = await TabAsync(session, Ann);
+        var response = await ChangeAsync(session, Ann, tab.State, tab.State with { Options = tab.State.Options with { Disabled = false } });
+
+        Assert.True(tab.State.Options.Disabled);
+        Assert.Contains(AdminAccountFields.Options, tab.Locked.Keys);
+        Assert.Contains(AdminAccountFields.MustChangePassword, tab.Locked.Keys);
+        Assert.NotNull(response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task Options_change_bit_by_bit_on_the_value_read_now_so_a_change_made_meanwhile_is_kept()
     {
         var session = await SignInAsync();
