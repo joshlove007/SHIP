@@ -71,7 +71,7 @@ exist yet). The broker reads it at startup: restart the service after a change (
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console) stay off until you turn them on.
+  (registration, recovery, the admin console, Entra sign-in) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: a plain
   string where a list belongs is refused rather than guessed at.
 - If a setting can't be read (for example `"Enabled": "yes"`), requests that need that section fail, and event 2006 in the
@@ -111,6 +111,14 @@ Here is a complete example with every section. Copy the parts you need:
     "Group": "SHIP Admins",
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true
+  },
+  "EntraSignIn": {
+    "Enabled": true,
+    "TenantId": "00000000-0000-0000-0000-000000000000",
+    "ClientId": "11111111-1111-1111-1111-111111111111",
+    "AccountMatching": "OnPremisesSid",
+    "AllowedGroups": [],
+    "RequireMfa": false
   }
 }
 ```
@@ -218,6 +226,41 @@ Being in the group only opens the console. Every search, read and change runs as
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
 change and refusal.
 
+### EntraSignIn: sign in with Microsoft
+
+Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
+registration in your tenant; [entra.md](entra.md) walks through it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns Entra sign-in on. It also needs `TenantId` and `ClientId` |
+| `TenantId` | none | The directory (tenant) ID, a GUID. Only tokens issued by this tenant are accepted |
+| `ClientId` | none | The application (client) ID of SHIP's app registration, a GUID. Only tokens issued to this app are accepted |
+| `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the UPN), or `UserPrincipalName` (the `upn` claim, else `preferred_username`, matched exactly to `userPrincipalName`) |
+| `AllowedGroups` | `[]` (everyone) | AD groups (sAMAccountName or distinguished name) whose members may sign in with Entra. Nested membership counts |
+| `RequireMfa` | `false` | Only accepts tokens whose `amr` claim contains `mfa`. Needs the `amr` optional claim; Conditional Access is the better place to require MFA, and this is a second check |
+
+**Network:** the DC needs outbound HTTPS (TCP 443) to `login.microsoftonline.com`. The broker fetches the tenant's signing
+keys from there (`/<tenant id>/v2.0/.well-known/openid-configuration` and the key set it names), keeps them for 12 hours,
+and fetches them again early, at most every 5 minutes, when a token is signed with a key it doesn't have yet. If Microsoft
+can't be reached it keeps using the keys it has; without any, Entra sign-ins fail (event 1104) and passwords keep working.
+
+How it's protected:
+
+- **The broker checks the token, not the portal.** The portal only passes on the ID token it got from Microsoft. The broker
+  verifies the RS256 signature against the tenant's keys, the issuer and `tid` against `TenantId`, the audience against
+  `ClientId`, the lifetime (2 minutes of clock skew, issued within the last 10 minutes), and the nonce. Guest and other
+  external accounts (tokens with an `idp` claim) are refused, and each token signs in once.
+- **Bound to one browser session.** The nonce is derived from the portal session the ticket will belong to, so a token
+  copied from somewhere can't open a session for anyone else, not even through a compromised portal.
+- **Same rules as a password.** Disabled accounts, the built-in Administrator, Guest and krbtgt, and computer accounts can't
+  sign in; after 10 refused Entra sign-ins in 15 minutes an account is throttled (shared with password sign-in).
+- **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's
+  `ProtectedActionMaxSignInAge` applies to Entra sign-ins too. Signing in again for a protected action makes Microsoft ask
+  for credentials again. A token without `auth_time` never counts as recent.
+- Events 1101 to 1105 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
+  matched) and never contain the token.
+
 ## 6. Mail password
 
 The SMTP password is **not** in `policy.json`. Store it from an elevated PowerShell window on the DC, then send a test
@@ -247,6 +290,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1005 | Information | Password changed by its owner |
 | 1006 | Warning | Password change refused, with the reason |
 | 1007 | Warning | Windows refused the password change with an unexpected error |
+| **1100s** | | **Sign in with Microsoft Entra ID** |
+| 1101 | Information | Signed in with Entra ID, with how the account was matched |
+| 1102 | Warning | Entra sign-in refused for an account (or an Entra UPN), with the reason (no matching AD account, account may not use SHIP, not in `AllowedGroups`, no MFA, throttled) |
+| 1103 | Warning | An ID token was rejected, with the check it failed (signature, issuer, tenant, audience, lifetime, nonce, guest account, already used) |
+| 1104 | Error | The tenant's signing keys couldn't be fetched from `login.microsoftonline.com`, including the exception |
+| 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -310,5 +359,9 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
   from the DC to the CA's CRL host (for Let's Encrypt, `*.lencr.org`). Don't pin certificates to work around it.
 - **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused).
+- **Sign in with Microsoft fails**: event 1104 means the DC can't reach `login.microsoftonline.com`; 1103 usually means a
+  wrong `TenantId` or `ClientId` or a DC clock that's off; 1102 *no AD account matches its on-premises SID* means the
+  `onprem_sid` optional claim is missing from the app registration or the user isn't synced. [entra.md](entra.md#troubleshooting)
+  has more.
 - To pair with a different portal, run `enroll` again with a new command. To pair a different broker with the portal,
   delete `broker.json` from the portal's config folder and restart the container (an admin option in the UI will replace this).

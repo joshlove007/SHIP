@@ -47,12 +47,12 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 
 | Flow | Proof the broker checks | Acts as |
 |---|---|---|
-| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, `onprem_sid`) | n/a, the broker issues a signed session ticket |
+| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, nonce, `onprem_sid`; see below) | n/a, the broker issues a signed session ticket |
 | Change own password | Session ticket + current password | the user |
 | Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the gMSA |
 | Forgot password | One-time code generated and sent **by the broker** to the recovery address stored in AD | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
 | New user registration | Optional email verification and optional admin approval (both configurable) | `SHIP-SelfService` gMSA (create users in the registration OU only) |
-| Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (later: a recent Entra sign-in with MFA) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
+| Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (a password, or an Entra sign-in whose `auth_time` is recent) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
 
 Because admin actions run as the admin's own identity, SHIP never needs Domain Admin rights of its own and never
 re-implements AD permission checks. If someone can do it in ADUC, they can do it in SHIP, and nothing more.
@@ -60,6 +60,25 @@ re-implements AD permission checks. If someone can do it in ADUC, they can do it
 Protected accounts (`adminCount=1`, for example Domain Admins) are never reachable through the anonymous flows: the
 gMSA's delegated rights don't apply to them because AD's AdminSDHolder process resets their permissions. Admins
 resetting other admins happens through the admin console as the signed-in admin, and can be turned off.
+
+## Why the broker checks Entra tokens
+
+"Sign in with Microsoft" uses the OpenID Connect authorization code flow. The browser side has to run on the portal (it's
+the site Microsoft redirects back to, and it holds the credential that redeems codes), but the portal is the part SHIP
+assumes can be taken over. So the portal never tells the broker who signed in. It passes on the raw ID token, and the broker
+checks it as if it came from a stranger:
+
+- The token is signed by Microsoft. The broker fetches the tenant's signing keys from `login.microsoftonline.com` itself,
+  over HTTPS, so a portal can't hand it a key of its own choosing. The issuer, `tid` and audience must be the tenant and app
+  in the broker's own policy, and the token must be current.
+- The nonce is derived from the portal session the ticket will belong to. A portal (honest or not) can only turn a token
+  into a session for the browser session that started that sign-in, and each token works once.
+- The AD account comes from the token's `onprem_sid`, the objectSid Entra Connect synced, looked up by the broker. A user
+  principal name is only used when the policy allows it.
+
+What a stolen portal can do with this is what it can do with passwords: ask, and fail without real proof. What the portal
+holds for Entra (a certificate that lets it redeem codes for SHIP's app registration) can't sign anyone in by itself,
+because redeeming a code needs a person to sign in at Microsoft first, and gives no access to Microsoft Graph or to AD.
 
 ## The broker channel
 
@@ -94,8 +113,9 @@ stored. The wizard then:
 ## Data and configuration
 
 - Portal configuration is plain, non-secret JSON in `/config` (forms, branding, enabled features, OUs). It can live in git.
-- The portal's private files in `/config/keys` are created with mode `0600`: the channel key and the ASP.NET data
-  protection keys for cookies. Neither can change AD.
+- The portal's private files in `/config/keys` are created with mode `0600`: the channel key, the ASP.NET data
+  protection keys for cookies, and the certificate that lets the portal redeem Entra sign-in codes. None of them can change
+  AD.
 - No automatic configuration backups are written. Export is an explicit admin action, and exports never contain keys.
 - Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC, in
   `C:\ProgramData\SHIP Broker\policy.json`. [broker.md](broker.md#5-policy-policyjson) documents every setting.

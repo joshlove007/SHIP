@@ -30,6 +30,7 @@ Ship.Broker.Core/
   OneTimeCodes/    codes the broker mails to prove someone reads a mailbox
   DirectoryText/   LDAP filter and DN escaping, login names, photo data URLs
   Passwords/       sign-in with a password, password changes, CredentialGate, SignInThrottle
+  Entra/           sign-in with Microsoft Entra ID: token checks, signing keys, account matching
   Registration/    self-registration
   Recovery/        forgotten passwords
   Profile/         reading and editing your own profile and photo
