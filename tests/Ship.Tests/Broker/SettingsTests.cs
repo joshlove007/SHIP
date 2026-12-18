@@ -297,6 +297,28 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_recovery_profile_group_that_isnt_in_the_directory_is_refused_and_check_a_user_says_why()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true, "Profiles": [ { "Name": "Staff", "Groups": [ "Domain Userz" ], "SecurityQuestions": "Required" } ] } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        var saved = await SaveAsync(session, "Recovery", new Dictionary<string, object?>
+        {
+            ["Enabled"] = true,
+            ["Profiles"] = new object[] { new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Domain Users", "Domain Userz" } } },
+        });
+        var check = (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Recovery", RecoveryProfileCheckAction.Key, "josh.lovelace")))
+            .PayloadAs<SettingsActionResult>()!;
+
+        Assert.False(saved.Saved);
+        var error = Assert.Single(saved.Errors);
+        Assert.Equal("Profiles[0].Groups", error.Field);
+        Assert.Contains("Domain Userz", error.Message, StringComparison.Ordinal);
+        Assert.False(check.Succeeded);
+        Assert.Contains("the group 'Domain Userz' in the recovery profile 'Staff' wasn't found", check.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Check_a_user_shows_the_profile_or_why_there_is_none_and_the_answer_key_status()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true, "EmailCode": "Off", "SecurityQuestions": "Required" }, "SecurityQuestions": { "Enabled": true } }""");

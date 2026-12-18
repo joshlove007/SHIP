@@ -700,6 +700,35 @@ public class RecoveryProfileTests
         Assert.Equal(1, _directory.GroupLookups);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_profile_group_that_isnt_found_refuses_recovery_rather_than_falling_through_to_a_weaker_profile(bool typoFirst)
+    {
+        // A stricter profile for staff, with the group misspelled; everyone else gets the default (a code by email).
+        var (typo, good) = typoFirst ? (0, 1) : (1, 0);
+        _policy[$"Recovery:Profiles:{typo}:Name"] = "Staff";
+        _policy[$"Recovery:Profiles:{typo}:Groups:0"] = "Domain Userz";
+        _policy[$"Recovery:Profiles:{typo}:SecurityQuestions"] = "Required";
+        _policy[$"Recovery:Profiles:{good}:Name"] = "Users";
+        _policy[$"Recovery:Profiles:{good}:Groups:0"] = "Domain Users";
+
+        var start = await StartAsync("josh.lovelace");
+
+        Assert.True(start.Success, start.ErrorMessage);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6107 && record.Message.Contains("Domain Userz", StringComparison.Ordinal));
+        if (typoFirst)
+        {
+            Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+            Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains("'Domain Userz'", StringComparison.Ordinal));
+        }
+        else
+        {
+            // A profile after the one that matched can't change the outcome.
+            Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        }
+    }
+
     [Fact]
     public async Task Answers_never_reach_the_log_or_ToString()
     {

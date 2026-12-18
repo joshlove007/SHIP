@@ -403,7 +403,9 @@ How it's protected:
 - **Directory errors look like any other refusal.** If looking up the account, the groups the profiles name, or the
   stored answers fails, the request gets the same answer after the same time as an ineligible account (decoy questions,
   no code), and events 6012, 6115 or 6116 record it. A failed group lookup refuses recovery rather than falling through
-  to another profile that might ask for less.
+  to another profile that might ask for less, and so does a group that isn't in the directory: while a profile names one,
+  accounts that profile (or one listed before it) would decide on can't recover, and event 6107 names the group.
+  Settings refuses to save a profile with such a group, and **Check a user** says which group is missing.
 
 ### SecurityQuestions: security questions
 
@@ -718,7 +720,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6104 | Information | A user saved their security questions |
 | 6105 | Warning | Saving security questions refused, with the reason (old sign-in, a broken rule, the store refused) |
 | 6106 | Information | The user can't write the answers attribute, so the broker wrote it on their own entry |
-| 6107 | Warning | A group a recovery profile names wasn't found |
+| 6107 | Warning | A group a recovery profile names wasn't found, so recovery is refused for the accounts that profile (or an earlier one) would decide on |
 | 6108 | Error | A user's stored answers couldn't be read (damaged, or a format SHIP doesn't know) |
 | 6109 | Error | Sending the notice about wrong answers failed |
 | 6110 | Information | Security questions were shown during recovery: the account's own, or decoys and why |
