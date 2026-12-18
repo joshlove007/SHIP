@@ -53,7 +53,9 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             blocker?.Message,
             policy.AllowSubtreeDelete || (inside.Any && !AdminObjectText.IsContainer(summary.Kind)),
             [.. blockers.Select(item => item.Message)],
-            blockers is [var only] && only == OwnProtection);
+            blockers is [var only] && only == OwnProtection,
+            state.Details.MemberOfTruncated || actions.Objects.Rules.NeverRead.Contains("memberOf"),
+            state.Details.Group is { } group && (group.MemberCountTruncated || actions.Objects.Rules.NeverRead.Contains("member")));
         return new Plan(preview, blocker);
     }
 

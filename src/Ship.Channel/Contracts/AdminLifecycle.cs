@@ -172,6 +172,8 @@ public sealed record AdminLifecycleResult(IReadOnlyList<AdminLifecycleOutcome> O
 /// <param name="SubtreeAllowed">Whether the policy lets this console delete an OU together with what's inside.</param>
 /// <param name="Blockers">Every reason SHIP won't delete it (<paramref name="Blocker"/> is the first).</param>
 /// <param name="OnlyProtectionBlocks">Its own protection from accidental deletion is the only reason: clearing it would let it be deleted.</param>
+/// <param name="MemberOfTruncated">It's in more groups than SHIP read (or its groups are hidden): <paramref name="MemberOfCount"/> is a lower bound.</param>
+/// <param name="MemberCountTruncated">The group has more members than SHIP read (or they're hidden): <paramref name="MemberCount"/> is a lower bound.</param>
 public sealed record AdminDeletePreview(
     AdminObjectSummary Target,
     string ConfirmText,
@@ -186,7 +188,9 @@ public sealed record AdminDeletePreview(
     string? Blocker,
     bool SubtreeAllowed,
     IReadOnlyList<string>? Blockers = null,
-    bool OnlyProtectionBlocks = false);
+    bool OnlyProtectionBlocks = false,
+    bool MemberOfTruncated = false,
+    bool MemberCountTruncated = false);
 
 /// <summary>Payload of <see cref="AdminLifecycleOperations.Delete"/>.</summary>
 /// <param name="ConfirmText">The object's name, typed by the admin.</param>

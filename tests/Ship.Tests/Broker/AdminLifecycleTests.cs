@@ -396,6 +396,21 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_delete_preview_says_when_its_membership_counts_are_only_part()
+    {
+        _directory.ValueLimits["memberOf"] = 0;
+        var session = await SignInAsync();
+
+        var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(Ann)));
+        _directory.ValueLimits.Clear();
+        var whole = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(Ann)));
+
+        Assert.True(preview.MemberOfTruncated);
+        Assert.False(whole.MemberOfTruncated);
+        Assert.True(whole.MemberOfCount > 0);
+    }
+
+    [Fact]
     public async Task An_object_whose_protection_cant_be_read_is_neither_moved_nor_deleted()
     {
         _directory.Object(Ann).ProtectedFromDeletion = null;
