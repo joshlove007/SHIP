@@ -111,13 +111,15 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console |
+| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199, the portal's remote
-install ("Install it for me") 3300 to 3399 (the portal writes those to its own log; list them in broker.md all the same),
-direct LDAP mode 3200 to 3299 and the PWM import 8100 to 8199.
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199, direct LDAP mode
+3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
+its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
+the events they both write (for example 7005 when the directory refuses an admin change).
 
 ## Settings
 
