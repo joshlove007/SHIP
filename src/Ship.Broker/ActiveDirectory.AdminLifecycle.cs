@@ -9,7 +9,8 @@ using Ship.Broker.Core.DirectoryText;
 
 namespace Ship.Broker;
 
-// Copying users and renaming, moving and deleting objects. Changes run as the signed-in admin (S4U), so Active Directory's
+// Renaming, moving and deleting objects, and the name checks Copy and Rename make (a copy is created like a new user, in
+// ActiveDirectory.AdminCreate.cs). Changes run as the signed-in admin (S4U), so Active Directory's
 // own permissions decide. The name check, the UPN suffixes and what's inside an object are read as the broker, so a name in
 // use, or an object inside an OU, that the admin can't see still counts. Targets are named by objectGUID; the containers and
 // DNs passed in were read as the admin by the broker core, never taken from the portal.

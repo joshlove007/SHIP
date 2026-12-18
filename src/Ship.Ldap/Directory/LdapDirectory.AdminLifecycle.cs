@@ -4,7 +4,7 @@ using Ship.Broker.Core.AdminLifecycle;
 
 namespace Ship.Ldap.Directory;
 
-// Copying users and renaming, moving and deleting objects run as the admin through S4U, so Active Directory's own permissions
+// Renaming, moving and deleting objects (and the name checks for Copy) run as the admin through S4U, so Active Directory's own permissions
 // decide. Direct LDAP can't act as the admin, and these build on the object pages that aren't offered here (see
 // LdapDirectory.AdminObjects.cs), so the broker core refuses them before any of these is called.
 internal sealed partial class LdapDirectory : IAdminLifecycleDirectory

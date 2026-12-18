@@ -7,7 +7,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 
 /// <summary>
 /// The shared path of copying, renaming, moving and deleting: the admin check, reading targets as the admin, the
-/// critical-object, protected-account and recent sign-in rules, and the audit events (7201 to 7205), which name the
+/// critical-object, protected-account and recent sign-in rules, and the audit events (7201 to 7204), which name the
 /// admin, the action and the object by name, objectGUID and DN, never attribute values or passwords.
 /// </summary>
 public sealed partial class AdminLifecycleActions(

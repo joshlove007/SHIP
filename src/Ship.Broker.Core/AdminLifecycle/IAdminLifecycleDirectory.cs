@@ -3,7 +3,8 @@ using Ship.Broker.Core.Admin;
 namespace Ship.Broker.Core.AdminLifecycle;
 
 /// <summary>
-/// The directory side of copying users and renaming, moving and deleting objects. Changes run as the admin (S4U), so Active
+/// The directory side of renaming, moving and deleting objects, and the name checks Copy and Rename make (a copy itself is
+/// created through IAdminCreateDirectory, like a new user). Changes run as the admin (S4U), so Active
 /// Directory's own permissions decide; the name checks, the list of UPN suffixes and what's inside an object are read with
 /// the broker's rights, so a name in use, or an object inside an OU, that the admin can't see still counts. What may be done,
 /// to what, is decided in the core.
