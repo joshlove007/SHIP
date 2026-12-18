@@ -6,8 +6,9 @@ namespace Ship.Broker.Core.Questions;
 /// for <see cref="SecurityQuestionsPolicy.LockoutDuration"/>, right or wrong.
 /// </summary>
 /// <remarks>
-/// Counters are kept only for existing accounts (by SID), so made-up usernames can't fill the table. If it is full of live
-/// counters anyway, answers are refused (fail closed).
+/// A try is reserved before the answers are checked and only given back when they were right, so requests sent at the
+/// same time can't share what's left of the budget. Counters are kept only for existing accounts (by SID), so made-up
+/// usernames can't fill the table. If it is full of live counters anyway, answers are refused (fail closed).
 /// </remarks>
 public sealed class QuestionsThrottle(TimeProvider timeProvider)
 {
@@ -16,18 +17,8 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>False while the account is paused after too many wrong answers.</summary>
-    public bool IsAllowed(string sid)
-    {
-        var now = timeProvider.GetUtcNow();
-        lock (_gate)
-        {
-            return !_entries.TryGetValue(sid, out var entry) || entry.LockedUntil is not { } until || until <= now;
-        }
-    }
-
-    /// <summary>Counts a wrong try. True when this one started a pause (so the owner can be told, once).</summary>
-    public bool RecordFailure(string sid, int maxWrongAnswers, TimeSpan lockout)
+    /// <summary>Takes one try from the account's budget; false while it is paused or the budget is used up.</summary>
+    public bool TryReserve(string sid, int maxWrongAnswers, TimeSpan lockout)
     {
         var now = timeProvider.GetUtcNow();
         lock (_gate)
@@ -42,19 +33,33 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
                 entry = new Entry(0, now, null);
             }
 
-            var count = entry.Count + 1;
-            if (count >= maxWrongAnswers && entry.LockedUntil is null)
+            if (entry.LockedUntil is not null || entry.Count >= maxWrongAnswers)
             {
-                _entries[sid] = new Entry(count, entry.WindowStart, now + lockout);
-                return true;
+                return false;
             }
 
-            _entries[sid] = entry with { Count = count };
-            return false;
+            _entries[sid] = entry with { Count = entry.Count + 1 };
+            return true;
         }
     }
 
-    /// <summary>Forgets the count after correct answers.</summary>
+    /// <summary>The reserved try was wrong. True when it used up the budget and started a pause (so the owner can be told, once).</summary>
+    public bool RecordFailure(string sid, int maxWrongAnswers, TimeSpan lockout)
+    {
+        var now = timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(sid, out var entry) || entry.LockedUntil is not null || entry.Count < maxWrongAnswers)
+            {
+                return false;
+            }
+
+            _entries[sid] = entry with { LockedUntil = now + lockout };
+            return true;
+        }
+    }
+
+    /// <summary>Forgets the count after correct answers (or new ones).</summary>
     public void Reset(string sid)
     {
         lock (_gate)
@@ -62,7 +67,6 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
             _entries.Remove(sid);
         }
     }
-
     /// <returns>True if room was made.</returns>
     private bool Prune(DateTimeOffset now, TimeSpan lockout)
     {

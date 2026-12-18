@@ -66,13 +66,17 @@ public sealed partial class SecurityQuestions(
 
     /// <summary>
     /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
-    /// from the admin's list the same way every time for that username, so they look like a real account's.
+    /// from the admin's list the same way every time, so they look like a real account's. They depend only on the name
+    /// before any "@", never on whether an account was found, so comparing spellings (jdoe, jdoe@example.com,
+    /// jdoe@anything.else) says nothing about whether jdoe exists.
     /// </summary>
     public IReadOnlyList<string> Decoys(string login)
     {
         ArgumentNullException.ThrowIfNull(login);
+        var at = login.IndexOf('@', StringComparison.Ordinal);
+        var seed = "decoy\n" + (at > 0 ? login[..at] : login).ToUpperInvariant();
         var pool = Policy.Pool.Count >= Policy.EffectiveQuestionsToAsk ? Policy.Pool : new SecurityQuestionsPolicy().Pool;
-        return [.. Shuffle(pool, "decoy\n" + login.ToUpperInvariant()).Take(Policy.EffectiveQuestionsToAsk)];
+        return [.. Shuffle(pool, seed).Take(Policy.EffectiveQuestionsToAsk)];
     }
 
     /// <summary>

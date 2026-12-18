@@ -211,18 +211,24 @@ How it's protected:
 - **Questions without telling who has them.** When a profile lets an account start with questions (its `EmailCode` isn't
   `Required`), asking for the questions always returns `SecurityQuestions:QuestionsToAsk` questions after the same time:
   the account's own when it can use them, otherwise decoys from the admin's list, picked with a key only the broker has
-  so the same username always gets the same ones. Answers to decoys fail with the same message as wrong answers. When a
-  profile requires the code, the account's questions only come back after a correct code, so its questions are never
-  shown to someone who hasn't read its mailbox. The questions asked are also picked once per set of answers, so asking
-  again can't be used to wait for easier ones.
+  from the name typed (before any `@`), so the same name always gets the same ones whether or not the account exists.
+  Answers to decoys fail with the same message as wrong answers. When a profile requires the code, the account's
+  questions only come back after a correct code, so its questions are never shown to someone who hasn't read its
+  mailbox. The questions asked are also picked once per set of answers, so asking again can't be used to wait for easier
+  ones. Two limits remain, and they're why admin profiles should require the code: someone who compares spellings of the
+  same name (`jdoe` and `jdoe@example.com`) can tell an account that starts with its own questions from one that gets
+  decoys, and questions that aren't in the admin's list (users' own, or ones imported from PWM) can't be decoys. Put the
+  questions you used in PWM in `SecurityQuestions:Questions`.
 - **What a profile asks is checked by the broker.** A code or correct answers are remembered for that browser session and
   account for 15 minutes; the reset token is only issued once the profile is satisfied. Everything is checked again right
   before the reset, including the profile.
 - **Codes:** 8 digits, valid 15 minutes, 5 wrong tries, one active code per account (a new request replaces it, at most once
   a minute). Codes only exist in the broker's memory, as keyed hashes. Restarting the broker cancels them.
 - **Wrong answers:** each account gets `SecurityQuestions:MaxWrongAnswers` wrong tries before answers are refused for
-  `SecurityQuestions:LockoutDuration`, right or wrong (with the same message, so the pause doesn't reveal the account). The
-  recovery email, if there is one, is told once when that happens. This budget is separate from sign-in.
+  `SecurityQuestions:LockoutDuration`, right or wrong (with the same message, so the pause doesn't reveal the account). A
+  try is reserved before the answers are checked, so parallel requests can't get around the limit. The recovery email, if
+  there is one, is told once when a pause starts. This budget is separate from sign-in. A profile always needs at least
+  one right answer, whatever `CorrectAnswersRequired` says.
 - **Reset:** a satisfied profile gives the portal a reset token that works once, for 10 minutes, only in the browser
   session that proved it and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes,
   and each visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor

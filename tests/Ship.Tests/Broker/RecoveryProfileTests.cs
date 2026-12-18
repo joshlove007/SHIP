@@ -158,6 +158,48 @@ public class RecoveryProfileTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6110 && record.Message.Contains("decoys", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Decoys_dont_change_with_how_the_username_is_spelled()
+    {
+        QuestionsOnly();
+
+        var unknown = await QuestionsAsync("nobody.here");
+        var known = await QuestionsAsync("no.answers");
+
+        Assert.Equal(unknown, await QuestionsAsync("nobody.here@example.test"));
+        Assert.Equal(unknown, await QuestionsAsync(@"EXAMPLE\Nobody.Here"));
+        Assert.Equal(known, await QuestionsAsync("no.answers@example.test"));
+        Assert.Equal(known, await QuestionsAsync("no.answers@somewhere.else"));
+    }
+
+    [Fact]
+    public async Task A_profile_asking_for_zero_right_answers_still_needs_one()
+    {
+        QuestionsOnly();
+        _policy["Recovery:CorrectAnswersRequired"] = "0";
+
+        var answered = await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace"), _ => "wrong");
+
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
+    }
+
+    [Fact]
+    public void Tries_in_flight_count_against_the_wrong_answer_budget()
+    {
+        var throttle = new QuestionsThrottle(_time);
+        var sid = FakeDirectory.Josh.Sid;
+
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.False(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.RecordFailure(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.False(throttle.RecordFailure(sid, 3, TimeSpan.FromMinutes(30)));
+
+        _time.Advance(TimeSpan.FromMinutes(30));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+    }
+
     [Theory]
     [InlineData("josh.lovelace")]
     [InlineData("nobody.here")]

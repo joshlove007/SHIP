@@ -63,7 +63,6 @@ public sealed partial class RecoveryAnswerOperation(
         }
 
         var account = candidate!.Account;
-        throttle.Reset(account.Sid);
         var state = progress.Record(input.PortalSessionId, account.Sid, questions: true, usedPwmAnswers: format == ResponseFormat.Pwm);
         LogAnswersAccepted(logger, account.SamAccountName, match.Profile!.Name, format == ResponseFormat.Pwm ? "PWM" : "SHIP");
         return await flow.ContinueAsync(request, candidate, match.Profile, state, input.PortalSessionId, cancellationToken);
@@ -86,15 +85,16 @@ public sealed partial class RecoveryAnswerOperation(
             reason = $"its recovery profile '{profile.Name}' asks for the emailed code first";
         }
 
-        if (reason is null && !throttle.IsAllowed(candidate!.Account.Sid))
-        {
-            reason = "answers are paused after too many wrong ones";
-        }
-
         var asked = reason is null ? await flow.QuestionsAsync(candidate!, profile!, cancellationToken) : null;
         if (reason is null && asked is null)
         {
             reason = "not enough security answers set up";
+        }
+
+        // Reserved before checking, so parallel requests can't all slip under the limit.
+        if (reason is null && !throttle.TryReserve(candidate!.Account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
+        {
+            reason = "answers are paused after too many wrong ones";
         }
 
         if (reason is not null)
@@ -106,13 +106,15 @@ public sealed partial class RecoveryAnswerOperation(
 
         var (questionsAsked, format) = asked!.Value;
         var correct = questions.CountCorrect(questionsAsked, typed);
-        var needed = Math.Min(profile!.CorrectAnswersRequired, questionsAsked.Count);
+        // At least one, whatever the policy says: zero would let any answers through.
+        var needed = Math.Clamp(profile!.CorrectAnswersRequired, 1, questionsAsked.Count);
+        var account = candidate!.Account;
         if (correct >= needed && questionsAsked.All(response => typed.ContainsKey(response.Question)))
         {
+            throttle.Reset(account.Sid);
             return (null, format);
         }
 
-        var account = candidate!.Account;
         if (throttle.RecordFailure(account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
         {
             LogPaused(logger, account.SamAccountName, policy.MaxWrongAnswers, (int)Math.Ceiling(policy.LockoutDuration.TotalMinutes));
