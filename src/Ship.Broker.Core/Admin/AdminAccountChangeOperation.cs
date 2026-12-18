@@ -49,23 +49,43 @@ public sealed partial class AdminAccountChangeOperation(
         }
 
         AdminAccountTabs.Plan plan;
+        var permissionsChanged = false;
+        var attributesChanged = false;
         for (var attempt = 1; ; attempt++)
         {
             if (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is not { } read)
             {
-                return actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);
+                return permissionsChanged
+                    ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the account disappeared before the other changes.")
+                    : actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);
             }
 
             plan = AdminAccountTabs.PlanChange(read, input.Seen, input.Wanted);
             if (plan.Refusal is { } refused)
             {
-                return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
+                return permissionsChanged
+                    ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                    : actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
             }
 
             action = $"change account settings ({string.Join(", ", plan.Changes)})";
             if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
             {
                 return stale;
+            }
+
+            // Letting the user change their password again goes first, and turning it off last (below): if the permissions
+            // can't be changed, the account never ends up having to change a password it isn't allowed to change.
+            if (plan.CannotChangePassword == false && !permissionsChanged)
+            {
+                var allowed = await actions.ApplyAsync(admin, action, state,
+                    () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange: false, cancellationToken));
+                if (allowed != AdminChangeOutcome.Done)
+                {
+                    return actions.Failed(request, admin, action, state, allowed);
+                }
+
+                permissionsChanged = true;
             }
 
             if (plan.Modifications.Count == 0)
@@ -77,33 +97,29 @@ public sealed partial class AdminAccountChangeOperation(
                 () => objects.Directory.ModifyAsync(admin.Account, state.Id, plan.Modifications, permissive: false, cancellationToken));
             if (outcome == AdminChangeOutcome.Done)
             {
+                attributesChanged = true;
                 break;
             }
 
             if (outcome != AdminChangeOutcome.Conflict || attempt >= MaxAttempts)
             {
-                return actions.Failed(request, admin, action, state, outcome);
+                return permissionsChanged
+                    ? Partial(request, admin, state, $"\"User cannot change password\" was turned off, but the other changes weren't saved: {Describe(outcome)}. Reload and check the account.")
+                    : actions.Failed(request, admin, action, state, outcome);
             }
         }
 
-        if (plan.CannotChangePassword is { } cannotChange)
+        if (plan.CannotChangePassword == true)
         {
             var outcome = await actions.ApplyAsync(admin, action, state,
-                () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange, cancellationToken));
+                () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange: true, cancellationToken));
             if (outcome != AdminChangeOutcome.Done)
             {
-                if (plan.Modifications.Count == 0)
-                {
-                    return actions.Failed(request, admin, action, state, outcome);
-                }
-
-                LogPartial(logger, admin.Account.SamAccountName, state.Label, outcome.ToString());
-                return BrokerResponse.Fail(request.Id, AdminErrorCodes.PartiallyApplied, outcome == AdminChangeOutcome.AccessDenied
-                    ? "The other changes were saved, but \"User cannot change password\" wasn't: Active Directory says you don't have permission to change this account's permissions."
-                    : "The other changes were saved, but \"User cannot change password\" wasn't. The broker's event log has the details.");
+                return attributesChanged
+                    ? Partial(request, admin, state, $"The other changes were saved, but \"User cannot change password\" wasn't: {Describe(outcome)}.")
+                    : actions.Failed(request, admin, action, state, outcome);
             }
         }
-
         actions.Done(admin, action, state);
         if (plan.Weakened.Count > 0)
         {
@@ -115,9 +131,24 @@ public sealed partial class AdminAccountChangeOperation(
             : AdminObjectActions.NotFound(request);
     }
 
+    private BrokerResponse Partial(BrokerRequest request, AdminSession admin, AdminObjectState state, string message)
+    {
+        LogPartial(logger, admin.Account.SamAccountName, state.Label, message);
+        return BrokerResponse.Fail(request.Id, AdminErrorCodes.PartiallyApplied, message);
+    }
+
+    private static string Describe(AdminChangeOutcome outcome) => outcome switch
+    {
+        AdminChangeOutcome.AccessDenied => "Active Directory says you don't have permission",
+        AdminChangeOutcome.Conflict => "the account kept changing while SHIP saved it",
+        AdminChangeOutcome.ValueRejected => "Active Directory refused a value",
+        AdminChangeOutcome.NotFound => "the account disappeared",
+        _ => "the directory reported an error (the broker's event log has the details)",
+    };
+
     /// <summary>
-    /// The shape of an account state from the portal. What the admin wants must be well formed (the plan checks the values);
-    /// what they saw only needs to be bounded, since it can be anything the directory holds.
+    /// The shape of an account state from the portal. What the admin wants is bounded more tightly (the plan checks the values
+    /// that change); what they saw, and logon hours left as they are, can be anything the directory holds.
     /// </summary>
     private static bool IsValid(AdminAccountState? state, bool strict)
     {
@@ -128,13 +159,12 @@ public sealed partial class AdminAccountChangeOperation(
             return false;
         }
 
-        return state.LogonHours is null ||
-               (strict ? Ship.Core.Directory.AccountRestrictions.IsLogonHours(state.LogonHours) : state.LogonHours.Length <= MaxSeenLength && state.LogonHours.All(Uri.IsHexDigit));
+        return state.LogonHours is null || (state.LogonHours.Length <= MaxSeenLength && state.LogonHours.All(Uri.IsHexDigit));
     }
 
     [LoggerMessage(EventId = 7401, Level = LogLevel.Warning, Message = "Admin {Admin} made {Target} easier to attack: {Options}.")]
     private static partial void LogWeakened(ILogger logger, string admin, string target, string options);
 
-    [LoggerMessage(EventId = 7402, Level = LogLevel.Warning, Message = "Admin {Admin}: account settings for {Target} only partly applied: the attributes changed, but \"User cannot change password\" didn't ({Outcome}).")]
-    private static partial void LogPartial(ILogger logger, string admin, string target, string outcome);
+    [LoggerMessage(EventId = 7402, Level = LogLevel.Warning, Message = "Admin {Admin}: account settings for {Target} only partly applied: {What}")]
+    private static partial void LogPartial(ILogger logger, string admin, string target, string what);
 }

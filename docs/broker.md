@@ -792,7 +792,7 @@ Besides users, the console has:
     denies the Change Password right to Everyone and SELF in the account's permissions (allowing it again to clear the
     option), touching only the account's own entries for that right. The admin needs permission to read and change the
     account's permissions; when they can't read them the option shows as unknown. That write replaces the DACL SHIP just
-    read, so (as in ADUC) a permission change someone else makes at the same moment can be lost.
+    read, so (as in ADUC) a permission change someone else makes at the same moment can be lost. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change.
   - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
     turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
     (the user couldn't sign in) is refused with an explanation. Reversible encryption and "no preauthentication" are allowed
@@ -1195,13 +1195,13 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | 7401 | Warning | An admin made an account easier to attack: turned on reversible encryption or "Do not require Kerberos preauthentication", or turned off "Smart card is required", "Account is sensitive and cannot be delegated" or Kerberos AES support. The change itself is in 7101 |
-| 7402 | Warning | Account settings only partly applied: the attributes changed, but "User cannot change password" (the account's permissions) didn't |
+| 7402 | Warning | Account settings only partly applied: some of the attributes and "User cannot change password" (the account's permissions) changed and the rest didn't, with which |
 | 7403 | Information | A user was told at their recovery email that an admin reset their password (never the password) |
 | 7404 | Error | Sending that notice failed |
 | 7405 | Warning | That notice wasn't sent, with the reason (mail isn't set up, no recovery email, hourly notice limits); the reset still happened |
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
-| 7408 | Warning | Active Directory refused changing "User cannot change password" in a user's permissions, with its result code and message |
+| 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

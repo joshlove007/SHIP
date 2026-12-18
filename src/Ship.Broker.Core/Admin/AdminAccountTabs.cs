@@ -333,7 +333,8 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         var writeCannot = cannotChange is { } target && target != current.CannotChangePassword ? cannotChange : null;
         return new Plan(modifications, writeCannot, optionChanges.Count + encryptionChanges.Count > 0 || cannotChange is not null, changes, weakened, null);
 
-        static Plan Invalid(string label, string message) => Plan.Refused(AdminErrorCodes.InvalidValue, $"{label}: {message}", $"{label} doesn't fit: {message}");
+        // The reason is logged, so it never repeats the value (a computer name, say).
+        static Plan Invalid(string label, string message) => Plan.Refused(AdminErrorCodes.InvalidValue, $"{label}: {message}", $"a value for {label} doesn't fit");
     }
 
     private static List<(long Bit, string Name, bool On)> Delta((long Bit, string Name, Func<AdminAccountOptions, bool> Read)[] bits, AdminAccountOptions seen, AdminAccountOptions wanted) =>

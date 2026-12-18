@@ -233,6 +233,35 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Allowing_the_user_to_change_their_password_again_goes_first_so_a_failure_changes_nothing()
+    {
+        _directory.CannotChangePassword.Add(Ann);
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { CannotChangePassword = false, MustChangePassword = true });
+
+        Assert.Equal(AdminErrorCodes.AccessDenied, response.ErrorCode);
+        Assert.Empty(Modifies());
+        Assert.NotEqual("0", Value(Ann, "pwdLastSet"));
+    }
+
+    [Fact]
+    public async Task An_unusual_logon_hours_value_left_alone_doesnt_stop_other_changes()
+    {
+        Set(Ann, "logonHours", "FF00");
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { Disabled = true } });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal("FF00", Value(Ann, "logonHours"));
+        Assert.Equal("514", Value(Ann, "userAccountControl"));
+    }
+
+    [Fact]
     public async Task A_permissions_change_that_fails_after_saved_attributes_is_reported_as_partial()
     {
         var session = await SignInAsync();
@@ -509,6 +538,19 @@ public class AdminAccountTests
         Assert.Equal([ChangePasswordRights.AccessAllowedObject, ChangePasswordRights.AccessAllowedObject], allowedEntries.Skip(1).Take(2).Select(entry => entry.Type));
         Assert.Equal([wider, inherited], allowedEntries.Skip(3).Select(entry => entry.Raw));
         Assert.Equal(owner, ChangePasswordRights.Read(allowed).Owner);
+    }
+
+    [Theory]
+    [InlineData(0x7FFFFFFCu)]
+    [InlineData(0x80000000u)]
+    [InlineData(4u)]
+    public void A_security_descriptor_pointing_outside_itself_is_refused_as_malformed(uint daclOffset)
+    {
+        var descriptor = Descriptor(Sid(1, 5, 32, 544), Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self));
+        BinaryPrimitives.WriteUInt32LittleEndian(descriptor.AsSpan(16), daclOffset);
+
+        Assert.Throws<FormatException>(() => ChangePasswordRights.IsDenied(descriptor));
+        Assert.Throws<FormatException>(() => ChangePasswordRights.Apply(descriptor, deny: true));
     }
 
     [Fact]

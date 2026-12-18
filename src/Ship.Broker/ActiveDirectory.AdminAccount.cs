@@ -18,7 +18,7 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
             {
                 return ReadDacl(connection, user) is { } descriptor ? ChangePasswordRights.IsDenied(descriptor) : null;
             }
-            catch (DirectoryOperationException)
+            catch (Exception ex) when (ex is DirectoryOperationException or FormatException)
             {
                 return null;
             }
@@ -36,7 +36,18 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
                         return AdminChangeOutcome.NotFound;
                     }
 
-                    var request = new ModifyRequest(GuidDn(user), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", ChangePasswordRights.Apply(descriptor, cannotChange));
+                    byte[] updated;
+                    try
+                    {
+                        updated = ChangePasswordRights.Apply(descriptor, cannotChange);
+                    }
+                    catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+                    {
+                        LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, "permissions SHIP can't read", ex.Message);
+                        return AdminChangeOutcome.Failed;
+                    }
+
+                    var request = new ModifyRequest(GuidDn(user), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", updated);
                     request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
                     connection.SendRequest(request);
                     return AdminChangeOutcome.Done;
@@ -69,6 +80,6 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
         return response.Entries.Count == 1 ? Bytes(response.Entries[0], "nTSecurityDescriptor") : null;
     }
 
-    [LoggerMessage(EventId = 7408, Level = LogLevel.Warning, Message = "Active Directory refused changing \"User cannot change password\" in the permissions of user {User} for admin {Admin}: {Result} ({Reason}).")]
+    [LoggerMessage(EventId = 7408, Level = LogLevel.Warning, Message = "Changing \"User cannot change password\" in the permissions of user {User} failed for admin {Admin}: {Result} ({Reason}).")]
     private static partial void LogPermissionsChangeFailed(ILogger logger, string admin, Guid user, string result, string reason);
 }

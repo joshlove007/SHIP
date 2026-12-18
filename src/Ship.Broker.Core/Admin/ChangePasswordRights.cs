@@ -128,18 +128,20 @@ public static class ChangePasswordRights
         return (control, owner, group, sacl, Entries(dacl));
     }
 
-    private static int Offset(ReadOnlySpan<byte> span, int field) => checked((int)BinaryPrimitives.ReadUInt32LittleEndian(span[field..]));
+    /// <summary>An offset into the descriptor: 0 (not there), or past the header and room for at least 8 bytes.</summary>
+    private static int Offset(ReadOnlySpan<byte> span, int field)
+    {
+        var offset = BinaryPrimitives.ReadUInt32LittleEndian(span[field..]);
+        return offset == 0 ? 0
+            : offset >= HeaderLength && offset <= (uint)span.Length - 8 ? (int)offset
+            : throw new FormatException("An offset points outside the security descriptor.");
+    }
 
     private static byte[]? Sid(byte[] descriptor, int offset)
     {
         if (offset == 0)
         {
             return null;
-        }
-
-        if (offset + 8 > descriptor.Length)
-        {
-            throw new FormatException("A SID runs past the end of the security descriptor.");
         }
 
         var length = 8 + (4 * descriptor[offset + 1]);
@@ -153,7 +155,7 @@ public static class ChangePasswordRights
             return null;
         }
 
-        var length = offset + 8 <= descriptor.Length ? BinaryPrimitives.ReadUInt16LittleEndian(descriptor.AsSpan(offset + 2)) : 0;
+        var length = BinaryPrimitives.ReadUInt16LittleEndian(descriptor.AsSpan(offset + 2));
         return length >= 8 && offset + length <= descriptor.Length ? descriptor[offset..(offset + length)] : throw new FormatException("An ACL runs past the end of the security descriptor.");
     }
 
