@@ -117,7 +117,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         var configured = actions.Gate.Policy.Group?.Trim();
         return !string.IsNullOrEmpty(configured) &&
                (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
+                AdminDirectoryText.SameDn(configured, group.Entry.DistinguishedName));
     }
 
     private static List<AdminTarget>? Parse(IReadOnlyList<string> values)

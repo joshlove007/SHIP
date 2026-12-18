@@ -108,9 +108,8 @@ public static partial class AdminLifecycleText
     {
         ArgumentNullException.ThrowIfNull(distinguishedName);
         ArgumentNullException.ThrowIfNull(ancestor);
-        var parts = AdminDirectoryText.SplitRdns(distinguishedName);
-        var root = AdminDirectoryText.SplitRdns(ancestor);
-        return parts.Count >= root.Count && parts.Skip(parts.Count - root.Count).SequenceEqual(root, StringComparer.OrdinalIgnoreCase);
+        // Compared in LDAP's canonical form, so CN=Admin\2C Team and CN=Admin\, Team are the same RDN.
+        return DirectoryText.LdapDn.IsWithin(distinguishedName, ancestor);
     }
 
     /// <summary>

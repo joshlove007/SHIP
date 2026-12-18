@@ -480,7 +480,7 @@ internal sealed partial class BulkActions(
         var configured = gate.Policy.Group?.Trim();
         return !string.IsNullOrEmpty(configured) &&
                (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
+                AdminDirectoryText.SameDn(configured, group.Entry.DistinguishedName));
     }
 
     private static bool IsPrimaryGroup(AdminObjectState group, string? memberSid, long? primaryGroupId) =>

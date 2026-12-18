@@ -109,7 +109,7 @@ public sealed partial class AdminLifecycleActions(
         var configured = gate.Policy.Group?.Trim();
         return kind == AdminObjectKind.Group && !string.IsNullOrEmpty(configured) &&
                (string.Equals(configured, samAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, distinguishedName, StringComparison.OrdinalIgnoreCase));
+                AdminDirectoryText.SameDn(configured, distinguishedName));
     }
 
     /// <summary>Whether <c>Admin:Group</c> names the admin group by this sAMAccountName.</summary>
@@ -125,7 +125,7 @@ public sealed partial class AdminLifecycleActions(
         ArgumentNullException.ThrowIfNull(state);
         var configured = gate.Policy.Group?.Trim();
         return !string.IsNullOrEmpty(configured) && configured.Contains('=', StringComparison.Ordinal) &&
-               AdminLifecycleText.IsAtOrUnder(configured, state.Entry.DistinguishedName);
+               AdminLifecycleText.IsAtOrUnder(configured, AdminObjectText.ParseLink(state.Entry.DistinguishedName).DistinguishedName);
     }
 
     public BrokerResponse Refuse(BrokerRequest request, AdminSession admin, string action, AdminObjectState state, string code, string message, string reason)

@@ -1,7 +1,8 @@
-using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Channel;

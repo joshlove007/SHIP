@@ -396,6 +396,25 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task The_admin_group_is_recognised_by_its_dn_however_the_policy_writes_it()
+    {
+        var actual = _directory.Object(FakeDirectory.ShipAdminsGroupId).DistinguishedName;
+        // The same DN with its space escaped, other case and spaces around the RDNs.
+        var written = "cn=SHIP\\20Admins , " + actual[(actual.IndexOf(',', StringComparison.Ordinal) + 1)..].ToLowerInvariant();
+        _policy["Admin:Group"] = written;
+        _directory.GroupMembers[written] = [FakeDirectory.Josh.Sid];
+        var session = await SignInAsync();
+
+        var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.ShipAdminsGroupId)));
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], Id(FakeDirectory.StaffOuId)));
+
+        Assert.Contains(preview.Blockers!, blocker => blocker.Contains("runs the directory admin console", StringComparison.Ordinal));
+        Assert.Equal(AdminErrorCodes.SelfAction, Assert.Single(moved.Objects).ErrorCode);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
     public async Task A_delete_preview_says_when_its_membership_counts_are_only_part()
     {
         _directory.ValueLimits["memberOf"] = 0;
