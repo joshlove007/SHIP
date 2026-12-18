@@ -218,6 +218,9 @@
     private List<SettingsPanelContent> _panels = [];
     private bool _loading;
     private bool _saving;
+
+    // Bumped by every load and by moving to General or Broker, so a load that finishes after the admin moved on is dropped.
+    private int _loadGeneration;
     private bool _conflict;
 
     private string Key => string.IsNullOrEmpty(Section) ? GeneralKey : Section;
@@ -260,6 +263,13 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (!IsBrokerSection && View is not null)
+        {
+            // A broker section still loading mustn't land on General or Broker (or later, on another section).
+            _loadGeneration++;
+            _loading = false;
+        }
+
         if (View is null || (IsBrokerSection && !string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
         {
             await LoadAsync();
@@ -276,10 +286,17 @@
 
     private async Task LoadAsync()
     {
+        var generation = ++_loadGeneration;
+        var key = IsBrokerSection ? Key : null;
         _loading = true;
         try
         {
             var capabilities = await Admin.GetCapabilitiesAsync(_user, CancellationToken.None);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
             if (capabilities.ErrorCode == BrokerErrorCodes.InvalidSession)
             {
                 ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
@@ -297,11 +314,17 @@
                 return;
             }
 
-            var result = await SettingsApi.GetAsync(_user, IsBrokerSection ? Key : null, CancellationToken.None);
+            var result = await SettingsApi.GetAsync(_user, key, CancellationToken.None);
+            if (generation != _loadGeneration)
+            {
+                // The admin opened another section (or General, or Broker) while this one loaded.
+                return;
+            }
+
             if (result.Value is { } overview)
             {
                 // Only the open section's details are kept, so the state handed to the interactive session stays small.
-                View = new SettingsView(Gate.Allowed, overview.Sections, IsBrokerSection ? overview.Details.FirstOrDefault() : null, overview.Problem, overview.RecentSignInUntil);
+                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil);
             }
             else if (!TryHandleSessionError(result.ErrorCode))
             {
@@ -313,7 +336,10 @@
         }
         finally
         {
-            _loading = false;
+            if (generation == _loadGeneration)
+            {
+                _loading = false;
+            }
         }
     }
 
@@ -338,7 +364,11 @@
         _state.ServerErrors.Clear();
         _state.Disabled = !HasRecentSignIn || View?.Problem is not null;
         _conflict = false;
-        _panels = await PanelsAsync(details);
+        var panels = await PanelsAsync(details);
+        if (ReferenceEquals(Details, details))
+        {
+            _panels = panels;
+        }
     }
 
     /// <summary>The section's actions from the broker (such as "Send test email") and whatever the portal adds for it.</summary>

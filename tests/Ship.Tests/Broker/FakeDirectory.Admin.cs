@@ -44,8 +44,18 @@ internal sealed partial class FakeDirectory : IAdminDirectory
         _adminUsers[index] = update(_adminUsers[index]);
     }
 
-    public Task<bool> IsMemberOfGroupAsync(DirectoryAccount account, string group, CancellationToken cancellationToken) =>
-        Task.FromResult(GroupMembers.TryGetValue(group, out var members) && members.Contains(account.Sid));
+    /// <summary>Awaited before a membership check (every admin request makes one), so a test can hold a request back.</summary>
+    public Func<Task>? BeforeMembershipCheck { get; set; }
+
+    public async Task<bool> IsMemberOfGroupAsync(DirectoryAccount account, string group, CancellationToken cancellationToken)
+    {
+        if (BeforeMembershipCheck is { } wait)
+        {
+            await wait();
+        }
+
+        return GroupMembers.TryGetValue(group, out var members) && members.Contains(account.Sid);
+    }
 
     public Task<AdminUserSearchResult> SearchUsersAsync(DirectoryAccount admin, AdminUserSearch search, CancellationToken cancellationToken)
     {

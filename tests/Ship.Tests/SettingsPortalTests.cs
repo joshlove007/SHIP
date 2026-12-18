@@ -1,7 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
+using Ship.Portal.Auth;
 using Ship.Portal.Broker;
+using Ship.Portal.Components.Pages;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -123,6 +127,52 @@ public class SettingsPortalTests
 
         Assert.Contains("policy.json has a change the broker couldn't read", page, StringComparison.Ordinal);
         Assert.Contains("Profile:PhotoEnabld", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_section_that_finishes_loading_after_the_admin_opened_another_is_dropped()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        // The admin check is remembered per user, so the hold below lands on Registration's settings.get.
+        Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            if (Interlocked.Increment(ref held) != 1)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        // The page's own load, driven directly: Registration's answer is held back until the admin has opened Profile.
+        var page = new SettingsPage();
+        SetMember(page, "Admin", services.GetRequiredService<AdminClient>());
+        SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
+        typeof(SettingsPage).GetField("_user", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, user);
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        var first = LoadAsync(page);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        SetMember(page, nameof(SettingsPage.Section), "Profile");
+        await LoadAsync(page);
+        release.SetResult();
+        await first;
+
+        Assert.Equal("Profile", page.View?.Details?.Key);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static Task LoadAsync(SettingsPage page) =>
+            (Task)typeof(SettingsPage).GetMethod("LoadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
     }
 
     [Fact]
