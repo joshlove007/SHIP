@@ -11,8 +11,12 @@ public sealed class RegistrationThrottle(TimeProvider timeProvider)
     private readonly Lock _gate = new();
     private readonly Queue<DateTimeOffset> _recent = new();
 
-    /// <summary>Counts one registration, or returns false when <paramref name="maxPerWindow"/> were already made this hour.</summary>
-    public bool TryReserve(int maxPerWindow)
+    /// <summary>
+    /// False when <paramref name="maxPerWindow"/> accounts were already created this hour. Only accounts that were really
+    /// created count (<see cref="Record"/>), so attempts the domain refuses don't close registration for everyone; callers
+    /// check and record under one lock so concurrent requests can't go over the limit.
+    /// </summary>
+    public bool HasRoom(int maxPerWindow)
     {
         var now = timeProvider.GetUtcNow();
         lock (_gate)
@@ -22,13 +26,16 @@ public sealed class RegistrationThrottle(TimeProvider timeProvider)
                 _recent.Dequeue();
             }
 
-            if (_recent.Count >= maxPerWindow)
-            {
-                return false;
-            }
+            return _recent.Count < maxPerWindow;
+        }
+    }
 
-            _recent.Enqueue(now);
-            return true;
+    /// <summary>Counts one account the broker created.</summary>
+    public void Record()
+    {
+        lock (_gate)
+        {
+            _recent.Enqueue(timeProvider.GetUtcNow());
         }
     }
 }

@@ -91,6 +91,16 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         DirectoryAccount admin, Guid user, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
         Task.Run(() => Change(admin, user, "reset password", isPasswordChange: true, connection =>
         {
+            // Windows ignores pwdLastSet = 0 when the password is set never to expire, so refuse rather than claim it worked.
+            if (mustChangeAtNextSignIn)
+            {
+                var current = (SearchResponse)connection.SendRequest(new SearchRequest(GuidDn(user), "(objectClass=user)", SearchScope.Base, "userAccountControl"));
+                if (current.Entries.Count == 1 && (UserAccountControl(current.Entries[0]) & DontExpirePassword) != 0)
+                {
+                    return AdminChangeOutcome.MustChangeNotPossible;
+                }
+            }
+
             var value = UnicodePwd(newPassword);
             try
             {
@@ -169,7 +179,10 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             {
                 ResultCode.InsufficientAccessRights => AdminChangeOutcome.AccessDenied,
                 ResultCode.NoSuchObject => AdminChangeOutcome.NotFound,
+                // AD reports a password that breaks the domain's rules as either, with 0000052D in the message.
                 ResultCode.ConstraintViolation when isPasswordChange => AdminChangeOutcome.PasswordRejected,
+                ResultCode.UnwillingToPerform when isPasswordChange && (ex.Response?.ErrorMessage?.Contains("0000052D", StringComparison.OrdinalIgnoreCase) ?? false)
+                    => AdminChangeOutcome.PasswordRejected,
                 _ => AdminChangeOutcome.Failed,
             };
         }

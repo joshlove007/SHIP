@@ -37,6 +37,13 @@ internal sealed partial class FakeDirectory : IAdminDirectory
 
     public AdminUserDetails AdminUser(Guid id) => _adminUsers.Single(user => user.Summary.Id == id);
 
+    /// <summary>Replaces a test user's details, for example to set "password never expires".</summary>
+    public void UpdateAdminUser(Guid id, Func<AdminUserDetails, AdminUserDetails> update)
+    {
+        var index = _adminUsers.FindIndex(user => user.Summary.Id == id);
+        _adminUsers[index] = update(_adminUsers[index]);
+    }
+
     public Task<bool> IsMemberOfGroupAsync(DirectoryAccount account, string group, CancellationToken cancellationToken) =>
         Task.FromResult(GroupMembers.TryGetValue(group, out var members) && members.Contains(account.Sid));
 
@@ -62,6 +69,11 @@ internal sealed partial class FakeDirectory : IAdminDirectory
         DirectoryAccount admin, Guid user, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
         Change(admin, user, "reset", details =>
         {
+            if (mustChangeAtNextSignIn && details.PasswordNeverExpires)
+            {
+                return (AdminChangeOutcome.MustChangeNotPossible, details);
+            }
+
             if (newPassword.Length < Policy.MinimumLength)
             {
                 return (AdminChangeOutcome.PasswordRejected, details);

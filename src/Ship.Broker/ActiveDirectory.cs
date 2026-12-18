@@ -153,8 +153,10 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     /// </summary>
     private static (bool MustChange, bool NeverExpires) PasswordState(SearchResultEntry entry)
     {
-        var mustChange = Text(entry, "pwdLastSet") == "0";
-        var neverExpires = !mustChange && ((UserAccountControl(entry) & DontExpirePassword) != 0 ||
+        // Windows ignores pwdLastSet = 0 while "password never expires" is set, so that flag wins over "must change".
+        var neverExpiresFlag = (UserAccountControl(entry) & DontExpirePassword) != 0;
+        var mustChange = Text(entry, "pwdLastSet") == "0" && !neverExpiresFlag;
+        var neverExpires = !mustChange && (neverExpiresFlag ||
             Text(entry, "msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
         return (mustChange, neverExpires);
     }

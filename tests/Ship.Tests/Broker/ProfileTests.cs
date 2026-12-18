@@ -155,7 +155,8 @@ public class ProfileTests
     [Fact]
     public async Task An_empty_broker_writable_list_turns_the_fallback_off()
     {
-        _policy["Profile:BrokerWritableAttributes"] = null;
+        // How policy.json's [] arrives from the JSON configuration provider.
+        _policy["Profile:BrokerWritableAttributes"] = "";
         _directory.UserWritable.Clear();
 
         var response = await SetPhotoAsync(TestJpeg.Photo(), TestJpeg.Thumbnail());

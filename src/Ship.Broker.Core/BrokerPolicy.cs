@@ -60,8 +60,10 @@ public static class BrokerPolicy
     // AllowedOus) into an empty one, which means "no restriction".
     private static string[] ReadList(IConfigurationSection setting)
     {
-        var items = string.IsNullOrEmpty(setting.Value) ? setting.GetChildren().ToList() : null;
-        return items is not null && items.All(item => item.Value is not null)
+        // [] is stored as "" with no children. A JSON null or {} has a null value and no children: refuse those too, since
+        // treating them as [] would mean "no restriction".
+        var items = setting.Value is null or "" ? setting.GetChildren().ToList() : null;
+        return items is not null && (items.Count > 0 || setting.Value == "") && items.All(item => item.Value is not null)
             ? [.. items.Select(item => item.Value!)]
             : throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ].");
     }

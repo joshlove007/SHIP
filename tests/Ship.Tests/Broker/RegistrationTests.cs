@@ -188,6 +188,21 @@ public class RegistrationTests
     }
 
     [Fact]
+    public async Task Refused_registrations_dont_use_up_the_hourly_limit()
+    {
+        _policy["Registration:MaxPerHour"] = "1";
+
+        var rejected = await RegisterAsync(Ann with { Password = "Ann.Smith-2026" });
+        var rejectedAgain = await RegisterAsync(Ann with { Password = "Ann.Smith-2027" });
+        var created = await RegisterAsync(Ann);
+
+        Assert.Equal(BrokerErrorCodes.PasswordRejected, rejected.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.PasswordRejected, rejectedAgain.ErrorCode);
+        Assert.True(created.Success, created.ErrorMessage);
+        Assert.Equal(RegistrationErrorCodes.RateLimited, (await RegisterAsync(Ann with { GivenName = "Bea" })).ErrorCode);
+    }
+
+    [Fact]
     public async Task A_password_the_domain_rejects_removes_the_new_account()
     {
         var response = await RegisterAsync(Ann with { Password = "Ann.Smith-2026" });
