@@ -42,7 +42,8 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
         using var held = state.Details.Summary.Kind == AdminObjectKind.Group || AdminObjectText.IsContainer(state.Details.Summary.Kind)
             ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
             : null;
-        var (preview, blocker) = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
+        var plan = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
+        var (preview, blocker) = plan;
         if (blocker is { } blocked)
         {
             return actions.Refuse(request, admin, Action, state, blocked.Code, blocked.Message, blocked.Reason);
@@ -72,6 +73,19 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, state, code, message, reason);
+        }
+
+        // A tree delete removes whatever is inside when it runs: just before it, what's inside must still be exactly what was
+        // checked (moves through SHIP wait for the same lock; this catches changes made elsewhere meanwhile).
+        if (plan.InsideCount > 0 || AdminObjectText.IsContainer(state.Details.Summary.Kind))
+        {
+            var now = await actions.InsideAsync(admin, state, AdminLifecycleActions.EverythingInside, actions.Policy.MaxSubtreeDelete, cancellationToken);
+            if (now.Truncated || now.Count != plan.InsideCount || !now.Ids.SetEquals(plan.Inside))
+            {
+                return actions.Refuse(request, admin, Action, state, AdminLifecycleErrorCodes.ConfirmationMismatch,
+                    "What's inside changed while it was being deleted, so nothing was deleted. Check again before deleting.",
+                    "what's inside changed between the checks and the delete");
+            }
         }
 
         var outcome = await actions.Directory.DeleteAsync(admin.Account, state.Id, subtree: children > 0, cancellationToken);

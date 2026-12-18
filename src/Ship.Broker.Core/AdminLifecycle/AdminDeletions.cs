@@ -14,7 +14,14 @@ namespace Ship.Broker.Core.AdminLifecycle;
 public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRoutes routes)
 {
     /// <summary>The preview, and the refusal when SHIP won't delete it (as it is now).</summary>
-    public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker);
+    public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker)
+    {
+        /// <summary>What was inside when the plan was made (objectGUIDs), so the delete can check it's still exactly that.</summary>
+        public IReadOnlySet<Guid> Inside { get; init; } = new HashSet<Guid>();
+
+        /// <summary>How many objects were inside, those without an objectGUID included.</summary>
+        public int InsideCount { get; init; }
+    }
 
     public async Task<Plan> PlanAsync(AdminSession admin, AdminObjectState state, AdminLifecyclePolicy policy, CancellationToken cancellationToken)
     {
@@ -70,7 +77,7 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
             policy.AllowSubtreeDelete || (inside.Any && !AdminObjectText.IsContainer(summary.Kind)),
             [.. blockers.Select(item => item.Message)],
             blockers is [var only] && only == OwnProtection);
-        return new Plan(preview, blocker);
+        return new Plan(preview, blocker) { Inside = inside.Ids, InsideCount = inside.Count };
     }
 
     /// <summary>

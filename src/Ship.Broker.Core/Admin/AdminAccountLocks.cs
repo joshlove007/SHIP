@@ -31,7 +31,7 @@ public sealed class AdminAccountLocks
 
     /// <summary>
     /// Waits for the one admin-group lock, then <paramref name="admin"/>'s routes lock: for saving the Admin section of
-    /// Settings and for renaming, moving or deleting groups and OUs, or changing a group's sAMAccountName or groupType, so
+    /// Settings, for renaming or deleting groups and OUs, for every move, or changing a group's sAMAccountName or groupType, so
     /// that no admin's change can leave <c>Admin:Group</c> naming a group another admin just renamed, moved or deleted.
     /// </summary>
     public async Task<IDisposable> EnterAdminGroupAsync(AdminSession admin, CancellationToken cancellationToken)

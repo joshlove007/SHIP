@@ -1023,8 +1023,8 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   in a token, so they never count), as the admin, reading at most 500 objects; a deleted group, or anything inside a deleted
   OU, is named by objectGUID; when it can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or
   no route visible at all) it refuses too. Removals are checked and made one at a time per admin. Anything that could
-  change which group `Admin:Group` finds (saving or resetting the Admin section in Settings, renaming, moving or deleting a
-  group or an OU, or changing a group's `sAMAccountName` or `groupType`) waits for one lock shared by all admins, so one
+  change which group `Admin:Group` finds (saving or resetting the Admin section in Settings, renaming or deleting a group or
+  an OU, any move, the admin's own account included, or changing a group's `sAMAccountName` or `groupType`) waits for one lock shared by all admins, so one
   admin's change can't leave `Admin:Group` naming a group another admin just renamed, moved or deleted;
 - make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or
   resetting their own password with "must change") while "cannot change password" is on, or while SHIP can't read it or
@@ -1282,7 +1282,8 @@ own permissions decide; these settings and the rules below only narrow them. Non
   object without checking each one, so the broker reads what's inside with its own rights first: nothing inside may be
   critical, protected from accidental deletion, protected while `Admin:AllowProtectedAccounts` is off, or hidden from the
   admin, and there may be no more than `MaxSubtreeDelete` objects. The admin confirms the count (which must still match) and
-  needs a recent sign-in. OUs and containers are only deleted with what's inside when `AllowSubtreeDelete` is on; a user
+  needs a recent sign-in. Just before the tree delete, the broker reads what's inside again and deletes nothing if it's
+  no longer exactly what was checked (moves through SHIP wait until the delete is done). OUs and containers are only deleted with what's inside when `AllowSubtreeDelete` is on; a user
   or computer with objects of its own (devices, BitLocker recovery information) goes with them after the same checks, as in
   ADUC. Deleting a protected account needs a recent sign-in too.
 - Only objects in the domain's own partition are renamed, moved, deleted or used as a destination: never Configuration,
