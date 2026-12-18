@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.Recovery;
 public sealed partial class RecoveryResetOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
-    IOptions<RecoveryPolicy> policy,
+    IOptionsMonitor<RecoveryPolicy> policy,
     RecoveryThrottle throttle,
     ResetTokenService tokens,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
@@ -46,7 +46,7 @@ public sealed partial class RecoveryResetOperation(
         {
             var candidate = await directory.FindRecoveryAccountBySidAsync(grant.Sid, cancellationToken);
             var name = candidate?.Account.SamAccountName ?? grant.Sid;
-            if (RecoveryEligibility.Refusal(candidate, policy.Value) is { } reason)
+            if (RecoveryEligibility.Refusal(candidate, policy.CurrentValue) is { } reason)
             {
                 tokens.Spend(grant);
                 spent = true;
@@ -72,7 +72,7 @@ public sealed partial class RecoveryResetOperation(
             spent = true;
             throttle.Reset(account.Sid);
             var unlocked = false;
-            if (policy.Value.UnlockOnReset)
+            if (policy.CurrentValue.UnlockOnReset)
             {
                 try
                 {
@@ -88,7 +88,7 @@ public sealed partial class RecoveryResetOperation(
             }
 
             LogPasswordReset(logger, name, unlocked ? " (any lockout cleared)" : string.Empty);
-            if (policy.Value.NotifyOnReset)
+            if (policy.CurrentValue.NotifyOnReset)
             {
                 _ = recovery.SendInBackground(RecoveryMail.ResetNotice(candidate, recovery.UtcNow()), name, isCode: false);
             }

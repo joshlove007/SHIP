@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Registration;
 /// </summary>
 public sealed partial class RegistrationCreateOperation(
     IRegistrationDirectory directory,
-    IOptions<RegistrationPolicy> policy,
+    IOptionsMonitor<RegistrationPolicy> policy,
     RegistrationThrottle throttle,
     ILogger<RegistrationCreateOperation> logger) : IBrokerOperation, IDisposable
 {
@@ -35,7 +35,7 @@ public sealed partial class RegistrationCreateOperation(
             return BrokerRequests.InvalidRequest(request);
         }
 
-        var settings = policy.Value;
+        var settings = policy.CurrentValue;
         if (!settings.Enabled || settings.ConfigurationProblem is not null)
         {
             if (settings.ConfigurationProblem is { } problem && settings.Enabled)

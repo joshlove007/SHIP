@@ -28,11 +28,12 @@ builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = E
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
 // Broker policy (registration OU, admin group, mail, ...) lives in the locked-down settings folder, next to broker.json.
-var policy = PolicyFile.Load();
+// Settings saves changes to it, and edits made by hand apply as soon as the file is saved.
+using var policy = new PolicyFile();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddActiveDirectory();
-builder.Services.AddSmtpMail(policy);
+builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();

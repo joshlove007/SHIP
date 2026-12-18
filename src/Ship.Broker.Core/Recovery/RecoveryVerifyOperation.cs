@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Recovery;
 public sealed partial class RecoveryVerifyOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
-    IOptions<RecoveryPolicy> policy,
+    IOptionsMonitor<RecoveryPolicy> policy,
     RecoveryThrottle throttle,
     OneTimeCodeService codes,
     ResetTokenService tokens,
@@ -41,7 +41,7 @@ public sealed partial class RecoveryVerifyOperation(
 
         var started = recovery.Now();
         var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, policy.Value);
+        var reason = RecoveryEligibility.Refusal(candidate, policy.CurrentValue);
         if (reason is not null && candidate is not null)
         {
             codes.Revoke(RecoveryCoordinator.CodePurpose, candidate.Account.Sid);

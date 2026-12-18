@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Recovery;
 public sealed partial class RecoveryStartOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
-    IOptions<RecoveryPolicy> policy,
+    IOptionsMonitor<RecoveryPolicy> policy,
     RecoveryThrottle throttle,
     OneTimeCodeService codes,
     ILogger<RecoveryStartOperation> logger) : IBrokerOperation
@@ -40,7 +40,7 @@ public sealed partial class RecoveryStartOperation(
 
         var started = recovery.Now();
         var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, policy.Value);
+        var reason = RecoveryEligibility.Refusal(candidate, policy.CurrentValue);
         IssuedCode? code = null;
         if (reason is null && !throttle.TryReserveAttempt(candidate!.Account.Sid))
         {

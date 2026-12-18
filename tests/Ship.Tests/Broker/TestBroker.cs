@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -26,13 +27,17 @@ internal static class TestBroker
     /// <param name="policy">Broker policy settings, like policy.json on a DC, e.g. ["Registration:Enabled"] = "true".</param>
     /// <param name="services">Extra broker services, for example a <see cref="FakeMailer"/> as the <see cref="IBrokerMailer"/>.</param>
     /// <param name="logs">Collects the broker's log messages, for tests about the audit trail.</param>
+    /// <param name="policyFile">The policy as a file Settings saves to and a test can edit by hand; replaces <paramref name="policy"/>.</param>
+    /// <param name="policies">Extra policy sections, bound from the broker's live policy (for example a test class for Settings).</param>
     public static IBrokerRequestHandler Create(
         IAccountDirectory directory,
         TimeProvider timeProvider,
         TimeSpan? minimumFailureDuration = null,
         IDictionary<string, string?>? policy = null,
         Action<IServiceCollection>? services = null,
-        FakeLogCollector? logs = null)
+        FakeLogCollector? logs = null,
+        IPolicyFile? policyFile = null,
+        Action<IServiceCollection, IConfiguration>? policies = null)
     {
         var collection = new ServiceCollection();
         collection.AddSingleton(timeProvider);
@@ -54,8 +59,23 @@ internal static class TestBroker
         }
 
         services?.Invoke(collection);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(policy ?? new Dictionary<string, string?>()).Build();
-        collection.AddShipBrokerCore(configuration, options => options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero);
+        void Configure(Ship.Broker.Core.Operations.BrokerOperationOptions options) => options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
+        if (policyFile is null)
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(policy ?? new Dictionary<string, string?>()).Build();
+            collection.AddShipBrokerCore(configuration, Configure);
+        }
+        else
+        {
+            collection.AddShipBrokerCore(policyFile, Configure);
+        }
+
+        if (policies is not null)
+        {
+            var document = (BrokerPolicyDocument)collection.Single(service => service.ServiceType == typeof(BrokerPolicyDocument)).ImplementationInstance!;
+            policies(collection, document.Configuration);
+        }
+
         return collection.BuildServiceProvider().GetRequiredService<IBrokerRequestHandler>();
     }
 

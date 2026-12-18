@@ -1,17 +1,18 @@
 using MailKit.Net.Smtp;
 using MailKit.Security;
-using Microsoft.Extensions.Options;
 using MimeKit;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Mail;
 
 namespace Ship.Broker;
 
 /// <summary>Sends the broker's mail over SMTP. The server's certificate is validated normally; there is no way to turn that off.</summary>
-internal sealed class SmtpBrokerMailer(IOptions<MailPolicy> settings, string passwordPath) : IBrokerMailer
+internal sealed class SmtpBrokerMailer(Func<MailPolicy> settings, string passwordPath) : IBrokerMailer
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
-    public SmtpBrokerMailer(IOptions<MailPolicy> settings)
+    /// <param name="settings">The Mail policy as it is now, read for every message so a change applies to the next one.</param>
+    public SmtpBrokerMailer(Func<MailPolicy> settings)
         : this(settings, MailPassword.DefaultPath)
     {
     }
@@ -20,16 +21,16 @@ internal sealed class SmtpBrokerMailer(IOptions<MailPolicy> settings, string pas
     {
         get
         {
-            var mail = settings.Value;
-            return mail.HasServer && (string.IsNullOrWhiteSpace(mail.Username) || MailPassword.Exists(passwordPath));
+            var mail = settings();
+            return HasServer(mail) && (string.IsNullOrWhiteSpace(mail.Username) || MailPassword.Exists(passwordPath));
         }
     }
 
     public async Task SendAsync(BrokerMail mail, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mail);
-        var options = settings.Value;
-        if (!options.HasServer)
+        var options = settings();
+        if (!HasServer(options))
         {
             throw new InvalidOperationException("Mail isn't configured on the broker.");
         }
@@ -53,11 +54,15 @@ internal sealed class SmtpBrokerMailer(IOptions<MailPolicy> settings, string pas
         if (!string.IsNullOrWhiteSpace(options.Username))
         {
             var password = MailPassword.Load(passwordPath)
-                ?? throw new InvalidOperationException("The SMTP password isn't set. Run: ship-broker mail set-password");
+                ?? throw new InvalidOperationException("The SMTP password isn't set. Set it in Settings (Mail), or run: ship-broker mail set-password");
             await client.AuthenticateAsync(options.Username, password, cancellationToken);
         }
 
         await client.SendAsync(new SmtpSendRequest(message), cancellationToken);
         await client.DisconnectAsync(quit: true, cancellationToken);
     }
+
+    /// <summary>Whether the policy names a server and a usable sender address.</summary>
+    public static bool HasServer(MailPolicy mail) =>
+        !string.IsNullOrWhiteSpace(mail.Host) && mail.From is not null && MailboxAddress.TryParse(mail.From, out _);
 }

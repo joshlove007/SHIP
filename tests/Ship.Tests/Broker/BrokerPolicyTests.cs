@@ -54,4 +54,38 @@ public class BrokerPolicyTests
 
         Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Lists_of_groups_of_settings_replace_the_default_too_at_any_depth()
+    {
+        var configured = Bind<TestProfilesPolicy>(
+            """{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Groups": [ "Staff" ] } ], "Limits": { "Tags": [] } } }""",
+            TestProfilesPolicy.SectionName);
+        var emptied = Bind<TestProfilesPolicy>("""{ "TestProfiles": { "Profiles": [] } }""", TestProfilesPolicy.SectionName);
+        var untouched = Bind<TestProfilesPolicy>("""{ "TestProfiles": { "Limits": { "PerHour": 7 } } }""", TestProfilesPolicy.SectionName);
+
+        var profile = Assert.Single(configured.Profiles);
+        Assert.Equal("Staff", profile.Name);
+        Assert.Equal(["Staff"], profile.Groups);
+        Assert.Empty(configured.Limits.Tags);
+        Assert.Empty(emptied.Profiles);
+        Assert.Equal("Default", Assert.Single(untouched.Profiles).Name);
+        Assert.Equal(["a"], untouched.Limits.Tags);
+        Assert.Throws<InvalidOperationException>(() => Bind<TestProfilesPolicy>("""{ "TestProfiles": { "Profiles": "Staff" } }""", TestProfilesPolicy.SectionName));
+    }
+
+    [Fact]
+    public void Options_monitors_see_a_new_policy_as_soon_as_it_applies()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Profile": { "PhotoEnabled": false } }""");
+        var document = new Ship.Broker.Core.Settings.BrokerPolicyDocument(file);
+        using var services = new ServiceCollection().AddBrokerPolicy<ProfilePolicy>(document.Configuration, ProfilePolicy.SectionName).BuildServiceProvider();
+        var monitor = services.GetRequiredService<IOptionsMonitor<ProfilePolicy>>();
+        Assert.False(monitor.CurrentValue.PhotoEnabled);
+
+        document.Apply(System.Text.Json.Nodes.JsonNode.Parse("""{ "Profile": { "PhotoEnabled": true, "EditableAttributes": [] } }""")!.AsObject(), null);
+
+        Assert.True(monitor.CurrentValue.PhotoEnabled);
+        Assert.Empty(monitor.CurrentValue.EditableAttributes);
+    }
 }

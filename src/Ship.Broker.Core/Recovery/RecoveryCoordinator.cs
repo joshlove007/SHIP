@@ -7,7 +7,7 @@ namespace Ship.Broker.Core.Recovery;
 
 /// <summary>What the three recovery operations share: the availability check, the timing floor and sending mail.</summary>
 public sealed partial class RecoveryCoordinator(
-    IOptions<RecoveryPolicy> policy,
+    IOptionsMonitor<RecoveryPolicy> policy,
     IBrokerMailer mailer,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
@@ -21,7 +21,7 @@ public sealed partial class RecoveryCoordinator(
     public BrokerResponse? RefuseIfUnavailable(BrokerRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var reason = !policy.Value.Enabled ? "it is turned off in the broker policy"
+        var reason = !policy.CurrentValue.Enabled ? "it is turned off in the broker policy"
             : !mailer.IsConfigured ? "mail isn't configured on the broker"
             : null;
         if (reason is null)

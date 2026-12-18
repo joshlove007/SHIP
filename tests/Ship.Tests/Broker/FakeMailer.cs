@@ -14,8 +14,16 @@ internal sealed partial class FakeMailer : IBrokerMailer
 
     public IReadOnlyCollection<BrokerMail> Sent => _sent;
 
+    /// <summary>When set, sending fails with this, the way a mail server's refusal does.</summary>
+    public Exception? Failure { get; set; }
+
     public Task SendAsync(BrokerMail mail, CancellationToken cancellationToken)
     {
+        if (Failure is { } failure)
+        {
+            return Task.FromException(failure);
+        }
+
         _sent.Enqueue(mail);
         _queue.Writer.TryWrite(mail);
         return Task.CompletedTask;

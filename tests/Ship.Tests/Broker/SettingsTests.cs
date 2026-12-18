@@ -1,0 +1,398 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.Settings;
+using Ship.Channel;
+
+namespace Ship.Tests.Broker;
+
+public class SettingsTests
+{
+    private const string SecretPassword = "Smtp-Secret-Value-42";
+
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly FakeLogCollector _logs = new();
+    private readonly FakeMailer _mailer = new();
+    private readonly FakeSecret _mailPassword = new(MailPolicy.SectionName, nameof(MailPolicy.Password));
+    private readonly InMemoryPolicyFile _file = new("""{ "Admin": { "Group": "SHIP Admins" } }""");
+    private IBrokerRequestHandler? _broker;
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
+        _directory,
+        _time,
+        logs: _logs,
+        policyFile: _file,
+        services: services =>
+        {
+            services.AddSingleton<IBrokerMailer>(_mailer);
+            services.AddSingleton<ISettingSecret>(_mailPassword);
+        },
+        policies: (services, policy) => services.AddBrokerPolicy<TestProfilesPolicy>(policy, TestProfilesPolicy.SectionName));
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private async Task<SettingsOverview> GetAsync(SessionRequest session, string? section = null)
+    {
+        var response = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session, section));
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<SettingsOverview>()!;
+    }
+
+    private async Task<SettingsSection> SectionAsync(SessionRequest session, string section) => Assert.Single((await GetAsync(session, section)).Details);
+
+    private async Task<BrokerResponse> UpdateAsync(SessionRequest session, string section, object values, string? version = null, IReadOnlyList<SettingSecretChange>? secrets = null)
+    {
+        version ??= (await SectionAsync(session, section)).Version;
+        return await SendAsync(SettingsOperations.Update,
+            new SettingsUpdateRequest(session, section, version, JsonSerializer.SerializeToElement(values), secrets));
+    }
+
+    private async Task<SettingsUpdateResult> SaveAsync(SessionRequest session, string section, object values, IReadOnlyList<SettingSecretChange>? secrets = null)
+    {
+        var response = await UpdateAsync(session, section, values, secrets: secrets);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<SettingsUpdateResult>()!;
+    }
+
+    private static JsonObject File(InMemoryPolicyFile file) => JsonNode.Parse(file.Read()!)!.AsObject();
+
+    [Fact]
+    public async Task Only_members_of_the_admin_group_get_settings()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await UpdateAsync(session, "Registration", new Dictionary<string, object?> { ["Enabled"] = true }, "x")).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, "a@example.test"))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(SettingsOperations.SearchDirectory, new SettingsDirectorySearchRequest(session, SettingsDirectoryKind.Group, "a"))).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidSession, (await SendAsync(SettingsOperations.Get, new SettingsGetRequest(new SessionRequest("t1.forged.x", TestBroker.PortalSession)))).ErrorCode);
+        Assert.Empty(_directory.AdminCalls);
+        Assert.Empty(_mailer.Sent);
+        Assert.Equal("""{ "Admin": { "Group": "SHIP Admins" } }""", _file.Read());
+    }
+
+    [Fact]
+    public async Task Settings_describe_every_annotated_section_in_menu_order_with_values_defaults_and_rules()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var overview = await GetAsync(session);
+
+        Assert.Equal(["Admin", "Registration", "Recovery", "Profile", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
+        Assert.Equal(overview.Sections.Count, overview.Details.Count);
+        Assert.Null(overview.Problem);
+        Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);
+
+        var admin = overview.Details[0];
+        var group = admin.Fields.Single(field => field.Key == "Group");
+        Assert.Equal(SettingEditorKind.Group, group.Editor);
+        Assert.Equal("SHIP Admins", group.Value!.Value.GetString());
+        Assert.Equal("15 minutes", admin.Fields.Single(field => field.Key == "ProtectedActionMaxSignInAge").DefaultText);
+
+        var registration = overview.Details[1];
+        var perHour = registration.Fields.Single(field => field.Key == "MaxPerHour");
+        Assert.Equal(SettingKind.WholeNumber, perHour.Kind);
+        Assert.Equal(new SettingRules(Minimum: 1, Maximum: 100_000), perHour.Rules);
+        Assert.Equal("10", perHour.DefaultText);
+        Assert.DoesNotContain(registration.Fields, field => field.Key is "IsAvailable" or "ConfigurationProblem" or "NormalizedUpnSuffix");
+
+        var mail = overview.Details[4];
+        var security = mail.Fields.Single(field => field.Key == "Security");
+        Assert.Equal(SettingKind.Choice, security.Kind);
+        Assert.Equal(["StartTls", "SslOnConnect", "None"], security.Choices!.Select(choice => choice.Value));
+        var password = mail.Fields.Single(field => field.Key == "Password");
+        Assert.Equal(SettingKind.Secret, password.Kind);
+        Assert.False(password.IsSet);
+        Assert.True(password.CanStore);
+        Assert.Equal(MailTestAction.Key, Assert.Single(mail.Actions).Key);
+
+        var profiles = overview.Details[5].Fields.Single(field => field.Key == "Profiles");
+        Assert.Equal(SettingKind.GroupList, profiles.Kind);
+        Assert.Equal(["Name", "Groups", "Methods"], profiles.Fields!.Select(field => field.Key));
+        Assert.True(profiles.Fields![0].Rules!.Required);
+        Assert.Equal(SettingKind.Group, overview.Details[5].Fields.Single(field => field.Key == "Limits").Kind);
+    }
+
+    [Fact]
+    public async Task A_saved_change_applies_at_once_and_is_written_to_policy_json()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.False((await SendAsync(RegistrationOperations.GetSettings, null!)).PayloadAs<RegistrationSettings>()!.Enabled);
+
+        var result = await SaveAsync(session, "Registration", new Dictionary<string, object?>
+        {
+            ["Enabled"] = true,
+            ["CreateIn"] = "OU=Registered,DC=example,DC=test",
+            ["UpnSuffix"] = "example.test",
+            ["MaxPerHour"] = 10,
+        });
+
+        Assert.True(result.Saved);
+        Assert.True((await SendAsync(RegistrationOperations.GetSettings, null!)).PayloadAs<RegistrationSettings>()!.Enabled);
+        var written = File(_file)["Registration"]!.AsObject();
+        Assert.Equal("OU=Registered,DC=example,DC=test", written["CreateIn"]!.GetValue<string>());
+        Assert.False(written.ContainsKey("MaxPerHour"));
+        Assert.Contains("OU=Registered,DC=example,DC=test", _file.Read(), StringComparison.Ordinal);
+        Assert.Equal("SHIP Admins", File(_file)["Admin"]!["Group"]!.GetValue<string>());
+        var audit = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 8001);
+        Assert.Contains("josh.lovelace", audit.Message, StringComparison.Ordinal);
+        Assert.Contains("Enabled = true", audit.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Changes_need_a_recent_sign_in()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var version = (await SectionAsync(session, "Recovery")).Version;
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var response = await UpdateAsync(session, "Recovery", new Dictionary<string, object?> { ["Enabled"] = true }, version);
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, response.ErrorCode);
+        Assert.DoesNotContain("Recovery", _file.Read(), StringComparison.Ordinal);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8002);
+        Assert.True((await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session))).Success);
+    }
+
+    [Fact]
+    public async Task Values_that_break_the_rules_come_back_per_setting_and_nothing_is_saved()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var before = _file.Read();
+
+        var types = await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["Enabled"] = "yes", ["MaxPerHour"] = "ten", ["Nope"] = 1 });
+        var rules = await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["Enabled"] = true, ["MaxPerHour"] = 0 });
+        var between = await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["Enabled"] = true, ["UpnSuffix"] = "example.test" });
+        var list = await SaveAsync(session, "Recovery", new Dictionary<string, object?> { ["AllowedOus"] = new List<string> { "Staff" } });
+        var nested = await SaveAsync(session, TestProfilesPolicy.SectionName, new Dictionary<string, object?>
+        {
+            ["Profiles"] = new object[] { new Dictionary<string, object?> { ["Name"] = "", ["Methods"] = 11 } },
+            ["Limits"] = new Dictionary<string, object?> { ["PerHour"] = 0 },
+        });
+
+        Assert.Equal(["Enabled", "MaxPerHour", "Nope"], types.Errors.Select(error => error.Field));
+        Assert.Equal("Choose on or off.", types.Errors[0].Message);
+        Assert.Equal("MaxPerHour", Assert.Single(rules.Errors).Field);
+        Assert.Equal("Enter a number from 1 to 100000.", rules.Errors[0].Message);
+        Assert.Equal("CreateIn", Assert.Single(between.Errors).Field);
+        Assert.Equal("AllowedOus", Assert.Single(list.Errors).Field);
+        Assert.Equal(["Profiles[0].Name", "Profiles[0].Methods", "Limits.PerHour"], nested.Errors.Select(error => error.Field));
+        Assert.All(new[] { types, rules, between, list, nested }, result => Assert.Null(result.Section));
+        Assert.Equal(before, _file.Read());
+    }
+
+    [Fact]
+    public async Task A_change_made_meanwhile_is_not_overwritten()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var version = (await SectionAsync(session, "Profile")).Version;
+        var values = JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["PhotoEnabled"] = false });
+
+        var first = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Profile", version, values));
+        var second = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Profile",
+            version, JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["EditableAttributes"] = Array.Empty<string>() })));
+
+        Assert.True(first.PayloadAs<SettingsUpdateResult>()!.Saved);
+        Assert.Equal(SettingsErrorCodes.Conflict, second.ErrorCode);
+        Assert.False(File(_file)["Profile"]!.AsObject().ContainsKey("EditableAttributes"));
+
+        // A hand edit counts too.
+        var current = (await SectionAsync(session, "Profile")).Version;
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": true } }""");
+        Assert.Equal(SettingsErrorCodes.Conflict, (await UpdateAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false }, current)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Secrets_are_stored_but_never_returned_or_logged()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var saved = await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.example.test", ["Username"] = "ship" },
+            [new SettingSecretChange("Password", SecretPassword)]);
+        var overview = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session));
+
+        Assert.True(saved.Saved);
+        Assert.Equal(SecretPassword, _mailPassword.Value);
+        Assert.True(saved.Section!.Fields.Single(field => field.Key == "Password").IsSet);
+        Assert.DoesNotContain(SecretPassword, overview.Payload!.Value.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretPassword, JsonSerializer.Serialize(saved), StringComparison.Ordinal);
+        Assert.DoesNotContain(SecretPassword, _file.Read(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Password", File(_file)["Mail"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(SecretPassword, StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8001 && record.Message.Contains("Password changed", StringComparison.Ordinal));
+        Assert.DoesNotContain(SecretPassword, new SettingsUpdateRequest(session, "Mail", "v", default, [new SettingSecretChange("Password", SecretPassword)]).ToString(), StringComparison.Ordinal);
+
+        var cleared = await SaveAsync(session, "Mail", new Dictionary<string, object?>(), [new SettingSecretChange("Password", null)]);
+        Assert.False(cleared.Section!.Fields.Single(field => field.Key == "Password").IsSet);
+        Assert.Null(_mailPassword.Value);
+    }
+
+    [Fact]
+    public async Task A_password_written_into_policy_json_by_hand_is_dropped_on_save()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Mail": { "Host": "mail.example.test", "Password": "oops", "Future": 3 } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["FromName"] = "SHIP" });
+
+        var mail = File(_file)["Mail"]!.AsObject();
+        Assert.False(mail.ContainsKey("Password"));
+        Assert.Equal(3, mail["Future"]!.GetValue<int>());
+        Assert.Equal("mail.example.test", mail["Host"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Lists_of_groups_are_saved_and_read_back_replacing_the_default()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.Equal("Default", (await SectionAsync(session, TestProfilesPolicy.SectionName)).Fields
+            .Single(field => field.Key == "Profiles").Value!.Value[0].GetProperty("Name").GetString());
+
+        var result = await SaveAsync(session, TestProfilesPolicy.SectionName, new Dictionary<string, object?>
+        {
+            ["Profiles"] = new object[]
+            {
+                new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Staff", " " }, ["Methods"] = 2 },
+                new Dictionary<string, object?> { ["Name"] = "Family" },
+            },
+        });
+
+        var profiles = result.Section!.Fields.Single(field => field.Key == "Profiles").Value!.Value;
+        Assert.Equal(["Staff", "Family"], profiles.EnumerateArray().Select(profile => profile.GetProperty("Name").GetString()));
+        Assert.Equal(["Staff"], profiles[0].GetProperty("Groups").EnumerateArray().Select(group => group.GetString()));
+        Assert.Equal(2, File(_file)[TestProfilesPolicy.SectionName]!["Profiles"]!.AsArray().Count);
+
+        var emptied = await SaveAsync(session, TestProfilesPolicy.SectionName, new Dictionary<string, object?> { ["Profiles"] = Array.Empty<object>() });
+        Assert.Equal(0, emptied.Section!.Fields.Single(field => field.Key == "Profiles").Value!.Value.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Admins_cannot_lock_themselves_out()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var other = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var none = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = null });
+
+        Assert.Contains("lock you out", Assert.Single(other.Errors).Message, StringComparison.Ordinal);
+        Assert.Equal("Group", Assert.Single(none.Errors).Field);
+        Assert.Equal("SHIP Admins", File(_file)["Admin"]!["Group"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_hand_edit_applies_at_once_and_a_broken_one_keeps_the_last_good_settings()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
+        Assert.True((await SendAsync(RegistrationOperations.GetSettings, null!)).PayloadAs<RegistrationSettings>()!.Enabled);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8004);
+
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": "yes" } }""");
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": false, """);
+
+        Assert.True((await SendAsync(RegistrationOperations.GetSettings, null!)).PayloadAs<RegistrationSettings>()!.Enabled);
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 8003));
+        var overview = await GetAsync(session);
+        Assert.Contains("isn't valid JSON", overview.Problem, StringComparison.Ordinal);
+
+        // Saving from Settings replaces the broken file with the last good settings plus the change.
+        await SaveAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
+        Assert.True(File(_file)["Registration"]!["Enabled"]!.GetValue<bool>());
+        Assert.Null((await GetAsync(session)).Problem);
+    }
+
+    [Fact]
+    public async Task The_test_email_goes_to_the_address_the_admin_typed_and_reports_the_server_error()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var sent = (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, " jane@example.test "))).PayloadAs<SettingsActionResult>()!;
+        _mailer.Failure = new InvalidOperationException("5.7.8 Authentication credentials invalid");
+        var failed = (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, "jane@example.test"))).PayloadAs<SettingsActionResult>()!;
+        var invalid = (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, "not an address"))).PayloadAs<SettingsActionResult>()!;
+        var unknown = await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", "format-disk"));
+
+        Assert.True(sent.Succeeded);
+        Assert.Equal("jane@example.test", Assert.Single(_mailer.Sent).To);
+        Assert.False(failed.Succeeded);
+        Assert.Contains("5.7.8 Authentication credentials invalid", failed.Message, StringComparison.Ordinal);
+        Assert.False(invalid.Succeeded);
+        Assert.Equal(SettingsErrorCodes.UnknownAction, unknown.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8005);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8006);
+    }
+
+    [Fact]
+    public async Task Pickers_search_as_the_admin_with_the_text_escaped()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var groups = (await SendAsync(SettingsOperations.SearchDirectory, new SettingsDirectorySearchRequest(session, SettingsDirectoryKind.Group, "staff"))).PayloadAs<SettingsDirectorySearchResult>()!;
+        await SendAsync(SettingsOperations.SearchDirectory, new SettingsDirectorySearchRequest(session, SettingsDirectoryKind.Attribute, "*)(cn=*"));
+
+        Assert.Equal("Staff", Assert.Single(groups.Entries).Value);
+        Assert.Equal(@"(&(objectClass=attributeSchema)(lDAPDisplayName=*\2a\29\28cn=\2a*))", _directory.LastSettingsSearch!.LdapFilter);
+        Assert.All(_directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+
+    private sealed class FakeSecret(string section, string setting) : ISettingSecret
+    {
+        public string? Value { get; private set; }
+
+        public string Section => section;
+
+        public string Setting => setting;
+
+        public bool IsSet => Value is not null;
+
+        public void Save(string value) => Value = value;
+
+        public void Clear() => Value = null;
+    }
+}
+
+/// <summary>A policy class shaped like the ones other features add (lists of groups of settings), to prove the schema is generic.</summary>
+[SettingsSection("Test profiles", Order = 99)]
+internal sealed class TestProfilesPolicy
+{
+    public const string SectionName = "TestProfiles";
+
+    [Display(Name = "Profiles", Description = "Who gets which methods.")]
+    public IReadOnlyList<TestProfile> Profiles { get; set; } = [new TestProfile { Name = "Default" }];
+
+    [Display(Name = "Limits")]
+    public TestLimits Limits { get; set; } = new();
+}
+
+internal sealed class TestProfile
+{
+    [Display(Name = "Name", Order = 1)]
+    [Required]
+    [MaxLength(40)]
+    public string Name { get; set; } = string.Empty;
+
+    [Display(Name = "Groups", Order = 2)]
+    [SettingEditor(SettingEditor.Group)]
+    public IReadOnlyList<string> Groups { get; set; } = [];
+
+    [Display(Name = "Methods", Order = 3)]
+    [Range(1, 10)]
+    public int Methods { get; set; } = 1;
+}
+
+internal sealed class TestLimits
+{
+    [Range(1, 100)]
+    public int PerHour { get; set; } = 5;
+
+    public IReadOnlyList<string> Tags { get; set; } = ["a"];
+}
