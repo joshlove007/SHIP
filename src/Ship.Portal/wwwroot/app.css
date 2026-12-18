@@ -769,3 +769,216 @@ img.ship-avatar {
   white-space: nowrap;
   border: 0;
 }
+
+/* Settings */
+.ship-settings {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .ship-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ship-settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  position: sticky;
+  top: calc(var(--mud-appbar-height) + 1rem);
+}
+
+@media (max-width: 900px) {
+  .ship-settings-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+.ship-settings-link {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .55rem .8rem;
+  border-radius: 10px;
+  font-size: .925rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mud-palette-text-secondary);
+  text-decoration: none;
+  transition: background-color .15s ease, color .15s ease;
+}
+
+.ship-settings-link:hover {
+  color: var(--mud-palette-text-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 6%, transparent);
+}
+
+.ship-settings-link.active {
+  color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
+}
+
+.ship-settings-group {
+  margin: 1.75rem 0 .75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--mud-palette-lines-default);
+  font-weight: 650;
+}
+
+.ship-settings-group:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ship-settings-fields {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.ship-setting-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem .75rem;
+  margin-top: .35rem;
+  font-size: .8rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-setting-default {
+  font-style: italic;
+}
+
+.ship-setting-label {
+  font-weight: 600;
+  margin-bottom: .4rem;
+}
+
+.ship-setting-number,
+.ship-setting-duration {
+  max-width: 320px;
+}
+
+.ship-setting-duration {
+  display: flex;
+  gap: .5rem;
+}
+
+.ship-setting-unit {
+  max-width: 140px;
+}
+
+.ship-setting-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.ship-setting-add .mud-input-control {
+  flex: 1 1 240px;
+}
+
+.ship-setting-group {
+  margin: 0;
+  padding: 1rem 1.25rem 1.25rem;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+}
+
+.ship-setting-group legend {
+  padding: 0 .4rem;
+  font-weight: 600;
+}
+
+.ship-setting-item {
+  padding: 1rem 1.25rem 1.25rem;
+  margin-bottom: .75rem;
+}
+
+.ship-setting-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: .75rem;
+}
+
+.ship-picker-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.ship-settings-savebar {
+  position: sticky;
+  bottom: 1rem;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-top: 1rem;
+  padding: .75rem 1rem .75rem 1.25rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--mud-palette-primary) 35%, transparent);
+  background: var(--mud-palette-surface);
+  box-shadow: 0 16px 40px -18px rgba(15, 23, 42, .45);
+}
+
+.ship-settings-changes {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: .4rem;
+}
+
+.ship-settings-arrow {
+  vertical-align: middle;
+  margin: 0 .2rem;
+}
+
+.ship-settings-value {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  overflow-wrap: anywhere;
+}
+
+.ship-settings-fingerprint {
+  overflow-wrap: anywhere;
+  font-size: .8rem;
+}
+
+.ship-settings-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.ship-settings-logo img {
+  border-radius: 12px;
+  background: var(--mud-palette-background-gray);
+  object-fit: contain;
+}
+
+.ship-upload-button {
+  cursor: pointer;
+}
+
+.ship-color-input {
+  width: 48px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}

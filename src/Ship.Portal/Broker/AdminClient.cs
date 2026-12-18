@@ -41,6 +41,23 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
         return result;
     }
 
+    /// <summary>
+    /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
+    /// current admin who signed in recently passes.
+    /// </summary>
+    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        Forget(user);
+        var result = await GetCapabilitiesAsync(user, cancellationToken);
+        return result.Value switch
+        {
+            null => (false, result.ErrorCode),
+            { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
+            { RecentSignInUntil: { } until } when until > timeProvider.GetUtcNow() => (true, null),
+            _ => (false, AdminErrorCodes.ReauthenticationRequired),
+        };
+    }
+
     /// <summary>Drops the cached capabilities, for example after the broker said the user is no longer an admin.</summary>
     public void Forget(ClaimsPrincipal user)
     {

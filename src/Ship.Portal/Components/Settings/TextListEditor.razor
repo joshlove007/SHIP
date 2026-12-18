@@ -1,0 +1,118 @@
+@using System.Text.Json.Nodes
+@* A list of text values as chips, with a box (or a directory picker) to add more. Enter adds what's typed. *@
+
+<div class="ship-setting-list">
+    <MudText Typo="Typo.body1" Class="ship-setting-label">@Field.Label</MudText>
+    @if (Values.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">None yet.</MudText>
+    }
+    else
+    {
+        <div class="ship-chips mb-2">
+            @foreach (var (value, index) in Values.Select((value, index) => (value, index)))
+            {
+                @if (State.Disabled)
+                {
+                    <MudChip T="string" @key="@($"{index}:{value}")" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="ma-0">@value</MudChip>
+                }
+                else
+                {
+                    <MudChip T="string" @key="@($"{index}:{value}")" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="ma-0"
+                             OnClose="_ => Remove(index)" CloseIcon="@Icons.Material.Outlined.Close">@value</MudChip>
+                }
+            }
+        </div>
+    }
+
+    @if (!State.Disabled)
+    {
+        <div class="ship-setting-add" @onkeydown="OnKeyDown">
+            @if (PickerKind is { } kind)
+            {
+                <DirectoryPicker @key="_pickerVersion" Kind="kind" Label="Add" ClearAfterPick="true" ValueChanged="Add" TextChanged="text => _newItem = text" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="() => Add(_newItem)"
+                           Disabled="string.IsNullOrWhiteSpace(_newItem)">Add</MudButton>
+            }
+            else
+            {
+                <MudTextField T="string" @bind-Value="_newItem" Label="Add" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="() => Add(_newItem)"
+                           Disabled="string.IsNullOrWhiteSpace(_newItem)">Add</MudButton>
+            }
+        </div>
+    }
+
+    @if (Error is not null)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block mt-1">@Error</MudText>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingField Field { get; set; } = default!;
+
+    [Parameter]
+    public JsonArray? Items { get; set; }
+
+    [Parameter]
+    public EventCallback<JsonArray> ItemsChanged { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    private string? _newItem;
+    private int _pickerVersion;
+
+    private List<string> Values => Items?.Select(SettingValueText.Text).OfType<string>().ToList() ?? [];
+
+    private SettingsDirectoryKind? PickerKind => Field.Editor switch
+    {
+        SettingEditorKind.DistinguishedName => SettingsDirectoryKind.Container,
+        SettingEditorKind.Group => SettingsDirectoryKind.Group,
+        SettingEditorKind.LdapAttribute => SettingsDirectoryKind.Attribute,
+        _ => null,
+    };
+
+    private Task Add(string? value)
+    {
+        value = value?.Trim();
+        _newItem = null;
+        _pickerVersion++;
+        var values = Values;
+        if (string.IsNullOrEmpty(value) || values.Contains(value, StringComparer.OrdinalIgnoreCase))
+        {
+            return Task.CompletedTask;
+        }
+
+        return Publish([.. values, value]);
+    }
+
+    private Task Remove(int index)
+    {
+        var values = Values;
+        values.RemoveAt(index);
+        return Publish(values);
+    }
+
+    private Task Publish(IEnumerable<string> values) => ItemsChanged.InvokeAsync(new JsonArray([.. values.Select(value => (JsonNode)JsonValue.Create(value))]));
+
+    // Enter adds the typed value instead of saving the whole form.
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter")
+        {
+            return;
+        }
+
+        State.SuppressSubmitBriefly();
+        if (PickerKind is null && !string.IsNullOrWhiteSpace(_newItem))
+        {
+            await Add(_newItem);
+        }
+    }
+}

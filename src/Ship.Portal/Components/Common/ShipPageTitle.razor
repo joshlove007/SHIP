@@ -1,0 +1,17 @@
+@* The browser tab title: the page's name, then the site name an admin chose in Settings ("My profile · SHIP"). *@
+@implements IDisposable
+@inject BrandingStore Branding
+
+<PageTitle>@(string.IsNullOrEmpty(Text) ? Branding.Current.SiteName : $"{Text} · {Branding.Current.SiteName}")</PageTitle>
+
+@code {
+    /// <summary>The page's own name; leave it out on the home page.</summary>
+    [Parameter]
+    public string? Text { get; set; }
+
+    protected override void OnInitialized() => Branding.Changed += OnBrandingChanged;
+
+    private void OnBrandingChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Branding.Changed -= OnBrandingChanged;
+}

@@ -1,0 +1,92 @@
+@using System.Globalization
+@* A length of time as a number and a unit ("15 minutes"), stored as d.hh:mm:ss text. *@
+
+<div class="ship-setting-duration">
+    <MudNumericField T="int?" Value="_amount" ValueChanged="AmountChanged" Label="@Label" Variant="Variant.Outlined" Immediate="true" Min="0"
+                     Disabled="State.Disabled" Error="Error is not null" ErrorText="@Error" Clearable="Optional" />
+    <MudSelect T="Unit" Value="_unit" ValueChanged="UnitChanged" Label="Unit" Variant="Variant.Outlined" Disabled="State.Disabled" Class="ship-setting-unit">
+        @foreach (var unit in Enum.GetValues<Unit>())
+        {
+            <MudSelectItem T="Unit" Value="unit">@(unit.ToString().ToLowerInvariant())</MudSelectItem>
+        }
+    </MudSelect>
+</div>
+
+@code {
+    private enum Unit
+    {
+        Seconds,
+        Minutes,
+        Hours,
+        Days,
+    }
+
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>The time as <c>c</c>-format text, such as <c>00:15:00</c>; null for none.</summary>
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter]
+    public bool Optional { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    private int? _amount;
+    private Unit _unit = Unit.Minutes;
+    private string? _shown;
+
+    protected override void OnParametersSet()
+    {
+        if (Value == _shown)
+        {
+            return;
+        }
+
+        _shown = Value;
+        if (!SettingValueText.TryDuration(Value, out var time))
+        {
+            _amount = null;
+            return;
+        }
+
+        // The largest unit that says it exactly: 00:15:00 is 15 minutes, 01:30:00 is 90 minutes.
+        (_unit, _amount) = time.Ticks == 0 ? (_unit, 0)
+            : time.Ticks % TimeSpan.TicksPerDay == 0 ? (Unit.Days, (int)time.TotalDays)
+            : time.Ticks % TimeSpan.TicksPerHour == 0 ? (Unit.Hours, (int)time.TotalHours)
+            : time.Ticks % TimeSpan.TicksPerMinute == 0 ? (Unit.Minutes, (int)time.TotalMinutes)
+            : (Unit.Seconds, (int)time.TotalSeconds);
+    }
+
+    private Task AmountChanged(int? amount)
+    {
+        _amount = amount;
+        return PublishAsync();
+    }
+
+    private Task UnitChanged(Unit unit)
+    {
+        _unit = unit;
+        return PublishAsync();
+    }
+
+    private Task PublishAsync()
+    {
+        _shown = _amount is not { } amount || amount < 0 ? null : (_unit switch
+        {
+            Unit.Seconds => TimeSpan.FromSeconds(amount),
+            Unit.Minutes => TimeSpan.FromMinutes(amount),
+            Unit.Hours => TimeSpan.FromHours(amount),
+            _ => TimeSpan.FromDays(amount),
+        }).ToString("c", CultureInfo.InvariantCulture);
+        return ValueChanged.InvokeAsync(_shown);
+    }
+}

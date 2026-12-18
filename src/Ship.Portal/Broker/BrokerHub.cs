@@ -129,6 +129,18 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         }
     }
 
+    /// <summary>Drops the current broker connection, for example after unpairing it.</summary>
+    public void Disconnect()
+    {
+        Session? session;
+        lock (_gate)
+        {
+            session = _session;
+        }
+
+        session?.Connection.Socket.Abort();
+    }
+
     /// <summary>Sends a request to the broker and waits for its answer.</summary>
     /// <exception cref="BrokerUnavailableException">No broker is connected, or it didn't answer in time.</exception>
     public async Task<BrokerResponse> SendAsync(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null)

@@ -1,11 +1,14 @@
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Settings;
 using Ship.Tests.Broker;
 
 namespace Ship.Tests.Hosting;
 
 /// <summary>
 /// Not a test: serves the whole portal against the fake directory on http://127.0.0.1:5400 (or $SHIP_DEV_PORT) for clicking through the UI.
+/// Settings (/settings) can be clicked through too: saved changes stay in memory and apply at once.
 /// Run it with <c>dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing*" --xunit-info --explicit only</c>
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt.
@@ -22,6 +25,13 @@ public class DevHarness
             ["Registration:CreateIn"] = "OU=Registered,DC=example,DC=test",
             ["Registration:UpnSuffix"] = "example.test",
             ["Recovery:Enabled"] = "true",
+            ["Recovery:AllowedOus:0"] = "OU=Staff,DC=example,DC=test",
+            // Settings: every section has something to look at; mail "sends" to the file below.
+            ["Mail:Host"] = "mail.example.test",
+            ["Mail:From"] = "ship@example.test",
+            ["Mail:Username"] = "ship@example.test",
+            ["Profile:EditableAttributes:0"] = "otherMailbox",
+            ["Profile:EditableAttributes:1"] = "mobile",
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
@@ -31,7 +41,13 @@ public class DevHarness
             ("Ship:Hosting:ListenAddress", "127.0.0.1"));
         factory.UseKestrel();
         await using var portal = await PortalWithBroker.StartAsync(
-            policy: policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FileMailer()), factory: factory);
+            policy: policy,
+            brokerServices: services =>
+            {
+                services.AddSingleton<IBrokerMailer>(new FileMailer());
+                services.AddSingleton<ISettingSecret>(new FakeSecret(MailPolicy.SectionName, nameof(MailPolicy.Password)));
+            },
+            factory: factory);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 

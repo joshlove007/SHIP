@@ -343,21 +343,6 @@ public class SettingsTests
         Assert.Equal(@"(&(objectClass=attributeSchema)(lDAPDisplayName=*\2a\29\28cn=\2a*))", _directory.LastSettingsSearch!.LdapFilter);
         Assert.All(_directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
     }
-
-    private sealed class FakeSecret(string section, string setting) : ISettingSecret
-    {
-        public string? Value { get; private set; }
-
-        public string Section => section;
-
-        public string Setting => setting;
-
-        public bool IsSet => Value is not null;
-
-        public void Save(string value) => Value = value;
-
-        public void Clear() => Value = null;
-    }
 }
 
 /// <summary>A policy class shaped like the ones other features add (lists of groups of settings), to prove the schema is generic.</summary>

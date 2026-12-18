@@ -1,0 +1,141 @@
+@using System.Security.Claims
+@* The paired broker: which domain controller, its version and certificate, and unpairing it so another can be paired. *@
+@implements IDisposable
+@inject BrokerHub Hub
+@inject BrokerTrustStore Trust
+@inject SetupCodeService SetupCode
+@inject AdminClient Admin
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject TimeProvider Time
+
+<MudText Typo="Typo.h5" HtmlTag="h2">Broker</MudText>
+<MudText Class="mud-text-secondary mb-4">The service on a domain controller that does the work for SHIP. Its own settings are in the other sections.</MudText>
+
+@if (_setupCode is { } setupCode)
+{
+    <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+        The broker is unpaired. To pair one again, open setup and enter this setup code: <b><code>@setupCode</code></b>
+        (it's also in the container log). Until a broker is paired again, nobody can sign in.
+    </MudAlert>
+    <MudButton Href="/setup" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Open setup</MudButton>
+}
+else
+{
+    <MudPaper Class="pa-6" Outlined="true">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
+            @if (_status.IsConnected)
+            {
+                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                <MudText><b>Connected</b></MudText>
+            }
+            else
+            {
+                <MudIcon Icon="@Icons.Material.Outlined.CloudOff" Color="Color.Default" />
+                <MudText><b>Not connected right now</b></MudText>
+            }
+        </MudStack>
+        <dl class="ship-details">
+            <dt>Domain controller</dt>
+            <dd>@(_status.Hello?.MachineName ?? "Unknown")</dd>
+            <dt>Domain</dt>
+            <dd>@(_status.Hello?.DomainName ?? "Unknown")</dd>
+            <dt>Broker version</dt>
+            <dd>@(_status.Hello?.BrokerVersion ?? "Unknown")</dd>
+            <dt>Connected since</dt>
+            <dd>@(_status.ConnectedAt is { } since ? $"{ShipText.DateTime(since)} ({ShipText.Relative(since, Time.GetUtcNow())})" : "Not connected")</dd>
+            <dt>Paired</dt>
+            <dd>@ShipText.DateTime(Trust.Current?.EnrolledAt, "Not paired")</dd>
+            <dt>Certificate fingerprint</dt>
+            <dd><code class="ship-settings-fingerprint">@(Trust.Current is { } trusted ? CertificateFingerprint.Format(trusted.Fingerprint) : "None")</code></dd>
+        </dl>
+    </MudPaper>
+
+    <MudPaper Class="pa-6 mt-4" Outlined="true">
+        <MudText Typo="Typo.h6" HtmlTag="h3">Pair a different broker</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+            Unpairing stops trusting this broker's certificate and disconnects it, and setup opens again. Nobody can sign in until a
+            broker is paired again, so have the domain controller ready first.
+        </MudText>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+        }
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="UnpairAsync"
+                   Disabled="@(_busy || Trust.Current is null)">@(_busy ? "Unpairing…" : "Unpair")</MudButton>
+    </MudPaper>
+}
+
+@code {
+    private BrokerStatus _status = BrokerStatus.Disconnected;
+    private string? _setupCode;
+    private string? _error;
+    private bool _busy;
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        _status = Hub.Status;
+        Hub.StatusChanged += OnStatusChanged;
+    }
+
+    private void OnStatusChanged() => _ = InvokeAsync(() =>
+    {
+        _status = Hub.Status;
+        StateHasChanged();
+    });
+
+    private async Task UnpairAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Unpair the broker?",
+                "SHIP stops trusting this broker and nobody can sign in until a broker is paired again from the setup page. You'll get a setup code for that here.",
+                yesText: "Unpair", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+            if (!allowed)
+            {
+                switch (errorCode)
+                {
+                    case BrokerErrorCodes.InvalidSession:
+                        ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                        return;
+                    case AdminErrorCodes.ReauthenticationRequired:
+                        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                                "For your security, unpairing needs a recent sign-in. Sign in again and you'll come straight back here.",
+                                yesText: "Sign in again", cancelText: "Cancel") == true)
+                        {
+                            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                        }
+
+                        return;
+                    default:
+                        // Without the broker nobody can confirm it's an admin asking, so it can't be unpaired from here.
+                        _error = errorCode == AdminErrorCodes.NotAdmin
+                            ? "Your account can no longer change settings."
+                            : "SHIP can't reach the broker to confirm it's you. To unpair anyway, delete broker.json from the portal's config folder and restart the container.";
+                        return;
+                }
+            }
+
+            Trust.Forget();
+            Hub.Disconnect();
+            _setupCode = SetupCode.Reopen();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => Hub.StatusChanged -= OnStatusChanged;
+}

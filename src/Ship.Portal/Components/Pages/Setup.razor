@@ -12,7 +12,7 @@
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 
-<PageTitle>Setup · SHIP</PageTitle>
+<ShipPageTitle Text="Setup" />
 
 <MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-2">Set up SHIP</MudText>
 <MudText Class="mud-text-secondary mb-6">
@@ -25,8 +25,8 @@
         @if (!SetupCode.IsSetupOpen)
         {
             <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                A broker is paired with this portal. To pair a different one, an administrator will be able to do that after
-                signing in. Until sign-in is available, delete <code>broker.json</code> from the config folder and restart the container.
+                A broker is paired with this portal. To pair a different one, <a href="/settings/broker">sign in as an admin and open
+                Settings, Broker</a>, and unpair it there.
             </MudAlert>
         }
         else if (!_unlocked)

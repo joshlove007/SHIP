@@ -1,0 +1,38 @@
+@* Before saving: what's about to change, in words, so a slip doesn't go unnoticed. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText Class="mb-3">These changes apply right away, for everyone:</MudText>
+        <ul class="ship-settings-changes">
+            @foreach (var change in Changes)
+            {
+                <li>
+                    <b>@change.Label</b>
+                    @if (change.Before is null)
+                    {
+                        <span>: @change.After</span>
+                    }
+                    else
+                    {
+                        <span>: @change.Before <MudIcon Icon="@Icons.Material.Outlined.ArrowForward" Size="Size.Small" Class="ship-settings-arrow" /> @change.After</span>
+                    }
+                </li>
+            }
+        </ul>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">Keep editing</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => MudDialog.Close(DialogResult.Ok(true))">Save changes</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>One changed setting. Without <see cref="Before"/> (secrets), only what will happen is shown.</summary>
+    public sealed record Change(string Label, string? Before, string After);
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<Change> Changes { get; set; } = [];
+}
