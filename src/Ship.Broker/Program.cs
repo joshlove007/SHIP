@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Logging.EventLog;
 using Ship.Broker;
+using Ship.Broker.Core;
 using Ship.Channel;
 
 switch (args)
@@ -14,9 +16,18 @@ switch (args)
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker");
+// Sign-ins and refusals are an audit trail: send SHIP's information-level events to the Application log too.
+builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = "SHIP Broker");
+builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
-builder.Services.AddSingleton<IBrokerRequestHandler, BrokerRequestHandler>();
+builder.Services.AddSingleton<IAccountDirectory, ActiveDirectory>();
+builder.Services.AddSingleton<ITicketKey, EphemeralTicketKey>();
+builder.Services.AddSingleton<SessionTicketService>();
+builder.Services.AddSingleton<SignInThrottle>();
+builder.Services.AddSingleton(new BrokerOperationOptions());
+builder.Services.AddSingleton<IBrokerRequestHandler, BrokerOperationHandler>();
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 

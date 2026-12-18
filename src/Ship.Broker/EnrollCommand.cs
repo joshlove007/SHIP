@@ -43,7 +43,7 @@ internal static class EnrollCommand
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 using var socket = await BrokerChannelClient.ConnectAsync(token.ChannelUrl, token.PortalFingerprint, certificate, token.Code, timeout.Token);
                 using var connection = new ChannelConnection(socket);
-                await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Hello, Hello = BrokerRequestHandler.CreateHello() }, timeout.Token);
+                await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Hello, Hello = BrokerInfo.CreateHello() }, timeout.Token);
                 await connection.CloseAsync(WebSocketCloseStatus.NormalClosure, "Enrolled", timeout.Token);
             }
             catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or HttpRequestException)

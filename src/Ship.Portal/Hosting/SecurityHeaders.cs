@@ -16,7 +16,8 @@ internal static class SecurityHeaders
                "font-src 'self' data:; " +
                "connect-src 'self'; " +
                "form-action 'self'; " +
-               "base-uri 'none'; " +
+               // Blazor needs <base href="/">; 'self' still stops injected markup from pointing it elsewhere.
+               "base-uri 'self'; " +
                "object-src 'none'; " +
                $"frame-ancestors {ancestors}";
     }

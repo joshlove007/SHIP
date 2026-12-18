@@ -4,7 +4,7 @@
 
 <section class="ship-hero">
     <MudText Typo="Typo.h4" HtmlTag="h1">Your account, your way</MudText>
-    <MudText Typo="Typo.subtitle1" Color="Color.Secondary">
+    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">
         Reset a forgotten password, keep your profile up to date, or manage the directory.
     </MudText>
 </section>
@@ -19,10 +19,17 @@
                         <MudIcon Icon="@feature.Icon" />
                     </MudAvatar>
                     <MudText Typo="Typo.h6">@feature.Title</MudText>
-                    <MudText Typo="Typo.body2" Color="Color.Secondary">@feature.Description</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@feature.Description</MudText>
                 </MudCardContent>
                 <MudCardActions>
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Disabled="true">Coming soon</MudChip>
+                    @if (feature.Href is { } href)
+                    {
+                        <MudButton Href="@href" Variant="Variant.Text" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Open</MudButton>
+                    }
+                    else
+                    {
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Disabled="true">Coming soon</MudChip>
+                    }
                 </MudCardActions>
             </MudCard>
         </MudItem>
@@ -30,13 +37,13 @@
 </MudGrid>
 
 @code {
-    private sealed record Feature(string Title, string Description, string Icon, Color Color);
+    private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 
     private static readonly Feature[] Features =
     [
         new("Forgot password", "Get a one-time code at your recovery email and choose a new password.", Icons.Material.Outlined.LockReset, Color.Primary),
         new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary),
-        new("My profile", "Update your recovery email, phone number and photo.", Icons.Material.Outlined.AccountCircle, Color.Secondary),
+        new("My profile", "See your account, password expiry and groups. Editing your details and photo is coming soon.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me"),
         new("Create an account", "Register a new account in a couple of minutes.", Icons.Material.Outlined.PersonAddAlt, Color.Secondary),
         new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary),
         new("Directory admin", "Users, groups, computers and OUs: everything you'd do in ADUC, in the browser.", Icons.Material.Outlined.AccountTree, Color.Tertiary),

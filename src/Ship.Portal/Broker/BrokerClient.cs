@@ -1,0 +1,38 @@
+using System.Security.Claims;
+using Ship.Channel;
+using Ship.Portal.Auth;
+
+namespace Ship.Portal.Broker;
+
+/// <summary>A broker answer: either a value or an error code from <see cref="BrokerErrorCodes"/>.</summary>
+internal sealed record BrokerResult<T>(T? Value, string? ErrorCode, string? ErrorMessage)
+    where T : class
+{
+    public static BrokerResult<T> From(BrokerResponse response) =>
+        response.Success && response.PayloadAs<T>() is { } value
+            ? new BrokerResult<T>(value, null, null)
+            : new BrokerResult<T>(null, response.ErrorCode ?? BrokerErrorCodes.BrokerError, response.ErrorMessage);
+}
+
+/// <summary>Typed calls to the broker. Never throws for broker problems; they come back as error codes.</summary>
+internal sealed class BrokerClient(BrokerHub hub)
+{
+    public Task<BrokerResult<SignInResult>> SignInWithPasswordAsync(string username, string password, string portalSessionId, CancellationToken cancellationToken) =>
+        CallAsync<SignInResult>(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSessionId), cancellationToken);
+
+    public Task<BrokerResult<UserProfile>> GetMyProfileAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        CallAsync<UserProfile>(BrokerOperations.GetMyProfile, ShipClaims.ToSessionRequest(user), cancellationToken);
+
+    private async Task<BrokerResult<T>> CallAsync<T>(string operation, object payload, CancellationToken cancellationToken)
+        where T : class
+    {
+        try
+        {
+            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken));
+        }
+        catch (BrokerUnavailableException ex)
+        {
+            return new BrokerResult<T>(null, BrokerErrorCodes.Unavailable, ex.Message);
+        }
+    }
+}

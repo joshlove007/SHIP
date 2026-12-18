@@ -70,6 +70,12 @@ public sealed record BrokerResponse(Guid Id, bool Success, JsonElement? Payload 
 public static class BrokerOperations
 {
     public const string Ping = "ping";
+
+    /// <summary><see cref="PasswordSignInRequest"/> → <see cref="SignInResult"/>.</summary>
+    public const string SignInWithPassword = "auth.password";
+
+    /// <summary><see cref="SessionRequest"/> → <see cref="UserProfile"/>, read as the signed-in user.</summary>
+    public const string GetMyProfile = "user.me";
 }
 
 public sealed record PingResult(DateTimeOffset BrokerTime);
@@ -81,4 +87,19 @@ public static class BrokerErrorCodes
     public const string UnknownOperation = "unknown_operation";
     public const string BrokerError = "broker_error";
     public const string Busy = "busy";
+    public const string InvalidRequest = "invalid_request";
+
+    /// <summary>Wrong password, unknown or disabled account, or an account that may not sign in. Deliberately one code.</summary>
+    public const string InvalidCredentials = "invalid_credentials";
+
+    /// <summary>The password was right but has expired or must be changed at next sign-in.</summary>
+    public const string PasswordChangeRequired = "password_change_required";
+
+    public const string Throttled = "throttled";
+
+    /// <summary>The session ticket is missing, forged, expired or belongs to another portal session.</summary>
+    public const string InvalidSession = "invalid_session";
+
+    /// <summary>Used by the portal when no broker answered at all.</summary>
+    public const string Unavailable = "unavailable";
 }

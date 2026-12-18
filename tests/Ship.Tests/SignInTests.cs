@@ -1,0 +1,185 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Ship.Broker.Core;
+using Ship.Channel;
+using Ship.Portal.Broker;
+using Ship.Tests.Broker;
+
+namespace Ship.Tests.Hosting;
+
+/// <summary>A running portal with the real broker logic connected over an in-memory channel and a fake directory.</summary>
+internal sealed partial class PortalWithBroker : IAsyncDisposable
+{
+    private readonly System.Net.WebSockets.WebSocket _brokerSocket;
+    private readonly Task _hubTask;
+    private readonly Task _brokerTask;
+
+    private PortalWithBroker(PortalFactory factory, System.Net.WebSockets.WebSocket brokerSocket, Task hubTask, Task brokerTask)
+    {
+        Factory = factory;
+        _brokerSocket = brokerSocket;
+        _hubTask = hubTask;
+        _brokerTask = brokerTask;
+    }
+
+    public PortalFactory Factory { get; }
+
+    public static async Task<PortalWithBroker> StartAsync()
+    {
+        var factory = new PortalFactory();
+        var hub = factory.Services.GetRequiredService<BrokerHub>();
+        var (server, client) = WebSocketPair.Create();
+        var time = TimeProvider.System;
+        var handler = new BrokerOperationHandler(
+            new FakeDirectory(),
+            new SessionTicketService(new EphemeralTicketKey(), time),
+            new SignInThrottle(time),
+            new BrokerOperationOptions { MinimumFailureDuration = TimeSpan.Zero },
+            time,
+            NullLogger<BrokerOperationHandler>.Instance);
+        var broker = new BrokerChannelClient(handler, new ReplayGuard(time), NullLogger<BrokerChannelClient>.Instance);
+        var hubTask = hub.RunConnectionAsync(server, CancellationToken.None);
+        var brokerTask = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, "test", "DC1", "example.test"), CancellationToken.None);
+        for (var i = 0; i < 200 && !hub.Status.IsConnected; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        return new PortalWithBroker(factory, client, hubTask, brokerTask);
+    }
+
+    public HttpClient CreateBrowser() =>
+        Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+
+    /// <summary>Loads the sign-in page (for its antiforgery cookie and token) and posts the form like a browser.</summary>
+    public static async Task<HttpResponseMessage> PostSignInAsync(HttpClient browser, string username, string password, string? returnUrl = null)
+    {
+        var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative));
+        var field = new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AntiforgeryToken(page),
+            ["username"] = username,
+            ["password"] = password,
+        };
+        if (returnUrl is not null)
+        {
+            field["returnUrl"] = returnUrl;
+        }
+
+        using var content = new FormUrlEncodedContent(field);
+        return await browser.PostAsync(new Uri("/auth/signin", UriKind.Relative), content);
+    }
+
+    public static string AntiforgeryToken(string html)
+    {
+        var input = TokenInput().Match(html).Value;
+        return WebUtility.HtmlDecode(TokenValue().Match(input).Groups[1].Value);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _brokerSocket.Abort();
+        await Task.WhenAll(_hubTask, _brokerTask).ContinueWith(_ => { }, TaskScheduler.Default);
+        await Factory.DisposeAsync();
+    }
+
+    [GeneratedRegex("<input[^>]*__RequestVerificationToken[^>]*>")]
+    private static partial Regex TokenInput();
+
+    [GeneratedRegex("value=\"([^\"]+)\"")]
+    private static partial Regex TokenValue();
+}
+
+public class SignInTests
+{
+    [Fact]
+    public async Task Signing_in_through_the_broker_opens_the_profile()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        Assert.Equal("/me", signIn.Headers.Location?.OriginalString);
+        var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
+        Assert.Contains("Josh Lovelace", profile, StringComparison.Ordinal);
+        Assert.Contains("Homepage Admin", profile, StringComparison.Ordinal);
+        Assert.Contains("josh@personal.example", profile, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("josh.lovelace", "wrong-password")]
+    [InlineData("nobody.here", FakeDirectory.Password)]
+    public async Task Failed_sign_ins_return_to_the_form_with_one_generic_error_and_no_session(string username, string password)
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, username, password);
+
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        Assert.Equal("/signin?error=invalid_credentials", signIn.Headers.Location?.OriginalString);
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_profile_needs_a_signed_in_user()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var response = await browser.GetAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("http://localhost/signin?returnUrl=%2Fme", response.Headers.Location?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/")]
+    [InlineData("//evil.example/")]
+    [InlineData("/\\evil.example")]
+    public async Task Sign_in_never_redirects_to_another_site(string returnUrl)
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, returnUrl);
+
+        Assert.Equal("/", signIn.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task Sign_in_posts_without_an_antiforgery_token_are_rejected()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = "josh.lovelace", ["password"] = FakeDirectory.Password });
+
+        using var response = await browser.PostAsync(new Uri("/auth/signin", UriKind.Relative), content, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Signing_out_ends_the_session()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(home) });
+        using var signOut = await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), content, ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, signOut.StatusCode);
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+    }
+}

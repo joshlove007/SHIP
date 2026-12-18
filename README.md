@@ -16,8 +16,8 @@ creation and admin actions are carried out by a small broker service on a domain
 the person asking before it acts, and runs admin actions *as that admin*, so AD's own permissions apply. See
 [docs/architecture.md](docs/architecture.md) for how it works and why.
 
-> **Status:** early development. The portal shell, container image and CI are in place; the broker, self-service flows
-> and admin console are being built. Don't point it at production yet.
+> **Status:** early development. Signing in through the broker and viewing your own profile work; self-service password
+> reset, profile editing and the admin console are being built. Don't point it at production yet.
 
 ## Features (planned for 1.0)
 

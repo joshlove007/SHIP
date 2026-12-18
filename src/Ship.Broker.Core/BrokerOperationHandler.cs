@@ -1,0 +1,164 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Ship.Channel;
+
+namespace Ship.Broker.Core;
+
+public sealed class BrokerOperationOptions
+{
+    /// <summary>
+    /// Every failed sign-in takes at least this long, so an unknown username (no password check needed) can't be told
+    /// apart from a wrong password by timing.
+    /// </summary>
+    public TimeSpan MinimumFailureDuration { get; set; } = TimeSpan.FromMilliseconds(600);
+}
+
+/// <summary>
+/// Everything the broker does for the portal. Each operation checks the requester's proof itself; nothing the portal
+/// says about who the user is gets trusted on its own.
+/// </summary>
+public sealed partial class BrokerOperationHandler(
+    IAccountDirectory directory,
+    SessionTicketService tickets,
+    SignInThrottle throttle,
+    BrokerOperationOptions options,
+    TimeProvider timeProvider,
+    ILogger<BrokerOperationHandler> logger) : IBrokerRequestHandler
+{
+    private const string InvalidCredentialsMessage = "The username or password is incorrect, or this account can't sign in here.";
+    private const string InvalidSessionMessage = "Your session has ended. Sign in again.";
+    private const int MaxPasswordLength = 512;
+
+    public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.Operation switch
+        {
+            BrokerOperations.Ping => Task.FromResult(BrokerResponse.Ok(request.Id, new PingResult(timeProvider.GetUtcNow()))),
+            BrokerOperations.SignInWithPassword => SignInWithPasswordAsync(request, cancellationToken),
+            BrokerOperations.GetMyProfile => GetMyProfileAsync(request, cancellationToken),
+            _ => Task.FromResult(BrokerResponse.Fail(request.Id, BrokerErrorCodes.UnknownOperation, $"This broker doesn't support '{request.Operation}'. Update the broker.")),
+        };
+    }
+
+    private async Task<BrokerResponse> SignInWithPasswordAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryRead<PasswordSignInRequest>(request, out var input) ||
+            LoginName.Normalize(input.Username) is not { } login ||
+            string.IsNullOrEmpty(input.Password) || input.Password.Length > MaxPasswordLength ||
+            !IsPortalSessionId(input.PortalSessionId))
+        {
+            return InvalidRequest(request);
+        }
+
+        var started = timeProvider.GetTimestamp();
+        var account = await directory.FindByLoginAsync(login, cancellationToken);
+        var throttleKey = account?.Sid ?? login;
+        if (throttle.IsThrottled(throttleKey))
+        {
+            LogThrottled(logger, login);
+            return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.Throttled, "Too many attempts. Wait a few minutes and try again."), cancellationToken);
+        }
+
+        if (account is null || !AccountPolicy.CanSignIn(account))
+        {
+            throttle.RecordFailure(throttleKey);
+            LogSignInRefused(logger, login, account is null ? "no such user" : "account may not sign in through SHIP");
+            return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
+        }
+
+        switch (await directory.CheckPasswordAsync(account, input.Password, cancellationToken))
+        {
+            case PasswordCheck.Valid:
+                throttle.Reset(throttleKey);
+                var (ticket, expiresAt) = tickets.Issue(account, input.PortalSessionId, "password");
+                LogSignedIn(logger, account.SamAccountName);
+                return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary()));
+
+            case PasswordCheck.ChangeRequired:
+                throttle.Reset(throttleKey);
+                LogSignInRefused(logger, account.SamAccountName, "password must be changed");
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordChangeRequired, "Your password has expired and must be changed.");
+
+            default:
+                throttle.RecordFailure(throttleKey);
+                LogSignInRefused(logger, account.SamAccountName, "wrong password or account unavailable");
+                return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
+        }
+    }
+
+    private async Task<BrokerResponse> GetMyProfileAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryRead<SessionRequest>(request, out var input))
+        {
+            return InvalidRequest(request);
+        }
+
+        var account = await ResolveSessionAsync(input, cancellationToken);
+        if (account is null)
+        {
+            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidSession, InvalidSessionMessage);
+        }
+
+        return BrokerResponse.Ok(request.Id, await directory.ReadProfileAsUserAsync(account, cancellationToken));
+    }
+
+    /// <summary>The account behind a valid ticket, looked up again so a since-disabled account loses access at once.</summary>
+    private async Task<DirectoryAccount?> ResolveSessionAsync(SessionRequest input, CancellationToken cancellationToken)
+    {
+        if (tickets.Validate(input.Ticket, input.PortalSessionId) is not { } session)
+        {
+            return null;
+        }
+
+        var account = await directory.FindBySidAsync(session.Sid, cancellationToken);
+        return account is not null && AccountPolicy.CanSignIn(account) ? account : null;
+    }
+
+    private async Task<BrokerResponse> FailAfterMinimumAsync(long started, BrokerResponse response, CancellationToken cancellationToken)
+    {
+        var remaining = options.MinimumFailureDuration - timeProvider.GetElapsedTime(started);
+        if (remaining > TimeSpan.Zero)
+        {
+            await Task.Delay(remaining, timeProvider, cancellationToken);
+        }
+
+        return response;
+    }
+
+    private static bool IsPortalSessionId(string? value) => value is { Length: >= 16 and <= 128 };
+
+    private static BrokerResponse InvalidRequest(BrokerRequest request) =>
+        BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidRequest, "The request was incomplete or malformed.");
+
+    private static bool TryRead<T>(BrokerRequest request, [NotNullWhen(true)] out T? value)
+        where T : class
+    {
+        value = null;
+        if (request.Payload is not { } payload)
+        {
+            return false;
+        }
+
+        try
+        {
+            value = payload.Deserialize<T>(ChannelProtocol.JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        return value is not null;
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in succeeded for {Account}.")]
+    private static partial void LogSignedIn(ILogger logger, string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in refused for '{Login}': {Reason}.")]
+    private static partial void LogSignInRefused(ILogger logger, string login, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in throttled for '{Login}' after repeated failures.")]
+    private static partial void LogThrottled(ILogger logger, string login);
+}

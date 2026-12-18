@@ -1,0 +1,144 @@
+using System.Buffers.Text;
+using System.Globalization;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Mvc;
+using Ship.Channel;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.Auth;
+
+internal static class ShipClaims
+{
+    public const string Ticket = "ship:ticket";
+    public const string PortalSession = "ship:psid";
+    public const string TicketExpires = "ship:exp";
+    public const string DisplayName = "ship:display";
+    public const string UserPrincipalName = "ship:upn";
+
+    public static SessionRequest ToSessionRequest(ClaimsPrincipal user) =>
+        new(user.FindFirstValue(Ticket) ?? string.Empty, user.FindFirstValue(PortalSession) ?? string.Empty);
+
+    public static string DisplayNameOf(ClaimsPrincipal user) =>
+        user.FindFirstValue(DisplayName) ?? user.Identity?.Name ?? "Signed in";
+}
+
+/// <summary>
+/// Sign-in for the portal. The broker checks the password and issues a ticket; the portal keeps that ticket in an
+/// encrypted, HTTP-only cookie and sends it back to the broker with every request made for the user.
+/// </summary>
+internal static class ShipAuthentication
+{
+    public const string SignInRateLimitPolicy = "signin";
+    public const string SignInPath = "/signin";
+
+    public static void AddShipAuthentication(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddSingleton<BrokerClient>();
+        builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(options =>
+            {
+                options.Cookie.Name = "ship.session";
+                options.Cookie.HttpOnly = true;
+                // Lax still works inside an Organizr tab on the same site (for example homepage.example.com and
+                // passwords.example.com), while blocking cross-site use.
+                options.Cookie.SameSite = SameSiteMode.Lax;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+                options.SlidingExpiration = true;
+                options.LoginPath = SignInPath;
+                options.AccessDeniedPath = SignInPath;
+                options.ReturnUrlParameter = "returnUrl";
+                options.Events.OnValidatePrincipal = context =>
+                {
+                    var now = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+                    var expires = context.Principal?.FindFirstValue(ShipClaims.TicketExpires);
+                    if (!long.TryParse(expires, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) <= now)
+                    {
+                        context.RejectPrincipal();
+                        return context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                    }
+
+                    return Task.CompletedTask;
+                };
+            });
+        builder.Services.AddAuthorization();
+        builder.Services.AddCascadingAuthenticationState();
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.AddPolicy(SignInRateLimitPolicy, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            options.OnRejected = (context, _) =>
+            {
+                context.HttpContext.Response.Redirect(SignInPage(BrokerErrorCodes.Throttled, "/"));
+                return ValueTask.CompletedTask;
+            };
+        });
+    }
+
+    public static void MapShipAuthentication(this WebApplication app)
+    {
+        app.MapPost("/auth/signin", SignInAsync).RequireRateLimiting(SignInRateLimitPolicy);
+        app.MapPost("/auth/signout", async (HttpContext context) =>
+        {
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.LocalRedirect("/");
+        });
+        // Used when the broker says the session is no longer valid (broker restarted, account disabled, ticket expired).
+        app.MapGet("/auth/expired", async (HttpContext context) =>
+        {
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.LocalRedirect(SignInPage(BrokerErrorCodes.InvalidSession, "/"));
+        });
+    }
+
+    private static async Task<IResult> SignInAsync(
+        [FromForm] string? username,
+        [FromForm] string? password,
+        [FromForm] string? returnUrl,
+        HttpContext context,
+        BrokerClient broker)
+    {
+        var target = SafeReturnUrl(returnUrl);
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+        {
+            return Results.LocalRedirect(SignInPage("missing", target));
+        }
+
+        var portalSessionId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var result = await broker.SignInWithPasswordAsync(username, password, portalSessionId, context.RequestAborted);
+        if (result.Value is not { } signIn)
+        {
+            return Results.LocalRedirect(SignInPage(result.ErrorCode, target));
+        }
+
+        var identity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, signIn.Account.SamAccountName),
+                new Claim(ClaimTypes.PrimarySid, signIn.Account.Sid),
+                new Claim(ShipClaims.UserPrincipalName, signIn.Account.UserPrincipalName),
+                new Claim(ShipClaims.DisplayName, signIn.Account.DisplayName),
+                new Claim(ShipClaims.Ticket, signIn.Ticket),
+                new Claim(ShipClaims.PortalSession, portalSessionId),
+                new Claim(ShipClaims.TicketExpires, signIn.ExpiresAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+            ],
+            CookieAuthenticationDefaults.AuthenticationScheme);
+        await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        return Results.LocalRedirect(target);
+    }
+
+    /// <summary>Only paths on this site, so a crafted link can't send someone elsewhere after signing in.</summary>
+    internal static string SafeReturnUrl(string? value) =>
+        !string.IsNullOrEmpty(value) && value[0] == '/' && !value.StartsWith("//", StringComparison.Ordinal) &&
+        !value.Contains('\\', StringComparison.Ordinal) && !value.Any(char.IsControl)
+            ? value
+            : "/";
+
+    private static string SignInPage(string? error, string returnUrl) =>
+        $"{SignInPath}?error={Uri.EscapeDataString(error ?? BrokerErrorCodes.BrokerError)}" +
+        (returnUrl == "/" ? string.Empty : $"&returnUrl={Uri.EscapeDataString(returnUrl)}");
+}

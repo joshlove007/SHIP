@@ -1,0 +1,61 @@
+@page "/signin"
+@attribute [ExcludeFromInteractiveRouting]
+@inject BrokerHub Hub
+
+<PageTitle>Sign in · SHIP</PageTitle>
+
+<div class="ship-auth">
+    <div class="ship-auth-card">
+        <img class="ship-auth-logo" src="ship-logo.svg" alt="" width="56" height="56" />
+        <h1>Sign in</h1>
+        <p class="ship-auth-muted">Use your network account, for example <em>jane.doe</em> or <em>jane.doe@example.com</em>.</p>
+
+        @if (Message is not null)
+        {
+            <div class="ship-auth-alert" role="alert">@Message</div>
+        }
+        else if (!Hub.Status.IsConnected)
+        {
+            <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                SHIP can't reach the domain controller right now, so signing in won't work until it reconnects.
+            </div>
+        }
+
+        <form method="post" action="/auth/signin" class="ship-auth-form">
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+
+            <label for="username">Username</label>
+            <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
+
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required />
+
+            <button type="submit">Sign in</button>
+        </form>
+
+        <a class="ship-auth-link" href="/">Back to start</a>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrlQuery { get; set; }
+
+    private string ReturnUrl => ShipAuthentication.SafeReturnUrl(ReturnUrlQuery);
+
+    private string? Message => Error switch
+    {
+        null or "" => null,
+        BrokerErrorCodes.InvalidCredentials => "That username and password didn't work. Check them and try again.",
+        BrokerErrorCodes.PasswordChangeRequired => "Your password has expired and must be changed before you can sign in. Changing it here is coming soon; for now, change it when signing in to a domain computer.",
+        BrokerErrorCodes.Throttled => "Too many attempts. Wait a few minutes and try again.",
+        BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
+        BrokerErrorCodes.InvalidSession => "Your session has ended. Please sign in again.",
+        "missing" => "Enter your username and password.",
+        _ => "Something went wrong while signing you in. Try again.",
+    };
+}

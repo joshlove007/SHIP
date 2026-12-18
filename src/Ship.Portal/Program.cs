@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using MudBlazor.Services;
+using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Hosting;
@@ -43,6 +44,7 @@ builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader =
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.AddShipBrokerChannel(hosting, channel);
+builder.AddShipAuthentication();
 
 var app = builder.Build();
 
@@ -59,11 +61,15 @@ if (!app.Environment.IsDevelopment())
 
 app.UseShipSecurityHeaders(hosting);
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
 app.UseAntiforgery();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(30) });
 
 app.MapHealthChecks("/healthz");
 app.MapShipBrokerChannel();
+app.MapShipAuthentication();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

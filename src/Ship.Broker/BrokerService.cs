@@ -59,7 +59,7 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
                 using (socket)
                 {
                     backoff = TimeSpan.FromSeconds(1);
-                    await client.RunSessionAsync(socket, BrokerRequestHandler.CreateHello(), stoppingToken);
+                    await client.RunSessionAsync(socket, BrokerInfo.CreateHello(), stoppingToken);
                 }
 
                 LogDisconnected(logger);
