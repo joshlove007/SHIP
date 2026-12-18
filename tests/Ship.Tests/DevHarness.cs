@@ -20,7 +20,9 @@ namespace Ship.Tests.Hosting;
 /// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D). Bob Locked reports to Ann Example (the Organization
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
-/// templates). The Queries page has something for most built-in queries to find.
+/// templates). The Queries page has something for most built-in queries to find. Every object page has a Permissions tab;
+/// the Groups OU's shows a delegation to Staff to take back and a risky entry, and Delegate control works on OUs (not on
+/// Staff, which holds krbtgt).
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
@@ -134,6 +136,16 @@ public class DevHarness
         portal.Directory.AddOu("OU=Empty," + FakeDirectory.DomainDn, protectedFromDeletion: true);
         portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
         portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
+        // Permissions: the Groups OU has a delegation to Staff (reset passwords) to take back, and a risky entry the tab marks.
+        var staffSid = FakeDirectory.DomainSid + "-3110";
+        portal.Directory.SetPermissions(FakeDirectory.GroupsOuId, FakeDirectory.DomainSid + "-512",
+        [
+            .. portal.Directory.DefaultEntries(FakeDirectory.GroupsOuId).Where(entry => !entry.IsInherited),
+            Ship.Broker.Core.AdminDelegation.AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, Ship.Broker.Core.AdminDelegation.AccessRights.WriteDac, 0),
+            Ship.Broker.Core.AdminDelegation.AccessEntry.Allow(staffSid, Ship.Broker.Core.AdminDelegation.AccessRights.ControlAccess, 0x0A, FakeDirectory.ResetPasswordRight, FakeDirectory.UserClass),
+            Ship.Broker.Core.AdminDelegation.AccessEntry.Allow(staffSid, 0x30, 0x0A, FakeDirectory.PwdLastSetAttribute, FakeDirectory.UserClass),
+            .. portal.Directory.DefaultEntries(FakeDirectory.GroupsOuId).Where(entry => entry.IsInherited),
+        ]);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));

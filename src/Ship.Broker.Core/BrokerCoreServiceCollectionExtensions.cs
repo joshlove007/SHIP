@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
+using Ship.Broker.Core.AdminDelegation;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
@@ -90,6 +91,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdminCreate(policy);
         services.AddQueries(policy);
         services.AddAdminLifecycle(policy);
+        services.AddAdminDelegation(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddPwmImport();

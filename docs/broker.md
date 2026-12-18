@@ -387,6 +387,12 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxBulkMove": 100,
     "CopyAttributes": [ "company", "department", "title", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "c", "co", "countryCode", "manager", "profilePath", "homeDirectory", "homeDrive", "scriptPath" ]
   },
+  "AdminDelegation": {
+    "AllowDelegation": true,
+    "AllowCustomPermissions": true,
+    "AllowBroadTrustees": false,
+    "MaxEntriesPerChange": 100
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
@@ -1000,7 +1006,7 @@ What the console never does, whatever AD would allow:
   attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and
   `Authenticator:Attribute`, whether or not authenticators are kept there now) and `HiddenAttributes` are never requested
   from the directory; they're listed but can't be edited. Authenticators kept in the broker's files aren't attributes, so
-  the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
+  the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read there either (the Permissions tab reads owner and DACL on its own; see AdminDelegation below).
 - **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
   RDN attribute (change those with **Rename**, below), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
   constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
@@ -1194,6 +1200,71 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - Events 7201 to 7204 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
   passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
   and the rest of the console don't depend on it.
+
+### AdminDelegation: permissions and Delegate control
+
+Every object page in the console has a **Permissions** tab, and OUs have **Delegate control**, SHIP's version of ADUC's
+Delegation of Control wizard: the way to give a helpdesk group exactly the rights it needs (resetting passwords,
+unlocking accounts) without giving SHIP or anyone else more rights. Everything runs as the signed-in admin (S4U), so the
+admin must be allowed to read (and, to delegate, change) the object's permissions in Active Directory; these settings only
+narrow that. None of it is offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowDelegation` | `true` | Offers Delegate control on OUs, and taking back permissions given that way. `false` leaves the Permissions tab read-only |
+| `AllowCustomPermissions` | `true` | Lets admins choose their own permissions (attributes, extended rights, creating and deleting objects) as well as the common tasks |
+| `AllowBroadTrustees` | `true` | Lets admins give permissions to Everyone, Authenticated Users, Domain Users, Domain Computers and similar groups, always with a strong warning to confirm and a recent sign-in. `false` refuses them |
+| `MaxEntriesPerChange` | `100` | The most permission entries one delegation adds (counted after duplicates are dropped), or one removal takes away; 1 to 200 |
+
+- **Permissions tab.** The owner and every entry of the object's DACL, read as the admin with the SD flags control (owner
+  and DACL only; auditing is never read), decoded the way ADUC's Advanced Security Settings shows them: who (SIDs named
+  from the domain as the admin can see it, and the well-known and Builtin names), allow or deny, the rights ("Full
+  control", "Read", "Reset Password", "Read and write pwdLastSet", "Create user objects"; property, property set, extended
+  right and class GUIDs named from the schema's schemaIDGUID and attributeSecurityGUID and the forest's
+  CN=Extended-Rights, read once an hour), which objects it applies to (this object, descendants, descendant user objects
+  and so on), and whether it's inherited. Entries that give full control, change the permissions or the owner, or
+  replicate directory changes (DCSync, or all extended rights on the domain) to an account that isn't an admin or the
+  system are highlighted. "Inherited from" isn't worked out; inherited entries are marked as such.
+- **Check effective access** estimates what a user, group or computer may do on the object: the common rights (full
+  control, read and write all properties, delete, read and change permissions and owner, creating child objects, reset
+  and change password, pwdLastSet, lockoutTime, userAccountControl, group membership, LAPS passwords, replicating
+  directory changes), each with the entry that decided it. It uses the principal's SID, its groups (tokenGroups, read as
+  the admin, so nested and primary groups count), Everyone, Authenticated Users and SELF on their own object; deny
+  entries before allow ones in the order Windows evaluates them; and the owner's implicit right to read and change the
+  permissions (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
+  conditional entries aren't considered. Each estimate is recorded (event 7535).
+- **Delegate control** (an OU's Permissions tab): pick users, groups or computers (or Everyone or Authenticated Users),
+  then common tasks: reset passwords and force a change at next sign-in, unlock accounts, read all user information,
+  create, delete and manage user accounts or groups, modify group membership, join computers to the domain, read LAPS
+  passwords (Windows LAPS and legacy LAPS, whichever the schema has) and read BitLocker recovery keys; or custom
+  permissions (which objects they apply to, general rights, reading and writing attributes or property sets, creating and
+  deleting objects of a class, extended rights and validated writes). Every name is resolved against the forest's schema
+  and extended rights; one that doesn't resolve refuses the task (for example LAPS when neither schema is there) instead
+  of granting something else. Custom permissions never give rights on secrets (passwords, LAPS and BitLocker attributes,
+  `pwm*`, the security answers and authenticator attributes and everything the console never reads); the LAPS and
+  BitLocker tasks do that on purpose.
+- **Review, then apply.** The wizard shows exactly the entries it would add (each inherited by everything below the OU,
+  or only by descendant objects of one class) and the ones already there. Risky choices come with warnings to confirm:
+  groups that hold everyone, full control, changing permissions or the owner, all extended rights, writing attributes
+  that let someone take over accounts (such as servicePrincipalName or msDS-KeyCredentialLink), DCSync rights, and the
+  LAPS and BitLocker tasks. Applying needs a recent sign-in, the warnings confirmed and the same plan the admin reviewed:
+  the broker works it out again from a fresh read with every check, and refuses if it differs. The new entries go after
+  the OU's own entries and before inherited ones, as Windows orders them; an OU whose permissions aren't in that order is
+  refused (ADUC offers to fix it). The DACL is read, changed and written back as the admin only if it's still exactly what
+  was read; if someone changed it meanwhile, the broker reads and checks everything again (the OU, what's inside it, the
+  trustees, the plan) and tries again, up to three times, so their change is kept.
+- **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything Windows
+  marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's rights so
+  objects the admin can't see count too, is refused; protected accounts inside are mentioned, since AdminSDHolder keeps
+  them from inheriting. SHIP never gives permissions to krbtgt, domain controllers, guests or anonymous.
+- **Taking it back.** The Permissions tab lists what was delegated on the OU: its own allow entries that what's below
+  inherits, for accounts that aren't admins, the system or part of how Windows works (CREATOR OWNER, SELF, ENTERPRISE
+  DOMAIN CONTROLLERS and the like), grouped by account and named after the common task when every entry of one is there.
+  Removing them needs a recent sign-in and is refused if the permissions changed since the admin opened them; each entry
+  must still match exactly. Deny entries, inherited entries and anything else are never removed here.
+- Events 7530 to 7535 record each delegation (with every entry added: who, rights, where it applies), removal, refusal
+  and risky grant. If this section can't be used (it breaks its rules), delegating and removing are refused (event 2006);
+  the Permissions tab and effective access keep working without the Delegate control button.
 
 ### People: finding colleagues
 
@@ -1601,6 +1672,13 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
+| **7530s** | | **Permissions and Delegate control** |
+| 7530 | Information | An admin delegated control of an OU: the OU, who got permissions, and each entry added (who, the rights, which objects it applies to), or that every entry was already there |
+| 7531 | Warning | Reading permissions, an effective access estimate, Delegate control or removing delegated permissions was refused, with the reason (can't read the permissions, not an OU SHIP changes, something critical inside, a trustee SHIP never gives permissions to, turned off in the policy, a task the schema can't support, a secret attribute, too many entries, warnings not confirmed, a plan or permissions that changed meanwhile, an entry SHIP doesn't remove, old sign-in) |
+| 7532 | Information | An admin removed delegated permissions from an OU, with each entry removed |
+| 7533 | Warning | Active Directory refused writing an OU's permissions for Delegate control or a removal (with its result code and message), or SHIP couldn't read the permissions it read back |
+| 7534 | Warning | An admin confirmed warnings and gave risky permissions on an OU (to a group that holds everyone, full control, changing permissions, DCSync rights, LAPS or BitLocker secrets), with the warnings |
+| 7535 | Information | An admin estimated the effective access of a user, group or computer on an object |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

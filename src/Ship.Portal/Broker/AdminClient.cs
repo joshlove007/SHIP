@@ -208,6 +208,28 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
     public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
+    public Task<BrokerResult<AdminPermissions>> GetPermissionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminEffectiveAccess>> GetEffectiveAccessAsync(ClaimsPrincipal user, Guid id, Guid principal, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess,
+            new AdminEffectiveAccessRequest(ShipClaims.ToSessionRequest(user), Target(id), Target(principal)), cancellationToken);
+
+    public Task<BrokerResult<AdminDelegationOptions>> GetDelegationOptionsAsync(ClaimsPrincipal user, Guid ou, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDelegationOptions>(AdminDelegationOperations.Options, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(ou)), cancellationToken);
+
+    /// <summary>What a delegation would add; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminDelegationPreview>> PreviewDelegationAsync(ClaimsPrincipal user, AdminDelegationRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    /// <summary>Applies a reviewed delegation; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminPermissions>> ApplyDelegationAsync(ClaimsPrincipal user, AdminDelegationRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminPermissions>> RemoveDelegationAsync(ClaimsPrincipal user, Guid ou, IReadOnlyList<AdminAccessEntrySpec> entries, string version, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Remove,
+            new AdminDelegationRemoveRequest(ShipClaims.ToSessionRequest(user), Target(ou), entries, version), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).

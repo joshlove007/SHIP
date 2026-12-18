@@ -1,0 +1,432 @@
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.AdminDelegation;
+using Ship.Channel;
+
+namespace Ship.Tests.Broker;
+
+public class AdminDelegationTests
+{
+    private const string DomainSid = FakeDirectory.DomainSid;
+    private const string StaffSid = DomainSid + "-3110";
+    private const string DomainAdminsSid = DomainSid + "-512";
+    private const byte Descendants = AccessEntry.ContainerInherit | AccessEntry.InheritOnly;
+
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly FakeLogCollector _logs = new();
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private IBrokerRequestHandler? _broker;
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs);
+
+    private static Guid GroupsOu => FakeDirectory.GroupsOuId;
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private Task<SessionRequest> SignInAsync() => Broker.SignInAsync(_time);
+
+    private static string Id(Guid id) => id.ToString("D");
+
+    private async Task<T> OkAsync<T>(string operation, object payload)
+        where T : class
+    {
+        var response = await SendAsync(operation, payload);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<T>()!;
+    }
+
+    private IEnumerable<string> Events(int id) => _logs.GetSnapshot().Where(record => record.Id.Id == id).Select(record => record.Message);
+
+    private static AdminDelegationRequest Delegate(SessionRequest session, Guid target, string[] trustees, string[] tasks, AdminDelegationCustom? custom = null) =>
+        new(session, Id(target), trustees, tasks, custom);
+
+    private async Task<AdminPermissions> ApplyAsync(AdminDelegationRequest request)
+    {
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        return await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Plan = preview.Plan, ConfirmWarnings = preview.Warnings.Count > 0 });
+    }
+
+    [Fact]
+    public async Task Nothing_runs_for_non_admins_or_where_the_object_pages_are_not_offered()
+    {
+        var session = await SignInAsync();
+        var requests = new (string Operation, object Payload)[]
+        {
+            (AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu))),
+            (AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(GroupsOu), Id(FakeDirectory.StaffGroupId))),
+            (AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(GroupsOu))),
+            (AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["reset-passwords"])),
+            (AdminDelegationOperations.Apply, Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["reset-passwords"]) with { Plan = new string('0', 64) }),
+            (AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), [new(StaffSid, true, 0x100, 0x0A)], new string('0', 64))),
+        };
+
+        _directory.ObjectsAvailable = false;
+        foreach (var (operation, payload) in requests)
+        {
+            Assert.Equal(AdminErrorCodes.ObjectsUnavailable, (await SendAsync(operation, payload)).ErrorCode);
+        }
+
+        _directory.ObjectsAvailable = true;
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        foreach (var (operation, payload) in requests)
+        {
+            Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(operation, payload)).ErrorCode);
+        }
+
+        Assert.Empty(_directory.PermissionWrites);
+        Assert.DoesNotContain(_directory.AdminCalls, call => call.StartsWith("read permissions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_permissions_tab_decodes_owner_and_entries_and_flags_risky_ones()
+    {
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid,
+            FakeDirectory.Deny(SecurityIdentifiers.Everyone, AccessRights.Delete | AccessRights.DeleteTree, 0),
+            AccessEntry.Allow(DomainAdminsSid, AccessRights.FullControl, 0),
+            AccessEntry.Allow(StaffSid, AccessRights.WriteDac, 0),
+            AccessEntry.Allow(StaffSid, AccessRights.ControlAccess, Descendants, FakeDirectory.ResetPasswordRight, FakeDirectory.UserClass),
+            AccessEntry.Allow(StaffSid, AccessRights.ReadProperty | AccessRights.WriteProperty, Descendants, FakeDirectory.PwdLastSetAttribute, FakeDirectory.UserClass),
+            AccessEntry.Allow(StaffSid, AccessRights.ReadProperty, AccessEntry.ContainerInherit, FakeDirectory.PersonalInformationSet),
+            FakeDirectory.Inherited(AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, AccessRights.ControlAccess, AccessEntry.ContainerInherit, FakeDirectory.ReplicationGetChangesAll)));
+        var session = await SignInAsync();
+
+        var permissions = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
+
+        Assert.Equal("Domain Admins", permissions.Owner!.Name);
+        Assert.True(permissions.CanDelegate);
+        Assert.Equal(_directory.Permissions(GroupsOu).Version, permissions.Version);
+        var entries = permissions.Entries;
+        Assert.Equal(7, entries.Count);
+        Assert.Equal((false, "Everyone", "Delete, Delete subtree", "This object only"), (entries[0].Allow, entries[0].Trustee.Name, string.Join(", ", entries[0].Rights), entries[0].AppliesTo));
+        Assert.Equal(["Full control"], entries[1].Rights);
+        Assert.Null(entries[1].Danger);
+        Assert.Equal(("Modify permissions", false), (string.Join(", ", entries[2].Rights), entries[2].Removable));
+        Assert.Contains("change the permissions", entries[2].Danger, StringComparison.Ordinal);
+        Assert.Equal(("Reset Password", "Descendant user objects", "Staff"), (string.Join(", ", entries[3].Rights), entries[3].AppliesTo, entries[3].Trustee.Name));
+        Assert.Equal(["Read and write pwdLastSet"], entries[4].Rights);
+        Assert.All(entries.Skip(3).Take(2), entry => Assert.Equal(("Reset user passwords and force password change at next sign-in", true), (entry.Task, entry.Removable)));
+        Assert.Equal(("Read Personal Information", "This object and all descendant objects", (string?)null, true), (string.Join(", ", entries[5].Rights), entries[5].AppliesTo, entries[5].Task, entries[5].Removable));
+        Assert.True(entries[6].Inherited);
+        Assert.False(entries[6].Removable);
+        Assert.Contains("DCSync", entries[6].Danger, StringComparison.Ordinal);
+        Assert.Equal("ann.example", entries[6].Trustee.Name);
+        Assert.Equal((FakeDirectory.Ann.Summary.Id, AdminObjectKind.User), (entries[6].Trustee.Id, entries[6].Trustee.Kind));
+    }
+
+    [Fact]
+    public async Task Permissions_the_admin_cannot_read_are_refused_and_critical_objects_are_read_only()
+    {
+        _directory.UnreadablePermissions.Add(GroupsOu);
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
+        var domain = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(FakeDirectory.DomainId)));
+        var controllers = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(FakeDirectory.DomainControllersOuId)));
+        var user = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(FakeDirectory.Ann.Summary.Id)));
+
+        Assert.Equal(AdminDelegationErrorCodes.PermissionsUnreadable, refused.ErrorCode);
+        Assert.Contains(Events(7531), message => message.Contains("can't read the permissions", StringComparison.Ordinal));
+        Assert.False(domain.CanDelegate);
+        Assert.Contains("never changes the permissions of the domain", domain.DelegateBlocker, StringComparison.Ordinal);
+        Assert.False(controllers.CanDelegate);
+        Assert.All(controllers.Entries, entry => Assert.False(entry.Removable));
+        Assert.False(user.CanDelegate);
+        Assert.Null(user.DelegateBlocker);
+    }
+
+    [Fact]
+    public async Task A_task_is_previewed_exactly_and_added_after_the_OUs_own_entries()
+    {
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid,
+            FakeDirectory.Deny(SecurityIdentifiers.Everyone, AccessRights.Delete, 0),
+            AccessEntry.Allow(DomainAdminsSid, AccessRights.FullControl, 0),
+            FakeDirectory.Inherited(AccessEntry.Allow(DomainSid + "-519", AccessRights.FullControl, AccessEntry.ContainerInherit)));
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["reset-passwords"]);
+
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        Assert.Empty(_directory.PermissionWrites);
+        var applied = await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+
+        Assert.Equal(["Reset Password", "Read and write pwdLastSet"], preview.Entries.Select(entry => string.Join(", ", entry.Rights)));
+        Assert.All(preview.Entries, entry => Assert.Equal(("Staff", "Descendant user objects", true), (entry.Trustee.Name, entry.AppliesTo, entry.Allow)));
+        Assert.Empty(preview.Warnings);
+        Assert.Equal(0, preview.AlreadyThere);
+        var dacl = _directory.Permissions(GroupsOu).Entries;
+        Assert.Equal([SecurityIdentifiers.Everyone, DomainAdminsSid, StaffSid, StaffSid, DomainSid + "-519"], dacl.Select(entry => entry.Sid));
+        Assert.Equal((AccessEntry.AccessAllowedObject, Descendants, FakeDirectory.ResetPasswordRight, FakeDirectory.UserClass),
+            (dacl[2].Type, dacl[2].Flags, dacl[2].ObjectType, dacl[2].InheritedObjectType));
+        Assert.Equal("Reset user passwords and force password change at next sign-in", applied.Entries[2].Task);
+        Assert.Equal([$"permissions {GroupsOu} by josh.lovelace"], _directory.PermissionWrites);
+        Assert.Contains(Events(7530), message => message.Contains("Staff (" + StaffSid + "): Reset Password; Descendant user objects", StringComparison.Ordinal));
+
+        // Everything is there already: nothing to write.
+        var again = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Plan = again.Plan });
+        Assert.Equal((0, 2), (again.Entries.Count, again.AlreadyThere));
+        Assert.Single(_directory.PermissionWrites);
+    }
+
+    [Fact]
+    public async Task Apply_needs_the_reviewed_plan_confirmed_warnings_and_a_recent_sign_in()
+    {
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["manage-users"]);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+
+        var otherPlan = await SendAsync(AdminDelegationOperations.Apply, request with { Plan = new string('A', 64), ConfirmWarnings = true });
+        var unconfirmed = await SendAsync(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+        var noPlan = await SendAsync(AdminDelegationOperations.Apply, request);
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var stale = await SendAsync(AdminDelegationOperations.Apply, request with { Plan = preview.Plan, ConfirmWarnings = true });
+
+        Assert.Contains(preview.Warnings, warning => warning.Contains("Full control of user accounts", StringComparison.Ordinal));
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, otherPlan.ErrorCode);
+        Assert.Equal(AdminDelegationErrorCodes.ConfirmationNeeded, unconfirmed.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, noPlan.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.Empty(_directory.PermissionWrites);
+    }
+
+    [Fact]
+    public async Task SHIP_never_delegates_on_the_domain_system_objects_critical_OUs_or_OUs_with_something_critical_inside()
+    {
+        var servers = _directory.AddOu("OU=Servers," + FakeDirectory.DomainDn);
+        var dc = _directory.AddObjectUser("CN=DC02,OU=Servers," + FakeDirectory.DomainDn, "DC02$");
+        _directory.Object(dc).Values["objectClass"] = ["top", "person", "organizationalPerson", "user", "computer"];
+        _directory.Object(dc).Values["userAccountControl"] = ["532480"];
+        var session = await SignInAsync();
+
+        foreach (var (target, code) in new[]
+                 {
+                     (FakeDirectory.DomainId, AdminErrorCodes.WrongKind), (FakeDirectory.DomainControllersOuId, AdminErrorCodes.WrongKind),
+                     (FakeDirectory.AdminSdHolderId, AdminErrorCodes.WrongKind), (FakeDirectory.UsersContainerId, AdminErrorCodes.WrongKind),
+                     (FakeDirectory.StaffGroupId, AdminErrorCodes.WrongKind), (servers, AdminErrorCodes.ProtectedAccount),
+                     // krbtgt is in Staff.
+                     (FakeDirectory.StaffOuId, AdminErrorCodes.ProtectedAccount),
+                 })
+        {
+            Assert.Equal(code, (await SendAsync(AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(target)))).ErrorCode);
+            var request = Delegate(session, target, [Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]);
+            Assert.Equal(code, (await SendAsync(AdminDelegationOperations.Preview, request)).ErrorCode);
+            Assert.Equal(code, (await SendAsync(AdminDelegationOperations.Apply, request with { Plan = new string('0', 64) })).ErrorCode);
+        }
+
+        Assert.Empty(_directory.PermissionWrites);
+    }
+
+    [Fact]
+    public async Task Trustees_must_be_principals_that_SHIP_may_give_permissions_to()
+    {
+        var session = await SignInAsync();
+
+        foreach (var (trustee, code) in new[]
+                 {
+                     (Id(FakeDirectory.Krbtgt.Summary.Id), AdminErrorCodes.ProtectedAccount), (Id(FakeDirectory.DomainControllerId), AdminErrorCodes.ProtectedAccount),
+                     (Id(FakeDirectory.VendorContactId), AdminErrorCodes.WrongKind), (Id(FakeDirectory.ComputersOuId), AdminErrorCodes.WrongKind), (Id(FakeDirectory.AllStaffListId), AdminErrorCodes.WrongKind),
+                     (Id(Guid.NewGuid()), AdminErrorCodes.NotFound),
+                 })
+        {
+            Assert.Equal(code, (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [trustee], ["unlock-accounts"]))).ErrorCode);
+        }
+
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, ["S-1-1-0"], ["unlock-accounts"]))).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["no-such-task"]))).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], []))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Groups_that_hold_everyone_need_a_strong_warning_and_can_be_turned_off()
+    {
+        var session = await SignInAsync();
+        var everyone = Delegate(session, GroupsOu, [AdminDelegationRequest.Everyone, Id(FakeDirectory.DomainUsersGroupId)], ["read-user-info"]);
+
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, everyone);
+        var unconfirmed = await SendAsync(AdminDelegationOperations.Apply, everyone with { Plan = preview.Plan });
+        await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, everyone with { Plan = preview.Plan, ConfirmWarnings = true });
+
+        Assert.Equal(2, preview.Warnings.Count(warning => warning.Contains("holds (nearly) every account", StringComparison.Ordinal)));
+        Assert.All(preview.Trustees, trustee => Assert.True(trustee.IsBroad));
+        Assert.Equal(AdminDelegationErrorCodes.ConfirmationNeeded, unconfirmed.ErrorCode);
+        Assert.Single(Events(7534));
+
+        _policy["AdminDelegation:AllowBroadTrustees"] = "false";
+        _broker = null;
+        Assert.Equal(AdminDelegationErrorCodes.BroadTrusteeDisabled,
+            (await SendAsync(AdminDelegationOperations.Preview, Delegate(await SignInAsync(), GroupsOu, [AdminDelegationRequest.AuthenticatedUsers], ["read-user-info"]))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_change_made_meanwhile_is_kept_and_everything_is_checked_again_before_retrying()
+    {
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["group-membership"]);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        var other = AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, AccessRights.Read, 0);
+        _directory.BeforeNextPermissionWrite = () => _directory.SetPermissions(GroupsOu, DomainAdminsSid, [other, .. _directory.Permissions(GroupsOu).Entries]);
+
+        await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+
+        var dacl = _directory.Permissions(GroupsOu).Entries;
+        Assert.Contains(dacl, entry => entry.SameAs(other));
+        Assert.Contains(dacl, entry => entry.Sid == StaffSid && entry.ObjectType == FakeDirectory.MemberAttribute);
+        Assert.Equal(2, _directory.PermissionWrites.Count);
+
+        // This time the OU turns critical in between: the second round refuses before writing.
+        var ou = _directory.AddOu("OU=Branch," + FakeDirectory.DomainDn);
+        var branch = Delegate(session, ou, [Id(FakeDirectory.StaffGroupId)], ["group-membership"]);
+        var branchPreview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, branch);
+        _directory.BeforeNextPermissionWrite = () =>
+        {
+            _directory.SetPermissions(ou, DomainAdminsSid, [other, .. _directory.Permissions(ou).Entries]);
+            _directory.Object(ou).Values["isCriticalSystemObject"] = ["TRUE"];
+        };
+
+        var refused = await SendAsync(AdminDelegationOperations.Apply, branch with { Plan = branchPreview.Plan });
+
+        Assert.Equal(AdminErrorCodes.WrongKind, refused.ErrorCode);
+        Assert.Equal(3, _directory.PermissionWrites.Count);
+        Assert.DoesNotContain(_directory.Permissions(ou).Entries, entry => entry.Sid == StaffSid);
+    }
+
+    [Fact]
+    public async Task Custom_permissions_resolve_every_name_and_never_hand_out_secrets()
+    {
+        var session = await SignInAsync();
+        var staff = Id(FakeDirectory.StaffGroupId);
+
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [],
+            new AdminDelegationCustom("class:user", ["read:telephoneNumber", "write:telephoneNumber", "right:User-Force-Change-Password", "modify-permissions", "write:Personal-Information"])));
+
+        Assert.Equal(["Modify permissions", "Read and write telephoneNumber", "Reset Password", "Write Personal Information"], preview.Entries.Select(entry => string.Join(", ", entry.Rights)));
+        Assert.All(preview.Entries, entry => Assert.Equal("Descendant user objects", entry.AppliesTo));
+        Assert.Contains(preview.Warnings, warning => warning.Contains("Changing permissions", StringComparison.Ordinal));
+        foreach (var right in new[] { "read:unicodePwd", "read:msLAPS-Password", "read:msFVE-RecoveryPassword", "read:pwmResponseSet", "read:noSuchAttribute", "right:Personal-Information", "create:noSuchClass", "bogus" })
+        {
+            var refused = await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [], new AdminDelegationCustom("descendants", [right])));
+            Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable, refused.ErrorCode);
+        }
+
+        _policy["AdminDelegation:AllowCustomPermissions"] = "false";
+        _broker = null;
+        var off = await SendAsync(AdminDelegationOperations.Preview, Delegate(await SignInAsync(), GroupsOu, [staff], [], new AdminDelegationCustom("descendants", ["read"])));
+        Assert.Equal(AdminDelegationErrorCodes.CustomDisabled, off.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Tasks_the_schema_cannot_support_are_unavailable()
+    {
+        _directory.WithoutLaps = true;
+        var session = await SignInAsync();
+
+        var options = await OkAsync<AdminDelegationOptions>(AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(GroupsOu)));
+        var refused = await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["read-laps"]));
+
+        Assert.Contains("LAPS", options.Tasks.Single(task => task.Key == "read-laps").Unavailable, StringComparison.Ordinal);
+        Assert.Null(options.Tasks.Single(task => task.Key == "read-bitlocker").Unavailable);
+        Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable, refused.ErrorCode);
+        Assert.Contains(options.ExtendedRights, right => right.Key == "validated:Validated-SPN" && right.Label == "Validated write to service principal name");
+        Assert.Contains(options.ExtendedRights, right => right.Key == "right:DS-Replication-Get-Changes-All" && right.Warning is not null);
+    }
+
+    [Fact]
+    public async Task Delegated_entries_can_be_taken_back_and_nothing_else()
+    {
+        var session = await SignInAsync();
+        var permissions = await ApplyAsync(Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["reset-passwords", "unlock-accounts"]));
+        var delegated = permissions.Entries.Where(entry => entry.Task == "Reset user passwords and force password change at next sign-in").Select(entry => entry.Spec).ToList();
+        var admins = permissions.Entries.First(entry => entry.Trustee.Sid == DomainAdminsSid).Spec;
+        Assert.Equal(2, delegated.Count);
+
+        var system = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), [admins], permissions.Version));
+        var denied = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), [delegated[0] with { Allow = false }], permissions.Version));
+        var stale = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), delegated, new string('B', 64)));
+        var after = await OkAsync<AdminPermissions>(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), delegated, permissions.Version));
+
+        Assert.Equal(AdminDelegationErrorCodes.NotRemovable, system.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, denied.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, stale.ErrorCode);
+        Assert.DoesNotContain(after.Entries, entry => entry.Task == "Reset user passwords and force password change at next sign-in");
+        Assert.Contains(after.Entries, entry => entry.Task == "Unlock user accounts");
+        Assert.Contains(Events(7532), message => message.Contains("Reset Password", StringComparison.Ordinal));
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile,
+            (await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), delegated, after.Version))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_effective_access_estimate_follows_deny_before_allow_groups_and_ownership()
+    {
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var ann = FakeDirectory.Ann.Summary;
+        _directory.SetPermissions(bob, ann.Sid,
+            FakeDirectory.Deny(StaffSid, AccessRights.ControlAccess, 0, FakeDirectory.ResetPasswordRight),
+            AccessEntry.Allow(ann.Sid, AccessRights.WriteProperty, 0, FakeDirectory.PwdLastSetAttribute),
+            AccessEntry.Allow(SecurityIdentifiers.AuthenticatedUsers, AccessRights.Read, 0),
+            FakeDirectory.Inherited(AccessEntry.Allow(ann.Sid, AccessRights.ControlAccess, AccessEntry.ContainerInherit, FakeDirectory.ResetPasswordRight)),
+            AccessEntry.Allow(ann.Sid, AccessRights.WriteOwner, AccessEntry.ContainerInherit | AccessEntry.InheritOnly));
+        var session = await SignInAsync();
+
+        var estimate = await OkAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(ann.Id)));
+        var rights = estimate.Rights.ToDictionary(right => right.Name);
+
+        Assert.Equal((AdminEffectiveDecision.Denied, "Denied for Staff: Reset Password."), (rights["Reset password"].Decision, rights["Reset password"].Because));
+        Assert.Equal(AdminEffectiveDecision.Allowed, rights["Write pwdLastSet (must change password)"].Decision);
+        Assert.Equal(AdminEffectiveDecision.Allowed, rights["Read all properties"].Decision);
+        Assert.Equal(AdminEffectiveDecision.NotGranted, rights["Write all properties"].Decision);
+        Assert.Equal((AdminEffectiveDecision.Allowed, "As the owner."), (rights["Modify permissions"].Decision, rights["Modify permissions"].Because));
+        // Inherit-only entries don't apply to the object itself.
+        Assert.Equal(AdminEffectiveDecision.NotGranted, rights["Modify owner"].Decision);
+        Assert.Equal(AdminEffectiveDecision.NotGranted, rights["Full control"].Decision);
+        Assert.True(estimate.GroupCount >= 1);
+        Assert.Single(Events(7535));
+
+        _directory.UnreadableTokenGroups.Add(ann.Id);
+        Assert.Equal(AdminDelegationErrorCodes.PermissionsUnreadable,
+            (await SendAsync(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(ann.Id)))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind,
+            (await SendAsync(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(GroupsOu)))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Limits_and_a_broken_section_refuse_changes_but_not_reading()
+    {
+        _policy["AdminDelegation:MaxEntriesPerChange"] = "1";
+        var session = await SignInAsync();
+        Assert.Equal(AdminDelegationErrorCodes.TooMany,
+            (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["reset-passwords"]))).ErrorCode);
+
+        _policy["AdminDelegation:MaxEntriesPerChange"] = "0";
+        _broker = null;
+        session = await SignInAsync();
+        var permissions = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(GroupsOu))));
+
+        Assert.False(permissions.CanDelegate);
+        Assert.Contains("can't be used", permissions.DelegateBlocker, StringComparison.Ordinal);
+        Assert.Empty(_directory.PermissionWrites);
+    }
+
+    [Fact]
+    public void Security_descriptors_round_trip_and_malformed_or_out_of_order_ones_are_noticed()
+    {
+        var entries = new[]
+        {
+            AccessEntry.Allow(StaffSid, AccessRights.ControlAccess, Descendants, FakeDirectory.ResetPasswordRight, FakeDirectory.UserClass),
+            FakeDirectory.Deny(SecurityIdentifiers.Everyone, AccessRights.Delete, 0),
+        };
+        var bytes = SecurityDescriptorData.Build(SecurityDescriptorData.DaclProtected, DomainAdminsSid, entries);
+
+        var read = SecurityDescriptorData.Parse(bytes);
+
+        Assert.Equal(DomainAdminsSid, read.Owner);
+        Assert.True(read.InheritanceBlocked);
+        Assert.True(read.Entries[0].SameAs(entries[0]));
+        Assert.Equal(entries[0].ToBytes(), read.Entries[0].ToBytes());
+        Assert.False(read.IsCanonical);
+        Assert.True(SecurityDescriptorData.Parse(read.WithEntries([read.Entries[1], read.Entries[0]])).IsCanonical);
+        Assert.Throws<FormatException>(() => SecurityDescriptorData.Parse(bytes[..^4]));
+        Assert.Equal("S-1-5-21-100-200-300-512", SecurityIdentifiers.Canonical("s-1-5-21-100-200-300-0512"));
+        Assert.Null(SecurityIdentifiers.ToBytes("S-1-5-x"));
+    }
+}
