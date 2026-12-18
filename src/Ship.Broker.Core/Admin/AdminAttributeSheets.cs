@@ -250,7 +250,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
                 }
                 else
                 {
-                    var result = Encode(attribute, schema, text);
+                    var result = Encode(attribute.Syntax, schema, text);
                     if (result.Message is { } message)
                     {
                         return Invalid(attribute.Name, message);
@@ -292,15 +292,15 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             AdminEditPlan.Refused(AdminErrorCodes.InvalidValue, $"{name}: {message}", $"a value for {name} doesn't fit: {message}");
     }
 
-    /// <summary>A value as Active Directory stores it, or the reason it doesn't fit.</summary>
-    private static EncodeResult Encode(AdminAttributeRow attribute, AttributeDefinition schema, string? text)
+    /// <summary>A value as Active Directory stores it, or the reason it doesn't fit. Object templates check their values with it too.</summary>
+    internal static EncodeResult Encode(AdminAttributeSyntax syntax, AttributeDefinition schema, string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
             return Fail("Values can't be empty. To clear it, remove the value.");
         }
 
-        switch (attribute.Syntax)
+        switch (syntax)
         {
             case AdminAttributeSyntax.Text:
                 if (text.Any(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n')))
@@ -338,7 +338,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
                            (DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) ? parsed : null);
                 return time is not { } utc
                     ? Fail("It takes a date and time.")
-                    : Valid(attribute.Syntax == AdminAttributeSyntax.UtcTime
+                    : Valid(syntax == AdminAttributeSyntax.UtcTime
                         ? utc.UtcDateTime.ToString("yyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
                         : utc.UtcDateTime.ToString("yyyyMMddHHmmss'.0Z'", CultureInfo.InvariantCulture));
 
@@ -366,7 +366,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     private static partial Regex ObjectIdentifier();
 
     /// <summary>An encoded value (when <see cref="Message"/> is null) or why the text doesn't fit.</summary>
-    private sealed record EncodeResult(string? Value, string? Message);
+    internal sealed record EncodeResult(string? Value, string? Message);
 }
 
 /// <summary>Edits turned into modifications, or the reason they're refused.</summary>

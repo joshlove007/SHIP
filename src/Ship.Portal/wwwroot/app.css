@@ -766,6 +766,57 @@ img.ship-avatar {
   margin-bottom: 1rem;
 }
 
+/* A page title with an action beside it (New user, New group...), wrapping under it on narrow screens. */
+.ship-admin-title.with-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+}
+
+/* The New wizards */
+.ship-admin-form {
+  max-width: 760px;
+}
+
+.ship-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.ship-wizard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-top: 1.5rem;
+}
+
+.ship-create-where,
+.ship-create-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+}
+
+.ship-create-where {
+  padding: .75rem 1rem;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 10px;
+}
+
+.ship-create-path {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  overflow-wrap: anywhere;
+}
+
 .ship-admin-search {
   border-radius: 14px;
 }

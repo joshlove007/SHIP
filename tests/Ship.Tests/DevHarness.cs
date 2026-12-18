@@ -18,7 +18,9 @@ namespace Ship.Tests.Hosting;
 /// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
 /// attribute schema, and a "Big Group" with 2,500 members. The computer WS-ANN has a LAPS password and BitLocker recovery
 /// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D). Bob Locked reports to Ann Example (the Organization
-/// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows).
+/// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
+/// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
+/// templates).
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
@@ -77,6 +79,17 @@ public class DevHarness
             ["PasswordRules:BannedWords:0"] = "example",
             ["PasswordRules:RejectSeasonsWithYears"] = "true",
             ["PasswordRules:BreachCheck"] = "Online",
+            // Object templates for the New wizards: users land in Staff with a company and the Staff group.
+            ["AdminTemplates:Templates:0:Name"] = "Staff",
+            ["AdminTemplates:Templates:0:DefaultOu"] = "OU=Staff,DC=example,DC=test",
+            ["AdminTemplates:Templates:0:UpnSuffix"] = "example.test",
+            ["AdminTemplates:Templates:0:Attributes:0:Attribute"] = "company",
+            ["AdminTemplates:Templates:0:Attributes:0:Value"] = "Example Ltd",
+            ["AdminTemplates:Templates:0:Groups:0"] = "Staff",
+            ["AdminTemplates:Templates:1:Name"] = "Team group",
+            ["AdminTemplates:Templates:1:Kind"] = "Group",
+            ["AdminTemplates:Templates:1:DefaultOu"] = "OU=Groups,DC=example,DC=test",
+            ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;

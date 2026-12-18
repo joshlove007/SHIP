@@ -27,6 +27,12 @@ else
                 <MudText Typo="Typo.body2" Class="mt-1">@summary.Location</MudText>
                 <div class="mt-3"><ObjectStatusChips Item="summary" IsCritical="details.IsCritical" ProtectedFromDeletion="details.Container?.ProtectedFromAccidentalDeletion" /></div>
             </div>
+            @if (AdminCreateUi.KindsFor(summary.Kind, summary.DistinguishedName).ToList() is { Count: > 0 } kinds)
+            {
+                <div class="ship-admin-actions">
+                    <NewObjectMenu Container="summary.Id" ContainerName="@summary.Name" Kinds="kinds" />
+                </div>
+            }
             @if (summary.Kind == AdminObjectKind.Computer && CanAct)
             {
                 <div class="ship-admin-actions">

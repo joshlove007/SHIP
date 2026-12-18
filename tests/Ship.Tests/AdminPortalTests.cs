@@ -117,6 +117,37 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Admins_get_new_menus_and_the_new_object_wizard_with_the_container_checked()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy)
+        {
+            ["AdminTemplates:Templates:0:Name"] = "Staff",
+            ["AdminTemplates:Templates:0:DefaultOu"] = "OU=Staff," + FakeDirectory.DomainDn,
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var users = await GetAsync("/admin/users");
+        var ou = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}"));
+        var wizard = WebUtility.HtmlDecode(await GetAsync($"/admin/new/user?in={FakeDirectory.StaffOuId:D}"));
+        var system = WebUtility.HtmlDecode(await GetAsync($"/admin/new/contact?in={FakeDirectory.SystemContainerId:D}"));
+        var unknown = WebUtility.HtmlDecode(await GetAsync("/admin/new/printer"));
+
+        Assert.Contains("href=\"/admin/new/user\"", users, StringComparison.Ordinal);
+        Assert.Contains("New object in Staff", ou, StringComparison.Ordinal);
+        Assert.Contains("New user", wizard, StringComparison.Ordinal);
+        Assert.Contains("example.test/Staff", wizard, StringComparison.Ordinal);
+        Assert.Contains("Sign-in name", wizard, StringComparison.Ordinal);
+        Assert.Contains("Name (pre-Windows 2000)", wizard, StringComparison.Ordinal);
+        Assert.Contains("Template", wizard, StringComparison.Ordinal);
+        Assert.Contains("system containers", system, StringComparison.Ordinal);
+        Assert.Contains("SHIP can't create that", unknown, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.CreateCalls);
+    }
+
+    [Fact]
     public async Task Where_groups_computers_and_OUs_are_not_offered_the_console_manages_users_only()
     {
         // As in direct LDAP mode, which can't act as the admin.
@@ -134,6 +165,7 @@ public class AdminPortalTests
         var groups = WebUtility.HtmlDecode(await GetAsync("/admin/groups"));
 
         Assert.Contains($"href=\"/admin/users/{ann}\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/new/user\"", users, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin/groups\"", users, StringComparison.Ordinal);
         Assert.DoesNotContain("Browse the directory", users, StringComparison.Ordinal);
         Assert.Contains("the groups are shown only", groupsTab, StringComparison.Ordinal);

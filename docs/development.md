@@ -41,6 +41,7 @@ Ship.Broker.Core/
   Profile/         reading and editing your own profile and photo
   ContactVerification/  confirming a new recovery email with a code (My profile and self-registration)
   Admin/           the directory admin console: users, groups, computers, OUs, the tree and the attribute editor
+  AdminCreate/     creating users, groups, OUs, contacts and computers in the console, and object templates
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -116,7 +117,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor; 7300s: LAPS and BitLocker; 7400s: a user's Account and Organization tabs and the reset dialog) |
+| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7400s: a user's Account and Organization tabs and the reset dialog) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 

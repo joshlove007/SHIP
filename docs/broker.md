@@ -363,6 +363,13 @@ Here is a complete example with every section. Copy the parts you need:
     "AllowBitLockerReveal": true,
     "RevealMaxSignInAge": "00:15:00"
   },
+  "AdminTemplates": {
+    "Templates": [
+      { "Name": "Staff", "Kind": "User", "DefaultOu": "OU=People,DC=example,DC=com", "UpnSuffix": "example.com",
+        "Attributes": [ { "Attribute": "company", "Value": "Example Ltd" } ], "Groups": [ "Staff" ] },
+      { "Name": "Team group", "Kind": "Group", "DefaultOu": "OU=Groups,DC=example,DC=com", "GroupScope": "Universal" }
+    ]
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
@@ -856,7 +863,7 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`) can't be hidden |
 | `AllowLapsReveal` | `true` | Lets admins show a computer's LAPS password on its LAPS tab. Active Directory's permissions on the LAPS attributes still decide who can read it, and every time it's shown is recorded (event 7300). Set to `false` to remove the Show button everywhere |
 | `AllowBitLockerReveal` | `true` | Lets admins show BitLocker recovery passwords on a computer's BitLocker tab and in Find a BitLocker recovery key, the same way (event 7301). Key IDs and dates are listed either way |
 | `RevealMaxSignInAge` | `00:15:00` | Showing a LAPS password or a BitLocker recovery password needs a sign-in at most this old (1 minute to 8 hours), whatever the session's age for other actions. Older sessions are sent through sign-in first |
@@ -976,6 +983,69 @@ A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `
 `msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
 `msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
 groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
+
+**Creating objects.** The **New** menus (on the Users, Groups, Computers and Browse pages, and on every OU and container)
+open a wizard for a user, group, OU, contact or computer account. Everything is created as the signed-in admin (S4U), so
+Active Directory's permissions decide where each admin may create what; direct LDAP mode doesn't offer it.
+
+- **Where:** an OU, an ordinary container (such as Users) or the domain itself. Nothing is created in system containers
+  (System and anything under it, Builtin, LostAndFound, or anything ADUC only shows with Advanced Features), and OUs only go
+  in the domain or another OU.
+- **Names:** the wizard fills in the full name, sign-in name (`first.last`) and pre-Windows 2000 name the way ADUC does,
+  and the sign-in name suffix is the AD DNS domain or one of the forest's UPN suffixes. Every name is checked as it's typed
+  and again when creating: the sAMAccountName anywhere in the domain, including another account's implicit sign-in name
+  (`name@<a suffix of the forest>`), the UPN (and, at one of those suffixes, another account's sAMAccountName before the @),
+  the name in its container (whatever kind of object holds it there), and the email address against `mail` and `proxyAddresses`. This check runs with the broker's
+  rights, so names held by objects the admin can't see still count; it only says which name is taken, never by what.
+- **Users** need a recent sign-in, like a password reset. The account is added disabled, then gets its password (the
+  domain's rules are shown as the admin types it), and only then its final flags (enabled or not, password never expires,
+  must change at next sign-in; the last two can't be combined because Windows ignores "must change" then). If the domain
+  refuses the password, or any step after the add fails, the account is deleted again, so no half-made account is left.
+- **Groups** get their `groupType` from the scope (domain local, global, universal) and type (security, distribution), with
+  their first members and `managedBy` in the same add. **OUs** are protected from accidental deletion unless the admin
+  unticks it, with the entries ADUC adds: Everyone denied Delete and Delete subtree on the OU (if that fails the OU is
+  removed again), and Everyone denied Delete all child objects on the OU it's in, since Active Directory lets that right on
+  the parent delete an object whatever the object's own entries say. SHIP never changes the domain itself or system
+  containers such as Users, so an OU created directly in one of those is only protected by its own entry, and the wizard
+  says so (ticking the protection again in ADUC adds the other one). Both are written by reading the permissions and writing
+  them back, as ADUC does. **Computers** are pre-staged as ADUC does it (`NAME$`, a workstation account that may join with a blank
+  password); choosing one user or group who may join it isn't offered yet. **Contacts** get their names and email.
+- **Groups to join** come last, each in its own change like the Member of tab (events 7101 and 7102). The same rules apply:
+  protected groups and members need a recent sign-in and follow `AllowProtectedAccounts`. A group that refuses doesn't undo
+  the new object; the wizard says which one.
+- Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
+
+### AdminTemplates: object templates
+
+Named templates the **New** wizards offer, one list for every kind of object. A template only fills in defaults: the object
+is still created as the admin, and the wizard still checks every name.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Templates` | `[]` | The templates, in the order the wizard offers them. Each one has the settings below |
+| `Templates[].Name` | `Template` | Shown in the wizard and the event log; each name once |
+| `Templates[].Kind` | `User` | What it creates: `User`, `Group`, `OrganizationalUnit`, `Contact` or `Computer` |
+| `Templates[].DefaultOu` | none | Distinguished name of the OU or container new objects go to, unless the admin picks another |
+| `Templates[].Attributes` | `[]` | `{ "Attribute": "department", "Value": "Sales" }` pairs set on every object made from it. Only plain descriptive attributes are allowed: for users and contacts `description`, `title`, `department`, `company`, `division`, `physicalDeliveryOfficeName`, `telephoneNumber`, `facsimileTelephoneNumber`, `wWWHomePage`, `info`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co` (and `employeeType` for users); for groups `description`, `info`, `wWWHomePage`; for OUs `description`, `street`, `l`, `st`, `postalCode`, `c`, `co`; for computers `description`, `location` |
+| `Templates[].Groups` | `[]` | Groups (sAMAccountName or distinguished name) new objects join. Not for OUs |
+| `Templates[].UpnSuffix` | the AD DNS domain | Users: the sign-in name suffix the wizard picks first. It must be one of the forest's |
+| `Templates[].MustChangePassword` | `true` | Users: tick "must change the password at next sign-in" |
+| `Templates[].PasswordNeverExpires` | `false` | Users: tick "password never expires" (not together with `MustChangePassword`) |
+| `Templates[].Disabled` | `false` | Users: create the account disabled |
+| `Templates[].GroupScope` | `Global` | Groups: `Global`, `DomainLocal` or `Universal` |
+| `Templates[].SecurityGroup` | `true` | Groups: security group (`true`) or distribution group (`false`) |
+
+- Templates are checked three times. Their own rules when the file is read and when Settings saves them (an attribute that
+  isn't on the list, a name used twice, groups on an OU template, a suffix on anything but a user template). Against the
+  directory, as the admin saving them, before Settings writes them: the default OU and every group must resolve to exactly
+  one object of the right kind, every value must fit its attribute's syntax and range in the schema and be an attribute
+  that kind of object has, and the suffix must be the forest's. And all of that again every time a template is offered or
+  used, since the directory can change: a template whose OU or group no longer resolves can't be used (event 7256), and
+  never falls back to anything else.
+- Its groups are always joined: the wizard shows them, but an admin can't drop them from a template's object. Its values
+  are set in the same add as the object; a description typed in the wizard wins over the template's.
+- If the section breaks its rules when the service starts, only templates are unavailable: the wizard says so, and objects
+  can still be created without one.
 
 ### People: finding colleagues
 
@@ -1332,7 +1402,16 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
-| 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor or creating objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
+| 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
+| 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
+| 7253 | Warning | The domain refused a new user's password; the user was removed again |
+| 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
+| 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |
+| 7256 | Warning | An object template can't be used (its OU or a group doesn't resolve, a value doesn't fit the schema, the suffix isn't the forest's), with what's wrong |
+| 7257 | Error | Creating an object got no clear answer from the directory; it may or may not exist, so it was left for the admin to check |
+| 7258 | Warning | A new OU is protected from accidental deletion, but Everyone couldn't be denied deleting children of its parent, with why; the admin is told |
 | **7300s** | | **LAPS and BitLocker** |
 | 7300 | Information | An admin was shown a computer's LAPS password: the admin, the computer and which kind (Windows LAPS, encrypted or not, or legacy LAPS). Never the password |
 | 7301 | Information | An admin was shown a BitLocker recovery password: the admin, the computer and the key ID. Never the recovery password |

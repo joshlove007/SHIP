@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.People;
@@ -52,6 +53,7 @@ public static class DirectLdapServices
         services.AddSingleton<IAdminObjectDirectory>(Instance);
         services.AddSingleton<IAdminSecretsDirectory>(Instance);
         services.AddSingleton<IAdminAccountDirectory>(Instance);
+        services.AddSingleton<IAdminCreateDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();

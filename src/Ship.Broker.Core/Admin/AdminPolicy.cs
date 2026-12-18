@@ -100,7 +100,7 @@ public sealed class AdminPolicy : IValidatableObject
     public static IReadOnlySet<string> DecisionAttributes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "objectGUID", "objectClass", "objectSid", "sAMAccountName", "userAccountControl", "adminCount", "isCriticalSystemObject",
-        "allowedAttributes", "allowedAttributesEffective",
+        "allowedAttributes", "allowedAttributesEffective", "showInAdvancedViewOnly",
     };
 
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
