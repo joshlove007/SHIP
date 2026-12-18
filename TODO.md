@@ -73,7 +73,9 @@ ADUC replacement:
       change-password checklist
 - [~] A39 Per-attribute change history from replication metadata (M), with C25's audit viewer: a History tab on every object page
       (attribute changes, linked values added and removed, the object's SHIP activity) and an Activity page with filters and CSV
-- [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
+- [~] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M): common tasks and custom
+      permissions on OUs, exact preview, apply as the admin with a recheck on concurrent changes, taking delegations back; with A40
+      basics (a Permissions tab decoding owner and DACL, risky entries highlighted) and A41 basics (an effective access estimate)
 
 PWM parity:
 - [ ] B1 Helpdesk module and B2 caller verification (M + M)
@@ -102,9 +104,10 @@ PowerShell equivalent of each action · A16 deep links by GUID · A18 profile ta
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
 duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
 domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A35 CSV/LDIF import and export · A38
-domain policy view · A40 ACL viewer · A41 effective permissions · A43 replication status · A44 sites, subnets, roles ·
-A45 GPO links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50
-multi-domain · A51 authentication policies and silos.
+domain policy view · A40 ACL viewer (beyond the Permissions tab: inherited from, editing any entry) · A41 effective
+permissions (beyond the estimate: privileges, claims) · A43 replication status · A44 sites, subnets, roles · A45 GPO
+links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50 multi-domain ·
+A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
@@ -203,6 +206,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       extended DN's GUID, a value from a deleted object, a removed DC as the originating DSA), password changes showing as one
       row, the Activity page reading the Application log as LocalSystem (XPath on a big log, information events at level 4 or 0,
       long messages split into parts), Actor/ActorSid/Targets lines in real events, CSV in Excel, events 7500 to 7505
+- [ ] Permissions and Delegate control: the Permissions tab as a domain admin and as a delegated admin without Read permissions
+      (refused), SID names for Builtin and other-domain SIDs, schemaIDGUID / attributeSecurityGUID / CN=Extended-Rights names on a
+      real forest (with and without the Windows LAPS and legacy LAPS schemas), each common task compared with what ADUC's wizard
+      writes (then a helpdesk account resetting a password, unlocking, joining a computer, reading LAPS and BitLocker keys), the DACL
+      written with only the DACL SD flag (owner and SACL unchanged), a concurrent ADUC change between read and write, a
+      non-canonical DACL, an OU with a DC moved into it, removing delegations, tokenGroups as a delegated admin, events 7530 to 7535
 
 ## Follow-ups
 
