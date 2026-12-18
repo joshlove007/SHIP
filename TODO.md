@@ -199,6 +199,10 @@ feature/beta-prep.
       reports the group as not done, so the group page doesn't reload the members that did change
 - [ ] A group whose member attribute the admin can't read (no policy hiding it, nothing truncated) looks empty, so a
       removal from it reports done without sending anything; it should count as unconfirmed and remove strictly one by one
+- [ ] Queries: after the catalog first fails to load and "Try again" succeeds, a run URL's parameters (say days=180)
+      aren't put into the form and the breadcrumbs aren't rebuilt, so Run would use the defaults (Copilot, PR #21)
+- [ ] LAPS/BitLocker Show: if the tab is hidden while the reveal is still loading, the secret arrives unmasked and stays
+      for its 30 seconds; mask it on arrival when the page is already hidden (Copilot, PR #21)
 
 ## Follow-ups
 

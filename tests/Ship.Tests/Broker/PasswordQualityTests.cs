@@ -454,4 +454,21 @@ public sealed class PasswordQualityTests : IDisposable
         Assert.True(test.Succeeded, test.Message);
         Assert.Contains("9,000,000", test.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  \r\n")]
+    public async Task An_empty_answer_from_Have_I_Been_Pwned_is_a_failed_check_not_a_clean_one(string answer)
+    {
+        using var client = new HttpClient(new FixedAnswer(answer));
+        var api = new PwnedPasswordsApi(client);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => api.GetRangeAsync("ABCDE", TestContext.Current.CancellationToken));
+    }
+
+    private sealed class FixedAnswer(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
 }
