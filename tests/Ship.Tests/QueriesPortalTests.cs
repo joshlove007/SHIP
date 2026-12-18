@@ -194,6 +194,23 @@ public class QueriesPortalTests
     }
 
     [Fact]
+    public async Task An_export_cut_off_at_the_most_a_query_looks_at_says_so_in_its_file_name()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy) { ["Queries:MaxResults"] = "100" });
+        portal.Directory.AddBigGroup(150);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var members = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member")]));
+        var some = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member 1")]));
+
+        using var cut = await browser.GetAsync(new Uri(members, UriKind.Relative), ct);
+        using var whole = await browser.GetAsync(new Uri(some, UriKind.Relative), ct);
+
+        Assert.EndsWith("-incomplete.csv", cut.Content.Headers.ContentDisposition?.FileName?.Trim('"'), StringComparison.Ordinal);
+        Assert.DoesNotContain("incomplete", whole.Content.Headers.ContentDisposition?.FileName, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_large_export_is_written_from_the_brokers_parts_as_they_arrive()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,
