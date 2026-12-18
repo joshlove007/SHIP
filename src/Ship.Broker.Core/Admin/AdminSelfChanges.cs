@@ -127,17 +127,26 @@ public sealed partial class AdminSelfChanges(
 
     /// <summary>
     /// Proof the password will never have to be changed: "Password never expires" ends up on, or pwdLastSet is set (not 0)
-    /// and msDS-UserPasswordExpiryTimeComputed says never (the effective maximum password age, PSO included, is unlimited).
-    /// An expiry date, however far off, isn't proof: once it passes the admin couldn't change the password. Anything
-    /// unreadable is no proof.
+    /// and msDS-UserPasswordExpiryTimeComputed is exactly 0x7FFFFFFFFFFFFFFF, the value AD gives for never (MS-ADTS). An
+    /// expiry date, however far off, isn't proof: once it passes the admin couldn't change the password. The computed value
+    /// describes the account before the change, and AD gives "never" for "Password never expires" and "Smart card is
+    /// required" whatever the policy says, so it's no proof when the change turns either off (or SHIP can't tell whether
+    /// they were on). Anything unreadable is no proof.
     /// </summary>
     private async Task<bool> NeverExpiresAsync(
         AdminSession admin, Guid account, IReadOnlyList<AdminModification> modifications, string? pwdLastSet, long? flags, CancellationToken cancellationToken)
     {
-        var finalFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is { } options ? Number(Final(options)) : flags;
+        var changedFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl"));
+        var finalFlags = changedFlags is not null ? Number(Final(changedFlags)) : flags;
         if (finalFlags is { } final && (final & PasswordFlags.DontExpirePassword) != 0)
         {
             return true;
+        }
+
+        if (changedFlags is not null &&
+            (Clears(flags, finalFlags, PasswordFlags.SmartcardRequired) || Clears(flags, finalFlags, PasswordFlags.DontExpirePassword)))
+        {
+            return false;
         }
 
         if (pwdLastSet is null || pwdLastSet.Trim() == "0" || objects.Rules.NeverRead.Contains(ExpiryAttribute))
@@ -146,13 +155,14 @@ public sealed partial class AdminSelfChanges(
         }
 
         var entry = await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(account), [ExpiryAttribute], 1, cancellationToken);
-        return entry?.Number(ExpiryAttribute) is { } expires && expires >= MaxFileTime;
+        return entry?.Number(ExpiryAttribute) == long.MaxValue;
     }
 
-    private const string ExpiryAttribute = "msDS-UserPasswordExpiryTimeComputed";
+    /// <summary>Whether <paramref name="bit"/> may go from on to off: on (or unknown) before, off (or unknown) after.</summary>
+    private static bool Clears(long? before, long? after, int bit) =>
+        (before is not { } old || (old & bit) != 0) && (after is not { } now || (now & bit) == 0);
 
-    /// <summary>Later FILETIMEs (0x7FFFFFFFFFFFFFFF means never) are past what a date can hold, so they count as never.</summary>
-    private static readonly long MaxFileTime = DateTime.MaxValue.ToFileTimeUtc();
+    private const string ExpiryAttribute = "msDS-UserPasswordExpiryTimeComputed";
 
     /// <summary>
     /// The same guards for an All attributes change to the admin's own account, plus the ones only that tab can reach: the

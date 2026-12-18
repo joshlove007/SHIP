@@ -565,16 +565,56 @@ public class AdminAccountTests
         // Expiring tomorrow isn't proof: once it does, Josh couldn't change it.
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(1));
         var tomorrow = await ChangeAsync(session, Self, seen, cannot);
-        // Later than a date can hold (a maximum password age of thousands of years) counts as never.
+        // Later than a date can hold is still a date: only AD's own "never" counts.
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", "2650467744000000001");
         var later = await ChangeAsync(session, Self, seen, cannot);
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", "0");
+        var zero = await ChangeAsync(session, Self, seen, cannot);
 
         Assert.Equal(AdminErrorCodes.SelfAction, unknown.ErrorCode);
         Assert.Equal(AdminErrorCodes.SelfAction, expired.ErrorCode);
         Assert.Equal(AdminErrorCodes.SelfAction, tomorrow.ErrorCode);
         Assert.Contains("Password never expires", tomorrow.ErrorMessage, StringComparison.Ordinal);
-        Assert.True(later.Success, later.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.SelfAction, later.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, zero.ErrorCode);
+        Assert.Empty(_directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task Turning_on_cannot_change_password_for_yourself_is_allowed_when_the_directory_says_your_password_never_expires()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+
+        var response = await ChangeAsync(session, Self, seen, seen with { CannotChangePassword = true });
+
+        Assert.True(response.Success, response.ErrorMessage);
         Assert.Contains(Self, _directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task The_directorys_never_isnt_proof_when_the_same_change_turns_off_what_made_it_never()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        // AD says never because a smart card is required (or the password never expires), whatever the policy.
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        Set(Self, "userAccountControl", (0x200 | 0x40000).ToString(CultureInfo.InvariantCulture));
+        var session = await SignInAsync();
+        var smartCard = (await TabAsync(session, Self)).State;
+
+        var offSmartCard = await ChangeAsync(session, Self, smartCard,
+            smartCard with { CannotChangePassword = true, Options = smartCard.Options with { SmartCardRequired = false } });
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        var neverExpires = (await TabAsync(session, Self)).State;
+        var offNeverExpires = await ChangeAsync(session, Self, neverExpires,
+            neverExpires with { CannotChangePassword = true, Options = neverExpires.Options with { PasswordNeverExpires = false } });
+
+        Assert.Equal(AdminErrorCodes.SelfAction, offSmartCard.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, offNeverExpires.ErrorCode);
+        Assert.Empty(Modifies());
+        Assert.Empty(_directory.CannotChangePassword);
     }
 
     [Fact]
@@ -590,6 +630,11 @@ public class AdminAccountTests
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Contains(Self, _directory.CannotChangePassword);
+        // "Password never expires" is written first, so the deny never stands without it.
+        var calls = _directory.AdminCalls;
+        Assert.True(calls.FindIndex(call => call.StartsWith($"modify {Self} userAccountControl", StringComparison.Ordinal)) is var modify and >= 0 &&
+                    modify < calls.FindIndex(call => call.StartsWith($"permissions {Self} cannot change password on", StringComparison.Ordinal)),
+            string.Join("; ", calls));
     }
 
     [Fact]
