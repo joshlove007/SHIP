@@ -12,8 +12,9 @@ namespace Ship.Broker.Core;
 /// </summary>
 /// <remarks>
 /// The configuration binder alone gets lists wrong: it appends configured items to a non-empty default instead of
-/// replacing it, and it skips an empty list. So the binder handles everything else, and every
-/// <see cref="IReadOnlyList{T}"/> of strings that the section mentions is then read again here.
+/// replacing it, it skips an empty list, and it quietly ignores a plain value where a list belongs. So the binder handles
+/// everything else, and every <see cref="IReadOnlyList{T}"/> the section mentions (of strings, or of objects such as
+/// recovery profiles, whose own lists are read the same way) is then read again here.
 /// </remarks>
 public static class BrokerPolicy
 {
@@ -45,12 +46,41 @@ public static class BrokerPolicy
     {
         // Throws for values it can't convert (for example "Enabled": "yes"), naming the setting.
         section.Bind(options);
+        ReadLists(section, options);
+    }
+
+    private static void ReadLists(IConfigurationSection section, object options)
+    {
         foreach (var setting in section.GetChildren())
         {
-            var property = typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            if (property is { CanWrite: true } && property.PropertyType == typeof(IReadOnlyList<string>))
+            var property = options.GetType().GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            if (property is not { CanWrite: true })
+            {
+                continue;
+            }
+
+            if (property.PropertyType == typeof(IReadOnlyList<string>))
             {
                 property.SetValue(options, ReadList(setting));
+            }
+            else if (property.PropertyType.IsGenericType && property.PropertyType.GetGenericTypeDefinition() == typeof(IReadOnlyList<>) &&
+                     property.PropertyType.GetGenericArguments()[0] is { IsClass: true } itemType && itemType != typeof(string))
+            {
+                if (!string.IsNullOrEmpty(setting.Value))
+                {
+                    throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list, for example [ {{ ... }}, {{ ... }} ].");
+                }
+
+                var items = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(itemType))!;
+                foreach (var child in setting.GetChildren())
+                {
+                    var item = Activator.CreateInstance(itemType)!;
+                    child.Bind(item);
+                    ReadLists(child, item);
+                    items.Add(item);
+                }
+
+                property.SetValue(options, items);
             }
         }
     }

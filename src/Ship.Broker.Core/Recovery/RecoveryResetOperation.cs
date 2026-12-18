@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -8,11 +7,13 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>
 /// <see cref="RecoveryOperations.Reset"/>: with a valid reset token, checks the account is still eligible and sets the
 /// new password using the broker's own rights. The token works once; it survives only a password the domain rejected.
+/// Unlocking and the notice follow the account's recovery profile.
 /// </summary>
 public sealed partial class RecoveryResetOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
-    IOptions<RecoveryPolicy> policy,
+    RecoveryProfiles profiles,
+    RecoveryProgress progress,
     RecoveryThrottle throttle,
     ResetTokenService tokens,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
@@ -46,7 +47,8 @@ public sealed partial class RecoveryResetOperation(
         {
             var candidate = await directory.FindRecoveryAccountBySidAsync(grant.Sid, cancellationToken);
             var name = candidate?.Account.SamAccountName ?? grant.Sid;
-            if (RecoveryEligibility.Refusal(candidate, policy.Value) is { } reason)
+            var match = await profiles.MatchAsync(candidate, cancellationToken);
+            if (match.Refusal is { } reason)
             {
                 tokens.Spend(grant);
                 spent = true;
@@ -71,8 +73,11 @@ public sealed partial class RecoveryResetOperation(
             tokens.Spend(grant);
             spent = true;
             throttle.Reset(account.Sid);
+            var profile = match.Profile!;
+            var proven = progress.Get(input.PortalSessionId, account.Sid);
+            progress.Clear(input.PortalSessionId, account.Sid);
             var unlocked = false;
-            if (policy.Value.UnlockOnReset)
+            if (profile.UnlockOnReset)
             {
                 try
                 {
@@ -87,13 +92,20 @@ public sealed partial class RecoveryResetOperation(
                 }
             }
 
-            LogPasswordReset(logger, name, unlocked ? " (any lockout cleared)" : string.Empty);
-            if (policy.Value.NotifyOnReset)
+            var how = (proven.Email, proven.Questions) switch
             {
-                _ = recovery.SendInBackground(RecoveryMail.ResetNotice(candidate, recovery.UtcNow()), name, isCode: false);
+                (true, true) => "using a code sent to this address and the account's security questions",
+                (true, false) => "using a code sent to this address",
+                (false, true) => "using the account's security questions",
+                _ => "through password recovery",
+            };
+            LogPasswordReset(logger, name, how, profile.Name, unlocked ? " Any lockout was cleared." : string.Empty);
+            if (profile.NotifyOnReset && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
+            {
+                _ = recovery.SendInBackground(RecoveryMail.ResetNotice(candidate, recovery.UtcNow(), how), name, isCode: false);
             }
 
-            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName));
+            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers));
         }
         finally
         {
@@ -104,8 +116,8 @@ public sealed partial class RecoveryResetOperation(
         }
     }
 
-    [LoggerMessage(EventId = 6006, Level = LogLevel.Information, Message = "Password of {Account} reset through recovery{Unlocked}.")]
-    private static partial void LogPasswordReset(ILogger logger, string account, string unlocked);
+    [LoggerMessage(EventId = 6006, Level = LogLevel.Information, Message = "Password of {Account} reset through recovery {How} (recovery profile '{Profile}').{Unlocked}")]
+    private static partial void LogPasswordReset(ILogger logger, string account, string how, string profile, string unlocked);
 
     [LoggerMessage(EventId = 6007, Level = LogLevel.Warning, Message = "Password reset through recovery refused for {Account}: {Reason}.")]
     private static partial void LogResetRefused(ILogger logger, string account, string reason);

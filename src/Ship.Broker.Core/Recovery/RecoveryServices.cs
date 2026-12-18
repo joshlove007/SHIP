@@ -6,15 +6,23 @@ namespace Ship.Broker.Core.Recovery;
 
 internal static class RecoveryServices
 {
-    /// <summary>Forgotten passwords. The host registers an <see cref="IRecoveryDirectory"/> and, to turn it on, an <see cref="IBrokerMailer"/>.</summary>
+    /// <summary>
+    /// Forgotten passwords. The host registers an <see cref="IRecoveryDirectory"/> and, for email codes, an
+    /// <see cref="IBrokerMailer"/>. Security questions come from <see cref="Questions.QuestionsServices"/>.
+    /// </summary>
     public static IServiceCollection AddRecovery(this IServiceCollection services, IConfiguration policy)
     {
         services.AddBrokerPolicy<RecoveryPolicy>(policy, RecoveryPolicy.SectionName);
         services.AddSingleton<RecoveryThrottle>();
         services.AddSingleton<ResetTokenService>();
         services.AddSingleton<RecoveryCoordinator>();
+        services.AddSingleton<RecoveryProfiles>();
+        services.AddSingleton<RecoveryProgress>();
+        services.AddSingleton<RecoveryFlow>();
         services.AddSingleton<IBrokerOperation, RecoveryStartOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryVerifyOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryQuestionsOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryAnswerOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryResetOperation>();
         return services;
     }

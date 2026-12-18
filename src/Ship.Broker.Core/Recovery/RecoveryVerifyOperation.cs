@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
@@ -8,16 +7,18 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
-/// <see cref="RecoveryOperations.Verify"/>: checks the code and hands out a reset token bound to the portal session and
-/// the account. Every failure gets the same answer after the same time.
+/// <see cref="RecoveryOperations.Verify"/>: checks the code, then either hands out a reset token bound to the portal
+/// session and the account, or (when the account's profile also wants security answers) the questions to answer. Every
+/// failure gets the same answer after the same time.
 /// </summary>
 public sealed partial class RecoveryVerifyOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
-    IOptions<RecoveryPolicy> policy,
+    RecoveryProfiles profiles,
+    RecoveryFlow flow,
+    RecoveryProgress progress,
     RecoveryThrottle throttle,
     OneTimeCodeService codes,
-    ResetTokenService tokens,
     ILogger<RecoveryVerifyOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
@@ -41,7 +42,8 @@ public sealed partial class RecoveryVerifyOperation(
 
         var started = recovery.Now();
         var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, policy.Value);
+        var match = await profiles.MatchAsync(candidate, cancellationToken);
+        var reason = match.Refusal ?? (match.Profile!.EmailCode == RecoveryMethodUse.Off ? $"its recovery profile '{match.Profile.Name}' doesn't use email codes" : null);
         if (reason is not null && candidate is not null)
         {
             codes.Revoke(RecoveryCoordinator.CodePurpose, candidate.Account.Sid);
@@ -65,13 +67,13 @@ public sealed partial class RecoveryVerifyOperation(
         }
 
         var account = candidate!.Account;
-        var (token, expiresAt) = tokens.Issue(account, input.PortalSessionId);
-        LogCodeVerified(logger, account.SamAccountName);
-        return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
+        var state = progress.Record(input.PortalSessionId, account.Sid, email: true);
+        LogCodeVerified(logger, account.SamAccountName, match.Profile!.Name);
+        return await flow.ContinueAsync(request, candidate, match.Profile, state, input.PortalSessionId, cancellationToken);
     }
 
-    [LoggerMessage(EventId = 6004, Level = LogLevel.Information, Message = "Recovery code verified for {Account}.")]
-    private static partial void LogCodeVerified(ILogger logger, string account);
+    [LoggerMessage(EventId = 6004, Level = LogLevel.Information, Message = "Recovery code verified for {Account} (recovery profile '{Profile}').")]
+    private static partial void LogCodeVerified(ILogger logger, string account, string profile);
 
     [LoggerMessage(EventId = 6005, Level = LogLevel.Warning, Message = "Recovery code refused for '{Login}': {Reason}.")]
     private static partial void LogCodeRefused(ILogger logger, string login, string reason);

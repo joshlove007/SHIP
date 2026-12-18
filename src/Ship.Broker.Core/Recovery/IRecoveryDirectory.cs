@@ -13,4 +13,7 @@ public interface IRecoveryDirectory
 
     /// <summary>Clears a lockout.</summary>
     Task UnlockAsync(DirectoryAccount account, CancellationToken cancellationToken);
+
+    /// <summary>The SID of a group named by sAMAccountName or distinguished name (from a recovery profile), or null when there's no such group.</summary>
+    Task<string?> FindGroupSidAsync(string group, CancellationToken cancellationToken);
 }

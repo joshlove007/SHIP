@@ -27,33 +27,58 @@ public static class RecoveryEligibility
         "527", // Enterprise Key Admins
     ];
 
-    /// <summary>Null when the account may use recovery, otherwise the reason (for the event log, never for the user).</summary>
-    public static string? Refusal(RecoveryAccount? candidate, RecoveryPolicy policy)
+    /// <summary>
+    /// The recovery profile that applies to <paramref name="candidate"/>, or why none does (for the event log, never for the
+    /// user). Built-in and disabled accounts and accounts outside <see cref="RecoveryPolicy.AllowedOus"/> never qualify.
+    /// Protected accounts only qualify through a profile that names them (by group or OU) and allows protected accounts;
+    /// other profiles, and the default one, are skipped for them.
+    /// </summary>
+    /// <param name="groupSids">The SID of each group the profiles name, as configured; null for groups that weren't found.</param>
+    public static RecoveryMatch Match(RecoveryAccount? candidate, RecoveryPolicy policy, IReadOnlyDictionary<string, string?> groupSids)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(groupSids);
         if (candidate is null)
         {
-            return "no such user";
+            return RecoveryMatch.Refused("no such user");
         }
 
         if (!AccountPolicy.CanSignIn(candidate.Account))
         {
-            return "account may not use SHIP";
-        }
-
-        if (IsProtected(candidate))
-        {
-            return "protected (administrative) account";
+            return RecoveryMatch.Refused("account may not use SHIP");
         }
 
         if (!IsInAllowedOus(candidate.Account.DistinguishedName, policy.AllowedOus))
         {
-            return "outside the allowed OUs";
+            return RecoveryMatch.Refused("outside the allowed OUs");
         }
 
-        return string.IsNullOrWhiteSpace(candidate.RecoveryEmail) ? "no recovery email on file" : null;
+        var isProtected = IsProtected(candidate);
+        foreach (var profile in policy.Profiles.Where(profile => profile is not null))
+        {
+            if (Matches(profile, candidate, groupSids) && (!isProtected || profile is { AllowProtectedAccounts: true, IsExplicit: true }))
+            {
+                return new RecoveryMatch(profile, null);
+            }
+        }
+
+        return isProtected
+            ? RecoveryMatch.Refused("protected (administrative) account, and no recovery profile allows it")
+            : new RecoveryMatch(policy.DefaultProfile, null);
     }
 
+    /// <summary>Whether the account is in one of the profile's groups (if it names any) and OUs (if it names any).</summary>
+    public static bool Matches(RecoveryProfile profile, RecoveryAccount candidate, IReadOnlyDictionary<string, string?> groupSids)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(groupSids);
+        var groups = profile.Groups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()).ToList();
+        var ous = profile.Ous.Where(ou => !string.IsNullOrWhiteSpace(ou)).ToList();
+        var inGroup = groups.Count == 0 || (candidate.GroupSids is { } memberOf && groups.Any(group =>
+            groupSids.TryGetValue(group, out var sid) && sid is not null && memberOf.Contains(sid, StringComparer.OrdinalIgnoreCase)));
+        return inGroup && (ous.Count == 0 || IsInAllowedOus(candidate.Account.DistinguishedName, ous));
+    }
     public static bool IsProtected(RecoveryAccount candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);

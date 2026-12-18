@@ -180,7 +180,7 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         }
     }
 
-    /// <summary>The admin group's SID, looked up as the broker. The group comes from the broker policy, not from the portal.</summary>
+    /// <summary>A group's SID (the admin group, or one a recovery profile names), looked up as the broker. Groups come from the broker policy, not from the portal.</summary>
     private SecurityIdentifier? FindGroupSid(string group) => AsBroker(connection =>
     {
         var isDn = group.Contains('=', StringComparison.Ordinal) && group.Contains(',', StringComparison.Ordinal);

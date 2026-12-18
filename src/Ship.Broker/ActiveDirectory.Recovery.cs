@@ -56,6 +56,10 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
         Task.Run(() => AsBroker(connection =>
             connection.SendRequest(new ModifyRequest(account.DistinguishedName, DirectoryAttributeOperation.Replace, "lockoutTime", "0"))), cancellationToken);
 
+    // Group names come from a recovery profile in the broker policy, never from the portal.
+    public Task<string?> FindGroupSidAsync(string group, CancellationToken cancellationToken) =>
+        Task.Run(() => FindGroupSid(group)?.Value, cancellationToken);
+
     private RecoveryAccount ToRecoveryAccount(LdapConnection connection, SearchResultEntry entry)
     {
         var account = ToAccount(entry);

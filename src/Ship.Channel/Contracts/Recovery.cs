@@ -1,6 +1,9 @@
 namespace Ship.Channel;
 
-/// <summary>Forgotten password: a one-time code sent by the broker to the account's recovery email, then a new password.</summary>
+/// <summary>
+/// Forgotten password: the account proves itself with the methods its recovery profile asks for (a one-time code sent by
+/// the broker to the recovery email, security questions, or both), then sets a new password.
+/// </summary>
 public static class RecoveryOperations
 {
     /// <summary><see cref="RecoveryStartRequest"/> → <see cref="RecoveryStartResult"/>. Always the same answer, whatever the account.</summary>
@@ -11,6 +14,15 @@ public static class RecoveryOperations
 
     /// <summary><see cref="RecoveryResetRequest"/> → <see cref="RecoveryResetResult"/>.</summary>
     public const string Reset = "recovery.reset";
+
+    /// <summary>
+    /// <see cref="RecoveryQuestionsRequest"/> → <see cref="RecoveryQuestionsResult"/>: the security questions to answer
+    /// before any other proof. Always questions, whatever the account, so it can't be used to find accounts.
+    /// </summary>
+    public const string Questions = "recovery.questions";
+
+    /// <summary><see cref="RecoveryAnswerRequest"/> → <see cref="RecoveryVerifyResult"/>.</summary>
+    public const string Answer = "recovery.answer";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to password recovery. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -24,6 +36,18 @@ public static class RecoveryErrorCodes
 
     /// <summary>The reset token is missing, forged, expired, already used or belongs to another portal session.</summary>
     public const string InvalidToken = "recovery_invalid_token";
+
+    /// <summary>
+    /// The answers were wrong, the account can't use security questions here, or there were too many wrong answers lately.
+    /// Deliberately one code.
+    /// </summary>
+    public const string InvalidAnswers = "recovery_invalid_answers";
+
+    /// <summary>
+    /// After a correct code: the account also needs security questions but has none set up. Only said once the code
+    /// proved control of the recovery email.
+    /// </summary>
+    public const string MethodUnavailable = "recovery_method_unavailable";
 }
 
 /// <summary>Asks the broker to email a code. The portal session id ties the later reset token to one browser session.</summary>
@@ -32,8 +56,12 @@ public sealed record RecoveryStartRequest(string Username, string PortalSessionI
     public override string ToString() => $"{nameof(RecoveryStartRequest)} {{ Username = {Username} }}";
 }
 
-/// <summary>The same for every username, so it can't be used to find out which accounts exist or have a recovery email.</summary>
-public sealed record RecoveryStartResult(string Message, int CodeLength, TimeSpan CodeLifetime);
+/// <summary>
+/// The same for every username, so it can't be used to find out which accounts exist or have a recovery email.
+/// <paramref name="CodeOffered"/> and <paramref name="QuestionsOffered"/> describe the broker's policy as a whole (does any
+/// recovery profile use email codes, can any start with security questions), never the account.
+/// </summary>
+public sealed record RecoveryStartResult(string Message, int CodeLength, TimeSpan CodeLifetime, bool CodeOffered = true, bool QuestionsOffered = false);
 
 public sealed record RecoveryVerifyRequest(string Username, string Code, string PortalSessionId)
 {
@@ -41,13 +69,48 @@ public sealed record RecoveryVerifyRequest(string Username, string Code, string 
 }
 
 /// <summary>
-/// A short-lived, single-use token that allows one password reset for the account the code was sent to. The account
-/// names are returned so the portal can check the new password against them; the code holder already proved control of
-/// the account's recovery email.
+/// The answer to a correct code or correct security answers. When the account's recovery profile is satisfied,
+/// <see cref="ResetToken"/> is a short-lived, single-use token that allows one password reset. Otherwise it is null and
+/// the next step is named: <see cref="Questions"/> to answer, or <see cref="CodeNeeded"/> for the emailed code. The account
+/// names are returned so the portal can check the new password against them; the caller already proved something only
+/// the account's owner should have.
 /// </summary>
-public sealed record RecoveryVerifyResult(string ResetToken, DateTimeOffset ExpiresAt, string SamAccountName, string DisplayName)
+/// <param name="ExpiresAt">When the token, or the progress made so far, expires.</param>
+public sealed record RecoveryVerifyResult(
+    string? ResetToken,
+    DateTimeOffset ExpiresAt,
+    string SamAccountName,
+    string DisplayName,
+    IReadOnlyList<RecoveryQuestion>? Questions = null,
+    bool CodeNeeded = false)
 {
-    public override string ToString() => $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O} }}";
+    public override string ToString() =>
+        $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O}, Complete = {ResetToken is not null}, CodeNeeded = {CodeNeeded} }}";
+}
+
+/// <summary>A security question to answer. Its text is also its identifier in <see cref="RecoveryAnswer"/>.</summary>
+public sealed record RecoveryQuestion(string Text);
+
+public sealed record RecoveryQuestionsRequest(string Username, string PortalSessionId)
+{
+    public override string ToString() => $"{nameof(RecoveryQuestionsRequest)} {{ Username = {Username} }}";
+}
+
+/// <summary>
+/// The questions to answer. For accounts that can't use security questions at this point they are decoys, picked the same
+/// way every time for that username, so this never tells whether an account exists or has answers.
+/// </summary>
+public sealed record RecoveryQuestionsResult(IReadOnlyList<RecoveryQuestion> Questions);
+
+public sealed record RecoveryAnswer(string Question, string Answer)
+{
+    public override string ToString() => $"{nameof(RecoveryAnswer)} {{ Question = {Question} }}";
+}
+
+/// <summary>Answers to the questions from <see cref="RecoveryOperations.Questions"/> or from an earlier <see cref="RecoveryVerifyResult"/>.</summary>
+public sealed record RecoveryAnswerRequest(string Username, string PortalSessionId, IReadOnlyList<RecoveryAnswer> Answers)
+{
+    public override string ToString() => $"{nameof(RecoveryAnswerRequest)} {{ Username = {Username}, Answers = {Answers?.Count} }}";
 }
 
 public sealed record RecoveryResetRequest(string ResetToken, string PortalSessionId, string NewPassword)
@@ -55,4 +118,8 @@ public sealed record RecoveryResetRequest(string ResetToken, string PortalSessio
     public override string ToString() => nameof(RecoveryResetRequest);
 }
 
-public sealed record RecoveryResetResult(string SamAccountName);
+/// <param name="UpdateQuestions">
+/// The security answers that were used are stored in PWM's older format; the user should save them again in My profile
+/// so SHIP can protect them better.
+/// </param>
+public sealed record RecoveryResetResult(string SamAccountName, bool UpdateQuestions = false);

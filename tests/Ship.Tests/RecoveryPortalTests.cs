@@ -27,7 +27,7 @@ public class RecoveryPortalTests
         Assert.Contains("href=\"/forgot\"", signIn, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, forgot.StatusCode);
         Assert.Contains("Forgot your password?", page, StringComparison.Ordinal);
-        Assert.Contains("Send me a code", page, StringComparison.Ordinal);
+        Assert.Contains("Username", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/signin\"", page, StringComparison.Ordinal);
     }
 
@@ -42,7 +42,7 @@ public class RecoveryPortalTests
         var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, ct);
         var code = FakeMailer.CodeIn(await mailer.NextAsync());
         var verified = await recovery.VerifyAsync("203.0.113.5", "josh.lovelace", code, PortalSession, ct);
-        var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken, PortalSession, "Brand-New-Secret-42", ct);
+        var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken!, PortalSession, "Brand-New-Secret-42", ct);
 
         Assert.Equal(8, started.Value?.CodeLength);
         Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
