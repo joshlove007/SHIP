@@ -17,8 +17,7 @@ internal static class BrokerIdentity
         return matches.FirstOrDefault(certificate => certificate.HasPrivateKey);
     }
 
-    public static string DefaultIdentityPath { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SHIP Broker", "identity.txt");
+    public static string DefaultIdentityPath { get; } = Path.Combine(BrokerDataDirectory.Path, "identity.txt");
 
     /// <summary>
     /// Returns the broker's certificate, creating it on first use. The thumbprint is saved before the certificate is
@@ -33,7 +32,6 @@ internal static class BrokerIdentity
         }
 
         var created = Create();
-        Directory.CreateDirectory(Path.GetDirectoryName(identityPath)!);
         File.WriteAllText(identityPath, created.Thumbprint);
         return created;
     }

@@ -10,6 +10,8 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Lock the settings folder down before trusting anything in it (the service runs as LocalSystem).
+        BrokerDataDirectory.Ensure();
         var backoff = TimeSpan.FromSeconds(1);
         var warnedNotEnrolled = false;
 

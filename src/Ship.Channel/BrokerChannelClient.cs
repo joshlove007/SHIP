@@ -16,6 +16,9 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
 {
     private const int MaxConcurrentRequests = 16;
 
+    /// <summary>Handlers plus unsent replies allowed before the broker gives up on the connection and reconnects.</summary>
+    internal const int MaxPendingReplies = MaxConcurrentRequests * 2;
+
     /// <summary>
     /// Opens the WebSocket to the portal over TLS, presenting <paramref name="clientCertificate"/> and accepting only a
     /// server certificate whose fingerprint is <paramref name="portalFingerprint"/>.
@@ -76,6 +79,13 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
                 }
 
                 inFlight.RemoveAll(task => task.IsCompleted);
+                // A portal that keeps sending without reading the answers would otherwise make replies pile up in memory.
+                if (inFlight.Count >= MaxPendingReplies)
+                {
+                    LogTooManyPendingReplies(logger, inFlight.Count);
+                    break;
+                }
+
                 // Never wait for a free slot here: this loop is what notices a disconnect and cancels stuck work.
                 if (!concurrency.Wait(0, CancellationToken.None))
                 {
@@ -140,6 +150,9 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
             concurrency.Release();
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Pending} requests and replies are waiting; the portal isn't reading answers. Dropping the connection.")]
+    private static partial void LogTooManyPendingReplies(ILogger logger, int pending);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Too many requests in progress; refused {Operation} request {RequestId}.")]
     private static partial void LogBusy(ILogger logger, string operation, Guid requestId);

@@ -29,6 +29,7 @@ internal static class EnrollCommand
             return 1;
         }
 
+        BrokerDataDirectory.Ensure();
         using (var certificate = BrokerIdentity.GetOrCreate(BrokerIdentity.DefaultIdentityPath))
         {
             Console.WriteLine($"Pairing with the SHIP portal at {token.ChannelUrl} ...");

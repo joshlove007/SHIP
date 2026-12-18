@@ -86,6 +86,31 @@ public class BrokerHubTests
     }
 
     [Fact]
+    public async Task A_portal_that_never_reads_answers_gets_disconnected_instead_of_filling_memory()
+    {
+        var (server, client) = WebSocketPair.Create(serverReceiveBuffer: 2048);
+        var ct = TestContext.Current.CancellationToken;
+        var brokerTask = Broker(new NeverAnswers()).RunSessionAsync(client, Hello, ct);
+        using var portal = new ChannelConnection(server);
+
+        for (var i = 0; i < 500 && !brokerTask.IsCompleted; i++)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var request = new BrokerRequest(Guid.NewGuid(), BrokerOperations.Ping, now, now.AddSeconds(30));
+            try
+            {
+                await portal.SendAsync(new ChannelMessage { Type = ChannelMessageType.Request, Request = request }, ct);
+            }
+            catch (System.Net.WebSockets.WebSocketException)
+            {
+                break;
+            }
+        }
+
+        await brokerTask.ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
     public async Task A_broker_speaking_another_protocol_version_is_turned_away()
     {
         var (server, client) = WebSocketPair.Create();

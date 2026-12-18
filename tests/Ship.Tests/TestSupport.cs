@@ -7,9 +7,12 @@ namespace Ship.Tests;
 /// <summary>Two WebSockets wired to each other in memory, so portal and broker code can talk without TLS or sockets.</summary>
 internal static class WebSocketPair
 {
-    public static (WebSocket Server, WebSocket Client) Create()
+    /// <param name="serverReceiveBuffer">Bytes the client can send before its writes block while the server isn't reading.</param>
+    public static (WebSocket Server, WebSocket Client) Create(long? serverReceiveBuffer = null)
     {
-        var toServer = new Pipe();
+        var toServer = serverReceiveBuffer is { } limit
+            ? new Pipe(new PipeOptions(pauseWriterThreshold: limit, resumeWriterThreshold: limit / 2))
+            : new Pipe();
         var toClient = new Pipe();
         var server = WebSocket.CreateFromStream(new DuplexStream(toServer.Reader.AsStream(), toClient.Writer.AsStream()), isServer: true, subProtocol: null, keepAliveInterval: Timeout.InfiniteTimeSpan);
         var client = WebSocket.CreateFromStream(new DuplexStream(toClient.Reader.AsStream(), toServer.Writer.AsStream()), isServer: false, subProtocol: null, keepAliveInterval: Timeout.InfiniteTimeSpan);
