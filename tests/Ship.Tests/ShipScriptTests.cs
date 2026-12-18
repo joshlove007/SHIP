@@ -24,6 +24,11 @@ public class ShipScriptTests
           addEventListener: (type, handler) => { documentHandlers[type] = handler; },
           querySelectorAll: (selector) => selector === '[data-ship-secret-for]' ? onPage : [],
           createTextNode: (text) => ({ text }),
+          createElement: (tag) => {
+            const element = { tag, clicked: false, removed: false, click: () => { element.clicked = true; }, remove: () => { element.removed = true; } };
+            return element;
+          },
+          body: { children: [], appendChild: (child) => { document.body.children.push(child); } },
         };
         const window = { addEventListener: (type, handler) => { windowHandlers[type] = handler; } };
         class MutationObserver { constructor(callback) { observed = callback; } observe() {} }
@@ -59,6 +64,21 @@ public class ShipScriptTests
             assert.ok(!press(' ', false), 'Space on a header button');
             assert.ok(!press('Enter', false));
             assert.ok(!press('Tab', true));
+            """);
+    }
+
+    [Fact]
+    public void A_download_clicks_a_temporary_link_instead_of_leaving_the_page()
+    {
+        RunInNode(Page + """
+            context.window.ship.download('/admin/queries/export?link=abc');
+            const [link] = document.body.children;
+            assert.strictEqual(link.tag, 'a');
+            assert.strictEqual(link.href, '/admin/queries/export?link=abc');
+            assert.strictEqual(link.download, '');
+            assert.ok(link.clicked);
+            assert.ok(link.removed);
+            assert.strictEqual(window.location, undefined);
             """);
     }
 

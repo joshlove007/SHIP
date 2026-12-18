@@ -2,6 +2,7 @@
 @using Ship.Portal.Queries
 @inject QueriesClient QueryCalls
 @inject QueryExportLinks ExportLinks
+@inject IJSRuntime Browser
 @* A query's results: a page at a time, with its own columns, a CSV download, and selection for bulk actions. *@
 
 <div class="ship-query-toolbar mb-2">
@@ -350,10 +351,20 @@
     {
         var spec = Spec;
         var url = ExportLinks.UrlFor(await GetUserAsync(), spec);
-        if (spec.Key == Spec.Key)
+        if (spec.Key != Spec.Key)
         {
-            // The answer is a download, so the page stays where it is.
-            Navigation.NavigateTo(url, forceLoad: true);
+            return;
+        }
+
+        // Downloaded without leaving the page: an error answer (signed out, no longer an admin, broker down) must not
+        // replace the results and end the session's connection.
+        try
+        {
+            await Browser.InvokeVoidAsync("ship.download", url);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The download couldn't be started. Try again.", Severity.Error);
         }
     }
 
