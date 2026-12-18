@@ -120,7 +120,8 @@ internal static class ShipAuthentication
                 return Results.NotFound();
             }
 
-            context.Response.Headers.CacheControl = "private, max-age=300";
+            // One URL for whoever is signed in, so never let the browser reuse it after a different user signs in.
+            context.Response.Headers.CacheControl = "no-store";
             return Results.File(bytes, type);
         }).RequireAuthorization();
 
