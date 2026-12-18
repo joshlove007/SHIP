@@ -1014,7 +1014,8 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   group or an OU holding one is refused when the admin would no longer reach the admin group by any route SHIP can see.
   SHIP follows the admin's memberOf and primary group, then each security group's memberOf (distribution groups are never
   in a token, so they never count), as the admin, reading at most 500 objects; a deleted group, or anything inside a deleted
-  OU, is named by objectGUID, and moving groups or OUs waits for the same per-admin lock; when it
+  OU, is named by objectGUID, and moving groups or OUs, and saving the Admin section in Settings (a new `Group` is checked and
+  published under it), wait for the same per-admin lock; when it
   can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or no route visible at all) it refuses
   too. These are checked and made one at a time per admin;
 - make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or

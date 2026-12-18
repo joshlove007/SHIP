@@ -464,6 +464,35 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_removal_racing_a_new_admin_group_is_judged_against_the_new_group()
+    {
+        // Josh is in Staff directly, and is about to make Staff the admin group.
+        _directory.GroupMembers["Staff"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        Task<BrokerResponse>? removal = null;
+        var checks = 0;
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            // While Settings checks Josh is in the new group (after reading the section and the save's own admin check), he
+            // removes himself from it, judged against the old one.
+            if (Interlocked.Increment(ref checks) == 3)
+            {
+                removal = SendAsync(AdminObjectOperations.ChangeMembership,
+                    new AdminMembershipChangeRequest(session, [FakeDirectory.StaffGroupId.ToString("D")], [josh.ToString("D")], Add: false));
+                await Task.Delay(100);
+            }
+        };
+
+        var saved = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var removed = await removal!;
+
+        Assert.Empty(saved.Errors);
+        Assert.Equal(AdminErrorCodes.SelfAction, removed.ErrorCode);
+        Assert.Contains(FakeDirectory.JoshAsTarget.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
     public async Task Allowed_networks_must_be_ranges_and_include_the_address_of_the_admin_saving_them()
     {
         var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20" };
