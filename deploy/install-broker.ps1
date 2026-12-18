@@ -208,39 +208,46 @@ function Write-BrokerEvent([int] $Id, [string] $Message, [string] $Level = 'Info
 # Why the install folder can't be trusted, or $null: a link, something in it owned by anyone but SYSTEM, Administrators
 # or TrustedInstaller, or an ACL that lets anyone else change, delete, re-permission or take over something in it.
 # Permissions are never repaired: a handle opened before the repair keeps its access, so an untrusted folder is replaced.
+# Anything that can't be checked (a folder that can't be listed, a file that vanishes mid-walk) makes it untrusted.
 function Get-UntrustedReason([string] $Path) {
-    $pending = New-Object 'System.Collections.Generic.Queue[string]'
-    $pending.Enqueue($Path)
-    while ($pending.Count -gt 0) {
-        $current = $pending.Dequeue()
-        $item = Get-Item -LiteralPath $current -Force
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$current is a link" }
+    $current = $Path
+    try {
+        $pending = New-Object 'System.Collections.Generic.Queue[string]'
+        $pending.Enqueue($Path)
+        while ($pending.Count -gt 0) {
+            $current = $pending.Dequeue()
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$current is a link" }
 
-        try {
-            $acl = Get-Acl -LiteralPath $current
-        }
-        catch {
-            return "the permissions of $current can't be read"
+            try {
+                $acl = Get-Acl -LiteralPath $current -ErrorAction Stop
+            }
+            catch {
+                return "the permissions of $current can't be read"
+            }
+
+            $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+            if ($TrustedSids -notcontains $owner) { return "$current is owned by $owner" }
+            foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+                # Inherit-only entries (such as CREATOR OWNER) don't apply to the folder itself; what they give children is
+                # checked on the children.
+                if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+                if (([int64]$rule.FileSystemRights -band $ChangeRights) -eq 0) { continue }
+                if ($TrustedSids -contains $rule.IdentityReference.Value) { continue }
+                return "$($rule.IdentityReference.Value) can change $current"
+            }
+
+            if ($item.PSIsContainer) {
+                foreach ($child in @(Get-ChildItem -LiteralPath $current -Force -ErrorAction Stop)) { $pending.Enqueue($child.FullName) }
+            }
         }
 
-        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-        if ($TrustedSids -notcontains $owner) { return "$current is owned by $owner" }
-        foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-            if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
-            # Inherit-only entries (such as CREATOR OWNER) don't apply to the folder itself; what they give children is
-            # checked on the children.
-            if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-            if (([int64]$rule.FileSystemRights -band $ChangeRights) -eq 0) { continue }
-            if ($TrustedSids -contains $rule.IdentityReference.Value) { continue }
-            return "$($rule.IdentityReference.Value) can change $current"
-        }
-
-        if ($item.PSIsContainer) {
-            foreach ($child in @(Get-ChildItem -LiteralPath $current -Force)) { $pending.Enqueue($child.FullName) }
-        }
+        return $null
     }
-
-    return $null
+    catch {
+        return "$current couldn't be checked ($($_.Exception.Message))"
+    }
 }
 
 # The folder's ACL: owned by Administrators, nothing inherited, SYSTEM and Administrators full control, users read and run.
@@ -279,11 +286,11 @@ function Rename-WithRetry([string] $Path, [string] $NewPath) {
 # one there is deleted first; it passed the same check, so it holds no links for the delete to follow). A folder that
 # fails Get-UntrustedReason becomes "SHIP Broker.untrusted-<time>" and is kept for a look (event 3106). Returns where it
 # went and whether it can be trusted, or $null when there was no folder.
-function Move-InstallDirectoryAside {
-    if (-not (Test-Path -LiteralPath $InstallDir)) { return $null }
+function Move-InstallDirectoryAside($Folder) {
+    if (-not $Folder.Exists) { return $null }
 
     $stamp = Get-Date -Format 'yyyyMMddHHmmss'
-    $reason = Get-UntrustedReason $InstallDir
+    $reason = $Folder.Reason
     if ($reason) {
         $aside = "$InstallDir.untrusted-$stamp"
         Write-Warning "$InstallDir can't be trusted ($reason). It is moved to $aside and not used again."
@@ -327,6 +334,13 @@ function Move-InstallDirectoryAside {
     return [pscustomobject]@{ Path = $aside; Trusted = -not $reason }
 }
 
+# Whether the current install folder exists and why it can't be trusted ($null Reason: it can), checked before anything is
+# changed. It decides what the folder is renamed to, and whether a failed install may start the service from it again.
+function Get-InstallDirectoryState {
+    if (-not (Test-Path -LiteralPath $InstallDir)) { return [pscustomobject]@{ Exists = $false; Reason = $null } }
+    return [pscustomobject]@{ Exists = $true; Reason = (Get-UntrustedReason $InstallDir) }
+}
+
 # A brand-new install folder, created where only administrators can create folders (Program Files) and locked down before
 # anything is written to it: an object no handle opened earlier can reach.
 function New-InstallDirectory {
@@ -339,29 +353,79 @@ function New-InstallDirectory {
     }
 }
 
-# After a failed install that published nothing: removes the new folder, puts SHIP's previous folder back (never an
-# untrusted one) and starts the service again if it was running, so a failed upgrade doesn't leave the broker down.
-function Restore-PreviousInstall($Aside, [bool] $Created, [bool] $WasRunning) {
+# After a failed install that published nothing: removes the new folder and puts SHIP's previous folder back. The service
+# is started again (if it was running) only when the folder now at InstallDir is known to be trusted: SHIP's previous
+# folder was renamed back, or the folder passed Get-UntrustedReason before it couldn't be moved. Otherwise (untrusted, not
+# checked, or not put back) the service is left stopped and disabled, so it can't run from that folder.
+function Restore-PreviousInstall($Aside, $Folder, [bool] $Created, [bool] $WasRunning) {
+    $why = $null
     try {
         if ($Created -and (Test-Path -LiteralPath $InstallDir)) {
             Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction Stop
         }
-        if ($Aside -and $Aside.Trusted -and -not (Test-Path -LiteralPath $InstallDir)) {
-            Rename-WithRetry $Aside.Path $InstallDir
-            Write-Info "Put the previous folder back."
+        if ($Aside) {
+            if (-not $Aside.Trusted) {
+                $why = "$InstallDir couldn't be trusted, so it stays at $($Aside.Path)."
+            }
+            elseif (Test-Path -LiteralPath $InstallDir) {
+                $why = "$InstallDir is there again, so the previous folder couldn't be put back from $($Aside.Path)."
+            }
+            else {
+                Rename-WithRetry $Aside.Path $InstallDir
+                Write-Info 'Put the previous folder back.'
+            }
         }
-        elseif ($Aside -and -not $Aside.Trusted) {
-            Write-Warning "The previous folder couldn't be trusted, so it wasn't put back. The broker stays stopped until an install succeeds."
+        elseif (-not $Folder) {
+            $why = "$InstallDir wasn't checked before the install failed."
         }
-        if ($WasRunning -and (Test-Path -LiteralPath $ExePath)) {
-            Start-Service -Name $ServiceName
-            Write-Info 'Started the previous broker again.'
+        elseif ($Folder.Reason) {
+            $why = "$InstallDir can't be trusted ($($Folder.Reason)) and couldn't be moved aside."
+        }
+        elseif (-not $Folder.Exists -and (Test-Path -LiteralPath $InstallDir)) {
+            $why = "$InstallDir appeared during the install and wasn't checked."
         }
     }
     catch {
-        $where = if ($Aside) { "Rename $($Aside.Path) back to $InstallDir and start" } else { 'Start' }
-        Write-Warning "Couldn't put the previous broker back: $($_.Exception.Message). $where the SHIP Broker service."
+        $why = "The previous folder couldn't be put back ($($_.Exception.Message))."
     }
+
+    if ($why) {
+        Disable-BrokerStart $why
+        return
+    }
+    if ($WasRunning -and (Test-Path -LiteralPath $ExePath)) {
+        try {
+            Start-Service -Name $ServiceName -ErrorAction Stop
+            Write-Info 'Started the previous broker again.'
+        }
+        catch {
+            Write-Warning "Couldn't start the previous broker again: $($_.Exception.Message). Start the SHIP Broker service."
+        }
+    }
+}
+
+# Keeps the service from running from a folder that can't be trusted, not even after a restart: stops it and sets its start
+# type to Disabled. A successful install sets it back to automatic (delayed) start.
+function Disable-BrokerStart([string] $Why) {
+    $recover = "After restarting this server, run the install command again: it moves $InstallDir aside (or delete or rename " +
+        'that folder yourself first) and turns the service back on.'
+    $message = "$Why The SHIP Broker service is stopped and disabled so it can't start from that folder. $recover"
+    if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
+        try {
+            $result = Invoke-Native ([IO.Path]::Combine($env:SystemRoot, 'System32\sc.exe')) @('config', $ServiceName, 'start=', 'disabled')
+            if ($result.ExitCode -ne 0) { throw "sc.exe config failed: $($result.Output -join ' ')" }
+            Invoke-BrokerStop
+        }
+        catch {
+            $message = "$Why The SHIP Broker service couldn't be stopped and disabled ($($_.Exception.Message)). Stop it and set " +
+                "its startup type to Disabled in services.msc before restarting this server. $recover"
+        }
+    }
+    else {
+        $message = "$Why $recover"
+    }
+    Write-Warning $message
+    Write-BrokerEvent -Id $EventUntrustedFolder -Message "$(Get-CurrentUserName)'s SHIP broker install failed. $message" -Level Warning
 }
 
 function Invoke-BrokerStop {
@@ -504,7 +568,9 @@ function Install-Broker {
     $staging = [IO.Path]::Combine($InstallDir, 'ship-broker.exe.download')
     $candidate = $null
     $wasRunning = [bool]($service -and $service.Status -eq 'Running')
+    $folder = $null
     $aside = $null
+    $touched = $false
     $created = $false
     $published = $false
     try {
@@ -512,8 +578,10 @@ function Install-Broker {
             $resolved = (Resolve-Path -LiteralPath $Source).ProviderPath
             Write-Info "Using $resolved"
             if ($PSCmdlet.ShouldProcess($InstallDir, "Move the current folder aside, create a new one and copy $resolved into it")) {
+                $touched = $true
+                $folder = Get-InstallDirectoryState
                 Invoke-BrokerStop
-                $aside = Move-InstallDirectoryAside
+                $aside = Move-InstallDirectoryAside $folder
                 New-InstallDirectory
                 $created = $true
                 Copy-Item -LiteralPath $resolved -Destination $staging
@@ -527,8 +595,10 @@ function Install-Broker {
         else {
             $url = "https://github.com/$Repository/releases/download/v$Version/ship-broker.exe"
             if ($PSCmdlet.ShouldProcess($InstallDir, "Move the current folder aside, create a new one and download $url into it")) {
+                $touched = $true
+                $folder = Get-InstallDirectoryState
                 Invoke-BrokerStop
-                $aside = Move-InstallDirectoryAside
+                $aside = Move-InstallDirectoryAside $folder
                 New-InstallDirectory
                 $created = $true
                 Write-Info "Downloading $url"
@@ -581,8 +651,8 @@ function Install-Broker {
         }
     }
     catch {
-        if (-not $published -and -not $dryRun -and ($aside -or $created -or $wasRunning)) {
-            Restore-PreviousInstall -Aside $aside -Created $created -WasRunning $wasRunning
+        if ($touched -and -not $published -and -not $dryRun) {
+            Restore-PreviousInstall -Aside $aside -Folder $folder -Created $created -WasRunning $wasRunning
         }
         throw
     }

@@ -159,6 +159,44 @@ public class BrokerInstallTests
         Assert.Contains("trusted: " + Environment.NewLine, output + Environment.NewLine, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_install_script_counts_a_folder_it_cannot_finish_checking_as_untrusted()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        var system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+
+        // Like a file that vanishes while the folder is walked.
+        var (exitCode, output) = await RunScriptFunctionAsync(
+            "Get-UntrustedReason",
+            $"function Get-Item {{ throw 'it vanished' }}; 'reason: ' + (Get-UntrustedReason '{system}')");
+
+        Assert.True(exitCode == 0, output);
+        Assert.Contains($"reason: {system} couldn't be checked (it vanished)", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("$null", "disabled: ")]
+    [InlineData("[pscustomobject]@{ Exists = $true; Reason = 'it is owned by someone' }", "disabled: ")]
+    [InlineData("[pscustomobject]@{ Exists = $true; Reason = $null }", "started")]
+    public async Task A_failed_install_restarts_the_broker_only_from_a_folder_known_to_be_trusted(string folder, string expected)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        using var temp = new TempDirectory();
+        var installDir = Directory.CreateDirectory(Path.Combine(temp.Path, "SHIP Broker")).FullName;
+        File.WriteAllBytes(Path.Combine(installDir, "ship-broker.exe"), [1]);
+
+        // The folder couldn't be moved aside (nothing was renamed or created) and the service was running.
+        var (exitCode, output) = await RunScriptFunctionAsync(
+            "Restore-PreviousInstall",
+            $"$InstallDir = '{installDir}'; $ExePath = '{installDir}\\ship-broker.exe'; " +
+            "function Start-Service { 'started' }; function Disable-BrokerStart($Why) { 'disabled: ' + $Why }; function Write-Info { }; " +
+            $"Restore-PreviousInstall -Aside $null -Folder ({folder}) -Created $false -WasRunning $true");
+
+        Assert.True(exitCode == 0, output);
+        Assert.Contains(expected, output, StringComparison.Ordinal);
+        Assert.DoesNotContain(expected == "started" ? "disabled" : "started", output, StringComparison.Ordinal);
+    }
+
     private static string InstallScriptPath
     {
         get

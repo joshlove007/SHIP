@@ -53,8 +53,12 @@ on a domain controller. Each portal image knows the broker release it was built 
   link), it becomes `C:\Program Files\SHIP Broker.untrusted-<date and time>` instead, is never used again, and event 3106
   records it: look at it, then delete it. Nothing is lost either way: the settings live in `C:\ProgramData\SHIP Broker`.
 - If the old folder can't be moved because something still has it open, or anything fails before the new exe is in
-  place, nothing is installed: the previous folder is put back (unless it couldn't be trusted) and the service is started
-  again if it was running. Restart the server and run the command again.
+  place, nothing is installed and the previous folder is put back. The service is started again (if it was running) only
+  when the folder it would run from is known to be SHIP's own. If that folder can't be trusted, couldn't be checked (the
+  check counts anything it can't read as untrusted) or couldn't be put back, the service is left stopped and set to
+  **Disabled**, so it doesn't start after a restart either, and event 3106 says why. Restart the server and run the
+  command again (or delete or rename the folder yourself first); a successful install sets the service back to automatic
+  (delayed) start.
 - It never prints the token, and running it again is safe. Add `-WhatIf` to the end to see what it would do without
   changing anything.
 
@@ -665,7 +669,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
-| 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators) and moved it aside, or couldn't move it and installed nothing |
+| 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators, or it couldn't be checked) and moved it aside, or couldn't move it and installed nothing; or a failed install left the service stopped and disabled because the folder it would run from isn't known to be trusted |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
