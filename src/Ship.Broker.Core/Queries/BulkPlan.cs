@@ -105,6 +105,24 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
         }
     }
 
+    /// <summary>
+    /// Closes the plan when nobody is applying it, in the same step that checks (for ending a plan that's replaced or
+    /// expired, which must never close one mid-apply); false when it's being applied or already closed.
+    /// </summary>
+    public bool TryCloseIfIdle()
+    {
+        lock (_gate)
+        {
+            if (_closed || _applying)
+            {
+                return false;
+            }
+
+            _closed = true;
+            return true;
+        }
+    }
+
     /// <summary>Closes the plan, so nothing more is applied; false when it was already closed.</summary>
     public bool Close()
     {

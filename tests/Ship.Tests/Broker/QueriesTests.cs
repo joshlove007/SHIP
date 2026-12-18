@@ -119,6 +119,20 @@ public class QueriesTests
     }
 
     [Fact]
+    public void A_plan_being_applied_is_never_closed_by_expiry_or_a_newer_preview()
+    {
+        var target = Guid.NewGuid();
+        var plan = new BulkPlan(Guid.NewGuid(), Kim.Sid, Kim.SamAccountName, new BulkRequest(AdminBulkAction.Disable, null, null, null, null), "disable",
+            new Dictionary<Guid, string> { [target] = "Target" }, 0, 0, _time.GetUtcNow(), _time.GetUtcNow().AddMinutes(30));
+
+        Assert.Equal(BulkPlan.Start.Started, plan.TryBeginApply([target]));
+        Assert.False(plan.TryCloseIfIdle());
+        plan.EndApply();
+        Assert.True(plan.TryCloseIfIdle());
+        Assert.False(plan.TryCloseIfIdle());
+    }
+
+    [Fact]
     public async Task Nothing_is_searched_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
