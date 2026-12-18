@@ -17,6 +17,15 @@ public class AdminPortalTests
     private static AdminObjectSummary Listed(Guid id, string name, bool enabled = true) =>
         new(id, AdminObjectKind.User, name, $"CN={name},OU=Staff,DC=example,DC=test", "example.test/Staff", Enabled: enabled);
 
+    [Theory]
+    [InlineData(false, true, null)]
+    [InlineData(false, false, "That query doesn't exist.")]
+    [InlineData(true, true, "That query doesn't exist.")]
+    public void A_query_pages_error_about_the_last_query_goes_when_the_route_changes(bool canRetry, bool routeChanged, string? kept)
+    {
+        Assert.Equal(kept, Ship.Portal.Components.Pages.Admin.QueryRun.ErrorForRoute("That query doesn't exist.", canRetry, routeChanged));
+    }
+
     [Fact]
     public void A_new_object_is_only_created_with_the_options_of_the_destination_shown()
     {
