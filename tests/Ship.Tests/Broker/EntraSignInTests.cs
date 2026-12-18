@@ -32,6 +32,21 @@ public class EntraSignInTests
 
     private static SessionRequest Session(BrokerResponse response) => new(response.PayloadAs<SignInResult>()!.Ticket, PortalSession);
 
+    /// <summary>Name matching only works with AllowedGroups; Josh is in the allowed group.</summary>
+    private void AllowNameMatching(EntraAccountMatching matching)
+    {
+        _policy["EntraSignIn:AccountMatching"] = matching.ToString();
+        _policy["EntraSignIn:AllowedGroups:0"] = "Entra Users";
+        _directory.GroupMembers["Entra Users"] = [FakeDirectory.Josh.Sid];
+    }
+
+    private Dictionary<string, object> ClaimsWithoutSid()
+    {
+        var claims = Claims();
+        claims.Remove("onprem_sid");
+        return claims;
+    }
+
     [Fact]
     public async Task A_valid_token_signs_in_the_synced_account_with_the_tokens_sign_in_time()
     {
@@ -197,27 +212,118 @@ public class EntraSignInTests
     [Fact]
     public async Task User_principal_name_matching_uses_the_upn_and_never_the_sAMAccountName()
     {
-        _policy["EntraSignIn:AccountMatching"] = "UserPrincipalName";
-        var claims = Claims();
-        claims.Remove("onprem_sid");
-        Assert.Equal(FakeDirectory.Josh.Sid, (await SignInAsync(claims)).PayloadAs<SignInResult>()!.Account.Sid);
+        AllowNameMatching(EntraAccountMatching.UserPrincipalName);
+        Assert.Equal(FakeDirectory.Josh.Sid, (await SignInAsync(ClaimsWithoutSid())).PayloadAs<SignInResult>()!.Account.Sid);
 
-        claims = Claims();
+        var claims = ClaimsWithoutSid();
         claims["upn"] = claims["preferred_username"] = FakeDirectory.Josh.SamAccountName;
+        Assert.Equal(EntraErrorCodes.NoAccount, (await SignInAsync(claims)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Name_matching_never_uses_preferred_username()
+    {
+        AllowNameMatching(EntraAccountMatching.OnPremisesSidOrUserPrincipalName);
+        var claims = ClaimsWithoutSid();
+        claims.Remove("upn");
+
         Assert.Equal(EntraErrorCodes.NoAccount, (await SignInAsync(claims)).ErrorCode);
     }
 
     [Fact]
     public async Task Sid_or_upn_matching_falls_back_to_the_name_only_when_the_token_has_no_sid()
     {
-        _policy["EntraSignIn:AccountMatching"] = "OnPremisesSidOrUserPrincipalName";
-        var claims = Claims();
-        claims.Remove("onprem_sid");
-        Assert.True((await SignInAsync(claims)).Success);
+        AllowNameMatching(EntraAccountMatching.OnPremisesSidOrUserPrincipalName);
+        Assert.True((await SignInAsync(ClaimsWithoutSid())).Success);
 
-        claims = Claims();
+        var claims = Claims();
         claims["onprem_sid"] = "S-1-5-21-100-200-300-9999";
         Assert.Equal(EntraErrorCodes.NoAccount, (await SignInAsync(claims)).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("adminCount")]
+    [InlineData("nested in Domain Admins")]
+    [InlineData("groups unreadable")]
+    [InlineData("SHIP admin")]
+    public async Task Name_matching_never_reaches_an_account_that_can_administer_anything(string kind)
+    {
+        AllowNameMatching(EntraAccountMatching.OnPremisesSidOrUserPrincipalName);
+        var ordinary = FakeDirectory.OrdinaryState;
+        switch (kind)
+        {
+            case "adminCount": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { AdminCount = 1 }; break;
+            case "nested in Domain Admins": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = [.. ordinary.GroupSids!, "S-1-5-21-100-200-300-512"] }; break;
+            case "groups unreadable": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = null }; break;
+            case "SHIP admin": _policy["Admin:Group"] = FakeDirectory.AdminGroup; break;
+        }
+
+        var byName = await SignInAsync(ClaimsWithoutSid());
+        var bySid = await SignInAsync(Claims());
+
+        Assert.Equal(EntraErrorCodes.NoAccount, byName.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1102 && record.Message.Contains("matched by user principal name", StringComparison.Ordinal));
+        // The synced SID is proof of the same person, so it still works.
+        Assert.True(bySid.Success, bySid.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(EntraAccountMatching.UserPrincipalName)]
+    [InlineData(EntraAccountMatching.OnPremisesSidOrUserPrincipalName)]
+    public async Task Name_matching_without_allowed_groups_is_refused_as_a_setting(EntraAccountMatching matching)
+    {
+        _policy["EntraSignIn:AccountMatching"] = matching.ToString();
+        var policy = new EntraSignInPolicy { Enabled = true, TenantId = FakeEntra.TenantId, ClientId = FakeEntra.ClientId, AccountMatching = matching };
+        var errors = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+
+        var valid = System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), errors, validateAllProperties: true);
+        var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
+
+        Assert.False(valid);
+        Assert.Contains(nameof(EntraSignInPolicy.AllowedGroups), Assert.Single(errors).MemberNames);
+        Assert.False(settings.Enabled);
+        Assert.Equal(EntraErrorCodes.Disabled, (await SignInAsync(ClaimsWithoutSid())).ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1105 && record.Message.Contains("AllowedGroups", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("expired", "account expired")]
+    [InlineData("locked out", "account locked out")]
+    [InlineData("unreadable", "couldn't be read")]
+    public async Task Expired_locked_out_or_unreadable_accounts_cant_sign_in(string kind, string logged)
+    {
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = kind switch
+        {
+            "expired" => FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow().AddDays(-1) },
+            "locked out" => FakeDirectory.OrdinaryState with { LockedOut = true },
+            _ => null,
+        };
+
+        var response = await SignInAsync(Claims());
+
+        Assert.Equal(EntraErrorCodes.NoAccount, response.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1102 && record.Message.Contains(logged, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_account_that_expires_later_can_sign_in()
+    {
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { AccountExpires = _time.GetUtcNow().AddDays(1) };
+
+        Assert.True((await SignInAsync(Claims())).Success);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task An_expired_password_or_one_that_must_be_changed_sends_them_to_change_it(bool expired, bool mustChange)
+    {
+        _directory.EntraStates[FakeDirectory.Josh.Sid] = FakeDirectory.OrdinaryState with { PasswordExpired = expired, MustChangePassword = mustChange };
+
+        var response = await SignInAsync(Claims());
+
+        Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, response.ErrorCode);
+        Assert.Null(response.Payload);
     }
 
     [Theory]

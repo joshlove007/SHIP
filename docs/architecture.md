@@ -74,7 +74,7 @@ checks it as if it came from a stranger:
 - The nonce is derived from the portal session the ticket will belong to. A portal (honest or not) can only turn a token
   into a session for the browser session that started that sign-in, and each token works once.
 - The AD account comes from the token's `onprem_sid`, the objectSid Entra Connect synced, looked up by the broker. A user
-  principal name is only used when the policy allows it.
+  principal name is only used when the policy allows it, only together with `AllowedGroups`, and never to sign in to an administrative account.
 
 What a stolen portal can do with this is what it can do with passwords: ask, and fail without real proof. What the portal
 holds for Entra (a certificate that lets it redeem codes for SHIP's app registration) can't sign anyone in by itself,

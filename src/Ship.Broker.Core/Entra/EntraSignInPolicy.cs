@@ -23,7 +23,7 @@ namespace Ship.Broker.Core.Entra;
 [SettingsSection("Sign in with Microsoft",
     Description = "Let people sign in with their Microsoft Entra ID account. The broker checks every sign-in token itself and matches it to an AD account.",
     Order = 15)]
-public sealed class EntraSignInPolicy
+public sealed class EntraSignInPolicy : IValidatableObject
 {
     public const string SectionName = "EntraSignIn";
 
@@ -49,15 +49,23 @@ public sealed class EntraSignInPolicy
     [RegularExpression(GuidPattern, ErrorMessage = "Enter the client ID as a GUID, for example 00000000-0000-0000-0000-000000000000.")]
     public string? ClientId { get; set; }
 
-    /// <summary>How an Entra account is matched to an AD account. Default: <see cref="EntraAccountMatching.OnPremisesSid"/>.</summary>
-    [Display(Name = "Match accounts by", Description = "The on-premises SID (synced by Entra Connect) is the safest. Matching by user principal name is a fallback for tokens without it.", GroupName = "Accounts", Order = 20)]
+    /// <summary>
+    /// How an Entra account is matched to an AD account. Matching by user principal name lets anyone who can create an Entra
+    /// user with an AD account's UPN (a cloud-only user, for example) sign in as that account, so it needs
+    /// <see cref="AllowedGroups"/> and never matches protected or SHIP admin accounts. Default:
+    /// <see cref="EntraAccountMatching.OnPremisesSid"/>.
+    /// </summary>
+    [Display(Name = "Match accounts by",
+        Description = "Keep the on-premises SID (synced by Entra Connect) unless you have to. Warning: matching by user principal name lets anyone who can create an Entra user with the same UPN as an AD account (for example a cloud-only user) sign in as that account. It needs \"Only members of these groups\" and never matches administrators.",
+        GroupName = "Accounts", Order = 20)]
     public EntraAccountMatching AccountMatching { get; set; } = EntraAccountMatching.OnPremisesSid;
 
     /// <summary>
     /// AD groups (sAMAccountName or distinguished name) whose members may sign in with Entra, nested membership included.
-    /// Default: <c>[]</c> (everyone who can sign in with a password).
+    /// Required when <see cref="AccountMatching"/> can match by user principal name. Default: <c>[]</c> (everyone who can
+    /// sign in with a password).
     /// </summary>
-    [Display(Name = "Only members of these groups", Description = "Leave empty to let everyone who can sign in with a password also sign in with Microsoft.", GroupName = "Accounts", Order = 21)]
+    [Display(Name = "Only members of these groups", Description = "Leave empty to let everyone who can sign in with a password also sign in with Microsoft. Required when accounts can be matched by user principal name.", GroupName = "Accounts", Order = 21)]
     [SettingEditor(SettingEditor.Group)]
     public IReadOnlyList<string> AllowedGroups { get; set; } = [];
 
@@ -77,6 +85,12 @@ public sealed class EntraSignInPolicy
     /// <summary>The client ID in lowercase, as it appears in the token's audience.</summary>
     public string NormalizedClientId => (ClientId ?? string.Empty).Trim().ToLowerInvariant();
 
+    /// <summary>True when an account can be matched by its user principal name rather than only by its SID.</summary>
+    public bool MatchesByName => AccountMatching != EntraAccountMatching.OnPremisesSid;
+
+    public const string NameMatchingNeedsGroups =
+        "AccountMatching by user principal name needs AllowedGroups, so a cloud-only Entra user can't take over an AD account that has the same name";
+
     /// <summary>What's wrong with the settings, or null when they can be used.</summary>
     public string? ConfigurationProblem =>
         !Guid.TryParseExact(NormalizedTenantId, "D", out _)
@@ -85,5 +99,16 @@ public sealed class EntraSignInPolicy
                 ? "ClientId must be the application (client) ID, a GUID"
                 : !Enum.IsDefined(AccountMatching)
                     ? "AccountMatching must be OnPremisesSid, OnPremisesSidOrUserPrincipalName or UserPrincipalName"
-                    : null;
+                    : MatchesByName && !AllowedGroups.Any(group => !string.IsNullOrWhiteSpace(group))
+                        ? NameMatchingNeedsGroups
+                        : null;
+
+    /// <summary>The rule that spans two settings, for the Settings area: matching by name needs <see cref="AllowedGroups"/>.</summary>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (MatchesByName && !AllowedGroups.Any(group => !string.IsNullOrWhiteSpace(group)))
+        {
+            yield return new ValidationResult(NameMatchingNeedsGroups + ".", [nameof(AccountMatching), nameof(AllowedGroups)]);
+        }
+    }
 }

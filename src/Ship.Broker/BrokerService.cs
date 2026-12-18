@@ -1,4 +1,6 @@
 using System.Net.WebSockets;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Entra;
 using Ship.Channel;
 
 namespace Ship.Broker;
@@ -7,7 +9,8 @@ namespace Ship.Broker;
 /// <summary>What happened to the settings folder and policy before the host started, for the service to report.</summary>
 internal sealed record BrokerStartup(bool DiscardedUntrustedSettings, string? PolicyError);
 
-internal sealed partial class BrokerService(BrokerChannelClient client, BrokerStartup startup, ILogger<BrokerService> logger) : BackgroundService
+internal sealed partial class BrokerService(
+    BrokerChannelClient client, BrokerStartup startup, IOptionsMonitor<EntraSignInPolicy> entraSignIn, ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
@@ -23,6 +26,11 @@ internal sealed partial class BrokerService(BrokerChannelClient client, BrokerSt
         if (startup.PolicyError is { } policyError)
         {
             LogPolicyUnreadable(logger, Path.Combine(BrokerDataDirectory.Path, "policy.json"), policyError);
+        }
+
+        if (entraSignIn.CurrentValue is { Enabled: true, ConfigurationProblem: { } entraProblem })
+        {
+            LogEntraSignInUnusable(logger, entraProblem);
         }
 
         var backoff = TimeSpan.FromSeconds(1);
@@ -102,4 +110,7 @@ internal sealed partial class BrokerService(BrokerChannelClient client, BrokerSt
 
     [LoggerMessage(EventId = 3005, Level = LogLevel.Information, Message = "The SHIP portal closed the connection; reconnecting.")]
     private static partial void LogDisconnected(ILogger logger);
+
+    [LoggerMessage(EventId = 1107, Level = LogLevel.Warning, Message = "Sign in with Microsoft is turned on but stays off because the EntraSignIn settings in policy.json can't be used: {Problem}.")]
+    private static partial void LogEntraSignInUnusable(ILogger logger, string problem);
 }

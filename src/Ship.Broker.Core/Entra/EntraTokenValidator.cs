@@ -130,7 +130,8 @@ public sealed class EntraTokenValidator(IEntraMetadata metadata, EntraTokenRepla
             new EntraIdentity(
                 Text(token, "oid"),
                 Text(token, "onprem_sid"),
-                Text(token, "upn") ?? Text(token, "preferred_username"),
+                Text(token, "upn"),
+                Text(token, "preferred_username"),
                 authenticatedAt,
                 [.. token.Claims.Where(claim => claim.Type == "amr").Select(claim => claim.Value)]),
             null);

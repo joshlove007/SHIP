@@ -2,8 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Passwords;
+using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
@@ -11,8 +13,8 @@ namespace Ship.Broker.Core.Entra;
 
 /// <summary>
 /// <see cref="EntraOperations.SignIn"/>: checks the ID token the portal got from Microsoft, finds the AD account it
-/// belongs to, applies the same rules as a password sign-in, and issues a session ticket whose sign-in time is the token's
-/// <c>auth_time</c>.
+/// belongs to, applies the same rules as a password sign-in (including the ones Windows would check at logon: expiry,
+/// lockout, password state), and issues a session ticket whose sign-in time is the token's <c>auth_time</c>.
 /// </summary>
 public sealed partial class EntraSignInOperation(
     EntraTokenValidator validator,
@@ -20,7 +22,10 @@ public sealed partial class EntraSignInOperation(
     IEntraDirectory directory,
     SignInThrottle throttle,
     SessionTicketService tickets,
+    IAdminDirectory adminDirectory,
     IOptionsMonitor<EntraSignInPolicy> policy,
+    IOptionsMonitor<AdminPolicy> adminPolicy,
+    TimeProvider timeProvider,
     ILogger<EntraSignInOperation> logger) : IBrokerOperation
 {
     public const string MfaMethod = "mfa";
@@ -66,7 +71,7 @@ public sealed partial class EntraSignInOperation(
             return InvalidToken(request);
         }
 
-        var (account, matchedBy) = await FindAccountAsync(identity, settings.AccountMatching, cancellationToken);
+        var (account, matchedBy, byName) = await FindAccountAsync(identity, settings.AccountMatching, cancellationToken);
         if (account is null)
         {
             LogSignInRefused(logger, identity.Label, $"no AD account matches its {matchedBy}");
@@ -85,6 +90,21 @@ public sealed partial class EntraSignInOperation(
             return NoAccount(request);
         }
 
+        // No Windows logon happens, so check what it would have refused: an expired or locked-out account.
+        var state = await directory.GetAccountStateAsync(account, cancellationToken);
+        if (StateRefusal(state) is { } refusal)
+        {
+            LogSignInRefused(logger, account.SamAccountName, refusal);
+            return NoAccount(request);
+        }
+
+        // A name can be claimed by a cloud-only Entra user, so it never opens an account that can administer anything.
+        if (byName && await ProtectionAsync(account, state!, cancellationToken) is { } protection)
+        {
+            LogSignInRefused(logger, account.SamAccountName, $"matched by user principal name, which is never used for {protection}");
+            return NoAccount(request);
+        }
+
         if (settings.AllowedGroups.Count > 0 && !await IsInAllowedGroupAsync(account, settings.AllowedGroups, cancellationToken))
         {
             LogSignInRefused(logger, account.SamAccountName, "not a member of any group in AllowedGroups");
@@ -98,27 +118,56 @@ public sealed partial class EntraSignInOperation(
                 "This sign-in needs multifactor authentication. Sign in with Microsoft again and complete the extra verification.");
         }
 
+        if (state!.PasswordExpired || state.MustChangePassword)
+        {
+            // Like a password sign-in: the person proved who they are, but must change the password before using SHIP.
+            throttle.Reset(account.Sid);
+            LogSignInRefused(logger, account.SamAccountName, "password must be changed");
+            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordChangeRequired, "Your password has expired and must be changed.");
+        }
+
         throttle.Reset(account.Sid);
         var (ticket, expiresAt) = tickets.Issue(account, input.PortalSessionId, EntraSignIn.Method, identity.AuthenticatedAt);
         LogSignedIn(logger, account.SamAccountName, matchedBy);
         return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary()));
     }
 
-    private async Task<(DirectoryAccount? Account, string MatchedBy)> FindAccountAsync(EntraIdentity identity, EntraAccountMatching matching, CancellationToken cancellationToken)
+    private async Task<(DirectoryAccount? Account, string MatchedBy, bool ByName)> FindAccountAsync(
+        EntraIdentity identity, EntraAccountMatching matching, CancellationToken cancellationToken)
     {
         var bySid = matching != EntraAccountMatching.UserPrincipalName && (identity.OnPremisesSid is not null || matching == EntraAccountMatching.OnPremisesSid);
         if (bySid)
         {
             const string how = "on-premises SID (onprem_sid)";
             return identity.OnPremisesSid is { Length: <= MaxSidLength } sid && sid.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
-                ? (await accounts.FindBySidAsync(sid, cancellationToken), how)
-                : (null, how);
+                ? (await accounts.FindBySidAsync(sid, cancellationToken), how, false)
+                : (null, how, false);
         }
 
-        const string byName = "user principal name";
+        const string byName = "user principal name (upn)";
         return identity.UserPrincipalName is { } upn && IsUserPrincipalName(upn)
-            ? (await directory.FindByUserPrincipalNameAsync(upn, cancellationToken), byName)
-            : (null, byName);
+            ? (await directory.FindByUserPrincipalNameAsync(upn, cancellationToken), byName, true)
+            : (null, byName, true);
+    }
+
+    private string? StateRefusal(EntraAccountState? state) =>
+        state is null ? "its account state (expiry, lockout, password) couldn't be read"
+        : state.AccountExpires is { } expires && expires <= timeProvider.GetUtcNow() ? "account expired"
+        : state.LockedOut ? "account locked out"
+        : null;
+
+    /// <summary>Why the account counts as able to administer something (for the log), or null.</summary>
+    private async Task<string?> ProtectionAsync(DirectoryAccount account, EntraAccountState state, CancellationToken cancellationToken)
+    {
+        if (state.AdminCount != 0 || state.GroupSids is null || state.GroupSids.Any(RecoveryEligibility.IsProtectedGroup))
+        {
+            return "protected (administrative) accounts";
+        }
+
+        var admins = adminPolicy.CurrentValue;
+        return admins.ConsoleEnabled && await adminDirectory.IsMemberOfGroupAsync(account, admins.Group!.Trim(), cancellationToken)
+            ? "members of the SHIP admin group"
+            : null;
     }
 
     private async Task<bool> IsInAllowedGroupAsync(DirectoryAccount account, IReadOnlyList<string> groups, CancellationToken cancellationToken)

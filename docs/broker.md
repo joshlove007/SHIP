@@ -236,8 +236,8 @@ registration in your tenant; [entra.md](entra.md) walks through it.
 | `Enabled` | `false` | Turns Entra sign-in on. It also needs `TenantId` and `ClientId` |
 | `TenantId` | none | The directory (tenant) ID, a GUID. Only tokens issued by this tenant are accepted |
 | `ClientId` | none | The application (client) ID of SHIP's app registration, a GUID. Only tokens issued to this app are accepted |
-| `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the UPN), or `UserPrincipalName` (the `upn` claim, else `preferred_username`, matched exactly to `userPrincipalName`) |
-| `AllowedGroups` | `[]` (everyone) | AD groups (sAMAccountName or distinguished name) whose members may sign in with Entra. Nested membership counts |
+| `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the `upn` claim), or `UserPrincipalName` (the `upn` claim matched exactly to `userPrincipalName`; never `preferred_username`). **Matching by name lets a cloud-only Entra user with the same UPN as an unsynced AD account sign in as it**; it needs `AllowedGroups` and never reaches protected or SHIP admin accounts. See [entra.md](entra.md#how-accounts-are-matched) |
+| `AllowedGroups` | `[]` (everyone) | AD groups (sAMAccountName or distinguished name) whose members may sign in with Entra. Nested membership counts. Required when `AccountMatching` can match by name |
 | `RequireMfa` | `false` | Only accepts tokens whose `amr` claim contains `mfa`. Needs the `amr` optional claim; Conditional Access is the better place to require MFA, and this is a second check |
 
 **Network:** the DC needs outbound HTTPS (TCP 443) to `login.microsoftonline.com`. The broker fetches the tenant's signing
@@ -253,12 +253,16 @@ How it's protected:
   external accounts (tokens with an `idp` claim) are refused, and each token signs in once.
 - **Bound to one browser session.** The nonce is derived from the portal session the ticket will belong to, so a token
   copied from somewhere can't open a session for anyone else, not even through a compromised portal.
-- **Same rules as a password.** Disabled accounts, the built-in Administrator, Guest and krbtgt, and computer accounts can't
-  sign in; after 10 refused Entra sign-ins in 15 minutes an account is throttled (shared with password sign-in).
+- **What Windows would check.** No password logon happens, so the broker refuses disabled, expired and locked-out accounts,
+  the built-in Administrator, Guest and krbtgt, and computer accounts itself, and sends people whose password has expired or
+  must be changed to change it. After 10 refused Entra sign-ins in 15 minutes an account is throttled (shared with password
+  sign-in). Logon hours and workstation restrictions don't apply.
+- **Names are weaker than SIDs.** A match by user principal name never signs in to a protected account (`adminCount=1` or
+  a member of a protected group, nested included) or a member of the SHIP admin group, and needs `AllowedGroups`.
 - **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's
   `ProtectedActionMaxSignInAge` applies to Entra sign-ins too. Signing in again for a protected action makes Microsoft ask
   for credentials again. A token without `auth_time` never counts as recent.
-- Events 1101 to 1106 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
+- Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
 ## 6. Mail password
@@ -292,11 +296,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1007 | Warning | Windows refused the password change with an unexpected error |
 | **1100s** | | **Sign in with Microsoft Entra ID** |
 | 1101 | Information | Signed in with Entra ID, with how the account was matched |
-| 1102 | Warning | Entra sign-in refused for an account (or an Entra UPN), with the reason (no matching AD account, account may not use SHIP, not in `AllowedGroups`, no MFA, throttled) |
+| 1102 | Warning | Entra sign-in refused for an account (or an Entra UPN), with the reason (no matching AD account, account may not use SHIP, expired, locked out, password must be changed, protected account matched by name, not in `AllowedGroups`, no MFA, throttled) |
 | 1103 | Warning | An ID token was rejected, with the check it failed (signature, issuer, tenant, audience, lifetime, nonce, guest account, already used) |
 | 1104 | Error | The tenant's signing keys couldn't be fetched from `login.microsoftonline.com`, including the exception |
 | 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
 | 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
+| 1107 | Warning | At startup: `EntraSignIn` is turned on but its settings can't be used (for example name matching without `AllowedGroups`), so it stays off |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |

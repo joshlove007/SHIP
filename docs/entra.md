@@ -27,8 +27,8 @@ ID or in Microsoft Graph: the app registration only lets SHIP ask Microsoft who 
    - the nonce matches the browser session the ticket will belong to, so a token only works for the browser that asked for
      it;
    - it isn't a guest or other external account (`idp` claim), and it wasn't used to sign in before.
-5. The broker finds the AD account (see [matching](#how-accounts-are-matched)), applies the same rules as a password sign-in
-   (disabled accounts, built-in accounts and computers can't sign in, repeated refusals are throttled), and issues the usual
+5. The broker finds the AD account (see [matching](#how-accounts-are-matched)), checks it the way a password sign-in would
+   be checked (see [which rules apply](#which-rules-apply)), and issues the usual
    SHIP session ticket. Its sign-in time is the token's `auth_time`, when the person last actually entered credentials at
    Microsoft.
 
@@ -61,7 +61,7 @@ In the [Microsoft Entra admin center](https://entra.microsoft.com), signed in as
    - `onprem_sid`: the synced AD SID, which SHIP matches accounts by (needed for the default matching);
    - `auth_time`: when the person last entered credentials, so an Entra sign-in can count as a recent sign-in for protected
      admin actions;
-   - `upn`: only needed if you match by user principal name;
+   - `upn`: only needed if you match by user principal name (SHIP never matches by `preferred_username`);
    - `amr`: only needed if you turn on `RequireMfa`.
 
    If the portal offers to turn on the Microsoft Graph `email`/`profile` permissions for these claims, accept.
@@ -145,11 +145,32 @@ on the DC has event **1101** (*Sign-in with Microsoft Entra ID succeeded for jan
 | Value | Matches | Notes |
 |---|---|---|
 | `OnPremisesSid` (default) | the token's `onprem_sid` to the account's objectSid | Needs the `onprem_sid` optional claim. Only users synced from this domain can sign in. Renaming an account or changing its UPN doesn't matter |
-| `OnPremisesSidOrUserPrincipalName` | `onprem_sid` when the token has one, otherwise the user principal name | A token whose SID matches no account is refused, never retried by name |
-| `UserPrincipalName` | the token's `upn` (else `preferred_username`) to `userPrincipalName` exactly | Never matches a sAMAccountName. Only safe if nobody can create Entra users whose UPN matches an AD account they don't own (for example cloud-only users with your synced UPN suffix) |
+| `OnPremisesSidOrUserPrincipalName` | `onprem_sid` when the token has one, otherwise the token's `upn` claim | A token whose SID matches no account is refused, never retried by name. See the warning below |
+| `UserPrincipalName` | the token's `upn` claim to `userPrincipalName` exactly | Never `preferred_username`, never a sAMAccountName. See the warning below |
 
-After matching, the account must be enabled and allowed to use SHIP (not the built-in Administrator, Guest or krbtgt, not a
-computer), and, when `AllowedGroups` is set, be a member of one of those AD groups.
+> **Warning: matching by name can hand an AD account to someone else.** A cloud-only Entra user has no `onprem_sid`. If
+> anyone who can create users in your tenant gives one the same UPN as an AD account that isn't synced (a service account,
+> an account in an OU Entra Connect skips), matching by name signs them in as that AD account. Keep `OnPremisesSid` unless
+> some of your users really aren't synced. To limit the damage, SHIP only allows name matching with `AllowedGroups` set (the
+> broker otherwise keeps Entra sign-in off and logs event 1105 or 1107), and a name match never signs in to a protected
+> account (`adminCount=1`, or a member, directly or nested, of Administrators, Domain Admins, Enterprise Admins, Schema
+> Admins, the operator groups, Key Admins and the like) or a member of SHIP's admin group. Those accounts can still sign in
+> with Microsoft when their SID matches.
+
+## Which rules apply
+
+An Entra sign-in never logs on to AD with a password, so the broker checks what Windows would otherwise check:
+
+- the account is enabled and may use SHIP (not the built-in Administrator, Guest or krbtgt, not a computer);
+- it hasn't expired (`accountExpires`) and isn't locked out;
+- its password hasn't expired and doesn't have to be changed at next sign-in (`pwdLastSet` = 0). If it has, the person is
+  sent to change it, exactly as after a password sign-in;
+- when `AllowedGroups` is set, it's a member of one of those AD groups (nested membership counts);
+- when `RequireMfa` is on, the token says MFA was used;
+- after 10 refused sign-ins in 15 minutes the account is throttled (shared with password sign-in).
+
+Logon hours and "log on to" workstation restrictions aren't checked: they apply to Windows logons, which an Entra sign-in
+isn't. Use Conditional Access for the equivalent at Microsoft's end.
 
 ## Recent sign-ins and admin actions
 
@@ -165,7 +186,7 @@ actions instead.
 |---|---|---|
 | Microsoft shows *AADSTS50011* (redirect URI mismatch) | Microsoft's error page | The registered redirect URI isn't exactly SHIP's address plus `/auth/entra/callback`. Set `Ship__EntraSignIn__PublicBaseUrl` |
 | "Microsoft couldn't complete the sign-in" | container log: *Microsoft refused to redeem a sign-in code ... AADSTS700027* or *AADSTS7000215* | The certificate isn't uploaded (or was replaced), or the client secret is wrong or expired |
-| "Your Microsoft account isn't linked to an account that can sign in here" | event **1102** on the DC | *no AD account matches its on-premises SID*: the `onprem_sid` optional claim is missing or the user isn't synced. Otherwise the account is disabled, built-in, or not in `AllowedGroups` |
+| "Your Microsoft account isn't linked to an account that can sign in here" | event **1102** on the DC | *no AD account matches its on-premises SID*: the `onprem_sid` optional claim is missing or the user isn't synced. Otherwise the account is disabled, built-in, expired, locked out, not in `AllowedGroups`, or a protected account matched by name |
 | "Your Microsoft sign-in couldn't be verified" | event **1103** on the DC | Wrong `TenantId` or `ClientId` in policy.json, the DC's clock is off, or a guest account |
 | "SHIP couldn't reach Microsoft to check your sign-in" | event **1104** on the DC | The DC can't reach `login.microsoftonline.com` over HTTPS (firewall, proxy, DNS) |
-| No button on the sign-in page | `EntraSignIn` in policy.json, event 2006 on the DC | `Enabled` is off, `TenantId` or `ClientId` isn't a GUID, or a setting can't be read |
+| No button on the sign-in page | `EntraSignIn` in policy.json, event 1107 or 2006 on the DC | `Enabled` is off, `TenantId` or `ClientId` isn't a GUID, name matching without `AllowedGroups`, or a setting can't be read |

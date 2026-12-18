@@ -11,10 +11,15 @@ public enum EntraAccountMatching
 
     /// <summary>
     /// By <c>onprem_sid</c> when the token has it; only when it doesn't, by the user principal name. A token whose SID matches
-    /// no account is refused rather than tried by name.
+    /// no account is refused rather than tried by name. Name matching needs <see cref="EntraSignInPolicy.AllowedGroups"/>
+    /// and never reaches protected or SHIP admin accounts.
     /// </summary>
     OnPremisesSidOrUserPrincipalName,
 
-    /// <summary>By the token's user principal name (<c>upn</c>, else <c>preferred_username</c>) matched to <c>userPrincipalName</c>.</summary>
+    /// <summary>
+    /// By the token's <c>upn</c> claim matched exactly to <c>userPrincipalName</c> (never <c>preferred_username</c>, which
+    /// the user can influence). Needs <see cref="EntraSignInPolicy.AllowedGroups"/> and never reaches protected or SHIP admin
+    /// accounts.
+    /// </summary>
     UserPrincipalName,
 }
