@@ -799,6 +799,24 @@ public class AdminAccountTests
         Assert.Equal("512", Value(Ann, "userAccountControl"));
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("00")]
+    [InlineData("+0")]
+    public async Task The_attribute_editor_judges_pwdlastset_as_it_will_be_written(string zero)
+    {
+        Set(Ann, "userAccountControl", "512");
+        Set(Ann, "pwdLastSet", "133000000000000000");
+        _directory.CannotChangePassword.Add(Ann);
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(AdminObjectOperations.ChangeAttributes,
+            new AdminAttributeChangeRequest(session, Id(Ann), [new AdminAttributeEdit("pwdLastSet", ["133000000000000000"], [zero])]));
+
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, refused.ErrorCode);
+        Assert.Equal("133000000000000000", Value(Ann, "pwdLastSet"));
+    }
+
     [Fact]
     public void A_default_user_dacl_allows_changing_the_password_and_aducs_deny_pair_stops_it()
     {

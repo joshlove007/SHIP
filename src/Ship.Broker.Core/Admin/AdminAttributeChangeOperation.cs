@@ -42,7 +42,10 @@ public sealed partial class AdminAttributeChangeOperation(
                 $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
         }
 
-        if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state!.Id), cancellationToken) is not { } source)
+        // Locked from the read to the write, like resets and the Account tab: whether an edit starts a must change at next
+        // logon depends on pwdLastSet and the flags as they are, and on whether the user may change their password.
+        using var held = await locks.EnterAsync(state!.Id, cancellationToken);
+        if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is not { } source)
         {
             return actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);
         }
@@ -60,9 +63,8 @@ public sealed partial class AdminAttributeChangeOperation(
         }
 
         // Like the Account tab: an edit that starts a must change at next logon for a user who may not change their password
-        // would leave them unable to sign in. Checked with the account locked, as resets and the Account tab are.
-        using var held = await locks.EnterAsync(state.Id, cancellationToken);
-        if (state.Details.Summary.Kind == AdminObjectKind.User && StartsMustChange(source.Values, input.Changes) &&
+        // would leave them unable to sign in.
+        if (state.Details.Summary.Kind == AdminObjectKind.User && StartsMustChange(source.Values, plan.Modifications) &&
             await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, state.Id, cancellationToken) != true)
         {
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.ConflictingOptions,
@@ -84,21 +86,23 @@ public sealed partial class AdminAttributeChangeOperation(
     }
 
     /// <summary>
-    /// Whether the edits make "must change password at next logon" count when it didn't: pwdLastSet becomes 0 or
-    /// "Password never expires" is turned off with one pending. A pwdLastSet SHIP can't read counts as maybe pending, and
-    /// flags it can't read as expiring.
+    /// Whether the modifications make "must change password at next logon" count when it didn't: pwdLastSet becomes 0 or
+    /// "Password never expires" is turned off with one pending. Judged on the values as they'll be written (the editor
+    /// writes 00 or +0 as 0). A pwdLastSet SHIP can't read counts as maybe pending, and flags it can't read as expiring.
     /// </summary>
-    internal static bool StartsMustChange(AdminEntry values, IReadOnlyList<AdminAttributeEdit> changes)
+    internal static bool StartsMustChange(AdminEntry values, IReadOnlyList<AdminModification> modifications)
     {
         ArgumentNullException.ThrowIfNull(values);
-        ArgumentNullException.ThrowIfNull(changes);
-        if (!changes.Any(change => change.Name.Equals("userAccountControl", StringComparison.OrdinalIgnoreCase) || change.Name.Equals("pwdLastSet", StringComparison.OrdinalIgnoreCase)))
+        ArgumentNullException.ThrowIfNull(modifications);
+        if (!modifications.Any(change => change.Name.Equals("userAccountControl", StringComparison.OrdinalIgnoreCase) || change.Name.Equals("pwdLastSet", StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
 
         string? Now(string name) => values.Text(name);
-        string? After(string name) => changes.FirstOrDefault(change => change.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } change ? (change.Add.Count > 0 ? change.Add[0] : null) : Now(name);
+        string? After(string name) => modifications.FirstOrDefault(change => change.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } change
+            ? (change.Add.Count > 0 ? System.Text.Encoding.UTF8.GetString(change.Add[0]) : null)
+            : Now(name);
         static bool Counts(string? pwdLastSet, string? flags) =>
             (pwdLastSet is null || pwdLastSet.Trim() == "0") &&
             !(long.TryParse(flags, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) && (value & 0x10000) != 0);
