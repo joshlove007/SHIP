@@ -75,6 +75,37 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
             return actions.Failed(request, admin, Action, state, AdminChangeOutcome.NotFound);
         }
 
+        // What the admin saw: a name they left alone keeps what's there now; one someone else changed since is refused.
+        var currentName = AdminObjectText.ParseLink(dn).Name;
+        if (input.Seen is { } seen)
+        {
+            if (seen.TryGetValue("name", out var seenName) && seenName is not null)
+            {
+                if (string.Equals(name, seenName, StringComparison.Ordinal))
+                {
+                    name = currentName;
+                }
+                else if (!string.Equals(seenName, currentName, StringComparison.Ordinal))
+                {
+                    return Changed();
+                }
+            }
+
+            foreach (var (attribute, value) in Requested(input))
+            {
+                // An unset value may have been shown as a stand-in (a display name falls back to the username), so only a
+                // value that is set and differs from the one shown counts as changed.
+                if (value is not null && seen.TryGetValue(attribute, out var seenValue) && !actions.Objects.Rules.NeverRead.Contains(attribute) &&
+                    current.Text(attribute) is { } now && !string.Equals(seenValue ?? string.Empty, now, StringComparison.Ordinal))
+                {
+                    return Changed();
+                }
+            }
+        }
+
+        BrokerResponse Changed() => actions.Refuse(request, admin, Action, state, AdminErrorCodes.ChangedMeanwhile,
+            "Someone changed its names since you opened this. Close it, reload and try again.", "the names changed since the dialog was opened");
+
         var suffixes = input.UserPrincipalName is null ? [] : await actions.Directory.UpnSuffixesAsync(cancellationToken);
         var (modifications, problem) = Plan(input, kind, current, actions.Objects.Rules.NeverRead, suffixes);
         if (problem is { } invalid)
@@ -82,7 +113,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
             return actions.Refuse(request, admin, Action, state, invalid.Code, invalid.Message, invalid.Reason);
         }
 
-        var renames = !string.Equals(name, AdminObjectText.ParseLink(dn).Name, StringComparison.Ordinal);
+        var renames = !string.Equals(name, currentName, StringComparison.Ordinal);
         if (!renames && modifications.Count == 0)
         {
             return actions.Refuse(request, admin, Action, state, BrokerErrorCodes.InvalidRequest, "There's nothing to change.", "the names are the same");
@@ -193,6 +224,12 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
             return BrokerResponse.Ok(request.Id, state.Details);
         }
     }
+
+    private static (string Attribute, string? Value)[] Requested(AdminRenameRequest input) =>
+    [
+        ("displayName", input.DisplayName), ("givenName", input.GivenName), ("sn", input.Surname),
+        ("sAMAccountName", input.SamAccountName), ("userPrincipalName", input.UserPrincipalName),
+    ];
 
     /// <summary>The first name of a field the request sets that this kind of object doesn't have, or null.</summary>
     private static string? Unsupported(AdminObjectKind kind, AdminRenameRequest input)

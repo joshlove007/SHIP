@@ -135,6 +135,11 @@ public sealed record AdminUpnSuffixes(IReadOnlyList<string> Suffixes);
 /// it (first name, last name and display name only). Computers keep their username and DNS name: rename the computer in
 /// Windows instead.
 /// </summary>
+/// <param name="Seen">
+/// The values the admin saw when they opened the dialog, by attribute ("name" for the name in the DN, then displayName,
+/// givenName, sn, sAMAccountName, userPrincipalName; null for none): a name left as seen is kept as it is now, and one
+/// changed since is refused rather than written over.
+/// </param>
 public sealed record AdminRenameRequest(
     SessionRequest Session,
     string Target,
@@ -143,7 +148,8 @@ public sealed record AdminRenameRequest(
     string? GivenName = null,
     string? Surname = null,
     string? SamAccountName = null,
-    string? UserPrincipalName = null);
+    string? UserPrincipalName = null,
+    IReadOnlyDictionary<string, string?>? Seen = null);
 
 /// <summary>Payload of <see cref="AdminLifecycleOperations.Move"/>.</summary>
 /// <param name="Targets">The objects to move (objectGUIDs).</param>

@@ -1200,7 +1200,9 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - **Rename** changes the name in the object's DN with a modify DN, and for users their first, last and display names,
   pre-Windows 2000 name and sign-in name (groups: their pre-Windows 2000 name), checked for uniqueness like Copy. Each
   name changes by removing the exact value read and adding the new one in one modify, so a change made meanwhile is refused
-  rather than overwritten. Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
+  rather than overwritten. The dialog also sends the names it showed: a name left as shown keeps whatever is there now
+  (so a stale dialog doesn't rename the object back), and one someone else changed since the dialog opened is refused.
+  Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
   pre-Windows 2000 and DNS names (renaming those in AD alone breaks the computer's trust with the domain; rename it in
   Windows), and the admin group can't be renamed in a way that would stop `Admin:Group` finding it.
 - **Move** takes one or more objects to an OU or container picked in the tree, with a modify DN each. Never into System or

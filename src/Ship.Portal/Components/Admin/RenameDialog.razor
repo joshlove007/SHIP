@@ -168,7 +168,8 @@
                 GivenName: IsUser ? Changed(_givenName, User!.GivenName) : null,
                 Surname: IsUser ? Changed(_surname, User!.Surname) : null,
                 SamAccountName: HasSam ? Changed(_sam, IsUser ? User!.Summary.SamAccountName : Target.SamAccountName) : null,
-                UserPrincipalName: IsUser && !string.Equals(upn, _originalUpn, StringComparison.Ordinal) ? upn : null);
+                UserPrincipalName: IsUser && !string.Equals(upn, _originalUpn, StringComparison.Ordinal) ? upn : null,
+                Seen: Seen());
             var result = await Admin.RenameAsync(Principal, request, CancellationToken.None);
             if (result.Value is not null || PageErrors.Contains(result.ErrorCode ?? string.Empty))
             {
@@ -185,6 +186,26 @@
     }
 
     // Only what the admin changed is sent, so untouched names stay exactly as they are.
+    // What this dialog showed, so the broker keeps a name left alone and refuses one someone else changed meanwhile.
+    private Dictionary<string, string?> Seen()
+    {
+        var seen = new Dictionary<string, string?>(StringComparer.Ordinal) { ["name"] = AdminObjectUi.DnName(Target.DistinguishedName) };
+        if (HasSam)
+        {
+            seen["sAMAccountName"] = IsUser ? User!.Summary.SamAccountName : Target.SamAccountName;
+        }
+
+        if (User is { } user && IsUser)
+        {
+            seen["displayName"] = user.Summary.DisplayName;
+            seen["givenName"] = user.GivenName;
+            seen["sn"] = user.Surname;
+            seen["userPrincipalName"] = _originalUpn;
+        }
+
+        return seen;
+    }
+
     private static string? Changed(string? value, string? original) =>
         string.Equals((value ?? string.Empty).Trim(), original ?? string.Empty, StringComparison.Ordinal) ? null : (value ?? string.Empty).Trim();
 }

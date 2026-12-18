@@ -308,6 +308,28 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_rename_dialog_opened_before_someone_else_renamed_keeps_their_name_or_is_refused()
+    {
+        var session = await SignInAsync();
+        var seen = new Dictionary<string, string?> { ["name"] = "Ann Example", ["sn"] = AnnObject.Text("sn"), ["displayName"] = AnnObject.Text("displayName") };
+        Assert.True((await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Other", Surname: "Other"))).Success);
+
+        // Only the display name was edited in the stale dialog: the other admin's name and last name stay.
+        var kept = await OkAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Ann), "Ann Example", DisplayName: "Annie", Seen: seen));
+        var renamedName = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann New", Seen: seen));
+        var renamedSurname = await SendAsync(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Ann), "Ann Other", Surname: "Mine", Seen: new Dictionary<string, string?>(seen) { ["name"] = "Ann Other" }));
+
+        Assert.Equal($"CN=Ann Other,OU=Staff,{Domain}", kept.Summary.DistinguishedName);
+        Assert.Equal("Annie", AnnObject.Text("displayName"));
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, renamedName.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, renamedSurname.ErrorCode);
+        Assert.Equal("Other", AnnObject.Text("sn"));
+        Assert.Equal($"CN=Ann Other,OU=Staff,{Domain}", AnnObject.DistinguishedName);
+    }
+
+    [Fact]
     public async Task Renames_check_names_like_registration_but_not_against_the_object_itself()
     {
         var session = await SignInAsync();
