@@ -258,7 +258,7 @@ How it's protected:
 - **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's
   `ProtectedActionMaxSignInAge` applies to Entra sign-ins too. Signing in again for a protected action makes Microsoft ask
   for credentials again. A token without `auth_time` never counts as recent.
-- Events 1101 to 1105 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
+- Events 1101 to 1106 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
 ## 6. Mail password
@@ -296,6 +296,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1103 | Warning | An ID token was rejected, with the check it failed (signature, issuer, tenant, audience, lifetime, nonce, guest account, already used) |
 | 1104 | Error | The tenant's signing keys couldn't be fetched from `login.microsoftonline.com`, including the exception |
 | 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
+| 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
