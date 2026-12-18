@@ -144,7 +144,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       for me against a real DC, then direct LDAP refused; a half set up Authenticator section with and without SignIn Off
 - [ ] Creating objects as a delegated admin: user add disabled, unicodePwd as the admin with 0000052D, the uac swap and
       pwdLastSet 0, delete on failure; duplicate sAMAccountName/UPN answers (EntryAlreadyExists, 000021C8) racing ADUC; group
-      add with member and managedBy; OU deny-delete ACE (ADUC and SHIP both show it protected, and ADUC's own delete refuses);
+      add with member and managedBy; OU deny-delete ACEs on the OU and its parent OU (ADUC and SHIP both show it protected, a
+      Domain Admin's delete refuses; what deleting the parent's other children needs afterwards, as a delegated admin);
       pre-staged computer joining; uPNSuffixes in the suffix list; templates resolving OUs and groups as the admin
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows

@@ -762,7 +762,7 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`) can't be hidden |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
@@ -831,8 +831,12 @@ Active Directory's permissions decide where each admin may create what; direct L
   refuses the password, or any step after the add fails, the account is deleted again, so no half-made account is left.
 - **Groups** get their `groupType` from the scope (domain local, global, universal) and type (security, distribution), with
   their first members and `managedBy` in the same add. **OUs** are protected from accidental deletion unless the admin
-  unticks it: SHIP adds the entry ADUC adds, Everyone denied Delete and Delete subtree on the OU (if that fails the OU is
-  removed again). **Computers** are pre-staged as ADUC does it (`NAME$`, a workstation account that may join with a blank
+  unticks it, with the entries ADUC adds: Everyone denied Delete and Delete subtree on the OU (if that fails the OU is
+  removed again), and Everyone denied Delete all child objects on the OU it's in, since Active Directory lets that right on
+  the parent delete an object whatever the object's own entries say. SHIP never changes the domain itself or system
+  containers such as Users, so an OU created directly in one of those is only protected by its own entry, and the wizard
+  says so (ticking the protection again in ADUC adds the other one). Both are written by reading the permissions and writing
+  them back, as ADUC does. **Computers** are pre-staged as ADUC does it (`NAME$`, a workstation account that may join with a blank
   password); choosing one user or group who may join it isn't offered yet. **Contacts** get their names and email.
 - **Groups to join** come last, each in its own change like the Member of tab (events 7101 and 7102). The same rules apply:
   protected groups and members need a recent sign-in and follow `AllowProtectedAccounts`. A group that refuses doesn't undo
@@ -1219,13 +1223,14 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor or creating objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
-| 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in, a protected member or group, or Active Directory said no) |
+| 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
 | 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
 | 7253 | Warning | The domain refused a new user's password; the user was removed again |
 | 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
 | 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |
 | 7256 | Warning | An object template can't be used (its OU or a group doesn't resolve, a value doesn't fit the schema, the suffix isn't the forest's), with what's wrong |
 | 7257 | Error | Creating an object got no clear answer from the directory; it may or may not exist, so it was left for the admin to check |
+| 7258 | Warning | A new OU is protected from accidental deletion, but Everyone couldn't be denied deleting children of its parent, with why; the admin is told |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

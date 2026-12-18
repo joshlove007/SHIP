@@ -432,8 +432,8 @@ else
                     <MudItem xs="12">
                         <MudCheckBox T="bool" @bind-Value="_protect" Color="Color.Primary" Label="Protect from accidental deletion" />
                         <MudText Typo="Typo.body2" Class="mud-text-secondary ml-8">
-                            Like ADUC, SHIP denies Everyone the right to delete this OU or its whole subtree, so it can't be deleted by a slip.
-                            Deleting it later means turning the protection off first.
+                            Like ADUC, SHIP denies Everyone deleting this OU or its subtree, and deleting children of the OU it's in (never of the
+                            domain itself or a system container). Deleting it later means turning the protection off first.
                         </MudText>
                     </MudItem>
                 }

@@ -226,6 +226,17 @@ public sealed partial class AdminCreateOperation(
             return failed;
         }
 
+        var notes = Notes(input);
+        string? parentProtection = null;
+        if (input.Ou is { ProtectFromAccidentalDeletion: true })
+        {
+            (parentProtection, var note) = await ProtectThroughParentAsync(admin, parent, what);
+            if (note is not null)
+            {
+                notes.Add(note);
+            }
+        }
+
         var details = new List<string>();
         if (template is not null)
         {
@@ -239,7 +250,7 @@ public sealed partial class AdminCreateOperation(
 
         if (input.Ou is { ProtectFromAccidentalDeletion: true })
         {
-            details.Add("protected from accidental deletion");
+            details.Add($"protected from accidental deletion{parentProtection}");
         }
 
         var detailText = details.Count == 0 ? string.Empty : $" ({string.Join(", ", details)})";
@@ -268,7 +279,7 @@ public sealed partial class AdminCreateOperation(
         var summary = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(created), CancellationToken.None) is { } state
             ? state.Details.Summary
             : new AdminObjectSummary(created, Kind(input.Kind), input.Name, dn, container);
-        return BrokerResponse.Ok(request.Id, new AdminCreateResult(summary, outcomes, Notes(input)));
+        return BrokerResponse.Ok(request.Id, new AdminCreateResult(summary, outcomes, notes));
     }
 
     /// <summary>
@@ -326,6 +337,43 @@ public sealed partial class AdminCreateOperation(
             LogFinishFailed(logger, ex, name, what, "a step after creating it failed");
             return await UndoAsync(request, admin, id, dn, BrokerErrorCodes.BrokerError, "Something went wrong after it was created, so it was removed again. The broker's event log has the details.");
         }
+    }
+
+    /// <summary>
+    /// Active Directory lets "delete all child objects" on the parent delete an object whatever the object's own entries say,
+    /// so ADUC also denies Everyone that on the parent. SHIP does the same, except on objects it never changes (the domain
+    /// itself and system containers such as Users). The OU stays either way; the note says what's missing. Returns the
+    /// detail for the audit event and the note for the admin.
+    /// </summary>
+    private async Task<(string Detail, string? Note)> ProtectThroughParentAsync(AdminSession admin, AdminEntry parent, string what)
+    {
+        var summary = AdminObjects.ToSummary(parent)!;
+        var sid = AdminObjectText.SidText(parent.Bytes("objectSid"));
+        if (AdminObjectText.IsCriticalObject(summary.Kind, parent.DistinguishedName, sid, summary.SamAccountName, parent.Number("userAccountControl"), parent.Flag("isCriticalSystemObject")))
+        {
+            return (", not through its parent",
+                $"SHIP never changes {summary.Name} itself, so it didn't also deny deleting its children there, as ADUC does. Someone allowed to delete objects in {summary.Name} can still delete this OU; ticking the protection again in ADUC adds that.");
+        }
+
+        AdminChangeOutcome outcome;
+        try
+        {
+            outcome = await directory.DenyChildDeletionAsync(admin.Account, summary.Id, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogParentNotProtected(logger, ex, admin.Account.SamAccountName, what, summary.Name, "the directory call failed");
+            outcome = AdminChangeOutcome.Failed;
+        }
+
+        if (outcome == AdminChangeOutcome.Done)
+        {
+            return (" (and through its parent)", null);
+        }
+
+        LogParentNotProtected(logger, null, admin.Account.SamAccountName, what, summary.Name, outcome.ToString());
+        return (", not through its parent",
+            $"The OU is protected, but SHIP couldn't also deny deleting children in {summary.Name}, as ADUC does ({(outcome == AdminChangeOutcome.AccessDenied ? "you can't change its permissions" : "the directory reported an error")}). Someone allowed to delete objects in {summary.Name} can still delete this OU.");
     }
 
     private async Task<BrokerResponse> UndoAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string code, string message)
@@ -438,6 +486,9 @@ public sealed partial class AdminCreateOperation(
 
     [LoggerMessage(EventId = 7255, Level = LogLevel.Critical, Message = "Admin {Admin}: {DistinguishedName} was created but couldn't be finished or removed. Delete it by hand.")]
     private static partial void LogLeftBehind(ILogger logger, Exception? exception, string admin, string distinguishedName);
+
+    [LoggerMessage(EventId = 7258, Level = LogLevel.Warning, Message = "Admin {Admin}: {What} is protected from accidental deletion, but Everyone wasn't denied deleting children of its parent {Parent}: {Reason}.")]
+    private static partial void LogParentNotProtected(ILogger logger, Exception? exception, string admin, string what, string parent, string reason);
 
     [LoggerMessage(EventId = 7257, Level = LogLevel.Error, Message = "Admin {Admin}: creating {What} in {Container} got no clear answer from the directory; it may or may not exist.")]
     private static partial void LogAddFailed(ILogger logger, Exception exception, string admin, string what, string container);

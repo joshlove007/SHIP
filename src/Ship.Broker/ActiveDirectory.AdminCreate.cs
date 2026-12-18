@@ -15,6 +15,9 @@ namespace Ship.Broker;
 // Ship.Broker.Core (AdminCreateOperation, AdminNewObjects); this file only writes it.
 internal sealed partial class ActiveDirectory : IAdminCreateDirectory
 {
+    // ADS_RIGHT_DS_DELETE_CHILD: what ADUC denies Everyone on the parent of a protected object.
+    private const int DeleteChild = 0x2;
+
     public Task<IReadOnlyList<string>> UpnSuffixesAsync(CancellationToken cancellationToken) =>
         Task.Run<IReadOnlyList<string>>(() =>
         {
@@ -186,37 +189,10 @@ internal sealed partial class ActiveDirectory : IAdminCreateDirectory
         }), cancellationToken);
 
     public Task<AdminChangeOutcome> ProtectFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
-        Task.Run(() => CreateStep(admin, target, "protecting from accidental deletion", connection =>
-        {
-            var read = new SearchRequest(GuidDn(target), "(objectClass=*)", SearchScope.Base, "nTSecurityDescriptor");
-            read.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-            var response = (SearchResponse)connection.SendRequest(read);
-            if (response.Entries.Count != 1 || Bytes(response.Entries[0], "nTSecurityDescriptor") is not { } bytes)
-            {
-                return AdminChangeOutcome.AccessDenied;
-            }
+        Task.Run(() => CreateStep(admin, target, "protecting from accidental deletion", connection => DenyEveryone(connection, target, DeleteAndDeleteTree)), cancellationToken);
 
-            var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
-            var descriptor = new RawSecurityDescriptor(bytes, 0);
-            var dacl = descriptor.DiscretionaryAcl ?? new RawAcl(GenericAcl.AclRevisionDS, 1);
-            if (dacl.OfType<CommonAce>().Any(ace => ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == everyone &&
-                    (ace.AccessMask & DeleteAndDeleteTree) == DeleteAndDeleteTree))
-            {
-                return AdminChangeOutcome.Done;
-            }
-
-            // An explicit deny goes first, where Windows keeps them. Only the DACL is written back, nothing else of the descriptor.
-            dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessDenied, DeleteAndDeleteTree, everyone, false, null));
-            descriptor.DiscretionaryAcl = dacl;
-            descriptor.SetFlags(descriptor.ControlFlags | ControlFlags.DiscretionaryAclPresent);
-            var updated = new byte[descriptor.BinaryLength];
-            descriptor.GetBinaryForm(updated, 0);
-            var write = new ModifyRequest(GuidDn(target), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", updated);
-            write.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-            connection.SendRequest(write);
-            return AdminChangeOutcome.Done;
-        }), cancellationToken);
-
+    public Task<AdminChangeOutcome> DenyChildDeletionAsync(DirectoryAccount admin, Guid parent, CancellationToken cancellationToken) =>
+        Task.Run(() => CreateStep(admin, parent, "denying Everyone deleting the children of", connection => DenyEveryone(connection, parent, DeleteChild)), cancellationToken);
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
         Task.Run(() => CreateStep(admin, target, "removing the unfinished", connection =>
         {
@@ -243,6 +219,42 @@ internal sealed partial class ActiveDirectory : IAdminCreateDirectory
                 _ => AdminChangeOutcome.Failed,
             };
         }
+    }
+
+    /// <summary>
+    /// Adds an entry denying Everyone <paramref name="rights"/> on the object, unless one already does. Only the DACL is read
+    /// and written back, so the owner, group and audit entries stay as they are. Like ADUC, this reads the DACL and writes it
+    /// back whole: a permission change someone else makes on the same object in between would be lost.
+    /// </summary>
+    private static AdminChangeOutcome DenyEveryone(LdapConnection connection, Guid target, int rights)
+    {
+        var read = new SearchRequest(GuidDn(target), "(objectClass=*)", SearchScope.Base, "nTSecurityDescriptor");
+        read.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
+        var response = (SearchResponse)connection.SendRequest(read);
+        if (response.Entries.Count != 1 || Bytes(response.Entries[0], "nTSecurityDescriptor") is not { } bytes)
+        {
+            return AdminChangeOutcome.AccessDenied;
+        }
+
+        var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+        var descriptor = new RawSecurityDescriptor(bytes, 0);
+        var dacl = descriptor.DiscretionaryAcl ?? new RawAcl(GenericAcl.AclRevisionDS, 1);
+        if (dacl.OfType<CommonAce>().Any(ace => ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == everyone &&
+                !ace.IsInherited && (ace.AceFlags & AceFlags.InheritOnly) == 0 && (ace.AccessMask & rights) == rights))
+        {
+            return AdminChangeOutcome.Done;
+        }
+
+        // An explicit deny goes first, where Windows keeps them.
+        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessDenied, rights, everyone, false, null));
+        descriptor.DiscretionaryAcl = dacl;
+        descriptor.SetFlags(descriptor.ControlFlags | ControlFlags.DiscretionaryAclPresent);
+        var updated = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(updated, 0);
+        var write = new ModifyRequest(GuidDn(target), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", updated);
+        write.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
+        connection.SendRequest(write);
+        return AdminChangeOutcome.Done;
     }
 
     private static bool Exists(LdapConnection connection, string distinguishedName)

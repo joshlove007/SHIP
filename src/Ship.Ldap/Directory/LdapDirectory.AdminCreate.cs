@@ -26,6 +26,8 @@ internal sealed partial class LdapDirectory : IAdminCreateDirectory
 
     public Task<AdminChangeOutcome> ProtectFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) => throw CreateUnavailable();
 
+    public Task<AdminChangeOutcome> DenyChildDeletionAsync(DirectoryAccount admin, Guid parent, CancellationToken cancellationToken) => throw CreateUnavailable();
+
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) => throw CreateUnavailable();
 
     private static NotSupportedException CreateUnavailable() =>

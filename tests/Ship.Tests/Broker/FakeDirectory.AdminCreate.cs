@@ -145,6 +145,13 @@ internal sealed partial class FakeDirectory : IAdminCreateDirectory
             return AdminChangeOutcome.Done;
         });
 
+    public Task<AdminChangeOutcome> DenyChildDeletionAsync(DirectoryAccount admin, Guid parent, CancellationToken cancellationToken) =>
+        Step($"protect-parent {parent} by {admin.SamAccountName}", () =>
+        {
+            Object(parent).Values["denyDeleteChild"] = ["Everyone"];
+            return AdminChangeOutcome.Done;
+        });
+
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
     {
         CreateCalls.Add($"delete {target} by {admin.SamAccountName}");

@@ -40,6 +40,12 @@ public interface IAdminCreateDirectory
     /// <summary>Adds ADUC's "protect from accidental deletion" entry: Everyone is denied Delete and Delete subtree on the object.</summary>
     Task<AdminChangeOutcome> ProtectFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Adds the entry ADUC adds on the parent of a protected object: Everyone is denied Delete all child objects, since
+    /// Active Directory lets that right on the parent delete an object whatever the object's own entries say.
+    /// </summary>
+    Task<AdminChangeOutcome> DenyChildDeletionAsync(DirectoryAccount admin, Guid parent, CancellationToken cancellationToken);
+
     /// <summary>Deletes an object (without children) as the admin, to undo a creation that didn't finish.</summary>
     Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken);
 }

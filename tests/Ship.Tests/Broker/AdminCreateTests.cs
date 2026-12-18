@@ -283,8 +283,8 @@ public class AdminCreateTests
     public async Task An_OU_is_protected_from_accidental_deletion_unless_that_is_unticked_and_removed_when_protecting_fails()
     {
         var session = await SignInAsync();
-        AdminCreateRequest Ou(string name, bool protect) =>
-            new(session, AdminNewObjectKind.OrganizationalUnit, Id(FakeDirectory.DomainId), name, Description: "Branch", Ou: new AdminNewOu(protect));
+        AdminCreateRequest Ou(string name, bool protect, Guid? parent = null) =>
+            new(session, AdminNewObjectKind.OrganizationalUnit, Id(parent ?? FakeDirectory.DomainId), name, Description: "Branch", Ou: new AdminNewOu(protect));
 
         var guarded = await CreateAsync(Ou("Branch", protect: true));
         var open = await CreateAsync(Ou("Open", protect: false));
@@ -298,6 +298,36 @@ public class AdminCreateTests
         Assert.Equal(AdminErrorCodes.AccessDenied, failed.ErrorCode);
         Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("OU=Unlucky,", StringComparison.Ordinal));
         Assert.Contains("protected from accidental deletion", Logs(7250)[0].Message, StringComparison.Ordinal);
+        // The domain itself is never changed, so its children aren't protected through it, and the admin is told.
+        Assert.DoesNotContain(_directory.CreateCalls, call => call.StartsWith("protect-parent", StringComparison.Ordinal));
+        Assert.Contains("never changes example.test itself", Assert.Single(guarded.Notes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Like_ADUC_a_protected_OU_also_denies_deleting_children_of_its_parent_and_says_when_it_cannot()
+    {
+        var session = await SignInAsync();
+        AdminCreateRequest Ou(string name) => new(session, AdminNewObjectKind.OrganizationalUnit, Id(FakeDirectory.StaffOuId), name, Ou: new AdminNewOu());
+
+        var inStaff = await CreateAsync(Ou("Team A"));
+        _directory.FailSteps["protect-parent"] = AdminChangeOutcome.AccessDenied;
+        var partly = await CreateAsync(Ou("Team B"));
+
+        Assert.Contains($"protect-parent {FakeDirectory.StaffOuId} by josh.lovelace", _directory.CreateCalls);
+        Assert.Equal(["Everyone"], _directory.Object(FakeDirectory.StaffOuId).Values["denyDeleteChild"]);
+        Assert.Empty(inStaff.Notes);
+        Assert.True(_directory.Object(partly.Created.Id).ProtectedFromDeletion);
+        Assert.Contains("couldn't also deny deleting children in Staff", Assert.Single(partly.Notes), StringComparison.Ordinal);
+        Assert.Single(Logs(7258));
+    }
+
+    [Fact]
+    public async Task What_decides_where_objects_may_go_cannot_be_hidden_by_the_policy()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "showInAdvancedViewOnly";
+        var session = await SignInAsync();
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(AdminCreateOperations.Options, new AdminCreateOptionsRequest(session, AdminNewObjectKind.User, Id(FakeDirectory.SystemContainerId))));
     }
 
     [Fact]
