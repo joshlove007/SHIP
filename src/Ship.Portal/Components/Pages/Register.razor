@@ -67,17 +67,17 @@
             <MudForm @ref="_form">
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">About you</MudText>
                 <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="5">
+                    <MudItem xs="12" sm="4">
                         <MudTextField @bind-Value="_givenName" Label="First name" Variant="Variant.Outlined" Immediate="true" Required="true"
                                       RequiredError="Enter your first name." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateGivenName))"
                                       MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("given-name")" />
                     </MudItem>
-                    <MudItem xs="4" sm="2">
+                    <MudItem xs="5" sm="3">
                         <MudTextField @bind-Value="_initials" Label="Middle initial" Variant="Variant.Outlined" Immediate="true"
                                       Validation="@(new Func<string?, string?>(RegistrationForm.ValidateInitials))" MaxLength="6"
                                       UserAttributes="@Autocomplete("additional-name")" />
                     </MudItem>
-                    <MudItem xs="8" sm="5">
+                    <MudItem xs="7" sm="5">
                         <MudTextField @bind-Value="_surname" Label="Last name" Variant="Variant.Outlined" Immediate="true" Required="true"
                                       RequiredError="Enter your last name." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateSurname))"
                                       MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("family-name")" />
