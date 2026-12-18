@@ -40,7 +40,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       syntax (multi-valued, integers, large integers, booleans, timestamps as dates, DN pickers, binary as hex, SIDs and
       GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
-- [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
+- [~] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
 - [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
 - [ ] Verify a new recovery email or phone number with a code before saving it
 - [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
@@ -120,6 +120,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
+- [ ] Authenticator apps: S4U write of pwmOtpSecret and broker fallback, DPAPI key and files under ProgramData, PWM-written
+      pwmOtpSecret values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
 
 ## Follow-ups
 
