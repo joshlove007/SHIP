@@ -75,12 +75,14 @@ ADUC replacement:
       (attribute changes, linked values added and removed, the object's SHIP activity) and an Activity page with filters and CSV
 - [~] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M): common tasks and custom
       permissions on OUs, exact preview, apply as the admin with a recheck on concurrent changes, taking delegations back; with A40
-      basics (a Permissions tab decoding owner and DACL, risky entries highlighted) and A41 basics (an effective access estimate)
+      basics (a Permissions tab decoding owner and DACL, risky entries highlighted) and A41 basics (an effective access estimate);
+      a Helpdesk preset granting exactly what SHIP's helpdesk does, as its settings are
 
 PWM parity:
 - [~] B1 Helpdesk module and B2 caller verification (M + M): a helpdesk group helps users in chosen OUs (search, a limited
       card, reset password, unlock, clear questions, reset authenticator) as itself (S4U), after checking the caller by an
-      emailed code, their authenticator app or their security questions; set-password links (manager approval is a later method)
+      emailed code, their authenticator app or their security questions; set-password links (manager approval is a later method);
+      the user gets a security notice naming the helpdesk user, and new passwords follow the user's own fine-grained policy
 - [ ] B7 Forced enrollment and profile completeness at sign-in (S-M)
 - [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
       repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
@@ -223,6 +225,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       writes (then a helpdesk account resetting a password, unlocking, joining a computer, reading LAPS and BitLocker keys), the DACL
       written with only the DACL SD flag (owner and SACL unchanged), a concurrent ADUC change between read and write, a
       non-canonical DACL, an OU with a DC moved into it, removing delegations, tokenGroups as a delegated admin, events 7530 to 7535
+- [ ] Helpdesk with the rest of wave 5: the Helpdesk preset applied to a helpdesk group on a user OU, then as a member of it (S4U)
+      a search, a code by email, a generated, a typed and a link reset (must change at next sign-in honored, AD's own refusal of a
+      weak typed password), an unlock, clearing answers kept in pwmResponseSet and resetting an authenticator kept in an attribute;
+      a user with a fine-grained policy (longer minimum length) getting a generated password the DC accepts and the checklist
+      showing its rules; each notice arriving naming the helpdesk user; the Activity page and the user's History tab showing
+      the helpdesk actions and the notices with Actor and Targets; events 7560 to 7580
 
 ## Follow-ups
 
