@@ -70,9 +70,12 @@ public abstract class AdminPageBase : ComponentBase
     }
 
     /// <summary>Asks for a fresh sign-in before starting something the broker would refuse with an older one. False when it can't go ahead now.</summary>
-    private protected async Task<bool> EnsureRecentSignInAsync(bool required)
+    private protected Task<bool> EnsureRecentSignInAsync(bool required) => EnsureRecentSignInAsync(required ? Capabilities?.RecentSignInUntil : DateTimeOffset.MaxValue);
+
+    /// <summary>The same, for actions with their own recent sign-in limit (showing LAPS passwords and BitLocker keys): <paramref name="until"/> is when the session stops counting as recent.</summary>
+    private protected async Task<bool> EnsureRecentSignInAsync(DateTimeOffset? until)
     {
-        if (!required || HasRecentSignIn)
+        if (until is { } recent && recent > Time.GetUtcNow())
         {
             return true;
         }

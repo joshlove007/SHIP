@@ -834,6 +834,68 @@ img.ship-avatar {
   overflow-wrap: anywhere;
 }
 
+.ship-secret {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+}
+
+.ship-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.ship-secret-value {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: .5rem .75rem;
+  border-radius: 10px;
+  background: var(--mud-palette-background);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 1rem;
+  letter-spacing: .04em;
+  overflow-wrap: anywhere;
+}
+
+.ship-secret-value.masked {
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-bitlocker-keys {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ship-bitlocker-key {
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  padding: 1rem 0;
+}
+
+.ship-bitlocker-key + .ship-bitlocker-key {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-bitlocker-key-head code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.ship-bitlocker-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .75rem;
+}
+
+.ship-bitlocker-search > .mud-input-control {
+  flex: 1 1 14rem;
+}
+
 .ship-admin-gate {
   text-align: center;
 }

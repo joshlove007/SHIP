@@ -201,6 +201,46 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Computer_pages_offer_laps_and_bitlocker_without_ever_rendering_a_secret()
+    {
+        const string password = "V3ry-Secret-Laps!";
+        const string recovery = "111111-222222-333333-444444-555555-666666-777777-888888";
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var now = DateTimeOffset.UtcNow;
+        portal.Directory.SetWindowsLaps(FakeDirectory.WorkstationId, "Administrator", password, now.AddDays(-1), now.AddDays(29));
+        portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("1a2b3c4d-1111-2222-3333-444455556666"), now.AddDays(-30), recovery);
+        portal.Directory.SetWindowsLaps(FakeDirectory.DomainControllerId, "Administrator", password, now, now.AddDays(30));
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var laps = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=laps"));
+        var bitLocker = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=bitlocker"));
+        var found = WebUtility.HtmlDecode(await GetAsync("/admin/computers/bitlocker?id=1a2b3c4d"));
+        var notAnId = WebUtility.HtmlDecode(await GetAsync("/admin/computers/bitlocker?id=1a2b"));
+        var dc = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.DomainControllerId:D}?tab=laps"));
+        var computers = await GetAsync("/admin/computers");
+
+        Assert.Contains("Show password", laps, StringComparison.Ordinal);
+        Assert.Contains("Expire now", laps, StringComparison.Ordinal);
+        Assert.Contains("Windows LAPS", laps, StringComparison.Ordinal);
+        Assert.Contains("1A2B3C4D-1111-2222-3333-444455556666", bitLocker, StringComparison.Ordinal);
+        Assert.Contains("Show recovery key", bitLocker, StringComparison.Ordinal);
+        Assert.Contains("1A2B3C4D-1111-2222-3333-444455556666", found, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.WorkstationId:D}?tab=bitlocker\"", found, StringComparison.Ordinal);
+        Assert.Contains("Enter the first 8 characters of the key ID", notAnId, StringComparison.Ordinal);
+        Assert.Contains("never shows LAPS passwords of domain controllers", dc, StringComparison.Ordinal);
+        Assert.DoesNotContain("Show password", dc, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/computers/bitlocker\"", computers, StringComparison.Ordinal);
+        Assert.All(new[] { laps, bitLocker, found, dc }, page =>
+        {
+            Assert.DoesNotContain(password, page, StringComparison.Ordinal);
+            Assert.DoesNotContain(recovery, page, StringComparison.Ordinal);
+        });
+        Assert.DoesNotContain(portal.Directory.RequestedAttributes, name => name is "msLAPS-Password" or "msLAPS-EncryptedPassword" or "ms-Mcs-AdmPwd" or "msFVE-RecoveryPassword");
+    }
+
+    [Fact]
     public async Task Users_opened_as_objects_land_on_their_own_page()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

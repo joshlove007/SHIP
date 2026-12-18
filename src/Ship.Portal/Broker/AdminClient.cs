@@ -129,6 +129,27 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
         return result;
     }
 
+    public Task<BrokerResult<AdminLapsStatus>> GetLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLapsStatus>(AdminSecretOperations.Laps, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    /// <summary>The LAPS password, for showing it once; callers keep it only while it's on screen.</summary>
+    public Task<BrokerResult<AdminLapsPassword>> RevealLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLapsPassword>(AdminSecretOperations.RevealLaps, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    public Task<BrokerResult<AdminLapsStatus>> ExpireLapsAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLapsStatus>(AdminSecretOperations.ExpireLaps, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    public Task<BrokerResult<AdminBitLockerKeyList>> GetBitLockerKeysAsync(ClaimsPrincipal user, Guid computer, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminBitLockerKeyList>(AdminSecretOperations.BitLockerKeys, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(computer)), cancellationToken);
+
+    /// <summary>A BitLocker recovery password, for showing it once; callers keep it only while it's on screen.</summary>
+    public Task<BrokerResult<AdminBitLockerPassword>> RevealBitLockerAsync(ClaimsPrincipal user, Guid computer, Guid key, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminBitLockerPassword>(AdminSecretOperations.RevealBitLocker,
+            new AdminBitLockerKeyRequest(ShipClaims.ToSessionRequest(user), Target(computer), Target(key)), cancellationToken);
+
+    public Task<BrokerResult<AdminBitLockerKeyList>> FindBitLockerKeysAsync(ClaimsPrincipal user, string keyId, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminBitLockerKeyList>(AdminSecretOperations.FindBitLocker, new AdminBitLockerSearchRequest(ShipClaims.ToSessionRequest(user), keyId), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).

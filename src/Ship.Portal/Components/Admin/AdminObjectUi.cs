@@ -49,6 +49,18 @@ internal static class AdminObjectUi
         _ => "Unknown",
     };
 
+    /// <summary>Why SHIP won't show <paramref name="what"/> ("LAPS passwords", "BitLocker recovery keys") for a computer.</summary>
+    public static string RevealNote(AdminRevealState state, string what) => state switch
+    {
+        AdminRevealState.TurnedOff => $"Showing {what} is turned off on this broker.",
+        AdminRevealState.Critical => $"SHIP never shows {what} of domain controllers.",
+        AdminRevealState.Protected => $"This computer is protected (adminCount=1), and actions on protected accounts are turned off on this broker, so SHIP doesn't show its {what}.",
+        _ => string.Empty,
+    };
+
+    /// <summary>A BitLocker key ID the way the recovery screen shows it, in upper case.</summary>
+    public static string KeyId(Guid? keyId) => keyId?.ToString("D").ToUpperInvariant() ?? "Unknown";
+
     /// <summary>The first RDN's value, unescaped: <c>CN=Smith\, Ann,OU=Staff,...</c> gives <c>Smith, Ann</c>.</summary>
     public static string DnName(string distinguishedName)
     {

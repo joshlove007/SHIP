@@ -79,6 +79,12 @@ else
                     case "memberof":
                         <MemberOfPanel TargetId="summary.Id" TargetName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
                         break;
+                    case "laps":
+                        <LapsPanel ComputerId="summary.Id" IsProtected="summary.IsProtected" />
+                        break;
+                    case "bitlocker":
+                        <BitLockerPanel ComputerId="summary.Id" />
+                        break;
                     case "attributes":
                         <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
                         break;
@@ -126,6 +132,12 @@ else
             if (kind is AdminObjectKind.Group or AdminObjectKind.Computer or AdminObjectKind.Contact or AdminObjectKind.ServiceAccount)
             {
                 tabs.Add(("memberof", "Member of"));
+            }
+
+            if (kind == AdminObjectKind.Computer)
+            {
+                tabs.Add(("laps", "LAPS"));
+                tabs.Add(("bitlocker", "BitLocker"));
             }
 
             tabs.Add(("attributes", "All attributes"));

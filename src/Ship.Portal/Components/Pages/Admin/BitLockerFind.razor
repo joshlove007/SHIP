@@ -1,0 +1,163 @@
+@page "/admin/computers/bitlocker"
+@implements IDisposable
+
+<ShipPageTitle Text="Find a BitLocker recovery key · Directory admin" />
+
+<MudButton Href="/admin/computers" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">Computers</MudButton>
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Find a BitLocker recovery key</MudText>
+    <MudText Class="mud-text-secondary">
+        Someone is looking at a BitLocker recovery screen? Enter the first 8 characters of the key ID it shows (or the whole ID)
+        to find the computer and its recovery password.
+    </MudText>
+</div>
+
+<MudPaper Outlined="true" Class="pa-4 mb-4">
+    <form @onsubmit="SearchAsync" class="ship-bitlocker-search">
+        <MudTextField T="string" @bind-Value="_input" Label="Key ID" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="40" Immediate="true"
+                      HelperText="For example 1A2B3C4D" Error="@(_inputError is not null)" ErrorText="@_inputError" AutoFocus="true"
+                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search" Disabled="_loading">
+            @(_loading ? "Searching…" : "Find")
+        </MudButton>
+    </form>
+</MudPaper>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+}
+else if (Results is { } results && ResultsFor == Normalized(Id))
+{
+    <MudPaper Outlined="true" Class="pa-6">
+        <BitLockerKeyList Keys="results.Keys" RecentSignInUntil="results.RecentSignInUntil" ShowComputer="true"
+                          EmptyText="@($"No recovery key you can see has an ID starting with {ResultsFor}.")" />
+        @if (results.Truncated)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">More keys match than SHIP lists. Enter the whole key ID to narrow it down.</MudText>
+        }
+    </MudPaper>
+}
+else if (_loading)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Searching…</MudText>
+    </MudStack>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "id")]
+    public string? Id { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session. Never the recovery passwords.
+    [PersistentState]
+    public AdminBitLockerKeyList? Results { get; set; }
+
+    [PersistentState]
+    public string? ResultsFor { get; set; }
+
+    private string? _input;
+    private string? _inputError;
+    private string? _error;
+    private bool _loading;
+    private int _generation;
+    private string? _requested;
+
+    protected override void OnInitialized() => _input = Id;
+
+    protected override Task OnParametersSetAsync()
+    {
+        var query = Normalized(Id);
+        if (query == _requested)
+        {
+            return Task.CompletedTask;
+        }
+
+        _input = Id;
+        if (_requested is null && query is not null && Results is not null && ResultsFor == query)
+        {
+            _requested = query;
+            return Task.CompletedTask;
+        }
+
+        return LoadAsync(query);
+    }
+
+    private async Task LoadAsync(string? query)
+    {
+        var generation = ++_generation;
+        _requested = query;
+        Results = null;
+        ResultsFor = null;
+        _error = null;
+        _inputError = Id is { Length: > 0 } && query is null ? KeyIdHelp : null;
+        _loading = query is not null;
+        if (query is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.FindBitLockerKeysAsync(user, query, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Results = value;
+                ResultsFor = query;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private const string KeyIdHelp = "Enter the first 8 characters of the key ID (0 to 9 and A to F), or the whole ID.";
+
+    private Task SearchAsync()
+    {
+        if (Normalized(_input) is not { } query)
+        {
+            _inputError = KeyIdHelp;
+            return Task.CompletedTask;
+        }
+
+        _inputError = null;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", query), replace: false);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The key ID as the broker takes it: 8 hex characters or a whole ID, braces optional, in upper case; null otherwise.</summary>
+    private static string? Normalized(string? text)
+    {
+        text = text?.Trim();
+        if (text is { Length: > 1 } && text[0] == '{' && text[^1] == '}')
+        {
+            text = text[1..^1];
+        }
+
+        return text switch
+        {
+            { Length: 8 } when text.All(char.IsAsciiHexDigit) => text.ToUpperInvariant(),
+            not null when Guid.TryParseExact(text, "D", out var guid) => guid.ToString("D").ToUpperInvariant(),
+            _ => null,
+        };
+    }
+
+    public void Dispose() => _generation++;
+}

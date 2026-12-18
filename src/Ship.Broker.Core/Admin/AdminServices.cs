@@ -7,7 +7,7 @@ namespace Ship.Broker.Core.Admin;
 
 internal static class AdminServices
 {
-    /// <summary>The directory admin console. The host registers an <see cref="IAdminDirectory"/>.</summary>
+    /// <summary>The directory admin console. The host registers an <see cref="IAdminDirectory"/>, <see cref="IAdminObjectDirectory"/> and <see cref="IAdminSecretsDirectory"/>.</summary>
     public static IServiceCollection AddAdmin(this IServiceCollection services, IConfiguration policy)
     {
         services.AddBrokerPolicy<AdminPolicy>(policy, AdminPolicy.SectionName);
@@ -34,6 +34,13 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminAttributesOperation>();
         services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
+        services.AddSingleton<AdminSecretGate>();
+        services.AddSingleton<IBrokerOperation, AdminLapsOperation>();
+        services.AddSingleton<IBrokerOperation, AdminLapsRevealOperation>();
+        services.AddSingleton<IBrokerOperation, AdminLapsExpireOperation>();
+        services.AddSingleton<IBrokerOperation, AdminBitLockerKeysOperation>();
+        services.AddSingleton<IBrokerOperation, AdminBitLockerRevealOperation>();
+        services.AddSingleton<IBrokerOperation, AdminBitLockerFindOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }

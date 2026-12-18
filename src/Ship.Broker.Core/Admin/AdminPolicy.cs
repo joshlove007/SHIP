@@ -15,7 +15,10 @@ namespace Ship.Broker.Core.Admin;
 ///   "AllowProtectedAccounts": true,
 ///   "AllowAttributeEditing": true,
 ///   "ReadOnlyAttributes": [],
-///   "HiddenAttributes": [ "employeeNumber" ]
+///   "HiddenAttributes": [ "employeeNumber" ],
+///   "AllowLapsReveal": true,
+///   "AllowBitLockerReveal": true,
+///   "RevealMaxSignInAge": "00:15:00"
 /// }
 /// </code>
 /// </example>
@@ -63,13 +66,32 @@ public sealed class AdminPolicy : IValidatableObject
 
     /// <summary>
     /// Attributes whose values the group, computer and OU pages and the All attributes tab never read or show, for example
-    /// ones holding personal data. Passwords, LAPS passwords, BitLocker keys, security answers and authenticator secrets are never read anyway.
-    /// Default: none.
+    /// ones holding personal data. Passwords, security answers and authenticator secrets are never read anyway, and LAPS passwords and
+    /// BitLocker keys only by their own Show buttons (which skip hidden attributes too). Default: none.
     /// </summary>
-    [Display(Name = "Hidden attributes", Description = "Never read or shown on the group, computer and OU pages or in the All attributes tab, for example attributes holding personal data. Passwords, LAPS passwords, BitLocker keys, security answers and authenticator secrets are never read anyway.", GroupName = "All attributes", Order = 60)]
+    [Display(Name = "Hidden attributes", Description = "Never read or shown on the group, computer and OU pages or in the All attributes tab, for example attributes holding personal data. Passwords, security answers and authenticator secrets are never read anyway, and LAPS passwords and BitLocker keys only by their own Show buttons on computer pages, which leave hidden attributes out too.", GroupName = "All attributes", Order = 60)]
     [SettingEditor(SettingEditor.LdapAttribute)]
     [MaxLength(200)]
     public IReadOnlyList<string> HiddenAttributes { get; set; } = [];
+
+    /// <summary>
+    /// Lets admins show a computer's Windows LAPS (or legacy LAPS) password on its page. Active Directory's permissions still
+    /// decide who can read it, and each time it's shown is recorded. Default: on.
+    /// </summary>
+    [Display(Name = "Show LAPS passwords", Description = "Lets admins show a computer's local administrator password from Windows LAPS or legacy LAPS. Active Directory's own permissions still decide who can read it, and every time it's shown is recorded in the event log.", GroupName = "LAPS and BitLocker", Order = 70)]
+    public bool AllowLapsReveal { get; set; } = true;
+
+    /// <summary>
+    /// Lets admins show BitLocker recovery passwords stored for a computer. Active Directory's permissions still decide who can
+    /// read them, and each time one is shown is recorded. Default: on.
+    /// </summary>
+    [Display(Name = "Show BitLocker recovery keys", Description = "Lets admins show the BitLocker recovery passwords stored for a computer. Active Directory's own permissions still decide who can read them, and every time one is shown is recorded in the event log.", GroupName = "LAPS and BitLocker", Order = 80)]
+    public bool AllowBitLockerReveal { get; set; } = true;
+
+    /// <summary>Showing a LAPS password or a BitLocker recovery key needs a sign-in at most this old. Default: 15 minutes.</summary>
+    [Display(Name = "Recent sign-in to show them", Description = "Showing a LAPS password or a BitLocker recovery key needs a sign-in at most this old. Older sessions are sent through sign-in again first.", GroupName = "LAPS and BitLocker", Order = 90)]
+    [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
+    public TimeSpan RevealMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 
     /// <summary>
     /// What the broker reads to decide what's allowed (protected, critical, which object it is). Hiding one would make

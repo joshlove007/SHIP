@@ -1,0 +1,121 @@
+@inherits AdminPageBase
+@implements IDisposable
+@* BitLocker recovery keys (IDs and dates) with Show recovery key for each: asked from the broker on click, audited there, one
+   shown at a time and dropped after 30 seconds. *@
+
+@if (Keys.Count == 0)
+{
+    <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
+        <MudIcon Icon="@Icons.Material.Outlined.Key" Size="Size.Large" Color="Color.Default" />
+        <MudText>@EmptyText</MudText>
+    </MudStack>
+}
+else
+{
+    <ul class="ship-bitlocker-keys">
+        @foreach (var key in Keys)
+        {
+            var shown = _shown.Value is { } value && value.Key == key.Id ? value.RecoveryPassword : null;
+            <li class="ship-bitlocker-key">
+                <div class="ship-bitlocker-key-head">
+                    <MudText Typo="Typo.subtitle1"><span class="mud-text-secondary">Key ID</span> <code>@AdminObjectUi.KeyId(key.KeyId)</code></MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        @if (ShowComputer)
+                        {
+                            <a href="@($"{AdminObjectUi.Href(key.Computer)}?tab=bitlocker")">@key.ComputerName</a><span> · </span>
+                        }
+                        Backed up @ShipText.DateTime(key.Added, "at an unknown time")
+                    </MudText>
+                </div>
+                @if (key.Reveal == AdminRevealState.Allowed)
+                {
+                    <SecretField Label="Recovery password" Value="@shown" ShowText="Show recovery key" Copied="Recovery password copied."
+                                 Busy="@(_revealing == key.Id)" Enabled="@(_revealing is null)" OnShow="() => RevealAsync(key)" OnHide="Hide" />
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@AdminObjectUi.RevealNote(key.Reveal, "BitLocker recovery keys")</MudText>
+                }
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<AdminBitLockerKey> Keys { get; set; } = [];
+
+    /// <summary>Until when the session counts as a recent sign-in for showing a key, from the list's answer.</summary>
+    [Parameter]
+    public DateTimeOffset? RecentSignInUntil { get; set; }
+
+    /// <summary>Name the computer each key belongs to, for keys found by ID.</summary>
+    [Parameter]
+    public bool ShowComputer { get; set; }
+
+    [Parameter]
+    public string EmptyText { get; set; } = "No recovery keys.";
+
+    private ShownSecret<AdminBitLockerPassword> _shown = default!;
+    private IReadOnlyList<AdminBitLockerKey>? _keys;
+    private Guid? _revealing;
+    private int _generation;
+
+    protected override void OnInitialized() => _shown = new ShownSecret<AdminBitLockerPassword>(Time, InvokeAsync);
+
+    // A new list (another computer, another search) drops what was shown and anything still on its way.
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_keys, Keys))
+        {
+            _keys = Keys;
+            _generation++;
+            _shown.Hide();
+            _revealing = null;
+        }
+    }
+
+    private async Task RevealAsync(AdminBitLockerKey key)
+    {
+        var generation = _generation;
+        if (_revealing is not null || !await EnsureRecentSignInAsync(RecentSignInUntil) || generation != _generation)
+        {
+            return;
+        }
+
+        _revealing = key.Id;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.RevealBitLockerAsync(user, key.Computer, key.Id, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value && value.Key == key.Id && value.Computer == key.Computer)
+            {
+                _shown.Show(value, StateHasChanged);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _revealing = null;
+            }
+        }
+    }
+
+    private void Hide() => _shown.Hide();
+
+    public void Dispose()
+    {
+        _generation++;
+        _shown.Dispose();
+    }
+}

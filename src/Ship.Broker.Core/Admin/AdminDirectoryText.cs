@@ -74,6 +74,14 @@ public static class AdminDirectoryText
                !(type.Equals("CN", StringComparison.OrdinalIgnoreCase) && DistinguishedNames.FirstValue(top).Equals("Configuration", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>The DN of an object's parent (everything after its first RDN), or null for a DN with one RDN.</summary>
+    public static string? ParentDn(string distinguishedName)
+    {
+        ArgumentNullException.ThrowIfNull(distinguishedName);
+        var parts = SplitRdns(distinguishedName);
+        return parts.Count > 1 && parts.All(part => part.Length > 0) ? string.Join(',', parts.Skip(1)) : null;
+    }
+
     /// <summary>Splits a DN into its RDNs at unescaped commas.</summary>
     internal static List<string> SplitRdns(string distinguishedName)
     {
