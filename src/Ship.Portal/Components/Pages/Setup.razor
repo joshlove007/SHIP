@@ -39,10 +39,10 @@
                 </MudText>
                 <MudStack Row="true" AlignItems="AlignItems.Start">
                     <MudTextField @bind-Value="_setupCodeInput" Label="Setup code" Placeholder="ABCD-EFGH-JKLM" Variant="Variant.Outlined"
-                                  Disabled="IsThrottled" OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock" Disabled="IsThrottled">Continue</MudButton>
+                                  OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock">Continue</MudButton>
                 </MudStack>
-                @if (IsThrottled)
+                @if (_throttled)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">Too many wrong codes from this address. Try again in a few minutes.</MudAlert>
                 }
@@ -87,41 +87,45 @@
         }
     </MudItem>
 
-    <MudItem xs="12" md="5">
-        <MudPaper Class="pa-6" Outlined="true">
-            <MudText Typo="Typo.h6" Class="mb-3">Broker</MudText>
-            @if (_status.IsConnected && _status.Hello is { } hello)
-            {
-                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
-                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
-                    <MudText><b>Connected</b></MudText>
-                </MudStack>
-                <MudSimpleTable Dense="true" Elevation="0">
-                    <tbody>
-                        <tr><td>Server</td><td>@hello.MachineName</td></tr>
-                        <tr><td>Domain</td><td>@(hello.DomainName ?? "unknown")</td></tr>
-                        <tr><td>Version</td><td>@hello.BrokerVersion</td></tr>
-                        <tr><td>Since</td><td>@_status.ConnectedAt?.ToLocalTime().ToString("g")</td></tr>
-                    </tbody>
-                </MudSimpleTable>
-            }
-            else
-            {
-                <MudStack Row="true" AlignItems="AlignItems.Center">
-                    @if (_command is not null)
-                    {
-                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
-                        <MudText>Waiting for the broker to connect…</MudText>
-                    }
-                    else
-                    {
-                        <MudIcon Icon="@Icons.Material.Outlined.CloudOff" Color="Color.Default" />
-                        <MudText>@(Trust.Current is null ? "No broker paired yet." : "The paired broker isn't connected right now.")</MudText>
-                    }
-                </MudStack>
-            }
-        </MudPaper>
-    </MudItem>
+    @* Broker details describe the internal network, so only someone who entered the setup code sees them. *@
+    @if (_unlocked)
+    {
+        <MudItem xs="12" md="5">
+            <MudPaper Class="pa-6" Outlined="true">
+                <MudText Typo="Typo.h6" Class="mb-3">Broker</MudText>
+                @if (_status.IsConnected && _status.Hello is { } hello)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
+                        <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                        <MudText><b>Connected</b></MudText>
+                    </MudStack>
+                    <MudSimpleTable Dense="true" Elevation="0">
+                        <tbody>
+                            <tr><td>Server</td><td>@hello.MachineName</td></tr>
+                            <tr><td>Domain</td><td>@(hello.DomainName ?? "unknown")</td></tr>
+                            <tr><td>Version</td><td>@hello.BrokerVersion</td></tr>
+                            <tr><td>Since</td><td>@_status.ConnectedAt?.ToLocalTime().ToString("g")</td></tr>
+                        </tbody>
+                    </MudSimpleTable>
+                }
+                else
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center">
+                        @if (_command is not null)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                            <MudText>Waiting for the broker to connect…</MudText>
+                        }
+                        else
+                        {
+                            <MudIcon Icon="@Icons.Material.Outlined.CloudOff" Color="Color.Default" />
+                            <MudText>@(Trust.Current is null ? "No broker paired yet." : "The paired broker isn't connected right now.")</MudText>
+                        }
+                    </MudStack>
+                }
+            </MudPaper>
+        </MudItem>
+    }
 </MudGrid>
 
 @code {
@@ -135,11 +139,10 @@
 
     private string Client => ClientAddress ?? "unknown";
 
-    private bool IsThrottled => SetupCode.IsThrottled(Client);
-
     private BrokerStatus _status = BrokerStatus.Disconnected;
     private string? _setupCodeInput;
     private bool _setupCodeError;
+    private bool _throttled;
     private bool _unlocked;
     private string? _channelUrl;
     private string? _command;
@@ -174,8 +177,10 @@
 
     private void Unlock()
     {
+        // The controls stay enabled; the service enforces the limit, so the page recovers on its own after the cooldown.
         _unlocked = SetupCode.Verify(_setupCodeInput, Client);
-        _setupCodeError = !_unlocked;
+        _throttled = !_unlocked && SetupCode.IsThrottled(Client);
+        _setupCodeError = !_unlocked && !_throttled;
         _setupCodeInput = null;
     }
 

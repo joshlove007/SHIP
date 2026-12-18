@@ -68,5 +68,7 @@ public class PortalPipelineTests
         var html = await client.GetStringAsync(new Uri("/setup", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Contains("Setup code", html, StringComparison.Ordinal);
+        // Broker details describe the internal network; they stay hidden until the setup code is entered.
+        Assert.DoesNotContain("No broker paired yet", html, StringComparison.Ordinal);
     }
 }
