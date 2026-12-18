@@ -66,12 +66,15 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 | `Ship__Hosting__DataPath` | `/config` | Where keys and settings are stored |
 | `Ship__Broker__ChannelPort` | `8443` | TLS port the broker connects to (`0` turns it off) |
 | `Ship__Broker__AdvertisedUrl` | none | Broker channel address as seen from the DC; pre-fills the setup page |
+| `Ship__EntraSignIn__PublicBaseUrl` | taken from each request | SHIP's public address (`https://passwords.example.com`), for the Entra redirect URI. See [docs/entra.md](docs/entra.md) |
+| `Ship__EntraSignIn__ClientSecretFile` | none | A file (Docker secret) with an Entra client secret, if you don't use the certificate SHIP creates |
 
 ## First-time setup
 
 1. Start the container and read the setup code from its log: `docker logs ship`.
 2. Open `/setup`, enter the code, and create a pairing command.
 3. Install the broker on a domain controller and run the pairing command there. See [docs/broker.md](docs/broker.md).
+4. Optional: set up Sign in with Microsoft. See [docs/entra.md](docs/entra.md).
 
 ## Building
 

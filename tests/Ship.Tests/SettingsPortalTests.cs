@@ -93,6 +93,19 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task Sign_in_with_Microsoft_shows_what_the_app_registration_needs()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/EntraSignIn", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("http://localhost/auth/entra/callback", page, StringComparison.Ordinal);
+        Assert.Contains("Certificate thumbprint", page, StringComparison.Ordinal);
+        Assert.Contains("/admin/settings/entra/certificate", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_unknown_section_says_so_and_offers_to_try_again()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

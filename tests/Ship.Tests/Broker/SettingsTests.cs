@@ -92,7 +92,7 @@ public class SettingsTests
 
         var overview = await GetAsync(session);
 
-        Assert.Equal(["Admin", "Registration", "Recovery", "SecurityQuestions", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
+        Assert.Equal(["Admin", "EntraSignIn", "Registration", "Recovery", "SecurityQuestions", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
         Assert.Equal(overview.Sections.Count, overview.Details.Count);
         Assert.Null(overview.Problem);
         Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);
@@ -103,14 +103,14 @@ public class SettingsTests
         Assert.Equal("SHIP Admins", group.Value!.Value.GetString());
         Assert.Equal("15 minutes", admin.Fields.Single(field => field.Key == "ProtectedActionMaxSignInAge").DefaultText);
 
-        var registration = overview.Details[1];
+        var registration = overview.Details.Single(section => section.Key == "Registration");
         var perHour = registration.Fields.Single(field => field.Key == "MaxPerHour");
         Assert.Equal(SettingKind.WholeNumber, perHour.Kind);
         Assert.Equal(new SettingRules(Minimum: 1, Maximum: 100_000), perHour.Rules);
         Assert.Equal("10", perHour.DefaultText);
         Assert.DoesNotContain(registration.Fields, field => field.Key is "IsAvailable" or "ConfigurationProblem" or "NormalizedUpnSuffix");
 
-        var recovery = overview.Details[2];
+        var recovery = overview.Details.Single(section => section.Key == "Recovery");
         var recoveryProfiles = recovery.Fields.Single(field => field.Key == "Profiles");
         Assert.Equal(SettingKind.GroupList, recoveryProfiles.Kind);
         Assert.Equal(SettingEditorKind.Group, recoveryProfiles.Fields!.Single(field => field.Key == "Groups").Editor);
@@ -118,7 +118,7 @@ public class SettingsTests
         Assert.Equal(SettingKind.Choice, recovery.Fields.Single(field => field.Key == "EmailCode").Kind);
         Assert.DoesNotContain(recovery.Fields, field => field.Key is "DefaultProfile" or "AllProfiles");
 
-        var questions = overview.Details[3];
+        var questions = overview.Details.Single(section => section.Key == "SecurityQuestions");
         Assert.Equal(SettingKind.TextList, questions.Fields.Single(field => field.Key == "Questions").Kind);
         Assert.Equal(SettingEditorKind.LdapAttribute, questions.Fields.Single(field => field.Key == "Attribute").Editor);
         Assert.DoesNotContain(questions.Fields, field => field.Key is "Pool" or "EffectiveQuestionsToAsk" or "ValidAttribute");

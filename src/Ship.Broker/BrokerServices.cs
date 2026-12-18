@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
@@ -22,13 +23,14 @@ internal static class BrokerServices
     {
         services.AddSingleton<ActiveDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
+        services.AddSingleton<IEntraDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
         services.AddSingleton<IQuestionsDirectory>(Instance);
         services.AddSingleton<IRecoveryDirectory>(Instance);
         services.AddSingleton<IProfileDirectory>(Instance);
         services.AddSingleton<IAdminDirectory>(Instance);
-        services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
+        services.AddSingleton<ISettingsDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();

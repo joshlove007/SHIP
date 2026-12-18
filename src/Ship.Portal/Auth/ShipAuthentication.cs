@@ -182,7 +182,7 @@ internal static class ShipAuthentication
             return Results.LocalRedirect(SignInPage("missing", target));
         }
 
-        var portalSessionId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var portalSessionId = NewPortalSessionId();
         var result = await broker.SignInWithPasswordAsync(username, password, portalSessionId, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
@@ -197,6 +197,13 @@ internal static class ShipAuthentication
             return Results.LocalRedirect(page);
         }
 
+        await CompleteSignInAsync(context, signIn, portalSessionId);
+        return Results.LocalRedirect(target);
+    }
+
+    /// <summary>Keeps the broker's ticket in the session cookie and starts tracking the session, however the user signed in.</summary>
+    internal static async Task CompleteSignInAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId)
+    {
         var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.Name, signIn.Account.SamAccountName),
@@ -210,8 +217,10 @@ internal static class ShipAuthentication
             CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         context.RequestServices.GetRequiredService<SessionActivity>().Start(portalSessionId);
-        return Results.LocalRedirect(target);
     }
+
+    /// <summary>A new, unguessable id for the browser session a sign-in will create.</summary>
+    internal static string NewPortalSessionId() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>Only paths on this site, so a crafted link can't send someone elsewhere after signing in.</summary>
     internal static string SafeReturnUrl(string? value) =>
@@ -220,7 +229,7 @@ internal static class ShipAuthentication
             ? value
             : "/";
 
-    private static string SignInPage(string? error, string returnUrl) =>
+    internal static string SignInPage(string? error, string returnUrl) =>
         $"{SignInPath}?error={Uri.EscapeDataString(error ?? BrokerErrorCodes.BrokerError)}" +
         (returnUrl == "/" ? string.Empty : $"&returnUrl={Uri.EscapeDataString(returnUrl)}");
 }

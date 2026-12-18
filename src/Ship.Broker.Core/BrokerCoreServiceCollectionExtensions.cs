@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
@@ -69,6 +70,7 @@ public static class BrokerCoreServiceCollectionExtensions
         // Features, one line each. Each binds its own policy.json section and registers its services and operations.
         services.AddPasswords();
         services.AddMail(policy);
+        services.AddEntraSignIn(policy);
         services.AddRegistration(policy);
         services.AddQuestions(policy);
         services.AddRecovery(policy);

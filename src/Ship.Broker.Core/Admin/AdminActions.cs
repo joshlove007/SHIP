@@ -61,7 +61,9 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         if ((alwaysNeedsRecentSignIn || user.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
         {
             return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
-                $"signed in {admin.Ticket.IssuedAt:u}, longer ago than the policy allows for this action");
+                admin.Ticket.SignedInAt is { } signedIn
+                    ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
+                    : "the session's sign-in time is unknown (Entra didn't send auth_time), so it doesn't count as recent");
         }
 
         if (check?.Invoke(admin, user) is { } failed)

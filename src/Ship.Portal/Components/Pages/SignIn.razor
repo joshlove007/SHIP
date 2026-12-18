@@ -3,6 +3,7 @@
 @inject BrokerHub Hub
 @inject RegistrationClient Registration
 @inject BrandingStore Branding
+@inject EntraSignInClient Entra
 
 <ShipPageTitle Text="Sign in" />
 
@@ -28,6 +29,20 @@
             <div class="ship-auth-alert ship-auth-alert-info" role="status">
                 SHIP can't reach the domain controller right now, so signing in won't work until it reconnects.
             </div>
+        }
+
+        @if (_entraEnabled)
+        {
+            <a class="ship-auth-microsoft" href="@EntraStartUrl">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
+                    <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+                    <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+                    <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+                    <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+                </svg>
+                Sign in with Microsoft
+            </a>
+            <div class="ship-auth-divider"><span>or use your username and password</span></div>
         }
 
         <form method="post" action="/auth/signin" class="ship-auth-form">
@@ -57,12 +72,14 @@
 
 @code {
     private bool _registrationOpen;
+    private bool _entraEnabled;
 
     protected override async Task OnInitializedAsync()
     {
         if (Hub.Status.IsConnected)
         {
             _registrationOpen = (await Registration.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
+            _entraEnabled = (await Entra.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
         }
     }
 
@@ -77,6 +94,11 @@
 
     private string ReturnUrl => ShipAuthentication.SafeReturnUrl(ReturnUrlQuery);
 
+    // A re-sign-in for a protected admin action makes Microsoft ask again too, so the sign-in time is fresh.
+    private string EntraStartUrl =>
+        $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(ReturnUrl)}" +
+        (Error == AdminErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
+
     private string? Message => Error switch
     {
         null or "" => null,
@@ -86,6 +108,14 @@
         BrokerErrorCodes.InvalidSession => "Your session has ended. Please sign in again.",
         AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired => "For your security, sign in again to continue.",
         "missing" => "Enter your username and password.",
+        EntraErrorCodes.Disabled => "Sign in with Microsoft isn't available right now. Use your username and password.",
+        EntraErrorCodes.InvalidToken => "Your Microsoft sign-in couldn't be verified. Try again.",
+        EntraErrorCodes.NoAccount => "Your Microsoft account isn't linked to an account that can sign in here. Use your username and password, or ask an administrator.",
+        EntraErrorCodes.MfaRequired => "This sign-in needs multifactor authentication. Sign in with Microsoft again and complete the extra verification.",
+        EntraErrorCodes.KeysUnavailable => "SHIP couldn't reach Microsoft to check your sign-in. Try again shortly, or use your username and password.",
+        EntraPortalErrors.Expired => "That sign-in with Microsoft took too long or was started in another tab. Try again.",
+        EntraPortalErrors.Cancelled => "Sign in with Microsoft was cancelled.",
+        EntraPortalErrors.Failed => "Microsoft couldn't complete the sign-in. Try again, or use your username and password.",
         _ => "Something went wrong while signing you in. Try again.",
     };
 }
