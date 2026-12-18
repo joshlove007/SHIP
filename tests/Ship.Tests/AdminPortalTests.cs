@@ -17,6 +17,17 @@ public class AdminPortalTests
     private static AdminObjectSummary Listed(Guid id, string name, bool enabled = true) =>
         new(id, AdminObjectKind.User, name, $"CN={name},OU=Staff,DC=example,DC=test", "example.test/Staff", Enabled: enabled);
 
+    [Theory]
+    [InlineData("1A2B3C4D", "1a2b3c4d", true)]
+    [InlineData("1A2B3C4D", "{1a2b3c4d}", true)]
+    [InlineData("1A2B3C4D", "5E6F7A8B", false)]
+    [InlineData("1A2B3C4D", null, false)]
+    public void Find_with_the_key_already_in_the_address_looks_it_up_again(string query, string? currentId, bool again)
+    {
+        // Navigating to the same address changes nothing, so after a failed lookup Find would never retry.
+        Assert.Equal(again, Ship.Portal.Components.Pages.Admin.BitLockerFind.SearchesAgain(query, currentId));
+    }
+
     [Fact]
     public void A_container_selection_is_emptied_for_another_view_and_frozen_while_one_loads_or_after_one_failed()
     {
