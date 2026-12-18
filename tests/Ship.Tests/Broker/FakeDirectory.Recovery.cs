@@ -43,8 +43,17 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
     public async Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken) =>
         ToRecovery(await FindBySidAsync(sid, cancellationToken));
 
+    /// <summary>When set, a reset is applied but then fails the way a lost LDAP response would.</summary>
+    public bool LoseResetResponses { get; set; }
+
     public Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)
     {
+        if (LoseResetResponses)
+        {
+            ChangedPasswords[account.Sid] = newPassword;
+            throw new TimeoutException("The server didn't answer.");
+        }
+
         if (newPassword.Length < Policy.MinimumLength)
         {
             return Task.FromResult(PasswordResetOutcome.Rejected);
