@@ -1,0 +1,244 @@
+@inject AdminClient Admin
+@inject IDialogService Dialogs
+
+@* Deletes an object after showing what goes with it and having the admin type its name. An OU with objects inside needs a
+   second confirmation with the count. Protection from accidental deletion is cleared as a step of its own. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.DeleteForever" Color="Color.Error" />
+            <MudText Typo="Typo.h6">Delete @Target.Name?</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        @if (_preview is not { } preview)
+        {
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true">
+                    @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+                </MudAlert>
+            }
+            else
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                    <MudText>Checking what goes with it…</MudText>
+                </MudStack>
+            }
+        }
+        else
+        {
+            <form id="ship-delete-form" @onsubmit="DeleteAsync" @onsubmit:preventDefault="true">
+                @if (_error is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+                }
+
+                <MudText Typo="Typo.subtitle2" Class="mb-1">What's lost</MudText>
+                <ul class="ship-delete-losses mb-3">
+                    <li>@AdminObjectUi.Label(preview.Target.Kind) <b>@preview.Target.Name</b> in @preview.Target.Location</li>
+                    @if (preview.MemberOfCount > 0)
+                    {
+                        <li>@Count(preview.MemberOfCount, "group membership")</li>
+                    }
+                    @if (preview.MemberCount is > 0 and var members)
+                    {
+                        <li>@Count(members, "member") lose this group</li>
+                    }
+                    @if (preview.ChildCount is > 0 and var children)
+                    {
+                        <li>@(preview.ChildCountTruncated ? $"More than {Count(children, "object")}" : Count(children, "object")) inside it</li>
+                    }
+                </ul>
+
+                @if (preview.RecycleBinEnabled == true)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">The AD Recycle Bin is on, so it can be restored with its attributes and memberships for a while.</MudAlert>
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Filled" Dense="true" Class="mb-3">
+                        @(preview.RecycleBinEnabled == false
+                            ? "The AD Recycle Bin is off. This can't be undone: re-creating it gives a new object with a new SID, and its memberships and permissions are gone for good."
+                            : "SHIP can't tell whether the AD Recycle Bin is on. Assume this can't be undone.")
+                    </MudAlert>
+                }
+
+                @if (preview.ProtectedFromDeletion == true)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                        It's protected from accidental deletion. If it really should go, clear that first; it's recorded on its own.
+                        <div class="mt-2">
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.LockOpen"
+                                       Disabled="_busy" OnClick="ClearProtectionAsync">Clear protection</MudButton>
+                        </div>
+                    </MudAlert>
+                }
+                else if (preview.Blocker is { } blocker)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@blocker</MudAlert>
+                }
+
+                @if (CanDelete)
+                {
+                    <MudTextField @bind-Value="_confirm" Label="@($"Type {preview.ConfirmText} to confirm")" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                    @if (preview.ChildCount is > 0 and var inside)
+                    {
+                        <MudCheckBox T="bool" @bind-Value="_subtree" Color="Color.Error" Dense="true" Disabled="_busy" Class="mt-2"
+                                     Label="@($"Also delete the {Count(inside, "object")} inside it")" />
+                        @if (_subtree)
+                        {
+                            <MudTextField @bind-Value="_count" Label="How many objects are inside? Type the number to confirm" Variant="Variant.Outlined" Immediate="true"
+                                          Disabled="_busy" InputMode="InputMode.numeric" Class="mt-2"
+                                          HelperText="If something inside can't be deleted, what came before it may already be gone." />
+                        }
+                    }
+                    @if (preview.NeedsRecentSignIn)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">This needs a recent sign-in.</MudText>
+                    }
+                }
+            </form>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="_busy">Cancel</MudButton>
+        @if (CanDelete)
+        {
+            <MudButton ButtonType="ButtonType.Submit" form="ship-delete-form" Variant="Variant.Filled" Color="Color.Error" Disabled="@(!Confirmed)">
+                @(_busy ? "Deleting…" : "Delete")
+            </MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>Answers the page acts on (navigate, reload) close the dialog with the result; others are shown here.</summary>
+    private static readonly HashSet<string> PageErrors =
+    [
+        BrokerErrorCodes.InvalidSession,
+        AdminErrorCodes.ReauthenticationRequired,
+        AdminErrorCodes.NotAdmin,
+        AdminErrorCodes.ConsoleDisabled,
+        AdminErrorCodes.NotFound,
+    ];
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public AdminObjectSummary Target { get; set; } = default!;
+
+    private AdminDeletePreview? _preview;
+    private string? _confirm;
+    private string? _count;
+    private bool _subtree;
+    private bool _busy;
+    private string? _error;
+
+    private bool HasChildren => _preview?.ChildCount > 0;
+
+    private bool CanDelete => _preview is { Blocker: null };
+
+    private bool Confirmed => !_busy && _preview is { } preview && CanDelete &&
+                              string.Equals(_confirm?.Trim(), preview.ConfirmText, StringComparison.OrdinalIgnoreCase) &&
+                              (!HasChildren || (_subtree && int.TryParse(_count?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count) && count == preview.ChildCount));
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        var result = await Admin.GetDeletePreviewAsync(Principal, Target.Id, CancellationToken.None);
+        if (result.Value is { } preview && preview.Target.Id == Target.Id)
+        {
+            _preview = preview;
+        }
+        else if (PageErrors.Contains(result.ErrorCode ?? string.Empty))
+        {
+            Dialog.Close(DialogResult.Ok(new BrokerResult<AdminLifecycleResult>(null, result.ErrorCode, result.ErrorMessage)));
+        }
+        else
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task ClearProtectionAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync(
+                "Clear protection from accidental deletion?",
+                $"{Target.Name} can then be moved and deleted by anyone Active Directory allows to. This needs a recent sign-in and is recorded.",
+                yesText: "Clear protection", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Admin.ClearDeletionProtectionAsync(Principal, Target.Id, CancellationToken.None);
+            if (result.Value is { } preview && preview.Target.Id == Target.Id)
+            {
+                _preview = preview;
+            }
+            else if (PageErrors.Contains(result.ErrorCode ?? string.Empty))
+            {
+                Dialog.Close(DialogResult.Ok(new BrokerResult<AdminLifecycleResult>(null, result.ErrorCode, result.ErrorMessage)));
+            }
+            else
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (!Confirmed || _preview is not { } preview)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Admin.DeleteAsync(Principal, Target.Id, _confirm!.Trim(), HasChildren && _subtree, HasChildren ? preview.ChildCount : null, CancellationToken.None);
+            if (result.Value is not null || PageErrors.Contains(result.ErrorCode ?? string.Empty))
+            {
+                Dialog.Close(DialogResult.Ok(result));
+                return;
+            }
+
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            if (result.ErrorCode is AdminLifecycleErrorCodes.ConfirmationMismatch or AdminLifecycleErrorCodes.NotEmpty or AdminLifecycleErrorCodes.ProtectedFromDeletion)
+            {
+                // Something changed since the preview: show it as it is now, and confirm again.
+                var reread = await Admin.GetDeletePreviewAsync(Principal, Target.Id, CancellationToken.None);
+                if (reread.Value is { } fresh && fresh.Target.Id == Target.Id)
+                {
+                    _preview = fresh;
+                    _count = null;
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Count(int count, string what) => count == 1 ? $"1 {what}" : $"{count} {what}s";
+}

@@ -54,7 +54,7 @@ internal sealed partial class FakeDirectory : IQueryDirectory
         return Task.FromResult(new AdminEntryPage([.. matches.Take(search.MaxEntries).Select(item => ToEntry(item, search.Attributes, int.MaxValue))], matches.Count > search.MaxEntries));
     }
 
-    public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken)
+    public Task<AdminChangeOutcome> BulkMoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken)
     {
         AdminCalls.Add($"move {target} to {newParent} by {admin.SamAccountName}");
         if (NextMoveOutcome is { } forced)

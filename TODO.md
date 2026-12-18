@@ -55,7 +55,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 ## Next up (wave 4 candidates, best value first)
 
 ADUC replacement:
-- [ ] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
+- [~] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
 - [~] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M): New menus, wizards with
       ADUC-style names and live uniqueness checks, AdminTemplates in Settings (computer "who may join" is a follow-up)
 - [~] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
@@ -167,6 +167,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root
+- [ ] Copy, rename, move and delete as a delegated admin: copy with the add as the admin (disabled, then password with
+      0000052D removing it again, then the enable swap), UPN-in-use (000021C8) and sAMAccountName clashes on the add, implicit
+      UPN clashes, msDS-parentdistname with the extended DN control, modify DN by `<GUID=...>` for rename and move, a move
+      refused by "Protect from accidental deletion", clearing that flag (DACL-only write keeps owner and SACL; ADUC's deny
+      DeleteChild on the parent stays), tree delete of a small OU and of a computer with BitLocker recovery information, the
+      broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
 
 ## Follow-ups
 

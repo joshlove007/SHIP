@@ -20,7 +20,7 @@ public interface IQueryDirectory
     /// Moves the object to another container, keeping its name: <paramref name="relativeName"/> is its current RDN
     /// (<c>CN=Ann Example</c>) and <paramref name="newParent"/> the container's DN, both as read from the directory.
     /// </summary>
-    Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken);
+    Task<AdminChangeOutcome> BulkMoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken);
 }
 
 /// <summary>A query as the directory runs it, over the whole domain. <see cref="LdapFilter"/> is built and escaped by the broker.</summary>

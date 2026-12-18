@@ -335,7 +335,7 @@ public class AdminObjectTests
         Assert.False(attributes["memberOf"].IsWritable);
         Assert.Contains("back link", attributes["memberOf"].ReadOnlyReason, StringComparison.Ordinal);
         Assert.False(attributes["objectSid"].IsWritable);
-        Assert.Contains("renaming", attributes["cn"].ReadOnlyReason, StringComparison.Ordinal);
+        Assert.Contains("Rename", attributes["cn"].ReadOnlyReason, StringComparison.Ordinal);
         Assert.True(attributes["canonicalName"].IsLoaded);
         Assert.False(attributes["tokenGroups"].IsLoaded);
         Assert.False(attributes["unicodePwd"].IsLoaded);

@@ -217,7 +217,7 @@ internal sealed partial class BulkActions(
                 return objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
                     [new AdminModification("member", add ? [] : member, add ? member : [])], permissive: true, cancellationToken);
             case AdminBulkAction.Move:
-                return moves.MoveAsync(admin.Account, evaluation.Id, AdminDirectoryText.SplitRdns(entry!.DistinguishedName)[0], target.Container!.DistinguishedName, cancellationToken);
+                return moves.BulkMoveAsync(admin.Account, evaluation.Id, AdminDirectoryText.SplitRdns(entry!.DistinguishedName)[0], target.Container!.DistinguishedName, cancellationToken);
             case AdminBulkAction.SetAttribute:
                 return objects.Directory.ModifyAsync(admin.Account, evaluation.Id, evaluation.Edit!.Modifications, permissive: false, cancellationToken);
             default:

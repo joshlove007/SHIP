@@ -15,7 +15,7 @@ internal sealed partial class ActiveDirectory : IQueryDirectory
         Task.Run(() => AsUser(admin, connection =>
             SearchEntries(connection, _baseDn.Value, search.LdapFilter, SearchScope.Subtree, [.. search.Attributes], search.MaxEntries)), cancellationToken);
 
-    public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken) =>
+    public Task<AdminChangeOutcome> BulkMoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
             try

@@ -90,6 +90,8 @@ public class DevHarness
             ["AdminTemplates:Templates:1:Kind"] = "Group",
             ["AdminTemplates:Templates:1:DefaultOu"] = "OU=Groups,DC=example,DC=test",
             ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
+            // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
+            ["AdminLifecycle:AllowSubtreeDelete"] = "true",
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
@@ -122,6 +124,16 @@ public class DevHarness
             "111111-222222-333333-444444-555555-666666-777777-888888");
         // The Queries page finds a locked-out user, an expiring password, an old Windows, an inactive account and so on.
         portal.Directory.AddQuerySamples(DateTimeOffset.UtcNow);
+        // Ann has details a copy takes (Copy on her page), and an empty OU and a small one can be deleted.
+        var ann = portal.Directory.Object(FakeDirectory.Ann.Summary.Id);
+        ann.Values["title"] = ["Engineer"];
+        ann.Values["department"] = ["IT"];
+        ann.Values["l"] = ["Springfield"];
+        ann.Values["profilePath"] = [@"\\files\profiles\ann.example"];
+        ann.Values["manager"] = [FakeDirectory.JoshAsTarget.DistinguishedName];
+        portal.Directory.AddOu("OU=Empty," + FakeDirectory.DomainDn, protectedFromDeletion: true);
+        portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
+        portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));

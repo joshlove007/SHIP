@@ -1,0 +1,509 @@
+@page "/admin/users/{Id:guid}/copy"
+@inject BrokerClient Broker
+@inject ClientAddress Client
+@inject PasswordAttemptLimiter Limiter
+
+<ShipPageTitle Text="@($"Copy {Template?.Source.Name ?? "user"} · Directory admin")" />
+
+<MudButton Href="@($"/admin/users/{Id:D}")" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">
+    @(Template?.Source.Name ?? "Back")
+</MudButton>
+
+<div class="ship-copy-user">
+    <PageHeader Icon="@Icons.Material.Outlined.PersonAddAlt" Title="Copy user">
+        A new user who starts out like @(Template?.Source.Name ?? "this user"): the same groups, OU, company details and profile paths.
+        Nothing that belongs to one person is copied.
+    </PageHeader>
+
+    @if (_result is { } result)
+    {
+        <MudPaper Class="pa-6" Outlined="true">
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+                @result.Name (@result.SamAccountName) was created@(result.Enabled ? " and can sign in" : ", disabled").
+                @if (result.Groups.Count > 0)
+                {
+                    <span> Added to @result.Groups.Count(group => group.Done) of @result.Groups.Count group@(result.Groups.Count == 1 ? null : "s").</span>
+                }
+            </MudAlert>
+            @if (result.Warning is { } warning)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-4">@warning</MudAlert>
+            }
+            @foreach (var group in result.Groups.Where(group => !group.Done))
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">Not added to @group.Name: @ShipText.Describe(group.ErrorCode, group.ErrorMessage)</MudAlert>
+            }
+            <MudButton Href="@($"/admin/users/{result.Id:D}")" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward" Class="mt-2">
+                Open @result.Name
+            </MudButton>
+        </MudPaper>
+    }
+    else if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else if (Template is not { } template)
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Loading…</MudText>
+        </MudStack>
+    }
+    else
+    {
+        <form @onsubmit="CreateAsync" @onsubmit:preventDefault="true">
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+            }
+
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Name</MudText>
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="5">
+                        <MudTextField T="string" Value="_givenName" ValueChanged="OnGivenNameChanged" Label="First name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64" AutoFocus="true" />
+                    </MudItem>
+                    <MudItem xs="12" sm="2">
+                        <MudTextField T="string" Value="_initials" ValueChanged="OnInitialsChanged" Label="Initials" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="6" />
+                    </MudItem>
+                    <MudItem xs="12" sm="5">
+                        <MudTextField T="string" Value="_surname" ValueChanged="OnSurnameChanged" Label="Last name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" Value="_name" ValueChanged="OnNameChanged" Label="Full name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64"
+                                      Required="true" HelperText="The name in Active Directory (CN)." />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" Value="_displayName" ValueChanged="OnDisplayNameChanged" Label="Display name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="256" />
+                    </MudItem>
+                    <MudItem xs="12">
+                        <div class="ship-upn-row">
+                            <MudTextField T="string" Value="_logonName" ValueChanged="OnLogonNameChanged" Label="Sign-in name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                          MaxLength="64" Required="true" UserAttributes="@NoAutofill" />
+                            <MudSelect T="string" @bind-Value="_suffix" Label="Suffix" Variant="Variant.Outlined" Disabled="_busy" Dense="true">
+                                @foreach (var suffix in template.UpnSuffixes)
+                                {
+                                    <MudSelectItem T="string" Value="suffix">@($"@{suffix}")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </div>
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField T="string" Value="_sam" ValueChanged="OnSamChanged" Label="Name (pre-Windows 2000)" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                      MaxLength="20" Required="true" UserAttributes="@NoAutofill" HelperText="The username. Up to 20 characters." />
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Where</MudText>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                    <MudIcon Icon="@Icons.Material.Outlined.FolderSpecial" Size="Size.Small" aria-hidden="true" />
+                    <MudText>@(_container is { } container ? Path(container) : "No OU chosen yet")</MudText>
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Disabled="_busy" OnClick="ChooseContainerAsync">Change…</MudButton>
+                </MudStack>
+            </MudPaper>
+
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Password</MudText>
+                <MudTextField @bind-Value="_password" Label="Password" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                              InputType="@(_show ? InputType.Text : InputType.Password)" Class="ship-admin-password"
+                              Adornment="Adornment.End" AdornmentIcon="@(_show ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                              AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _show = !_show"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" Class="mt-1" Disabled="_busy" OnClick="Generate">Generate</MudButton>
+                <PasswordChecklist Check="Check" Class="mb-3" OnRetry="LoadPolicyAsync" />
+
+                <MudCheckBox T="bool" Value="_mustChange" ValueChanged="OnMustChangeChanged" Color="Color.Primary" Dense="true" Disabled="_busy"
+                             Label="User must change the password at next sign-in" />
+                <MudCheckBox T="bool" Value="_neverExpires" ValueChanged="OnNeverExpiresChanged" Color="Color.Primary" Dense="true" Disabled="_busy"
+                             Label="Password never expires" />
+                <MudCheckBox T="bool" @bind-Value="_disabled" Color="Color.Primary" Dense="true" Disabled="_busy" Label="Keep the account disabled" />
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">
+                    The account is created disabled and only turned on once its password is set.
+                </MudText>
+            </MudPaper>
+
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Copied from @template.Source.Name</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    Change or untick anything the new user shouldn't get. %username% becomes the new username.
+                    Names, email, phone numbers, the password, recovery email and phone, security questions, authenticator app and photos are never copied.
+                </MudText>
+                @if (_fields.Count == 0)
+                {
+                    <MudText Typo="Typo.body2">@template.Source.Name has none of the details a copy takes.</MudText>
+                }
+                @foreach (var field in _fields)
+                {
+                    <div class="ship-copy-field">
+                        <MudCheckBox T="bool" @bind-Value="field.Included" Color="Color.Primary" Dense="true" Disabled="_busy"
+                                     UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = $"Copy {field.Label}" })" />
+                        @if (field.IsLink)
+                        {
+                            <div class="ship-copy-link">
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary">@field.Label</MudText>
+                                <MudText>@string.Join(", ", field.Values.Select(value => value.Text))</MudText>
+                            </div>
+                        }
+                        else
+                        {
+                            <MudStack Spacing="1" Class="flex-grow-1">
+                                @for (var i = 0; i < field.Texts.Count; i++)
+                                {
+                                    var index = i;
+                                    <MudTextField T="string" Value="field.Texts[index]" ValueChanged="value => { field.Texts[index] = value ?? string.Empty; }" Label="@field.Label"
+                                                  Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="@(_busy || !field.Included)" />
+                                }
+                            </MudStack>
+                        }
+                    </div>
+                }
+            </MudPaper>
+
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Groups</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    The groups @template.Source.Name is in that you can see. New users also start in Domain Users.
+                    @(template.GroupsTruncated ? $" {template.Source.Name} is in more groups than a copy takes; add the rest afterwards." : null)
+                </MudText>
+                @if (_groups.Count == 0)
+                {
+                    <MudText Typo="Typo.body2">No groups.</MudText>
+                }
+                else
+                {
+                    <div class="ship-chips">
+                        @foreach (var group in _groups.ToList())
+                        {
+                            <MudChip T="string" Icon="@Icons.Material.Outlined.Groups" OnClose="() => RemoveGroup(group)" Class="ma-0"
+                                     title="@group.DistinguishedName">@group.Name@(group.IsProtected ? " (protected)" : null)</MudChip>
+                        }
+                    </div>
+                }
+            </MudPaper>
+
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(!CanSubmit)">
+                @if (_busy)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    <span>Creating…</span>
+                }
+                else
+                {
+                    <span>Create user</span>
+                }
+            </MudButton>
+        </form>
+    }
+</div>
+
+@code {
+    private static readonly Dictionary<string, object?> NoAutofill = new() { ["autocomplete"] = "off", ["spellcheck"] = "false", ["autocapitalize"] = "none" };
+
+    private sealed class CopyField(AdminCopyValue value)
+    {
+        public string Name { get; } = value.Name;
+
+        public string Label { get; } = value.Label;
+
+        public bool IsLink { get; } = value.IsLink;
+
+        public IReadOnlyList<AdminAttributeValue> Values { get; } = value.Values;
+
+        public List<string> Texts { get; } = [.. value.Values.Select(item => item.Text)];
+
+        public bool Included { get; set; } = true;
+    }
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [PersistentState]
+    public AdminUserCopyTemplate? Template { get; set; }
+
+    private List<CopyField> _fields = [];
+    private List<AdminObjectSummary> _groups = [];
+    private AdminObjectSummary? _container;
+    private AdminUserCopyResult? _result;
+    private PasswordPolicy? _policy;
+    private string? _loadError;
+    private string? _error;
+    private bool _busy;
+    private int _version;
+    private Guid? _prepared;
+
+    private string? _givenName;
+    private string? _initials;
+    private string? _surname;
+    private string? _name;
+    private string? _displayName;
+    private string? _logonName;
+    private string? _suffix;
+    private string? _sam;
+    private string? _password;
+    private bool _show;
+    private bool _mustChange = true;
+    private bool _neverExpires;
+    private bool _disabled;
+    private bool _nameEdited;
+    private bool _displayNameEdited;
+    private bool _samEdited;
+
+    private PasswordCheck Check => new(_policy, _password, _sam, _displayName, ForSomeoneElse: true) { AsksTwice = false };
+
+    private bool CanSubmit => !_busy && Template is not null && _container is not null && Check.AllMet &&
+                              !string.IsNullOrWhiteSpace(_name) && !string.IsNullOrWhiteSpace(_logonName) && _suffix is not null && !string.IsNullOrWhiteSpace(_sam);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Template?.Source.Id == Id)
+        {
+            Prepare(Template);
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private Task ReloadAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        // Each load gets a number; an answer for an older one (another user, or this one asked for again) is dropped.
+        var id = Id;
+        var version = ++_version;
+        Template = null;
+        _result = null;
+        _loadError = null;
+        _error = null;
+        var principal = await GetUserAsync();
+        var result = await Admin.GetCopyTemplateAsync(principal, id, CancellationToken.None);
+        if (version != _version || id != Id)
+        {
+            return;
+        }
+
+        if (result.Value is { } template && template.Source.Id == id)
+        {
+            Template = template;
+            Prepare(template);
+        }
+        else if (!TryHandleSessionError(principal, result.ErrorCode))
+        {
+            _loadError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    /// <summary>Fills the form from the template once per user shown; a new user starts with empty names.</summary>
+    private void Prepare(AdminUserCopyTemplate template)
+    {
+        if (_prepared == template.Source.Id)
+        {
+            return;
+        }
+
+        _prepared = template.Source.Id;
+        _fields = [.. template.Attributes.Select(value => new CopyField(value))];
+        _groups = [.. template.Groups];
+        _container = template.Container;
+        _suffix = template.UpnSuffix ?? template.UpnSuffixes.FirstOrDefault();
+        _givenName = _initials = _surname = _name = _displayName = _logonName = _sam = _password = null;
+        _nameEdited = _displayNameEdited = _samEdited = false;
+        _mustChange = true;
+        _neverExpires = _disabled = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _policy is null)
+        {
+            await LoadPolicyAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadPolicyAsync() => _policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+
+    private void OnGivenNameChanged(string? value)
+    {
+        _givenName = value;
+        SuggestNames();
+    }
+
+    private void OnInitialsChanged(string? value)
+    {
+        _initials = value;
+        SuggestNames();
+    }
+
+    private void OnSurnameChanged(string? value)
+    {
+        _surname = value;
+        SuggestNames();
+    }
+
+    private void OnNameChanged(string? value)
+    {
+        _name = value;
+        _nameEdited = !string.IsNullOrWhiteSpace(value);
+        if (!_displayNameEdited)
+        {
+            _displayName = value;
+        }
+    }
+
+    private void OnDisplayNameChanged(string? value)
+    {
+        _displayName = value;
+        _displayNameEdited = !string.IsNullOrWhiteSpace(value);
+    }
+
+    private void OnLogonNameChanged(string? value)
+    {
+        _logonName = value;
+        if (!_samEdited)
+        {
+            // Like ADUC: the pre-Windows 2000 name follows the sign-in name until it's changed by hand.
+            var logon = value?.Trim() ?? string.Empty;
+            _sam = logon[..Math.Min(logon.Length, 20)];
+        }
+    }
+
+    private void OnSamChanged(string? value)
+    {
+        _sam = value;
+        _samEdited = !string.IsNullOrWhiteSpace(value);
+    }
+
+    // A password that never expires can't be required to change at next sign-in, so the two exclude each other.
+    private void OnMustChangeChanged(bool value)
+    {
+        _mustChange = value;
+        _neverExpires &= !value;
+    }
+
+    private void OnNeverExpiresChanged(bool value)
+    {
+        _neverExpires = value;
+        _mustChange &= !value;
+    }
+
+    // Like ADUC: the full name follows first name, initials and last name until it's changed by hand.
+    private void SuggestNames()
+    {
+        if (_nameEdited)
+        {
+            return;
+        }
+
+        var initials = _initials?.Trim().TrimEnd('.');
+        _name = string.Join(' ', new[] { _givenName?.Trim(), initials is { Length: > 0 } ? initials + "." : null, _surname?.Trim() }.Where(part => !string.IsNullOrEmpty(part)));
+        if (!_displayNameEdited)
+        {
+            _displayName = _name;
+        }
+    }
+
+    private void Generate()
+    {
+        _password = PasswordGenerator.Generate(_policy ?? new PasswordPolicy(0, true, 0, TimeSpan.Zero, null), _sam ?? string.Empty, _displayName ?? string.Empty);
+        _show = true;
+    }
+
+    private async Task ChooseContainerAsync()
+    {
+        var principal = await GetUserAsync();
+        var dialog = await Dialogs.ShowAsync<ContainerPickerDialog>("Where the new user goes", new DialogParameters<ContainerPickerDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.Title, "Where the new user goes" },
+            { x => x.ActionText, "Choose" },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: AdminObjectSummary container })
+        {
+            _container = container;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (!CanSubmit || Template is not { } template || _container is not { } container)
+        {
+            return;
+        }
+
+        var needsRecentSignIn = template.Source.IsProtected || _groups.Any(group => group.IsProtected) ||
+                                _fields.Any(field => field.Included && string.Equals(field.Name, "scriptPath", StringComparison.OrdinalIgnoreCase));
+        if (!await EnsureRecentSignInAsync(needsRecentSignIn))
+        {
+            return;
+        }
+
+        _error = null;
+        if (!Limiter.TryAcquire(Client.Value))
+        {
+            _error = ShipText.TooManyAttempts;
+            return;
+        }
+
+        var id = Id;
+        _busy = true;
+        try
+        {
+            var principal = await GetUserAsync();
+            var request = new AdminUserCopyRequest(
+                ShipClaims.ToSessionRequest(principal),
+                template.Source.Id.ToString("D"),
+                container.Id.ToString("D"),
+                _name!.Trim(),
+                _givenName?.Trim(),
+                _initials?.Trim(),
+                _surname?.Trim(),
+                _displayName?.Trim(),
+                _sam!.Trim(),
+                $"{_logonName!.Trim()}@{_suffix}",
+                _password!,
+                _mustChange,
+                _neverExpires,
+                _disabled,
+                [.. _fields.Where(field => field.Included).Select(field => new AdminCopyField(field.Name,
+                    field.IsLink ? [.. field.Values.Select(value => value.Link?.ToString("D") ?? string.Empty)] : [.. field.Texts.Where(text => !string.IsNullOrWhiteSpace(text))]))
+                    .Where(field => field.Values.Count > 0)],
+                [.. _groups.Select(group => group.Id.ToString("D"))]);
+            var result = await Admin.CopyUserAsync(principal, request, CancellationToken.None);
+            if (result.Value is { } created)
+            {
+                _password = null;
+                if (id == Id)
+                {
+                    _result = created;
+                }
+                else
+                {
+                    Snackbar.Add($"{created.Name} was created.", Severity.Success);
+                }
+            }
+            else if (!TryHandleSessionError(principal, result.ErrorCode) && id == Id)
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void RemoveGroup(AdminObjectSummary group)
+    {
+        if (!_busy)
+        {
+            _groups.Remove(group);
+        }
+    }
+
+    private static string Path(AdminObjectSummary item) => item.Kind == AdminObjectKind.Domain ? item.Name : $"{item.Location}/{item.Name}";
+}

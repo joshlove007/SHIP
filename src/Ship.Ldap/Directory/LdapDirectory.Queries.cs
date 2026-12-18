@@ -12,6 +12,6 @@ internal sealed partial class LdapDirectory : IQueryDirectory
     public Task<AdminEntryPage> SearchAsync(DirectoryAccount admin, QuerySearch search, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();
 
-    public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken) =>
+    public Task<AdminChangeOutcome> BulkMoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();
 }

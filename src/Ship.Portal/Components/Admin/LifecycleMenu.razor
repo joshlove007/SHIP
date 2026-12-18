@@ -1,0 +1,126 @@
+@inherits AdminPageBase
+
+@* Copy (users), rename, move and delete for the object a page shows, in one menu. The broker checks everything again;
+   this only leaves out what SHIP would refuse anyway. *@
+
+@if (Offered)
+{
+    <MudMenu @ref="_menu" Label="More" Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowDropDown"
+             AriaLabel="@($"More actions for {Target.Name}")" Disabled="Disabled" AnchorOrigin="Origin.BottomLeft" TransformOrigin="Origin.TopLeft">
+        @if (Target.Kind == AdminObjectKind.User)
+        {
+            <MudMenuItem Icon="@Icons.Material.Outlined.ContentCopy" Href="@($"/admin/users/{Target.Id:D}/copy")">Copy…</MudMenuItem>
+        }
+        <MudMenuItem Icon="@Icons.Material.Outlined.DriveFileRenameOutline" OnClick="RenameAsync">Rename…</MudMenuItem>
+        <MudMenuItem Icon="@Icons.Material.Outlined.DriveFileMove" OnClick="MoveAsync">Move…</MudMenuItem>
+        <MudMenuItem Icon="@Icons.Material.Outlined.Delete" IconColor="Color.Error" OnClick="DeleteAsync">Delete…</MudMenuItem>
+    </MudMenu>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminObjectSummary Target { get; set; } = default!;
+
+    /// <summary>For users: their names, to start the rename dialog from.</summary>
+    [Parameter]
+    public AdminUserDetails? User { get; set; }
+
+    [Parameter]
+    public bool IsCritical { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    /// <summary>Raised after a rename or move, so the page reads the object again.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private MudMenu? _menu;
+
+    // The menu otherwise stays open behind the dialog until the whole action is done.
+    private async Task CloseMenuAsync()
+    {
+        if (_menu is not null)
+        {
+            await _menu.CloseMenuAsync();
+        }
+    }
+
+    // Objects SHIP never changes, and protected ones where the policy turns that off, get no menu at all.
+    private bool Offered => !IsCritical && Capabilities?.DirectoryObjects != false &&
+                            Target.Kind is not (AdminObjectKind.Domain or AdminObjectKind.Other) &&
+                            (!Target.IsProtected || Capabilities?.AllowProtectedAccounts != false);
+
+    private async Task RenameAsync()
+    {
+        await CloseMenuAsync();
+        var target = Target;
+        if (!await EnsureRecentSignInAsync(required: target.IsProtected))
+        {
+            return;
+        }
+
+        var principal = await GetUserAsync();
+        var dialog = await Dialogs.ShowAsync<RenameDialog>("Rename", new DialogParameters<RenameDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.Target, target },
+            { x => x.User, User },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: BrokerResult<AdminObjectDetails> result })
+        {
+            return;
+        }
+
+        if (result.Value is not null)
+        {
+            Snackbar.Add($"{target.Name} was renamed.", Severity.Success);
+            await OnChanged.InvokeAsync();
+        }
+        else if (!TryHandleSessionError(principal, result.ErrorCode))
+        {
+            Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task MoveAsync()
+    {
+        await CloseMenuAsync();
+        if (await MoveObjectsAsync([Target]))
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        await CloseMenuAsync();
+        var target = Target;
+        if (!await EnsureRecentSignInAsync(required: target.IsProtected))
+        {
+            return;
+        }
+
+        var principal = await GetUserAsync();
+        var dialog = await Dialogs.ShowAsync<DeleteDialog>($"Delete {target.Name}", new DialogParameters<DeleteDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.Target, target },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: BrokerResult<AdminLifecycleResult> result })
+        {
+            return;
+        }
+
+        if (ReportLifecycle(principal, result, $"{target.Name} was deleted."))
+        {
+            // The page showed something that's gone: go to where it was (the users list for users).
+            Navigation.NavigateTo(target.Kind == AdminObjectKind.User ? "/admin/users" : "/admin/browse", replace: true);
+        }
+        else if (result.ErrorCode == AdminErrorCodes.NotFound)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+}
