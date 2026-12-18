@@ -17,7 +17,8 @@ public sealed class RecoveryProgress(TimeProvider timeProvider)
     private readonly Dictionary<string, State> _states = new(StringComparer.Ordinal);
 
     /// <param name="UsedPwmAnswers">The security answers that were checked are in PWM's format.</param>
-    public sealed record State(bool Email, bool Questions, bool UsedPwmAnswers, DateTimeOffset ExpiresAt);
+    /// <param name="CorrectAnswers">How many security answers were checked right (the most at once), so a profile that needs more can tell.</param>
+    public sealed record State(bool Email, bool Questions, bool UsedPwmAnswers, DateTimeOffset ExpiresAt, int CorrectAnswers = 0);
 
     public State Get(string portalSessionId, string sid)
     {
@@ -29,7 +30,8 @@ public sealed class RecoveryProgress(TimeProvider timeProvider)
     }
 
     /// <summary>Adds what was just proven, and keeps the progress for at least <paramref name="keepUntil"/> (or <see cref="Lifetime"/>).</summary>
-    public State Record(string portalSessionId, string sid, bool email = false, bool questions = false, bool usedPwmAnswers = false, DateTimeOffset? keepUntil = null)
+    public State Record(
+        string portalSessionId, string sid, bool email = false, bool questions = false, bool usedPwmAnswers = false, DateTimeOffset? keepUntil = null, int correctAnswers = 0)
     {
         var now = timeProvider.GetUtcNow();
         var key = Key(portalSessionId, sid);
@@ -37,7 +39,8 @@ public sealed class RecoveryProgress(TimeProvider timeProvider)
         {
             var current = _states.TryGetValue(key, out var existing) && existing.ExpiresAt > now ? existing : new State(false, false, false, now + Lifetime);
             var expires = keepUntil is { } until && until > current.ExpiresAt ? until : current.ExpiresAt;
-            var state = new State(current.Email || email, current.Questions || questions, current.UsedPwmAnswers || usedPwmAnswers, expires);
+            var state = new State(
+                current.Email || email, current.Questions || questions, current.UsedPwmAnswers || usedPwmAnswers, expires, Math.Max(current.CorrectAnswers, correctAnswers));
             if (_states.ContainsKey(key) || _states.Count < MaxTracked || Prune(now))
             {
                 _states[key] = state;

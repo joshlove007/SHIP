@@ -16,6 +16,7 @@ public sealed partial class RecoveryResetOperation(
     RecoveryProgress progress,
     RecoveryThrottle throttle,
     ResetTokenService tokens,
+    Questions.SecurityQuestions questions,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
 {
     public const string InvalidTokenMessage = "This reset has expired or was already used. Start again to get a new code.";
@@ -61,7 +62,8 @@ public sealed partial class RecoveryResetOperation(
 
             // The token says what was proven to get it; the profile may have changed since (another profile now matches, or
             // its requirements were raised). Those proofs must still be enough on their own, or recovery starts over.
-            if (profile.Next(grant.EmailProven, grant.QuestionsProven, emailPossible: false, questionsPossible: false) != RecoveryStep.Done)
+            var answersSuffice = profile.AnswersSuffice(grant.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
+            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false) != RecoveryStep.Done)
             {
                 tokens.Spend(grant);
                 spent = true;

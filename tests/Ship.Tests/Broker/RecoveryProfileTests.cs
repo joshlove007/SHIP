@@ -428,6 +428,29 @@ public class RecoveryProfileTests
     }
 
     [Fact]
+    public async Task A_reset_token_earned_with_fewer_right_answers_than_the_profile_now_needs_is_refused()
+    {
+        QuestionsOnly();
+        _policy["SecurityQuestions:QuestionsToAsk"] = "3";
+        _policy["Recovery:CorrectAnswersRequired"] = "1";
+        _policy["Recovery:Profiles:0:Name"] = "Kids";
+        _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Off";
+        _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        _policy["Recovery:Profiles:0:CorrectAnswersRequired"] = "3";
+        var asked = await QuestionsAsync("josh.lovelace");
+        var first = asked[0];
+        var token = Step(await AnswerAsync("josh.lovelace", asked, question => question == first ? OwnAnswers[question] : "no idea")).ResetToken!;
+
+        // One right answer was enough where Josh was; the profile he's under now needs all three.
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        var reset = await ResetAsync(token);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
     public async Task An_admin_profile_lets_protected_accounts_recover_with_a_code_and_their_answers()
     {
         AdminProfile(allowProtected: true);

@@ -111,6 +111,12 @@ public sealed class RecoveryProfile : IValidatableObject
             [nameof(MinimumOptionalMethods)]);
     }
 
+    /// <summary>How many right answers this profile needs when <paramref name="asked"/> questions are asked: at least one, at most all.</summary>
+    public int CorrectAnswersNeeded(int asked) => Math.Clamp(CorrectAnswersRequired, 1, Math.Max(1, asked));
+
+    /// <summary>Whether <paramref name="correctAnswers"/> right answers (with <paramref name="asked"/> asked now) are enough for this profile.</summary>
+    public bool AnswersSuffice(int correctAnswers, int asked) => correctAnswers > 0 && correctAnswers >= CorrectAnswersNeeded(asked);
+
     /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
     public RecoveryStep Next(bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible)
     {

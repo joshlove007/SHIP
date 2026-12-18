@@ -54,7 +54,7 @@ public sealed partial class RecoveryAnswerOperation(
             typed.TryAdd(answer.Question, answer.Answer);
         }
 
-        var (reason, format) = await CheckAsync(candidate, match, typed, input.PortalSessionId, cancellationToken);
+        var (reason, format, correct) = await CheckAsync(candidate, match, typed, input.PortalSessionId, cancellationToken);
         if (reason is not null)
         {
             LogAnswersRefused(logger, candidate?.Account.SamAccountName ?? login, reason);
@@ -63,13 +63,13 @@ public sealed partial class RecoveryAnswerOperation(
         }
 
         var account = candidate!.Account;
-        var state = progress.Record(input.PortalSessionId, account.Sid, questions: true, usedPwmAnswers: format == ResponseFormat.Pwm);
+        var state = progress.Record(input.PortalSessionId, account.Sid, questions: true, usedPwmAnswers: format == ResponseFormat.Pwm, correctAnswers: correct);
         LogAnswersAccepted(logger, account.SamAccountName, match.Profile!.Name, format == ResponseFormat.Pwm ? "PWM" : "SHIP");
         return await flow.ContinueAsync(request, candidate, match.Profile, state, input.PortalSessionId, cancellationToken);
     }
 
-    /// <summary>Null when the answers are right, otherwise why not (for the event log).</summary>
-    private async Task<(string? Reason, ResponseFormat Format)> CheckAsync(
+    /// <summary>Null when the answers are right, otherwise why not (for the event log); and how many were right.</summary>
+    private async Task<(string? Reason, ResponseFormat Format, int Correct)> CheckAsync(
         RecoveryAccount? candidate, RecoveryMatch match, Dictionary<string, string> typed, string portalSessionId, CancellationToken cancellationToken)
     {
         var policy = questions.Policy;
@@ -101,18 +101,18 @@ public sealed partial class RecoveryAnswerOperation(
         {
             // Hash as much as a real check would, so a refusal takes as long as wrong answers.
             questions.SpendDecoyWork(typed.Count);
-            return (reason, ResponseFormat.Ship);
+            return (reason, ResponseFormat.Ship, 0);
         }
 
         var (questionsAsked, format) = asked!.Value;
         var correct = questions.CountCorrect(questionsAsked, typed);
         // At least one, whatever the policy says: zero would let any answers through.
-        var needed = Math.Clamp(profile!.CorrectAnswersRequired, 1, questionsAsked.Count);
+        var needed = profile!.CorrectAnswersNeeded(questionsAsked.Count);
         var account = candidate!.Account;
         if (correct >= needed && questionsAsked.All(response => typed.ContainsKey(response.Question)))
         {
             throttle.Reset(account.Sid);
-            return (null, format);
+            return (null, format, correct);
         }
 
         if (throttle.RecordFailure(account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
@@ -124,7 +124,7 @@ public sealed partial class RecoveryAnswerOperation(
             }
         }
 
-        return ($"wrong answers ({correct} of {questionsAsked.Count} right, {needed} needed)", format);
+        return ($"wrong answers ({correct} of {questionsAsked.Count} right, {needed} needed)", format, 0);
     }
 
     [LoggerMessage(EventId = 6101, Level = LogLevel.Information, Message = "Security answers accepted for {Account} (recovery profile '{Profile}', stored in {Format} format).")]

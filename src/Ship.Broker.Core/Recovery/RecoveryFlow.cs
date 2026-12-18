@@ -57,17 +57,19 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
         ArgumentNullException.ThrowIfNull(state);
         var account = candidate.Account;
         var canUseEmail = CanUseEmail(candidate, profile);
-        var next = profile.Next(state.Email, state.Questions, canUseEmail, questionsPossible: true);
+        // Answers only count when enough of them were right for this profile (it may have changed since they were checked).
+        var questionsProven = state.Questions && profile.AnswersSuffice(state.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
+        var next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: true);
         (IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)? asked = null;
         if (next == RecoveryStep.Questions && (asked = await QuestionsAsync(candidate, profile, cancellationToken)) is null)
         {
-            next = profile.Next(state.Email, state.Questions, canUseEmail, questionsPossible: false);
+            next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: false);
         }
 
         switch (next)
         {
             case RecoveryStep.Done:
-                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, state.Questions);
+                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0);
                 progress.Record(portalSessionId, account.Sid, keepUntil: expiresAt);
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
             case RecoveryStep.Questions:
