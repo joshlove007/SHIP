@@ -15,8 +15,8 @@ namespace Ship.Broker.Core.AdminCreate;
 /// Events 7250 to 7257 (never a password or an attribute value).
 /// </summary>
 public sealed partial class AdminObjectCreation(
-    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, IAdminAccountDirectory accounts, AdminPasswordScreen passwords,
-    ILogger<AdminObjectCreation> logger) : IDisposable
+    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, IAdminAccountDirectory accounts, AdminAccountLocks locks,
+    AdminPasswordScreen passwords, ILogger<AdminObjectCreation> logger) : IDisposable
 {
     private const string FailedMessage = "The directory couldn't create it. The broker's event log has the details.";
 
@@ -129,6 +129,9 @@ public sealed partial class AdminObjectCreation(
         {
             AdminChangeOutcome outcome;
             string step;
+            // The new user exists from the add on, so its password, the permission check and its flags are done with the
+            // account locked, like a reset: "User cannot change password" can't be turned on between the check and the write.
+            using var held = user is null ? null : await locks.EnterAsync(id, CancellationToken.None);
             if (user is not null)
             {
                 step = "setting the password";

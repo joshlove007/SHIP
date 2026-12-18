@@ -73,6 +73,11 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 
-    private byte[]? UserSid(Guid user) =>
-        _objects.FirstOrDefault(item => item.Id == user)?.Text("objectSid") is { } sid ? SidBytes(sid) : null;
+    /// <summary>Group SIDs in a user's token, beyond their own SID.</summary>
+    public Dictionary<Guid, List<string>> TokenGroups { get; } = [];
+
+    private List<byte[]>? UserSid(Guid user) =>
+        _objects.FirstOrDefault(item => item.Id == user)?.Text("objectSid") is { } sid
+            ? [SidBytes(sid), .. TokenGroups.GetValueOrDefault(user, []).Select(SidBytes)]
+            : null;
 }

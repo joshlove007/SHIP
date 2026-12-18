@@ -961,7 +961,8 @@ Besides users, the console has:
     reads it back; if its own entries aren't what it wrote (someone wrote over it at the same moment), it starts again from
     a fresh read, up to 3 times, and otherwise reports a conflict. Protecting a new object or OU from accidental deletion
     and clearing that protection write the same way. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
-    shows as on when any entry denies Everyone, SELF, Authenticated Users or the user's own SID the right, inherited ones
+    shows as on when any entry denies Everyone, SELF, Authenticated Users, the user's own SID or one of their groups
+    (tokenGroups, read with the broker's rights; when that can't be read the option shows as unknown) the right, inherited ones
     included, and that counts denies of all extended rights (no object type) and of full control too, or when no such
     entry allows it at all (Windows refuses what nothing allows); if clearing it would leave such an
     entry SHIP doesn't remove (an inherited one, one that also covers other rights, or one for Authenticated Users),

@@ -748,7 +748,7 @@ public class AdminAccountTests
     }
 
     [Fact]
-    public async Task A_deny_for_the_users_own_sid_or_no_allow_at_all_reads_as_cannot_change_password()
+    public async Task A_deny_for_the_user_or_one_of_their_groups_or_no_allow_at_all_reads_as_cannot_change_password()
     {
         var annSid = SidText(_directory.Object(Ann).Text("objectSid")!);
         var allowSelf = Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self);
@@ -760,11 +760,16 @@ public class AdminAccountTests
         var deniedToAnn = (await TabAsync(session, Ann)).State;
         _directory.Descriptors[Ann] = Descriptor(Sid(1, 5, 32, 544), unrelated);
         var nothingAllows = (await TabAsync(session, Ann)).State;
+        _directory.TokenGroups[Ann] = ["S-1-5-21-100-200-300-5555"];
+        _directory.Descriptors[Ann] = Descriptor(Sid(1, 5, 32, 544),
+            Entry(ChangePasswordRights.AccessDeniedObject, 0, 0x100, ChangePasswordRights.ChangePassword, Sid(1, 5, 21, 100, 200, 300, 5555)), allowSelf);
+        var deniedToHerGroup = (await TabAsync(session, Ann)).State;
         _directory.Descriptors[Ann] = Descriptor(Sid(1, 5, 32, 544), allowSelf);
         var allowed = (await TabAsync(session, Ann)).State;
 
         Assert.True(deniedToAnn.CannotChangePassword);
         Assert.True(nothingAllows.CannotChangePassword);
+        Assert.True(deniedToHerGroup.CannotChangePassword);
         Assert.False(allowed.CannotChangePassword);
     }
 

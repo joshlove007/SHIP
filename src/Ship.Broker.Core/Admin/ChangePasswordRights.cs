@@ -56,33 +56,35 @@ public static class ChangePasswordRights
         /// <summary>
         /// A deny entry that stops the user changing their own password, whoever wrote it: see <see cref="AboutChangePassword"/>.
         /// </summary>
-        public bool BlocksChangePassword(byte[]? user) => IsDeny && AboutChangePassword(user);
+        public bool BlocksChangePassword(IReadOnlyList<byte[]>? token) => IsDeny && AboutChangePassword(token);
 
         /// <summary>An allow entry that lets the user change their own password: see <see cref="AboutChangePassword"/>.</summary>
-        public bool GrantsChangePassword(byte[]? user) => Type is AccessAllowed or AccessAllowedObject && AboutChangePassword(user);
+        public bool GrantsChangePassword(IReadOnlyList<byte[]>? token) => Type is AccessAllowed or AccessAllowedObject && AboutChangePassword(token);
 
         /// <summary>
-        /// For Everyone, SELF, Authenticated Users (which every user signing in has) or the user's own SID, in effect on the
-        /// account itself (not only passed on to children), and covering the Change Password right: that right alone, all
-        /// extended rights (no object type), or full control.
+        /// For Everyone, SELF, Authenticated Users (which every user signing in has) or a SID in the user's token (their own
+        /// and every group they're in, nested ones included), in effect on the account itself (not only passed on to
+        /// children), and covering the Change Password right: that right alone, all extended rights (no object type), or
+        /// full control.
         /// </summary>
-        private bool AboutChangePassword(byte[]? user) =>
+        private bool AboutChangePassword(IReadOnlyList<byte[]>? token) =>
             (Flags & InheritOnly) == 0 && (Mask & (ControlAccess | GenericAll)) != 0 &&
             (ObjectType is null || ObjectType == ChangePassword) &&
             (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self) || Sid.AsSpan().SequenceEqual(AuthenticatedUsers) ||
-             (user is not null && Sid.AsSpan().SequenceEqual(user)));
+             (token is not null && token.Any(sid => Sid.AsSpan().SequenceEqual(sid))));
     }
 
     /// <summary>
     /// Whether the account's permissions keep the user from changing their password: an entry denies it (see
     /// <see cref="Entry.BlocksChangePassword"/>), its own or inherited, ADUC's or broader ones, or no entry allows it (Windows
-    /// refuses what nothing allows). <paramref name="user"/> is the account's SID in binary form, when known.
+    /// refuses what nothing allows). <paramref name="token"/> holds the SIDs in the user's token (their own and their
+    /// groups', in binary form), when known.
     /// </summary>
-    public static bool IsDenied(byte[] descriptor, byte[]? user = null)
+    public static bool IsDenied(byte[] descriptor, IReadOnlyList<byte[]>? token = null)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         var dacl = Read(descriptor).Dacl;
-        return dacl.Any(entry => entry.BlocksChangePassword(user)) || !dacl.Any(entry => entry.GrantsChangePassword(user));
+        return dacl.Any(entry => entry.BlocksChangePassword(token)) || !dacl.Any(entry => entry.GrantsChangePassword(token));
     }
 
     /// <summary>
@@ -91,10 +93,10 @@ public static class ChangePasswordRights
     /// one for more rights than this one (all extended rights, full control) or one for another group, so when one of those
     /// stays the account still can't change its password, and nothing should be written.
     /// </summary>
-    public static byte[]? Change(byte[] descriptor, bool deny, byte[]? user = null)
+    public static byte[]? Change(byte[] descriptor, bool deny, IReadOnlyList<byte[]>? token = null)
     {
         var updated = Apply(descriptor, deny);
-        return IsDenied(updated, user) == deny ? updated : null;
+        return IsDenied(updated, token) == deny ? updated : null;
     }
 
     /// <summary>
