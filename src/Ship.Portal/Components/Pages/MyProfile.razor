@@ -21,9 +21,9 @@ else
 {
     <MudPaper Class="ship-profile-hero pa-6 mb-4" Outlined="true">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Wrap="Wrap.Wrap">
-            @if (Profile.PhotoDataUrl is { } photo)
+            @if (HasPhoto)
             {
-                <img class="ship-avatar" src="@photo" alt="Profile photo of @Profile.Account.DisplayName" />
+                <img class="ship-avatar" src="/me/photo" alt="Profile photo of @Profile.Account.DisplayName" />
             }
             else
             {
@@ -105,6 +105,10 @@ else
     [PersistentState]
     public UserProfile? Profile { get; set; }
 
+    // The photo itself is served by /me/photo; keeping it out of the persisted state keeps it under SignalR's message limit.
+    [PersistentState]
+    public bool HasPhoto { get; set; }
+
     private string? _error;
 
     private string Initials =>
@@ -166,7 +170,8 @@ else
         var result = await Broker.GetMyProfileAsync(user, CancellationToken.None);
         if (result.Value is { } profile)
         {
-            Profile = profile;
+            HasPhoto = profile.PhotoDataUrl is not null;
+            Profile = profile with { PhotoDataUrl = null };
         }
         else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
         {

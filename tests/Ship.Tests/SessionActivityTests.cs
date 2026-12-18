@@ -11,8 +11,8 @@ public class SessionActivityTests
     public void Sessions_stay_active_while_used_and_end_when_idle_or_ended()
     {
         var activity = new SessionActivity(_time);
-        activity.Touch("a");
-        activity.Touch("b");
+        activity.Start("a");
+        activity.Start("b");
 
         _time.Advance(TimeSpan.FromMinutes(25));
         activity.Touch("a");
@@ -25,5 +25,16 @@ public class SessionActivityTests
         activity.Touch("a");
         Assert.False(activity.IsActive("a"));
         Assert.False(activity.IsActive(null));
+    }
+
+    [Fact]
+    public void Sessions_the_portal_has_never_seen_are_not_active_even_after_a_touch()
+    {
+        // After a portal restart nothing is known, so old cookies stop working instead of coming back to life.
+        var activity = new SessionActivity(_time);
+
+        activity.Touch("from-before-restart");
+
+        Assert.False(activity.IsActive("from-before-restart"));
     }
 }

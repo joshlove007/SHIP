@@ -108,6 +108,46 @@ internal static class ShipAuthentication
     }
 
     /// <summary>
+    /// Serves the signed-in user's photo as an image, so the profile page doesn't have to carry it through its Blazor
+    /// connection (whose messages are limited to 32 KB).
+    /// </summary>
+    public static void MapShipProfilePhoto(this WebApplication app) =>
+        app.MapGet("/me/photo", async (HttpContext context, BrokerClient broker) =>
+        {
+            var result = await broker.GetMyProfileAsync(context.User, context.RequestAborted);
+            if (result.Value?.PhotoDataUrl is not { } dataUrl || !TryParseDataUrl(dataUrl, out var type, out var bytes))
+            {
+                return Results.NotFound();
+            }
+
+            context.Response.Headers.CacheControl = "private, max-age=300";
+            return Results.File(bytes, type);
+        }).RequireAuthorization();
+
+    internal static bool TryParseDataUrl(string dataUrl, out string contentType, out byte[] bytes)
+    {
+        contentType = string.Empty;
+        bytes = [];
+        const string marker = ";base64,";
+        var split = dataUrl.IndexOf(marker, StringComparison.Ordinal);
+        if (!dataUrl.StartsWith("data:image/", StringComparison.Ordinal) || split < 0)
+        {
+            return false;
+        }
+
+        contentType = dataUrl[5..split];
+        try
+        {
+            bytes = Convert.FromBase64String(dataUrl[(split + marker.Length)..]);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// For components that learn from the broker that the session is no longer valid (broker restarted, account
     /// disabled): ends it server-side, so the next request clears the cookie, and sends the user to sign in.
     /// </summary>
@@ -151,7 +191,7 @@ internal static class ShipAuthentication
             ],
             CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
-        context.RequestServices.GetRequiredService<SessionActivity>().Touch(portalSessionId);
+        context.RequestServices.GetRequiredService<SessionActivity>().Start(portalSessionId);
         return Results.LocalRedirect(target);
     }
 

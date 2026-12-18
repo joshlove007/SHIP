@@ -70,6 +70,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapHealthChecks("/healthz");
 app.MapShipBrokerChannel();
 app.MapShipAuthentication();
+app.MapShipProfilePhoto();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

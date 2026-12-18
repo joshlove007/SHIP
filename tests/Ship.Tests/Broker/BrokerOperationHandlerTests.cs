@@ -100,6 +100,40 @@ public class BrokerOperationHandlerTests
     }
 
     [Fact]
+    public async Task Made_up_usernames_cannot_flush_a_throttled_account_out_of_the_throttle()
+    {
+        for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
+        {
+            await SignInAsync("josh.lovelace", "wrong");
+        }
+
+        for (var i = 0; i < 2_000; i++)
+        {
+            await SignInAsync($"nobody{i}", "wrong");
+        }
+
+        var checks = _directory.PasswordChecks;
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await SignInAsync("josh.lovelace")).ErrorCode);
+        Assert.Equal(checks, _directory.PasswordChecks);
+    }
+
+    [Fact]
+    public void A_full_throttle_table_refuses_new_accounts_instead_of_evicting_live_counters()
+    {
+        var throttle = new SignInThrottle(_time);
+        for (var i = 0; i < SignInThrottle.MaxTracked; i++)
+        {
+            Assert.True(throttle.TryReserveAttempt($"S-1-5-21-{i}"));
+        }
+
+        Assert.False(throttle.TryReserveAttempt("S-1-5-21-new"));
+        Assert.True(throttle.TryReserveAttempt("S-1-5-21-0"));
+
+        _time.Advance(SignInThrottle.Window);
+        Assert.True(throttle.TryReserveAttempt("S-1-5-21-new"));
+    }
+
+    [Fact]
     public async Task Concurrent_attempts_cannot_exceed_the_attempt_budget()
     {
         _directory.CheckDelay = TimeSpan.FromMilliseconds(50);

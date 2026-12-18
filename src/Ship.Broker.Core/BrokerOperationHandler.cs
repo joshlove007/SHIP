@@ -54,8 +54,8 @@ public sealed partial class BrokerOperationHandler(
 
         var started = timeProvider.GetTimestamp();
         var account = await directory.FindByLoginAsync(login, cancellationToken);
-        var throttleKey = account?.Sid ?? login;
-        if (!throttle.TryReserveAttempt(throttleKey))
+        // Only real accounts can be guessed at, so only they get a counter; unknown names can't fill the table.
+        if (account is not null && !throttle.TryReserveAttempt(account.Sid))
         {
             // Same answer as a wrong password: a distinct "throttled" reply would reveal that the account exists.
             LogThrottled(logger, login);
@@ -67,6 +67,8 @@ public sealed partial class BrokerOperationHandler(
             LogSignInRefused(logger, login, account is null ? "no such user" : "account may not sign in through SHIP");
             return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
         }
+
+        var throttleKey = account.Sid;
 
         switch (await directory.CheckPasswordAsync(account, input.Password, cancellationToken))
         {

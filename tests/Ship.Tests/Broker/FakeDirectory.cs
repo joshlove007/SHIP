@@ -27,6 +27,8 @@ internal sealed class FakeDirectory : IAccountDirectory
 
     public bool ProfileMustChange { get; set; }
 
+    public string? PhotoDataUrl { get; set; }
+
     /// <summary>Makes password checks slow, like a real DC, so concurrent attempts overlap.</summary>
     public TimeSpan CheckDelay { get; set; }
 
@@ -75,5 +77,5 @@ internal sealed class FakeDirectory : IAccountDirectory
             ProfileMustChange ? null : DateTimeOffset.UtcNow.AddDays(80),
             false,
             ProfileMustChange,
-            null));
+            PhotoDataUrl));
 }

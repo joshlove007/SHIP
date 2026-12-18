@@ -39,7 +39,8 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         var directory = new FakeDirectory();
         var hub = factory.Services.GetRequiredService<BrokerHub>();
         var (server, client) = WebSocketPair.Create();
-        var time = TimeProvider.System;
+        // Portal and broker share one clock, as they effectively do in real life.
+        var time = portalTime ?? TimeProvider.System;
         var handler = new BrokerOperationHandler(
             directory,
             new SessionTicketService(new EphemeralTicketKey(), time),
@@ -200,16 +201,10 @@ public class SignInTests
         (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
 
         time.Advance(TimeSpan.FromMinutes(20));
-        using (var active = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct))
-        {
-            Assert.Equal(HttpStatusCode.OK, active.StatusCode);
-        }
+        Assert.Contains("Homepage Admin", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
 
         time.Advance(TimeSpan.FromMinutes(20));
-        using (var stillActive = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct))
-        {
-            Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
-        }
+        Assert.Contains("Homepage Admin", await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct), StringComparison.Ordinal);
 
         time.Advance(Ship.Portal.Auth.SessionActivity.IdleTimeout);
         using var idle = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
@@ -244,5 +239,23 @@ public class SignInTests
 
         Assert.Contains("Must be changed", profile, StringComparison.Ordinal);
         Assert.DoesNotContain("Doesn&#x27;t expire", profile, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_photo_is_served_separately_and_kept_out_of_the_page_state()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        portal.Directory.PhotoDataUrl = "data:image/png;base64," + Convert.ToBase64String(new byte[40_000]);
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        var page = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
+        using var photo = await browser.GetAsync(new Uri("/me/photo", UriKind.Relative), ct);
+
+        Assert.Contains("src=\"/me/photo\"", page, StringComparison.Ordinal);
+        Assert.True(page.Length < 40_000, $"page is {page.Length} characters");
+        Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(40_000, (await photo.Content.ReadAsByteArrayAsync(ct)).Length);
     }
 }

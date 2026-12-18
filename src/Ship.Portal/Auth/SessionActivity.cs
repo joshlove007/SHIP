@@ -21,19 +21,28 @@ internal sealed class SessionActivity(TimeProvider timeProvider)
     private long _nextPrune;
 
     /// <summary>True while the session was used within <see cref="IdleTimeout"/> and hasn't been ended.</summary>
-    /// <remarks>A session the portal hasn't seen (for example after a container restart) counts as active from now.</remarks>
+    /// <remarks>
+    /// A session the portal doesn't know (for example after a container restart) is not active: restarting the portal
+    /// signs everyone out rather than reviving sessions that were signed out or idle.
+    /// </remarks>
     public bool IsActive(string? portalSessionId)
     {
-        if (string.IsNullOrEmpty(portalSessionId))
+        if (string.IsNullOrEmpty(portalSessionId) || !_sessions.TryGetValue(portalSessionId, out var entry))
         {
             return false;
         }
 
-        var now = timeProvider.GetUtcNow();
-        var entry = _sessions.GetOrAdd(portalSessionId, _ => new Entry(now, false));
-        return !entry.Ended && now - entry.LastSeen < IdleTimeout;
+        return !entry.Ended && timeProvider.GetUtcNow() - entry.LastSeen < IdleTimeout;
     }
 
+    /// <summary>Starts tracking a session that just signed in.</summary>
+    public void Start(string portalSessionId)
+    {
+        _sessions[portalSessionId] = new Entry(timeProvider.GetUtcNow(), false);
+        Prune(timeProvider.GetUtcNow());
+    }
+
+    /// <summary>Records activity on a known, live session. Unknown or ended sessions are left alone.</summary>
     public void Touch(string? portalSessionId)
     {
         if (string.IsNullOrEmpty(portalSessionId))
@@ -42,7 +51,7 @@ internal sealed class SessionActivity(TimeProvider timeProvider)
         }
 
         var now = timeProvider.GetUtcNow();
-        _sessions.AddOrUpdate(portalSessionId, _ => new Entry(now, false), (_, entry) => entry.Ended ? entry : entry with { LastSeen = now });
+        _sessions.AddOrUpdate(portalSessionId, _ => new Entry(now, true), (_, entry) => entry.Ended ? entry : entry with { LastSeen = now });
         Prune(now);
     }
 
