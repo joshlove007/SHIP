@@ -197,8 +197,11 @@ function Write-BrokerEvent([int] $Id, [string] $Message, [string] $Level = 'Info
     }
 }
 
-# Program Files is only writable by administrators, but this folder may have been created earlier by someone else. The
-# service runs the exe as LocalSystem, so make sure nobody else can replace it.
+# Program Files is only writable by administrators, but this folder (and files in it) may have been created earlier by
+# someone else. The service runs the exe as LocalSystem, so the folder and everything in it are made owned by
+# Administrators, with an ACL of their own (nothing inherited) that lets only SYSTEM and Administrators change them. A
+# file whose owner or ACL can't be reset, a link, or a folder is removed instead. Run again right before a file's hash is
+# checked, so it can't change between the check and its use.
 function Protect-InstallDirectory {
     if (-not (Test-Path -LiteralPath $InstallDir)) {
         New-Item -ItemType Directory -Path $InstallDir | Out-Null
@@ -221,6 +224,28 @@ function Protect-InstallDirectory {
     $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($administrators, 'FullControl', $inherit, $none, $allow)))
     $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($users, 'ReadAndExecute', $inherit, $none, $allow)))
     Set-Acl -LiteralPath $InstallDir -AclObject $security
+
+    foreach ($item in @(Get-ChildItem -LiteralPath $InstallDir -Force)) {
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            # SHIP only puts plain files here. The folder's own ACL lets administrators delete anything in it.
+            Remove-Item -LiteralPath $item.FullName -Recurse -Force
+            continue
+        }
+
+        $file = New-Object Security.AccessControl.FileSecurity
+        $file.SetOwner($administrators)
+        $file.SetAccessRuleProtection($true, $false)
+        $file.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($system, 'FullControl', $allow)))
+        $file.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($administrators, 'FullControl', $allow)))
+        $file.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($users, 'ReadAndExecute', $allow)))
+        try {
+            Set-Acl -LiteralPath $item.FullName -AclObject $file
+        }
+        catch {
+            # Its owner or ACL couldn't be reset, so it can't be trusted; a new copy is fetched if it was needed.
+            Remove-Item -LiteralPath $item.FullName -Force
+        }
+    }
 }
 
 function Invoke-BrokerStop {
@@ -366,6 +391,8 @@ function Install-Broker {
         Write-Info "Using $resolved"
         if ($PSCmdlet.ShouldProcess($InstallDir, "Copy $resolved")) {
             Protect-InstallDirectory
+            # A new file, created by this (elevated) session, never one left behind by someone else.
+            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
             Copy-Item -LiteralPath $resolved -Destination $staging -Force
             $candidate = $staging
         }
@@ -378,6 +405,7 @@ function Install-Broker {
         $url = "https://github.com/$Repository/releases/download/v$Version/ship-broker.exe"
         if ($PSCmdlet.ShouldProcess($InstallDir, "Download $url")) {
             Protect-InstallDirectory
+            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
             Write-Info "Downloading $url"
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             try {
@@ -392,6 +420,13 @@ function Install-Broker {
     }
 
     Write-Step 'Checking ship-broker.exe'
+    if ($candidate -eq $staging) {
+        # Locked down again before hashing (the new file, and the installed exe the unchanged check reads), so what's
+        # checked is exactly what runs.
+        Protect-InstallDirectory
+        if (-not (Test-Path -LiteralPath $staging -PathType Leaf)) { throw "$staging couldn't be secured, so nothing was installed. Run this again." }
+    }
+
     if ($candidate) {
         $actual = Get-Sha256 $candidate
         if ($actual -ne $expected) {
