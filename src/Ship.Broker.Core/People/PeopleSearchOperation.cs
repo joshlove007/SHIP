@@ -60,7 +60,8 @@ public sealed partial class PeopleSearchOperation(PeopleGate gate, IPeopleDirect
         return BrokerResponse.Ok(request.Id, new PeopleSearchResult(page, input.Page, pageSize, visible.Count > skip + pageSize, truncated));
     }
 
-    // The search text can be a person's name, so only the number of results is recorded.
-    [LoggerMessage(EventId = 9001, Level = LogLevel.Information, Message = "{Account} searched for people: {Results} found (more than the limit: {Truncated}).")]
+    // The search text can be a person's name, so only the number of results is recorded. Debug, because the search box
+    // runs a search as people type and would otherwise flood the DC's Application log.
+    [LoggerMessage(EventId = 9001, Level = LogLevel.Debug, Message = "{Account} searched for people: {Results} found (more than the limit: {Truncated}).")]
     private static partial void LogSearched(ILogger logger, string account, int results, bool truncated);
 }

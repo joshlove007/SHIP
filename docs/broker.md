@@ -258,8 +258,9 @@ What people can and can't see:
   and the like) call links.
 - **The search text stays out of filters and logs.** Searches only match the attributes in `SearchAttributes`, and the
   text is escaped, so `*` and brackets are just characters. The built-in Administrator, Guest and krbtgt accounts never
-  appear. The event log records who searched and how many people they found, and whose card they opened (by objectGUID),
-  never what they typed or any attribute values.
+  appear. The Application log records whose card someone opened (by objectGUID), never what they typed or any attribute
+  values. Searches themselves are only logged at Debug level (who searched and how many people they found), because the
+  search box runs one as people type.
 - Excluding a group relies on users being able to read `memberOf`, which Authenticated Users can by default. Photos are
   only sent to the signed-in user who asked, and the browser is told not to keep them.
 ## 6. Mail password
@@ -339,7 +340,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
 | **9000s** | | **People search** |
-| 9001 | Information | Someone searched for people, with how many they found (never the search text) |
+| 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
 | 9003 | Warning | A people request was refused because people search is turned off |
 | 9004 | Warning | A group in `ExcludeGroups` wasn't found (or the user can't read it), so the search was refused |

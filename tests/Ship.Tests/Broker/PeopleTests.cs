@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
@@ -354,6 +355,8 @@ public class PeopleTests
         var logs = _logs.GetSnapshot();
         var search = Assert.Single(logs, log => log.Id.Id == 9001);
         var view = Assert.Single(logs, log => log.Id.Id == 9002);
+        Assert.Equal(LogLevel.Debug, search.Level);
+        Assert.Equal(LogLevel.Information, view.Level);
         Assert.Contains("josh.lovelace", search.Message, StringComparison.Ordinal);
         Assert.Contains("1 found", search.Message, StringComparison.Ordinal);
         Assert.Contains(FakeDirectory.Katherine.Id.ToString(), view.Message, StringComparison.Ordinal);
