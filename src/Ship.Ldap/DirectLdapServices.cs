@@ -8,6 +8,7 @@ using Ship.Broker.Core.AdminDelegation;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
@@ -65,6 +66,7 @@ public static class DirectLdapServices
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
         services.AddSingleton<IAdminDelegationDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
+        services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();
         return services;

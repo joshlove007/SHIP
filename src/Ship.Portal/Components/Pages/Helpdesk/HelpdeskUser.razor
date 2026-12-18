@@ -1,0 +1,730 @@
+@page "/helpdesk/users/{Id:guid}"
+@using System.Security.Claims
+@inject HelpdeskClient Helpdesk
+@inject BrokerClient Broker
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+@inject IJSRuntime JS
+@inject ClientAddress Client
+@inject PasswordAttemptLimiter Limiter
+
+<ShipPageTitle Text="@(Card?.Summary.DisplayName ?? "Helpdesk")" />
+
+<div class="mb-4">
+    <MudLink Href="/helpdesk" Typo="Typo.body2" Class="d-inline-flex align-center">
+        <MudIcon Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Small" Class="mr-1" /> Back to search
+    </MudLink>
+</div>
+
+@if (Card is not { } card)
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
+    }
+    else
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Opening…</MudText>
+        </MudStack>
+    }
+}
+else
+{
+    <PageHeader Icon="@Icons.Material.Outlined.Person" Title="@card.Summary.DisplayName" Color="Color.Success">
+        @card.Summary.SamAccountName · @card.Summary.Location
+    </PageHeader>
+
+    <div class="ship-chips mb-4">
+        @foreach (var chip in Chips(card))
+        {
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="chip.Color" Icon="@chip.Icon" Class="ma-0">@chip.Text</MudChip>
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _error = null">@_error</MudAlert>
+    }
+
+    @if (card.Refusal is { } refusal)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Icon="@Icons.Material.Outlined.Shield">@refusal</MudAlert>
+    }
+    else
+    {
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="5">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Account</MudText>
+                    <dl class="ship-helpdesk-facts">
+                        @foreach (var field in card.Fields)
+                        {
+                            <dt>@field.Label</dt>
+                            <dd>@field.Value</dd>
+                        }
+                        <dt>Password set</dt>
+                        <dd>@ShipText.Date(card.PasswordLastSet)</dd>
+                        <dt>Password expires</dt>
+                        <dd>@(card.PasswordNeverExpires ? "Never" : card.PasswordMustChange ? "At next sign-in" : ShipText.Date(card.PasswordExpires, "Not known"))</dd>
+                        @if (card.Summary.LockedOut && card.LockedOutSince is { } since)
+                        {
+                            <dt>Locked out since</dt>
+                            <dd>@ShipText.DateTime(since)</dd>
+                        }
+                        <dt>Recovery email</dt>
+                        <dd>@(card.RecoveryEmailSet ? "On file" : "None")</dd>
+                        @if (card.SecurityQuestionsSet is { } questionsSet)
+                        {
+                            <dt>Security questions</dt>
+                            <dd>@(questionsSet ? "Set up" : "Not set up")</dd>
+                        }
+                        @if (card.AuthenticatorSet is { } authenticatorSet)
+                        {
+                            <dt>Authenticator app</dt>
+                            <dd>@(authenticatorSet ? "Set up" : "Not set up")</dd>
+                        }
+                    </dl>
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="7">
+                <MudPaper Outlined="true" Class="pa-4 mb-4">
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Check it's them</MudText>
+                    @if (card.Verified.Count > 0)
+                    {
+                        @foreach (var passed in card.Verified)
+                        {
+                            <MudAlert Severity="Severity.Success" Dense="true" Variant="Variant.Outlined" Class="mt-2">
+                                Checked with @MethodName(passed.Method).ToLowerInvariant(). It counts until @ShipText.DateTime(passed.ExpiresAt).
+                            </MudAlert>
+                        }
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                            Before you change anything, make sure the caller really is @card.Summary.DisplayName. They read the code or answers to you, never the other way round.
+                        </MudText>
+                    }
+
+                    @foreach (var method in card.Methods)
+                    {
+                        <MudDivider Class="my-3" />
+                        <MudText Typo="Typo.subtitle2" HtmlTag="h3">@MethodName(method.Method)</MudText>
+                        @if (!method.Available)
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">@method.Detail</MudText>
+                        }
+                        else if (method.Method == HelpdeskVerificationMethod.EmailCode)
+                        {
+                            @if (_codeSentTo is null)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">SHIP emails a code to @method.Detail. Ask the caller to read it to you.</MudText>
+                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send" Disabled="_busy" OnClick="SendCodeAsync">Send a code</MudButton>
+                            }
+                            else
+                            {
+                                <form @onsubmit="CheckCodeAsync">
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A code is on its way to @_codeSentTo. Ask the caller to read it to you.</MudText>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                                        <MudTextField @bind-Value="_emailCode" Label="Code they read out" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
+                                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_emailCode))">Check code</MudButton>
+                                        <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="SendCodeAsync">Send another</MudButton>
+                                    </MudStack>
+                                </form>
+                            }
+                        }
+                        else if (method.Method == HelpdeskVerificationMethod.Authenticator)
+                        {
+                            <form @onsubmit="CheckAuthenticatorAsync">
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Ask the caller for the code their authenticator app shows right now.</MudText>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                                    <MudTextField @bind-Value="_appCode" Label="Code from their app" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["inputmode"] = "numeric", ["maxlength"] = "10", ["spellcheck"] = "false" })" />
+                                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_appCode))">Check code</MudButton>
+                                </MudStack>
+                            </form>
+                        }
+                        else if (method.Method == HelpdeskVerificationMethod.SecurityQuestions)
+                        {
+                            @if (_questions is null)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">You'll see their questions and type what they answer. You never see the stored answers.</MudText>
+                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="LoadQuestionsAsync">Show their questions</MudButton>
+                            }
+                            else
+                            {
+                                <form @onsubmit="CheckAnswersAsync">
+                                    <MudStack Spacing="2">
+                                        @foreach (var question in _questions)
+                                        {
+                                            <MudTextField T="string" Value="@_answers.GetValueOrDefault(question)" ValueChanged="value => _answers[question] = value ?? string.Empty"
+                                                          Label="@question" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                                        }
+                                        <div>
+                                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !AnswersComplete)">Check answers</MudButton>
+                                        </div>
+                                    </MudStack>
+                                </form>
+                            }
+                        }
+                    }
+                </MudPaper>
+
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">What they need</MudText>
+                    @if (!card.Actions.Any(action => action.Allowed))
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">The helpdesk can't change anything for this account here.</MudText>
+                    }
+
+                    @if (_shownPassword is { } shown)
+                    {
+                        <MudAlert Severity="@(_partly ? Severity.Warning : Severity.Success)" Variant="Variant.Outlined" Class="mb-3">
+                            @(_partly ? "The password was reset, but the rest (must change, unlock) wasn't. Check the account." : "The password was reset.")
+                            Read it to them. SHIP shows it only this once.
+                        </MudAlert>
+                        <div class="ship-admin-dn ship-generated-password mb-3">
+                            <code aria-label="The new password">@shown</code>
+                            <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy the new password" OnClick="() => CopyAsync(shown)" />
+                        </div>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" OnClick="() => _shownPassword = null">Done</MudButton>
+                    }
+                    else if (_resetting && card.Reset is { } reset && Action(card, HelpdeskAction.ResetPassword) is { Allowed: true } resetState)
+                    {
+                        <form @onsubmit="ResetAsync">
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-1">Reset password</MudText>
+                            <MudRadioGroup T="HelpdeskResetMode" Value="_mode" ValueChanged="OnModeChanged" Disabled="_busy">
+                                @if (reset.Link)
+                                {
+                                    <MudRadio Value="HelpdeskResetMode.Link" Color="Color.Primary" Dense="true">Email them a link to choose their own (recommended: only they will know it)</MudRadio>
+                                }
+                                @if (reset.Generated)
+                                {
+                                    <MudRadio Value="HelpdeskResetMode.Generated" Color="Color.Primary" Dense="true">Generate a password to read to them</MudRadio>
+                                }
+                                @if (reset.Typed)
+                                {
+                                    <MudRadio Value="HelpdeskResetMode.Typed" Color="Color.Primary" Dense="true">Type a password</MudRadio>
+                                }
+                            </MudRadioGroup>
+
+                            @if (_mode == HelpdeskResetMode.Link)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+                                    SHIP emails @reset.LinkAddress a link that works once, for @ShipText.Duration(reset.LinkLifetime). Their password doesn't change until they use it.
+                                </MudText>
+                            }
+                            else
+                            {
+                                @if (_mode == HelpdeskResetMode.Typed)
+                                {
+                                    <MudTextField T="string" Value="_typed" ValueChanged="value => _typed = value" Label="New password" Variant="Variant.Outlined" Immediate="true" Class="mt-2"
+                                                  InputType="@(_showTyped ? InputType.Text : InputType.Password)" Disabled="_busy"
+                                                  Adornment="Adornment.End" AdornmentIcon="@(_showTyped ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                                  AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _showTyped = !_showTyped"
+                                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
+                                    <PasswordChecklist Check="TypedCheck(card)" Class="mb-2" OnRetry="LoadPolicyAsync" />
+                                }
+
+                                <MudCheckBox T="bool" @bind-Value="_mustChange" Color="Color.Primary" Dense="true" Disabled="@(_busy || reset.MustChangeRequired)"
+                                             Label="They must change it at next sign-in" />
+                                @if (WantsUnlock(card))
+                                {
+                                    <MudCheckBox T="bool" @bind-Value="_unlock" Color="Color.Primary" Dense="true" Disabled="_busy" Label="Unlock the account too" />
+                                }
+                            }
+
+                            <VerificationHint State="resetState" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
+                            <MudStack Row="true" Spacing="2" Class="mt-3">
+                                <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
+                                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
+                                    @if (_busy)
+                                    {
+                                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                        <span>@(_mode == HelpdeskResetMode.Link ? "Sending…" : "Resetting…")</span>
+                                    }
+                                    else
+                                    {
+                                        <span>@(_mode == HelpdeskResetMode.Link ? "Send the link" : "Reset password")</span>
+                                    }
+                                </MudButton>
+                            </MudStack>
+                        </form>
+                    }
+                    else
+                    {
+                        @if (_linkSent is { } linkSent)
+                        {
+                            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-3" ShowCloseIcon="true" CloseIconClicked="() => _linkSent = null">@linkSent</MudAlert>
+                        }
+
+                        <MudStack Spacing="3">
+                            @foreach (var state in card.Actions.Where(state => state.Allowed && Offered(card, state.Action)))
+                            {
+                                <div>
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
+                                               OnClick="() => StartAsync(state)">@ActionName(state.Action)</MudButton>
+                                    <VerificationHint State="state" />
+                                </div>
+                            }
+                        </MudStack>
+                    }
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+    }
+}
+
+@code {
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    /// <summary>Supplied by <see cref="Ship.Portal.Components.Helpdesk.HelpdeskLayout"/>, which only renders pages for the helpdesk.</summary>
+    [CascadingParameter]
+    private HelpdeskCapabilities? Capabilities { get; set; }
+
+    // Read while prerendering and handed to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public HelpdeskUserCard? Card { get; set; }
+
+    private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+    private int _loadVersion;
+    private bool _busy;
+    private string? _error;
+    private string? _codeSentTo;
+    private string? _emailCode;
+    private string? _appCode;
+    private IReadOnlyList<string>? _questions;
+    private bool _resetting;
+    private HelpdeskResetMode _mode;
+    private string? _typed;
+    private bool _showTyped;
+    private bool _mustChange = true;
+    private bool _unlock;
+    private PasswordPolicy? _policy;
+    private PasswordRefusal? _refusal;
+    private string? _shownPassword;
+    private bool _partly;
+    private string? _linkSent;
+
+    private bool AnswersComplete => _questions is { Count: > 0 } questions && questions.All(question => !string.IsNullOrWhiteSpace(_answers.GetValueOrDefault(question)));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Card is not null && Card.Summary.Id == Id)
+        {
+            // Already showing this user (a load for anyone else empties the card first, so none can be running).
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        var id = Id;
+        Card = null;
+        _error = null;
+        ForgetCaller();
+        var user = await GetUserAsync();
+        var result = await Helpdesk.GetAsync(user, id, CancellationToken.None);
+        if (version != _loadVersion || id != Id)
+        {
+            return;
+        }
+
+        if (result.Value is { } card)
+        {
+            Card = card;
+        }
+        else if (!HandleSessionError(user, result.ErrorCode))
+        {
+            _error = HelpdeskClient.Explain(result);
+        }
+    }
+
+    /// <summary>Everything typed about the previous caller goes when the page shows someone else.</summary>
+    private void ForgetCaller()
+    {
+        _busy = false;
+        _codeSentTo = _emailCode = _appCode = _typed = _shownPassword = _linkSent = null;
+        _questions = null;
+        _answers.Clear();
+        _resetting = false;
+        _refusal = null;
+    }
+
+    private async Task<ClaimsPrincipal> GetUserAsync() => (await AuthenticationState).User;
+
+    /// <summary>
+    /// Runs one call for the user on the page with everything locked, and applies a card it returns only if the page still
+    /// shows that user. Returns the result for the caller to look at, or null when the page moved on (or the call is running).
+    /// </summary>
+    private async Task<BrokerResult<T>?> RunAsync<T>(Func<ClaimsPrincipal, Guid, Task<BrokerResult<T>>> call, Func<T, HelpdeskUserCard?> card)
+        where T : class
+    {
+        if (_busy || Card is null)
+        {
+            return null;
+        }
+
+        var id = Id;
+        var version = _loadVersion;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await call(user, id);
+            if (version != _loadVersion || id != Id)
+            {
+                return null;
+            }
+
+            if (result.Value is { } value)
+            {
+                if (card(value) is { } updated && updated.Summary.Id == id)
+                {
+                    Card = updated;
+                }
+            }
+            else if (!HandleSessionError(user, result.ErrorCode))
+            {
+                _error = HelpdeskClient.Explain(result);
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    private bool HandleSessionError(ClaimsPrincipal user, string? errorCode)
+    {
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+                return true;
+            case AdminErrorCodes.ReauthenticationRequired:
+                Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                return true;
+            case HelpdeskErrorCodes.NotHelpdesk or HelpdeskErrorCodes.Disabled:
+                Helpdesk.Forget(user);
+                Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private async Task SendCodeAsync()
+    {
+        var result = await RunAsync((user, id) => Helpdesk.SendCodeAsync(user, id, CancellationToken.None), _ => null);
+        if (result?.Value is { } sent)
+        {
+            _codeSentTo = sent.Address;
+            _emailCode = null;
+        }
+    }
+
+    private async Task CheckCodeAsync()
+    {
+        var code = _emailCode ?? string.Empty;
+        if (await RunAsync((user, id) => Helpdesk.CheckCodeAsync(user, id, code, CancellationToken.None), card => card) is { Value: not null })
+        {
+            _codeSentTo = _emailCode = null;
+            Snackbar.Add("The code matched.", Severity.Success);
+        }
+    }
+
+    private async Task CheckAuthenticatorAsync()
+    {
+        var code = _appCode ?? string.Empty;
+        var result = await RunAsync((user, id) => Helpdesk.CheckAuthenticatorAsync(user, id, code, CancellationToken.None), card => card);
+        if (result is not null)
+        {
+            _appCode = null;
+            if (result.Value is not null)
+            {
+                Snackbar.Add("The code matched.", Severity.Success);
+            }
+        }
+    }
+
+    private async Task LoadQuestionsAsync()
+    {
+        if (await RunAsync((user, id) => Helpdesk.GetQuestionsAsync(user, id, CancellationToken.None), _ => null) is { Value: { } asked })
+        {
+            _questions = asked.Questions;
+            _answers.Clear();
+        }
+    }
+
+    private async Task CheckAnswersAsync()
+    {
+        if (_questions is not { } questions || !AnswersComplete)
+        {
+            return;
+        }
+
+        HelpdeskAnswer[] answers = [.. questions.Select(question => new HelpdeskAnswer(question, _answers.GetValueOrDefault(question) ?? string.Empty))];
+        var result = await RunAsync((user, id) => Helpdesk.CheckAnswersAsync(user, id, answers, CancellationToken.None), card => card);
+        if (result is not null)
+        {
+            _answers.Clear();
+            if (result.Value is not null)
+            {
+                _questions = null;
+                Snackbar.Add("The answers matched.", Severity.Success);
+            }
+        }
+    }
+
+    private async Task StartAsync(HelpdeskActionState state)
+    {
+        if (Card is not { } card || _busy)
+        {
+            return;
+        }
+
+        // The dialogs below wait for the helpdesk user; if the page moved on meanwhile, what they confirmed isn't on it any more.
+        var shown = card.Summary.Id;
+        var version = _loadVersion;
+        bool StillShown() => version == _loadVersion && Id == shown && Card?.Summary.Id == shown;
+        if ((state.NeedsRecentSignIn && !await EnsureRecentSignInAsync()) || !StillShown())
+        {
+            return;
+        }
+
+        switch (state.Action)
+        {
+            case HelpdeskAction.ResetPassword:
+                _resetting = true;
+                _linkSent = null;
+                _mode = card.Reset is { Link: true } ? HelpdeskResetMode.Link : card.Reset is { Generated: true } ? HelpdeskResetMode.Generated : HelpdeskResetMode.Typed;
+                _mustChange = true;
+                _unlock = WantsUnlock(card);
+                _typed = null;
+                _refusal = null;
+                if (_mode == HelpdeskResetMode.Typed)
+                {
+                    await LoadPolicyAsync();
+                }
+
+                return;
+            case HelpdeskAction.ClearQuestions when await Dialogs.ShowMessageBoxAsync("Clear their security questions?",
+                $"{card.Summary.DisplayName} will need to set up new ones in My profile.", yesText: "Clear them", cancelText: "Cancel") != true:
+                return;
+            case HelpdeskAction.ResetAuthenticator when await Dialogs.ShowMessageBoxAsync("Reset their authenticator app?",
+                $"{card.Summary.DisplayName}'s app and recovery codes stop working. They set up a new app in My profile, or while signing in if it's required.",
+                yesText: "Reset it", cancelText: "Cancel") != true:
+                return;
+        }
+
+        if (!StillShown())
+        {
+            return;
+        }
+
+        var action = state.Action;
+        if (await RunAsync((user, id) => Helpdesk.RunAsync(user, id, action, CancellationToken.None), updated => updated) is { Value: not null })
+        {
+            Snackbar.Add(action switch
+            {
+                HelpdeskAction.Unlock => "Unlocked. They can sign in again now.",
+                HelpdeskAction.ClearQuestions => "Their security questions were cleared.",
+                _ => "Their authenticator app was reset.",
+            }, Severity.Success);
+        }
+    }
+
+    private async Task OnModeChanged(HelpdeskResetMode mode)
+    {
+        _mode = mode;
+        _refusal = null;
+        if (mode == HelpdeskResetMode.Typed && _policy is null)
+        {
+            await LoadPolicyAsync();
+        }
+    }
+
+    private async Task LoadPolicyAsync() => _policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+
+    private void CancelReset()
+    {
+        _resetting = false;
+        _typed = null;
+        _refusal = null;
+    }
+
+    // SHIP's rules are enforced for the helpdesk; it can't accept a warning the way an admin can.
+    private PasswordCheck TypedCheck(HelpdeskUserCard card) =>
+        new(_policy is { Quality: { } quality } policy ? policy with { Quality = quality with { AdminResets = PasswordRuleMode.Enforce } } : _policy,
+            _typed, card.Summary.SamAccountName, card.Summary.DisplayName, ForSomeoneElse: true)
+        {
+            AsksTwice = false,
+            Refusal = _refusal,
+        };
+
+    private bool CanReset(HelpdeskUserCard card) =>
+        !_busy && Action(card, HelpdeskAction.ResetPassword) is { Verified: true } &&
+        (_mode != HelpdeskResetMode.Typed || TypedCheck(card).AllMet) &&
+        (_mode == HelpdeskResetMode.Link || !_unlock || !WantsUnlock(card) || Action(card, HelpdeskAction.Unlock) is { Verified: true });
+
+    // Unlocking along with a reset only where it's needed and the helpdesk may unlock.
+    private static bool WantsUnlock(HelpdeskUserCard card) => card.Summary.LockedOut && Action(card, HelpdeskAction.Unlock) is { Allowed: true };
+
+    private async Task ResetAsync()
+    {
+        if (Card is not { } card || !CanReset(card))
+        {
+            return;
+        }
+
+        if (_mode == HelpdeskResetMode.Typed && !Limiter.TryAcquire(Client.Value))
+        {
+            _error = ShipText.TooManyAttempts;
+            return;
+        }
+
+        var mode = _mode;
+        var typed = mode == HelpdeskResetMode.Typed ? _typed : null;
+        var mustChange = _mustChange || card.Reset?.MustChangeRequired == true;
+        var unlock = mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card);
+        var result = await RunAsync((user, id) => Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None), value => value.User);
+        if (result is null)
+        {
+            return;
+        }
+
+        if (result.Value is { } done)
+        {
+            _resetting = false;
+            _typed = null;
+            _refusal = null;
+            _partly = done.PartiallyApplied;
+            if (done.Password is { } password)
+            {
+                _shownPassword = password;
+            }
+            else if (done.LinkSentTo is { } address)
+            {
+                _linkSent = $"A link is on its way to {address}. It works once, until {ShipText.DateTime(done.LinkExpiresAt)}.";
+            }
+            else
+            {
+                Snackbar.Add(done.PartiallyApplied ? "The password was reset, but the rest wasn't. Check the account." : "The password was reset.",
+                    done.PartiallyApplied ? Severity.Warning : Severity.Success);
+            }
+        }
+        else if (result.ErrorCode is PasswordQualityErrorCodes.NotAllowed or PasswordQualityErrorCodes.Warning && result.PasswordProblems is { Count: > 0 } problems && typed is not null)
+        {
+            _refusal = new PasswordRefusal(typed, problems);
+            _error = ShipText.PasswordRefusedMessage(problems);
+        }
+    }
+
+    private async Task<bool> EnsureRecentSignInAsync()
+    {
+        if (Capabilities?.RecentSignInUntil is { } until && until > Time.GetUtcNow())
+        {
+            return true;
+        }
+
+        if (await Dialogs.ShowMessageBoxAsync(
+                "Confirm it's you",
+                "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+
+        return false;
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", text);
+            Snackbar.Add("Password copied.", Severity.Info);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The browser didn't allow copying. Select the password and copy it by hand.", Severity.Warning);
+        }
+    }
+
+    private static HelpdeskActionState? Action(HelpdeskUserCard card, HelpdeskAction action) => card.Actions.FirstOrDefault(state => state.Action == action);
+
+    // Unlock only when there's a lockout, and the clearing actions only when there's something to clear.
+    private static bool Offered(HelpdeskUserCard card, HelpdeskAction action) => action switch
+    {
+        HelpdeskAction.Unlock => card.Summary.LockedOut,
+        HelpdeskAction.ClearQuestions => card.SecurityQuestionsSet == true,
+        HelpdeskAction.ResetAuthenticator => card.AuthenticatorSet == true,
+        _ => card.Reset is not null,
+    };
+
+    internal static string MethodName(HelpdeskVerificationMethod method) => method switch
+    {
+        HelpdeskVerificationMethod.EmailCode => "A code by email",
+        HelpdeskVerificationMethod.Authenticator => "Their authenticator app",
+        HelpdeskVerificationMethod.SecurityQuestions => "Their security questions",
+        _ => "Their manager's approval",
+    };
+
+    private static string ActionName(HelpdeskAction action) => action switch
+    {
+        HelpdeskAction.ResetPassword => "Reset password",
+        HelpdeskAction.Unlock => "Unlock account",
+        HelpdeskAction.ClearQuestions => "Clear security questions",
+        _ => "Reset authenticator app",
+    };
+
+    private static string ActionIcon(HelpdeskAction action) => action switch
+    {
+        HelpdeskAction.ResetPassword => Icons.Material.Outlined.LockReset,
+        HelpdeskAction.Unlock => Icons.Material.Outlined.LockOpen,
+        HelpdeskAction.ClearQuestions => Icons.Material.Outlined.Quiz,
+        _ => Icons.Material.Outlined.PhonelinkLock,
+    };
+
+    private sealed record Chip(string Text, Color Color, string Icon);
+
+    private IEnumerable<Chip> Chips(HelpdeskUserCard card)
+    {
+        yield return card.Summary.Enabled ? new("Enabled", Color.Success, Icons.Material.Outlined.CheckCircle) : new("Disabled", Color.Default, Icons.Material.Outlined.Block);
+        if (card.Summary.LockedOut)
+        {
+            yield return new("Locked out", Color.Error, Icons.Material.Outlined.Lock);
+        }
+
+        if (card.PasswordMustChange)
+        {
+            yield return new("Must change password", Color.Warning, Icons.Material.Outlined.Password);
+        }
+        else if (!card.PasswordNeverExpires && card.PasswordExpires is { } expires && expires <= Time.GetUtcNow())
+        {
+            yield return new("Password expired", Color.Error, Icons.Material.Outlined.ErrorOutline);
+        }
+    }
+}

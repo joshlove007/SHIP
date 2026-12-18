@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @using Ship.Portal.Profile
 @inject AdminClient Admin
+@inject HelpdeskClient Helpdesk
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
 @inject Ship.Portal.People.PeopleClient PeopleSearch
@@ -66,6 +67,7 @@
     private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
     private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
     private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Info, "/settings");
+    private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, Color.Success, "/helpdesk");
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 
     [CascadingParameter]
@@ -85,6 +87,11 @@
             yield return MyProfile;
             yield return ChangePassword;
             yield return View?.PeopleEnabled == true ? People with { Href = "/people" } : People;
+            if (View?.IsHelpdesk == true)
+            {
+                yield return HelpdeskTile;
+            }
+
             if (View?.IsAdmin == true)
             {
                 yield return DirectoryAdmin;
@@ -103,17 +110,18 @@
         var user = (await AuthenticationState).User;
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
+        var isHelpdesk = (await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsHelpdesk == true;
         // The broker's policy can ask users without enough security answers to set them up; it's a nudge, not a gate.
         var promptQuestions = (await Questions.GetMineAsync(user, CancellationToken.None)).Value?.PromptToSetUp == true;
         var peopleEnabled = (await PeopleSearch.GetOptionsAsync(user, CancellationToken.None)).Value?.Enabled == true;
         // Only reached during the set-up deadline: after it, signing in itself makes them set one up.
         var authenticator = (await Authenticators.GetMineAsync(user, CancellationToken.None)).Value;
         var authenticatorDue = authenticator is { Enabled: true, Required: true, IsSet: false };
-        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null);
+        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null, isHelpdesk);
     }
 
     public sealed record HomeView(
-        string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null);
+        string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null, bool IsHelpdesk = false);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

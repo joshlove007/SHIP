@@ -2447,3 +2447,71 @@ img.ship-avatar {
     grid-template-columns: 1fr;
   }
 }
+
+/* Helpdesk: the search results and the facts on a user card. */
+.ship-helpdesk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ship-helpdesk-list li + li {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-helpdesk-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .75rem 1rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ship-helpdesk-row:hover {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.ship-helpdesk-row:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: -2px;
+}
+
+.ship-helpdesk-row-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ship-helpdesk-row-name {
+  font-weight: 600;
+}
+
+.ship-helpdesk-facts {
+  display: grid;
+  grid-template-columns: minmax(8rem, auto) 1fr;
+  gap: .35rem 1rem;
+  margin: 0;
+}
+
+.ship-helpdesk-facts dt {
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-helpdesk-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .ship-helpdesk-facts {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .ship-helpdesk-facts dd {
+    margin-bottom: .5rem;
+  }
+}

@@ -6,6 +6,7 @@ using Ship.Broker.Core.AdminDelegation;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.History;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.PasswordPolicies;
@@ -48,6 +49,7 @@ internal static class BrokerServices
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
         services.AddSingleton<IAdminDelegationDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
+        services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         return services;
 

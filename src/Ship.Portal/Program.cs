@@ -64,6 +64,7 @@ builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
 builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminClient>();
+builder.Services.AddSingleton<HelpdeskClient>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.DirectoryChanges>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipPeople();
