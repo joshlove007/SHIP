@@ -175,6 +175,22 @@ public class QueriesPortalTests
 
         Assert.Contains("night-shift-marker", editor, StringComparison.Ordinal);
         Assert.Contains("Night shift", editor, StringComparison.Ordinal);
+
+        // The query is handed to the interactive page with the rest of its state, so it isn't asked for again (and the form
+        // isn't shown empty) once the page is live.
+        Assert.Contains("night-shift-marker", PersistedState(portal, editor), StringComparison.Ordinal);
+    }
+
+    /// <summary>The component state a prerendered page hands to its interactive session, as text.</summary>
+    private static string PersistedState(PortalWithBroker portal, string html)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(html, "<!--Blazor-Server-Component-State:(?<state>[^-]+)-->");
+        Assert.True(match.Success, "The page persisted no component state.");
+        var protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+            portal.Factory.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "Microsoft.AspNetCore.Components.Server.State");
+        var json = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(protector, match.Groups["state"].Value);
+        var entries = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, byte[]>>(json)!;
+        return string.Join("\n", entries.Values.Select(System.Text.Encoding.UTF8.GetString));
     }
 
     [Fact]
