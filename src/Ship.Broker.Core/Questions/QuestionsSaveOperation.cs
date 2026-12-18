@@ -38,7 +38,7 @@ public sealed partial class QuestionsSaveOperation(
             return BrokerResponse.Fail(request.Id, QuestionsErrorCodes.Disabled, "Security questions aren't turned on here.");
         }
 
-        if (session.Ticket.IssuedAt + policy.SaveMaxSignInAge < timeProvider.GetUtcNow())
+        if (!session.Ticket.IsRecentSignIn(policy.SaveMaxSignInAge, timeProvider.GetUtcNow()))
         {
             LogRefused(logger, account.SamAccountName, "the sign-in is older than the policy allows for this");
             return BrokerResponse.Fail(request.Id, QuestionsErrorCodes.ReauthenticationRequired, "For your security, sign in again before changing your security questions.");

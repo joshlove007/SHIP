@@ -358,6 +358,35 @@ public class EntraSignInTests
         Assert.True((await SignInAsync(claims)).Success);
     }
 
+    [Theory]
+    [InlineData(-60)]
+    [InlineData(null)]
+    public async Task An_old_or_unknown_Entra_sign_in_cant_change_security_answers_even_with_a_fresh_ticket(int? authMinutesAgo)
+    {
+        // Single sign-on issues a fresh ticket for a sign-in Entra made long ago (a browser left open); only auth_time counts.
+        _policy["SecurityQuestions:Enabled"] = "true";
+        _policy["SecurityQuestions:QuestionsToSet"] = "1";
+        _policy["SecurityQuestions:Questions:0"] = "What street did you grow up on?";
+        var claims = Claims();
+        if (authMinutesAgo is { } minutes)
+        {
+            claims["auth_time"] = _time.GetUtcNow().AddMinutes(minutes).ToUnixTimeSeconds();
+        }
+        else
+        {
+            claims.Remove("auth_time");
+        }
+
+        var session = Session(await SignInAsync(claims));
+        var mine = (await Broker.SendAsync(_time, QuestionsOperations.Mine, session)).PayloadAs<SecurityQuestionsStatus>()!;
+        var saved = await Broker.SendAsync(_time, QuestionsOperations.Save,
+            new SecurityQuestionsSaveRequest(session, [new SecurityAnswer("What street did you grow up on?", "Elm Street")]));
+
+        Assert.Null(mine.RecentSignInUntil);
+        Assert.Equal(QuestionsErrorCodes.ReauthenticationRequired, saved.ErrorCode);
+        Assert.Empty(_directory.ResponseWrites);
+    }
+
     [Fact]
     public async Task Without_auth_time_the_session_never_counts_as_a_recent_sign_in()
     {

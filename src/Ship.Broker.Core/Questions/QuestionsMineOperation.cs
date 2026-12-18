@@ -34,7 +34,7 @@ public sealed class QuestionsMineOperation(SessionResolver sessions, SecurityQue
         var isSet = usable.Count >= policy.QuestionsToSet;
         var rules = new SecurityQuestionsRules(
             policy.Pool, policy.AllowCustomQuestions, policy.QuestionsToSet, policy.MinimumAnswerLength, policy.MaximumAnswerLength, SecurityQuestionsPolicy.MaxQuestionLength);
-        var recentUntil = session.Ticket.IssuedAt + policy.SaveMaxSignInAge;
+        var recentUntil = session.Ticket.RecentSignInUntil(policy.SaveMaxSignInAge);
         return new SecurityQuestionsStatus(
             true,
             isSet,

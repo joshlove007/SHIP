@@ -94,10 +94,11 @@
 
     private string ReturnUrl => ShipAuthentication.SafeReturnUrl(ReturnUrlQuery);
 
-    // A re-sign-in for a protected admin action makes Microsoft ask again too, so the sign-in time is fresh.
+    // A re-sign-in for something that needs a recent sign-in (a protected admin action, changing security answers) makes
+    // Microsoft ask again too, so the sign-in time is fresh.
     private string EntraStartUrl =>
         $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(ReturnUrl)}" +
-        (Error == AdminErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
+        (Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
 
     private string? Message => Error switch
     {

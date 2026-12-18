@@ -58,13 +58,13 @@ public sealed partial class AdminGate(
     public DateTimeOffset? RecentSignInUntil(SessionTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.SignedInAt + Policy.ProtectedActionMaxSignInAge;
+        return ticket.RecentSignInUntil(Policy.ProtectedActionMaxSignInAge);
     }
 
     public bool HasRecentSignIn(AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return RecentSignInUntil(admin.Ticket) is { } until && timeProvider.GetUtcNow() <= until;
+        return admin.Ticket.IsRecentSignIn(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
     }
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]

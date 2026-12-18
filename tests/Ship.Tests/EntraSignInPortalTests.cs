@@ -164,13 +164,15 @@ public sealed class EntraSignInPortalTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
     }
 
-    [Fact]
-    public async Task Signing_in_again_for_an_admin_action_makes_Microsoft_ask_again()
+    [Theory]
+    [InlineData("admin_reauth_required")]
+    [InlineData("questions_reauth_required")]
+    public async Task Signing_in_again_for_an_action_that_needs_a_recent_sign_in_makes_Microsoft_ask_again(string error)
     {
         await using var portal = await StartAsync();
         using var browser = portal.CreateBrowser();
 
-        var page = await browser.GetStringAsync(new Uri("/signin?error=admin_reauth_required&returnUrl=%2Fadmin", UriKind.Relative), TestContext.Current.CancellationToken);
+        var page = await browser.GetStringAsync(new Uri($"/signin?error={error}&returnUrl=%2Fadmin", UriKind.Relative), TestContext.Current.CancellationToken);
         var authorize = await StartSignInAsync(browser, "?returnUrl=%2Fadmin&reauth=1");
         var request = Query(authorize);
 
