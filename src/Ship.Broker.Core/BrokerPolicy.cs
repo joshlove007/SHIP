@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,6 +19,96 @@ namespace Ship.Broker.Core;
 public static class BrokerPolicy
 {
     public const string FileName = "policy.json";
+
+    /// <summary>
+    /// How <see cref="Parse"/> stores an empty JSON array. The standard JSON configuration provider stores <c>[]</c>,
+    /// <c>""</c> and nothing at all the same way, which would let a malformed setting read as an empty list; for a list like
+    /// AllowedOus an empty list means "no restriction", so the difference has to survive.
+    /// </summary>
+    public const string EmptyList = "[]";
+
+    /// <summary>
+    /// Reads policy.json into configuration the way the JSON provider would (comments and trailing commas allowed, keys
+    /// case-insensitive), except that an empty array keeps its own value (<see cref="EmptyList"/>) and duplicate keys are
+    /// refused.
+    /// </summary>
+    /// <exception cref="FormatException">The text isn't a JSON object or repeats a key.</exception>
+    public static IConfiguration Parse(string json)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        }
+        catch (JsonException ex)
+        {
+            throw new FormatException(ex.Message, ex);
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new FormatException($"{FileName} must contain a JSON object.");
+            }
+
+            var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            Flatten(document.RootElement, null, data);
+            return new ConfigurationBuilder().AddInMemoryCollection(data).Build();
+        }
+    }
+
+    private static void Flatten(JsonElement element, string? path, Dictionary<string, string?> data)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var any = false;
+                foreach (var property in element.EnumerateObject())
+                {
+                    any = true;
+                    var key = path is null ? property.Name : ConfigurationPath.Combine(path, property.Name);
+                    if (data.Keys.Any(existing => existing.Equals(key, StringComparison.OrdinalIgnoreCase) ||
+                        existing.StartsWith(key + ConfigurationPath.KeyDelimiter, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        throw new FormatException($"{key} appears more than once in {FileName}.");
+                    }
+
+                    Flatten(property.Value, key, data);
+                }
+
+                if (!any && path is not null)
+                {
+                    data[path] = null;
+                }
+
+                break;
+            case JsonValueKind.Array:
+                var index = 0;
+                foreach (var item in element.EnumerateArray())
+                {
+                    Flatten(item, ConfigurationPath.Combine(path!, index.ToString(System.Globalization.CultureInfo.InvariantCulture)), data);
+                    index++;
+                }
+
+                if (index == 0)
+                {
+                    data[path!] = EmptyList;
+                }
+
+                break;
+            case JsonValueKind.String:
+                data[path!] = element.GetString();
+                break;
+            case JsonValueKind.Null:
+                data[path!] = null;
+                break;
+            default:
+                // Numbers and true/false, as the binder expects them.
+                data[path!] = element.GetRawText();
+                break;
+        }
+    }
 
     /// <summary>Registers <typeparamref name="TPolicy"/> as options, bound from the <paramref name="sectionName"/> section.</summary>
     public static IServiceCollection AddBrokerPolicy<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TPolicy>(
@@ -43,27 +134,35 @@ public static class BrokerPolicy
     private static void Bind<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TPolicy>(IConfigurationSection section, TPolicy options)
         where TPolicy : class
     {
-        // Throws for values it can't convert (for example "Enabled": "yes"), naming the setting.
-        section.Bind(options);
-        foreach (var setting in section.GetChildren())
+        // Lists are read here (ReadList), so the binder only sees the other settings. It throws for values it can't convert
+        // (for example "Enabled": "yes") and for keys the policy doesn't have: a typo such as "AllowedOu" would otherwise be
+        // ignored and leave the default, which can mean "no restriction".
+        var lists = section.GetChildren()
+            .Select(setting => (Setting: setting, Property: typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)))
+            .Where(pair => pair.Property is { CanWrite: true } && pair.Property.PropertyType == typeof(IReadOnlyList<string>))
+            .ToList();
+        var listKeys = lists.Select(pair => pair.Setting.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var others = section.AsEnumerable(makePathsRelative: true)
+            .Where(pair => !listKeys.Contains(pair.Key.Split(ConfigurationPath.KeyDelimiter)[0]));
+        new ConfigurationBuilder().AddInMemoryCollection(others).Build().Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
+        foreach (var (setting, property) in lists)
         {
-            var property = typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-            if (property is { CanWrite: true } && property.PropertyType == typeof(IReadOnlyList<string>))
-            {
-                property.SetValue(options, ReadList(setting));
-            }
+            property!.SetValue(options, ReadList(setting));
         }
     }
 
-    // A JSON array of text. An empty one is present with no children and an empty (or null) value. A null or an object
-    // inside it is refused rather than dropped: dropping it could turn a list that was meant to narrow something (like
-    // AllowedOus) into an empty one, which means "no restriction".
+    // Only a real JSON array of text is a list: [] (stored as EmptyList by Parse) is empty, and anything else (a string,
+    // "", null, {}, or a null or object inside the array) is refused rather than guessed at, because an empty list in a
+    // setting like AllowedOus means "no restriction".
     private static string[] ReadList(IConfigurationSection setting)
     {
-        // [] is stored as "" with no children. A JSON null or {} has a null value and no children: refuse those too, since
-        // treating them as [] would mean "no restriction".
-        var items = setting.Value is null or "" ? setting.GetChildren().ToList() : null;
-        return items is not null && (items.Count > 0 || setting.Value == "") && items.All(item => item.Value is not null)
+        var items = setting.GetChildren().ToList();
+        if (setting.Value == EmptyList && items.Count == 0)
+        {
+            return [];
+        }
+
+        return setting.Value is null && items.Count > 0 && items.All(item => item.Value is not null && !item.GetChildren().Any())
             ? [.. items.Select(item => item.Value!)]
             : throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ].");
     }

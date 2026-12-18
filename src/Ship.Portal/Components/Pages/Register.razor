@@ -123,8 +123,8 @@
                     </MudItem>
                     <MudItem xs="12" sm="6">
                         <MudSelect T="string" @bind-Value="_state" Label="State / province" Variant="Variant.Outlined" Required="true"
-                                   RequiredError="Choose your state." ToStringFunc="StateName" AnchorOrigin="Origin.BottomCenter">
-                            @foreach (var state in RegistrationForm.States)
+                                   RequiredError="Choose your state or province." ToStringFunc="StateName" AnchorOrigin="Origin.BottomCenter">
+                            @foreach (var state in RegistrationForm.RegionsFor(_country))
                             {
                                 <MudSelectItem T="string" Value="@state.Code">@state.Name</MudSelectItem>
                             }
@@ -136,7 +136,7 @@
                                       MaxLength="10" UserAttributes="@Autocomplete("postal-code")" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudSelect T="string" @bind-Value="_country" Label="Country / region" Variant="Variant.Outlined" Required="true"
+                        <MudSelect T="string" Value="_country" ValueChanged="CountryChanged" Label="Country / region" Variant="Variant.Outlined" Required="true"
                                    RequiredError="Choose your country." ToStringFunc="CountryName" AnchorOrigin="Origin.BottomCenter">
                             @foreach (var country in RegistrationForm.Countries)
                             {
@@ -357,7 +357,17 @@
 
     private string? ValidatePostalCode(string? value) => RegistrationForm.ValidatePostalCode(value, _country);
 
-    private static string StateName(string? code) => RegistrationForm.States.FirstOrDefault(state => state.Code == code)?.Name ?? string.Empty;
+    private string StateName(string? code) => RegistrationForm.RegionsFor(_country).FirstOrDefault(state => state.Code == code)?.Name ?? string.Empty;
+
+    // A state from the old country's list doesn't belong to the new one.
+    private void CountryChanged(string? country)
+    {
+        _country = country;
+        if (RegistrationForm.ValidateState(_state, country) is not null)
+        {
+            _state = null;
+        }
+    }
 
     private static string CountryName(string? code) => RegistrationForm.FindCountry(code)?.Name ?? string.Empty;
 

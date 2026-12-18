@@ -15,11 +15,13 @@ internal static class PolicyFile
     {
         try
         {
-            return (new ConfigurationBuilder().AddJsonFile(DefaultPath, optional: true, reloadOnChange: false).Build(), null);
+            return File.Exists(DefaultPath)
+                ? (BrokerPolicy.Parse(File.ReadAllText(DefaultPath)), null)
+                : (new ConfigurationBuilder().Build(), null);
         }
-        catch (InvalidDataException exception)
+        catch (FormatException exception)
         {
-            return (new ConfigurationBuilder().Build(), exception.InnerException?.Message ?? exception.Message);
+            return (new ConfigurationBuilder().Build(), exception.Message);
         }
     }
 }

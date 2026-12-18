@@ -101,7 +101,7 @@ public class RegistrationTests
     [Fact]
     public async Task With_approval_required_the_account_is_left_disabled_and_marked_pending()
     {
-        var canadian = Ann with { State = "NY", PostalCode = "k1a0b1", Country = "CA" };
+        var canadian = Ann with { State = "ON", PostalCode = "k1a0b1", Country = "CA" };
 
         _policy["Registration:RequireApproval"] = "true";
 
@@ -129,6 +129,7 @@ public class RegistrationTests
         { "Street address", Ann with { StreetAddress = "123 Pine\u0000St" } },
         { "City", Ann with { City = "" } },
         { "State / province", Ann with { State = "ZZ" } },
+        { "State / province", Ann with { Country = "CA", PostalCode = "K1A 0B1" } },
         { "ZIP / postal code", Ann with { PostalCode = "6270" } },
         { "Country / region", Ann with { Country = "MX" } },
         { "Password", Ann with { Password = "" } },

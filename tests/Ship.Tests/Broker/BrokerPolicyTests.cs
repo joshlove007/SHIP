@@ -14,7 +14,7 @@ public class BrokerPolicyTests
         where TPolicy : class
     {
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
-        var configuration = new ConfigurationBuilder().AddJsonStream(stream).Build();
+        var configuration = BrokerPolicy.Parse(new StreamReader(stream).ReadToEnd());
         using var services = new ServiceCollection().AddBrokerPolicy<TPolicy>(configuration, sectionName).BuildServiceProvider();
         return services.GetRequiredService<IOptions<TPolicy>>().Value;
     }
@@ -55,10 +55,27 @@ public class BrokerPolicyTests
         Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_misspelled_setting_is_refused_instead_of_leaving_the_default()
+    {
+        // Ignoring "AllowedOu" would leave AllowedOus empty, which means the whole domain.
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Bind<RecoveryPolicy>("""{ "Recovery": { "Enabled": true, "AllowedOu": [ "OU=Staff,DC=example,DC=test" ] } }""", RecoveryPolicy.SectionName));
+
+        Assert.Contains("AllowedOu", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Policy_json_that_repeats_a_setting_is_refused()
+    {
+        Assert.Throws<FormatException>(() => BrokerPolicy.Parse("""{ "Recovery": { "Enabled": false, "enabled": true } }"""));
+    }
+
     [Theory]
     [InlineData("""{ "Recovery": { "AllowedOus": [ null ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": null } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": {} } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": "" } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
     public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
     {
