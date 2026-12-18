@@ -23,6 +23,12 @@ internal static class TestBroker
         collection.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         collection.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         collection.AddSingleton(directory);
+        // A fake that also implements feature interfaces (IProfileEditingDirectory, ...) serves those too.
+        foreach (var feature in directory.GetType().GetInterfaces().Where(type => type != typeof(IAccountDirectory) && type.Assembly == typeof(IAccountDirectory).Assembly))
+        {
+            collection.AddSingleton(feature, directory);
+        }
+
         // Feature tests register their fake directory interfaces (and a fake mailer) here.
         services?.Invoke(collection);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(policy ?? new Dictionary<string, string?>()).Build();

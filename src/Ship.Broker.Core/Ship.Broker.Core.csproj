@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Ship.Channel\Ship.Channel.csproj" />
+    <ProjectReference Include="..\Ship.Core\Ship.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
