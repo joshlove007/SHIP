@@ -20,7 +20,7 @@ internal sealed partial class ProxyTrust
     public ProxyTrust(PortalHostingOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _networks = [.. options.TrustedProxyNetworks.Select(IPNetwork.Parse)];
+        _networks = [.. options.TrustedProxyNetworks.Select(PortalHostingOptions.ParseProxyNetwork)];
     }
 
     /// <summary>Whether TrustedProxyNetworks was set explicitly; without it SHIP reports no address for admin checks.</summary>

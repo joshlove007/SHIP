@@ -94,4 +94,18 @@ public class ClientAddressTests
 
         Assert.Null(new ProxyTrust(options).Verify(context));
     }
+
+    [Theory]
+    [InlineData("192.168.010.1/32")]
+    [InlineData("10.1/8")]
+    [InlineData("172.17.0.1/16")]
+    [InlineData("fe80::1%3/128")]
+    public void Proxy_networks_that_could_mean_another_address_stop_the_portal_starting(string network)
+    {
+        var options = new PortalHostingOptions();
+        options.TrustedProxyNetworks.Add(network);
+
+        Assert.Throws<InvalidOperationException>(() => new ProxyTrust(options));
+        Assert.Throws<InvalidOperationException>(() => options.GetTrustedProxyNetworks());
+    }
 }

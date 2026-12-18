@@ -141,6 +141,7 @@ public class LdapBuildingBlockTests
     [InlineData("ldap://dc1.example.com", "DC=example,DC=com", "CN=svc,DC=example,DC=com", "server's name")]
     [InlineData("dc1.example.com", "example.com", "CN=svc,DC=example,DC=com", "base DN")]
     [InlineData("dc1.example.com", "DC=example,DC=com", "svc@example.com", "service account")]
+    [InlineData("192.168.010.5", "DC=example,DC=com", "CN=svc,DC=example,DC=com", "server's name")]
     public void Connection_settings_that_cant_work_say_why(string server, string baseDn, string bindDn, string problem)
     {
         var settings = new LdapConnectionSettings { Server = server, BaseDn = baseDn, BindDn = bindDn };

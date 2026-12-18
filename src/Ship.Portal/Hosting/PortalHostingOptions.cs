@@ -1,4 +1,5 @@
 using System.Net;
+using Ship.Core.Network;
 
 namespace Ship.Portal.Hosting;
 
@@ -43,7 +44,9 @@ public sealed class PortalHostingOptions
 
     /// <summary>The configured or default address; null means every interface (IPv4 and IPv6, falling back to IPv4 only).</summary>
     internal IPAddress? GetListenAddress() =>
-        !string.IsNullOrWhiteSpace(ListenAddress) ? IPAddress.Parse(ListenAddress)
+        !string.IsNullOrWhiteSpace(ListenAddress)
+            ? NetworkRanges.ParseAddress(ListenAddress) ?? throw new InvalidOperationException(
+                $"'{ListenAddress}' in {SectionName}:ListenAddress must be a plain IPv4 or IPv6 address, like 0.0.0.0 or 127.0.0.1.")
         : string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase) ? null
         : IPAddress.Loopback;
 
@@ -63,7 +66,15 @@ public sealed class PortalHostingOptions
     ];
 
     internal IEnumerable<IPNetwork> GetTrustedProxyNetworks() =>
-        (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(IPNetwork.Parse);
+        (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(ParseProxyNetwork).ToList();
+
+    /// <summary>
+    /// A proxy network read strictly (<see cref="NetworkRanges"/>): a zero-padded octet or shorthand would otherwise trust a
+    /// different address than the one written, so it stops the portal starting instead.
+    /// </summary>
+    internal static IPNetwork ParseProxyNetwork(string value) =>
+        NetworkRanges.Parse(value) ?? throw new InvalidOperationException(
+            $"'{value}' in {SectionName}:TrustedProxyNetworks must be an address range like 172.17.0.1/32 or 192.168.1.0/24 (plain decimal, starting at the range's first address), or a single address.");
 
     /// <summary>
     /// Trusts X-Forwarded-For, -Proto and -Host from the proxy networks only. Behind a TLS-terminating reverse proxy (for
