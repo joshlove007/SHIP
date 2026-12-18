@@ -4,7 +4,7 @@ The broker is a small Windows service that runs on a domain controller. It conne
 needs no inbound firewall rule. It runs as `LocalSystem` because it performs directory changes on behalf of signed-in users
 (see [architecture.md](architecture.md)).
 
-> The setup wizard will soon do all of this for you over WinRM. Until then, install it by hand as below.
+Installing it is one command, pasted into PowerShell on the DC. (A later version may offer to do that for you over WinRM.)
 
 ## 1. Make the channel port reachable from the DC
 
@@ -19,37 +19,42 @@ and **don't** publish it through your reverse proxy:
 
 The portal answers only `/broker/channel` on this port, and only to clients presenting a certificate.
 
-## 2. Get the broker
-
-Open the [CI runs for pushes to `main`](https://github.com/joshlove007/SHIP/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush),
-pick the latest successful one, and download the `ship-broker-win-x64` artifact. Only `main` pushes publish it, so it's always
-reviewed, merged code. Never install a broker built from a pull request or a fork: it runs as `LocalSystem` on your domain
-controller. Signed releases will replace this step.
-
-## 3. Install the service (elevated PowerShell on the DC)
-
-```powershell
-$dir = "$env:ProgramFiles\SHIP Broker"
-New-Item -ItemType Directory -Path $dir -Force | Out-Null
-Copy-Item .\ship-broker.exe $dir -Force
-New-Service -Name 'SHIP Broker' -BinaryPathName "`"$dir\ship-broker.exe`"" -DisplayName 'SHIP Broker' `
-    -Description 'Performs directory changes for the SHIP portal after verifying the requester.' -StartupType Automatic
-sc.exe failure 'SHIP Broker' reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
-```
-
-## 4. Pair it with the portal
+## 2. Install and pair the broker
 
 1. Open `https://<your SHIP site>/setup` and enter the setup code from the container log (`docker logs ship`).
 2. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
    create the pairing command.
-3. Run the command in the elevated PowerShell window, then start the service:
+3. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
+   PowerShell 7) and paste the command. It looks like this, all on one line:
 
 ```powershell
-& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" enroll SHIP1.eyJ1cmwiOi...
-Start-Service 'SHIP Broker'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $s = Invoke-RestMethod 'https://github.com/joshlove007/SHIP/releases/download/v1.2.3/install-broker.ps1'; if ((Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($s)))).Hash -ne '<hash of install-broker.ps1>') { throw '...' }; & ([scriptblock]::Create($s)) -Version '1.2.3' -Sha256 '<hash of ship-broker.exe>' -Token 'SHIP1.eyJ1cmwiOi...'
 ```
 
-The setup page shows **Connected** with the DC's name within a few seconds.
+The setup page shows **Connected** with the DC's name within a few seconds, and the command ends with
+*Done. SHIP broker 1.2.3 is running and connected to the SHIP portal.*
+
+Before you paste it, check that it downloads from `github.com/joshlove007/SHIP`: you're about to run it as an administrator
+on a domain controller. Each portal image knows the broker release it was built with, and the command is pinned to it:
+
+- It downloads `install-broker.ps1` from that release and refuses to run it unless its SHA-256 is the one baked into the
+  portal image.
+- The script downloads `ship-broker.exe` for that version over HTTPS and refuses to install it unless its SHA-256 matches
+  `-Sha256` (also baked into the image). If the GitHub CLI (`gh`) is installed and signed in, it also verifies the file's
+  [attestation](#checking-a-release-yourself).
+- It installs the broker to `C:\Program Files\SHIP Broker` (only SYSTEM and Administrators can change that folder),
+  creates the *SHIP Broker* service (automatic with delayed start, restarted 5, 30 and 60 seconds after a failure), pairs
+  it with `-Token`, starts it and waits until it has connected (event 2001).
+- It never prints the token, and running it again is safe. Add `-WhatIf` to the end to see what it would do without
+  changing anything.
+
+If the DC can't reach github.com, download `ship-broker.exe` and `install-broker.ps1` from the release page elsewhere, copy
+them to the DC and run the script from the folder with them, using the version, hash and token from the setup page's
+command:
+
+```powershell
+.\install-broker.ps1 -Source .\ship-broker.exe -Version 1.2.3 -Sha256 <hash of ship-broker.exe> -Token SHIP1.eyJ1cmwiOi...
+```
 
 What pairing does:
 
@@ -62,6 +67,74 @@ What pairing does:
 Sign-in, password changes and viewing your own profile work as soon as the broker is paired. Everything else is set up in
 the policy below.
 
+### Checking a release yourself
+
+Every release lists the SHA-256 of its files in `SHA256SUMS`, and GitHub keeps a signed record (an artifact attestation)
+of which workflow built them from which tag. To check a downloaded file with the [GitHub CLI](https://cli.github.com/):
+
+```powershell
+Get-FileHash .\ship-broker.exe
+gh attestation verify ship-broker.exe -R joshlove007/SHIP
+```
+
+The install script runs a stricter version of that check when `gh` is available: the file must have been built by
+`.github/workflows/release.yml` from the tag of the version you asked for. If `gh` can't reach GitHub from the DC, add
+`-SkipAttestation`; the SHA-256 check still applies. The broker isn't Authenticode-signed yet (SHIP has no code-signing
+certificate), so Windows shows no publisher for it.
+
+### Installing by hand
+
+The setup page shows these steps too, under *Show manual steps*. It shows only these when the portal wasn't built from a
+release (a development or CI build), because then it doesn't know which broker belongs to it.
+
+1. Download `ship-broker.exe` from the [release](https://github.com/joshlove007/SHIP/releases) that matches your portal
+   image and check `Get-FileHash .\ship-broker.exe` against its `SHA256SUMS`. For a development build, use the
+   `ship-broker-win-x64` artifact of the latest successful
+   [CI run for `main`](https://github.com/joshlove007/SHIP/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush).
+   Never install a broker built from a pull request or a fork: it runs as `LocalSystem` on your domain controller.
+2. Install the service from an elevated PowerShell window in the folder with the download:
+
+   ```powershell
+   $dir = "$env:ProgramFiles\SHIP Broker"
+   New-Item -ItemType Directory -Path $dir -Force | Out-Null
+   Copy-Item .\ship-broker.exe $dir -Force
+   New-Service -Name 'SHIP Broker' -BinaryPathName "`"$dir\ship-broker.exe`"" -DisplayName 'SHIP Broker' `
+       -Description 'Performs directory changes for the SHIP portal after verifying the requester.' -StartupType Automatic
+   sc.exe config 'SHIP Broker' start= delayed-auto | Out-Null
+   sc.exe failure 'SHIP Broker' reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
+   ```
+
+3. Pair it with the command from the setup page and start it:
+
+   ```powershell
+   & "$env:ProgramFiles\SHIP Broker\ship-broker.exe" enroll SHIP1.eyJ1cmwiOi...
+   Start-Service 'SHIP Broker'
+   ```
+
+## 3. Upgrading
+
+The broker reports its version to the portal. When it isn't the version the portal image was released with, the broker
+status on the setup page and the directory admin console say **Broker update available** and show the same kind of
+command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, replaces
+`ship-broker.exe` (keeping the old one as `ship-broker.exe.previous`), starts it again and waits until it has reconnected.
+The pairing, `policy.json` and the mail password stay as they are.
+
+So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
+rename `ship-broker.exe.previous` to `ship-broker.exe` and start it again.
+
+## 4. Uninstalling
+
+Download `install-broker.ps1` from any [release](https://github.com/joshlove007/SHIP/releases) and run it on the DC from
+PowerShell opened with **Run as administrator**:
+
+```powershell
+.\install-broker.ps1 -Uninstall
+```
+
+It stops and deletes the service, removes the *SHIP Broker channel* certificate and its key from `LocalMachine\My`, and
+deletes `C:\Program Files\SHIP Broker`. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
+later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
+broker with the portal, delete `broker.json` from the portal's config folder and restart the container.
 ## 5. Policy (`policy.json`)
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
@@ -254,12 +327,17 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
 | 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read) |
-| **3000s** | | **Service** |
+| **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |
 | 3003 | Error | The broker's certificate is missing from `LocalMachine\My`. Pair again |
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
+| 3101 | Information | `install-broker.ps1` installed the broker, with the version and who ran it |
+| 3102 | Information | `install-broker.ps1` upgraded the broker, with both versions and who ran it |
+| 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
+| 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
+| 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -299,6 +377,15 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 
 ## 8. Troubleshooting
 
+- **install-broker.ps1 is not the one this SHIP portal expects** or **ship-broker.exe doesn't match the expected SHA-256**:
+  nothing was installed. Either something between the DC and GitHub changed the download, or the release files were
+  replaced after your portal image was built. Try again; if it keeps happening, compare with `SHA256SUMS` and the
+  attestation on the release page before installing anything.
+- **The GitHub attestation didn't verify**: `gh` on the DC couldn't confirm the file was built by SHIP's release workflow.
+  If `gh` simply can't reach GitHub from the DC, run the command again with `-SkipAttestation` added.
+- **Couldn't download**: the DC can't reach github.com over HTTPS. Use the offline install in [section 2](#2-install-and-pair-the-broker).
+- **Installed and running, but hasn't connected**: the installer shows the broker's latest warning (usually event 3004).
+  Check the channel address and that the DC can reach the portal's channel port.
 - **Pairing failed: ... 403**: the command was already used, is older than 30 minutes, or a newer one was created. Create
   a new one on the setup page.
 - **The remote certificate is invalid**: the address reaches something other than this SHIP portal (or a different

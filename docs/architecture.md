@@ -80,16 +80,20 @@ lets them ask, and asking still needs proof. Broker software updates are never p
 
 ## Installing the broker
 
-The setup wizard asks for a domain admin account once. The credentials stay in memory for the install and are never
-stored. The wizard then:
+Today the setup page shows a one-line PowerShell command to paste into an elevated window on the DC
+([broker.md](broker.md#2-install-and-pair-the-broker)). Each portal image is built by the release workflow together with
+a broker release, and knows the SHA-256 of that release's `install-broker.ps1` and `ship-broker.exe`. The command
+downloads both from the GitHub release, refuses either one if its hash differs, installs and starts the service, and
+enrolls it with the one-time code. Builds outside a release show the manual steps instead.
 
-1. Finds the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`).
-2. Connects to the chosen DC with **WinRM** (enabled by default on Windows Server; HTTP with Negotiate message encryption,
-   or HTTPS) and runs the bootstrap script. The script downloads the broker package from the portal over the pinned
-   channel, checks its SHA-256, creates the KDS root key if the domain has none (with confirmation), creates the
-   `SHIP-SelfService` gMSA and its delegations on the OUs you picked, installs and starts the service, and enrolls it.
-3. If WinRM is unreachable, the wizard shows the **same bootstrap as a one-line PowerShell command** to paste into an
-   elevated PowerShell window on the DC. A downloadable package for fully manual installs is also published on each release.
+Later, the setup wizard may also do this over **WinRM**. It would ask for a domain admin account once, keep the credentials
+in memory for the install only, and:
+
+1. Find the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`).
+2. Connect to the chosen DC with WinRM (enabled by default on Windows Server; HTTP with Negotiate message encryption, or
+   HTTPS) and run the same install script, plus what the anonymous flows need: the KDS root key if the domain has none
+   (with confirmation), the `SHIP-SelfService` gMSA and its delegations on the OUs you picked.
+3. Fall back to the one-line command when WinRM is unreachable.
 
 ## Data and configuration
 

@@ -35,7 +35,7 @@ the person asking before it acts, and runs admin actions *as that admin*, so AD'
 ```yaml
 services:
   ship:
-    image: joshlove007/ship:latest
+    image: joshlove007/ship:latest   # the newest release; :main follows the main branch
     container_name: ship
     restart: unless-stopped
     ports:
@@ -71,7 +71,8 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 
 1. Start the container and read the setup code from its log: `docker logs ship`.
 2. Open `/setup`, enter the code, and create a pairing command.
-3. Install the broker on a domain controller and run the pairing command there. See [docs/broker.md](docs/broker.md).
+3. Paste the command it shows into PowerShell (Run as administrator) on a domain controller. It downloads the broker that
+   matches your portal, checks its hash, installs the service and pairs it. See [docs/broker.md](docs/broker.md).
 
 ## Building
 

@@ -12,6 +12,7 @@ security model there is not optional.
 | `src/Ship.Broker.Core` | The broker's decisions, one folder per feature (see below). Cross-platform so CI can test it |
 | `src/Ship.Broker` | Windows-only. `ActiveDirectory` is a partial class: `ActiveDirectory.cs` holds what every feature shares, and each feature has `ActiveDirectory.<Feature>.cs` implementing its directory interface. `BrokerServices` registers it for every interface |
 | `src/Ship.Portal` | The website. Feature pages in `Components/Pages`, feature-specific broker calls in a small client class that wraps `BrokerClient.CallAsync` |
+| `deploy` | `install-broker.ps1`, the broker installer the setup page's one-line command runs (published with each release) |
 | `tests/Ship.Tests` | Tests. Broker tests live in `Broker/`, one `<Feature>Tests` class per feature folder; `PortalWithBroker` runs the real portal against the real broker logic |
 
 ### Inside `Ship.Broker.Core`
@@ -138,6 +139,10 @@ policy as a `_policy` dictionary that tests adjust before their first request, a
 shared `SendAsync` and `SignInAsync` helpers. `FakeDirectory` is partial: add `FakeDirectory.<Feature>.cs` implementing the
 feature's directory interface, and `TestBroker` serves it automatically. Pass `logs:` to check the audit trail.
 
+`deploy/install-broker.ps1` must stay plain ASCII (the setup page's command hashes it as text) and work in Windows
+PowerShell 5.1 as well as PowerShell 7. `BrokerInstallTests` runs it with `-WhatIf` on Windows; also run
+`Invoke-ScriptAnalyzer deploy/install-broker.ps1` after changing it. Only ever run it for real on a test server.
+
 ## Rules every change follows
 
 1. **The broker decides.** Anything that changes the directory, or reads something the user couldn't read themselves, is a
@@ -165,3 +170,34 @@ feature's directory interface, and `TestBroker` serves it automatically. Pass `l
   thread. The `Build`, `Docker image` and `Owner approval` checks must pass.
 - Write titles, descriptions, commit messages and replies the way a person would: plain language, no em dashes, and no
   "[Copilot]" prefixes.
+
+## Releasing
+
+A release is a version tag on `main`. Pick the next version (`1.2.3`, or `1.2.3-rc.1` for a prerelease), then tag the
+merged commit and push the tag:
+
+```bash
+git switch main && git pull
+git tag -a v1.2.3 -m "SHIP 1.2.3"
+git push origin v1.2.3
+```
+
+The **Release** workflow (`.github/workflows/release.yml`) then:
+
+1. refuses tags that aren't on `main` or don't look like `vX.Y.Z`,
+2. builds and tests everything, and publishes `ship-broker.exe` with that version,
+3. writes `SHA256SUMS` and creates a GitHub artifact attestation for `ship-broker.exe` and `deploy/install-broker.ps1`,
+4. builds the portal image with the version and both hashes baked in (`/app/broker-release.json`, read by `BrokerRelease`),
+   and smoke tests it; that's how the setup page knows which broker belongs to it and can offer the one-paste install,
+5. creates the GitHub release with `ship-broker.exe`, `install-broker.ps1` and `SHA256SUMS`,
+6. pushes `joshlove007/ship:1.2.3` and `latest` (prereleases only get their version tag) when the `DOCKERHUB_TOKEN`
+   secret is set. Pushes to `main` publish `joshlove007/ship:main` and `sha-...` tags, never `latest`.
+
+To try it without publishing anything, run the workflow by hand (Actions, Release, Run workflow) on any branch: it builds,
+tests and smoke tests a `0.0.0-dryrun` (or the version you enter) and uploads the files as the `release-files` artifact,
+but creates no attestation, release or image tag. If the image push fails after the release was created, re-run the failed
+job rather than tagging again.
+
+Never move a tag or replace a release's files: every portal image of that version pins their hashes, so its install command
+would refuse them. Fix forward with a new version instead. Releases aren't Authenticode-signed yet; the workflow marks where
+signing goes once there is a code-signing certificate.
