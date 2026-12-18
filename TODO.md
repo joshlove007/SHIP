@@ -43,7 +43,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 - [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
 - [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
 - [ ] Verify a new recovery email or phone number with a code before saving it
-- [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
+- [~] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
 - [ ] "Install the broker for me" over WinRM from the setup page
 
 ## Next up (wave 4 candidates, best value first)
@@ -120,6 +120,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
+- [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
+      sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
+      Authorization Access Group, paging and referrals from the domain root
 
 ## Follow-ups
 

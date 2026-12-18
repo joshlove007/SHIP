@@ -27,6 +27,7 @@ proof from the person asking (a password, an Entra sign-in, or a one-time code t
 | `Ship.Channel` | both | The broker channel and the messages exchanged over it |
 | `Ship.Broker.Core` | broker (tested in CI) | The broker's decisions: who may do what, checked before anything reaches AD |
 | `Ship.Core` | both | Shared rules: account naming, password policy checks, form definitions |
+| `Ship.Ldap` | portal, direct LDAP mode only | The directory over plain LDAP, so the portal can run Ship.Broker.Core itself when there's no broker ([ldap.md](ldap.md)) |
 
 ## Why not just store the password more cleverly?
 
@@ -63,6 +64,16 @@ broker policy has a recovery profile that names them and allows it (for example 
 both required"). AD's AdminSDHolder process resets their permissions, so a delegated gMSA can't reset them; the broker
 does it with the DC's own rights, which is exactly why no domain admin credential has to live in the portal. Admins
 resetting other admins happens through the admin console as the signed-in admin, and can be turned off.
+
+## Direct LDAP mode: the exception
+
+Some people can't install a service on a domain controller, or run Samba AD or OpenLDAP. For them the portal can run the
+broker's logic itself and talk to the directory over LDAPS or StartTLS with a service account whose password comes from a
+file (a Docker secret). Setup offers it as the second choice, with the trade-off spelled out: **the container then holds a
+directory credential**, everything runs with that account's rights instead of each user's (there's no S4U over LDAP), and
+the policy's allow-lists are the only thing narrowing them (for example the admin console may only change accounts in
+the OUs the policy names). The decisions, proofs and refusals are the same code as on a DC. [ldap.md](ldap.md) has the
+details and the least-privilege rights to delegate. The broker stays the default and the recommendation.
 
 ## Why the broker checks Entra tokens
 

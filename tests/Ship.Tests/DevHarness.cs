@@ -1,7 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Mail;
+using Ship.Ldap;
+using Ship.Portal.DirectLdap;
 using Ship.Tests.Broker;
+using Ship.Tests.Ldap;
 
 namespace Ship.Tests.Hosting;
 
@@ -73,6 +76,65 @@ public class DevHarness
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
+    /// Not a test: serves the portal in direct LDAP mode against an in-memory directory server on http://127.0.0.1:5400 (or
+    /// $SHIP_DEV_PORT). $SHIP_DEV_LDAP_FLAVOR picks ActiveDirectory (the default), Samba or OpenLdap. Sign in as josh.lovelace
+    /// (an admin; the console may change accounts in OU=Staff) or jane.doe with <see cref="LdapBroker.Password"/>. With
+    /// $SHIP_DEV_LDAP_SETUP=1 it starts unconfigured instead, so /setup can be clicked through: the setup code is in the
+    /// test output, and any server name connects to the same fake directory. Run it with
+    /// <c>dotnet test --project tests/Ship.Tests -- --filter-method "*direct_LDAP_mode_for_manual_testing*" --xunit-info --explicit only</c>.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task Serve_the_portal_in_direct_LDAP_mode_for_manual_testing()
+    {
+        var flavor = Enum.TryParse<DirectoryFlavor>(Environment.GetEnvironmentVariable("SHIP_DEV_LDAP_FLAVOR"), ignoreCase: true, out var chosen) ? chosen : DirectoryFlavor.ActiveDirectory;
+        var server = LdapBroker.Sample(flavor);
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
+        using var secrets = new TempDirectory();
+        var passwordFile = Path.Combine(secrets.Path, "ship_ldap_bind_password");
+        await File.WriteAllTextAsync(passwordFile, FakeLdapServer.ServicePassword, TestContext.Current.CancellationToken);
+        (string, string)[] settings =
+        [
+            ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Hosting:ListenAddress", "127.0.0.1"),
+        ];
+        if (Environment.GetEnvironmentVariable("SHIP_DEV_LDAP_SETUP") != "1")
+        {
+            settings =
+            [
+                .. settings,
+                ("Ship:Ldap:Flavor", flavor.ToString()),
+                ("Ship:Ldap:Server", "dc1.example.test"),
+                ("Ship:Ldap:BaseDn", FakeLdapServer.BaseDn),
+                ("Ship:Ldap:BindDn", server.ServiceDn),
+            ];
+        }
+
+        var factory = new PortalFactory(settings)
+        {
+            TestServices = services =>
+            {
+                var original = (DirectLdapOptions)services.Last(service => service.ServiceType == typeof(DirectLdapOptions)).ImplementationInstance!;
+                File.WriteAllText(Path.Combine(original.DataPath, BrokerPolicy.FileName), $$"""
+                    {
+                      "Admin": { "Group": "{{LdapBroker.AdminGroup}}" },
+                      "DirectLdap": { "AdminOus": [ "{{LdapBroker.Staff}}" ] },
+                      "Profile": { "EditableAttributes": [ "mobile" ], "BrokerWritableAttributes": [ "mobile", "jpegPhoto", "thumbnailPhoto" ] },
+                      "People": { "Enabled": true }
+                    }
+                    """);
+                services.AddSingleton(original with { PasswordFile = new BindPasswordFile(passwordFile), Connector = (_, _) => server });
+            },
+        };
+        factory.UseKestrel();
+        await using (factory)
+        {
+            factory.StartServer();
+            await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+        }
     }
 
     private sealed class FileMailer : IBrokerMailer

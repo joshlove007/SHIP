@@ -1,0 +1,175 @@
+# Direct LDAP mode
+
+SHIP's normal setup puts a small broker service on a domain controller, so the web container holds no directory password
+([architecture.md](architecture.md)). Direct LDAP mode is the alternative for when that isn't possible:
+
+- you run **Samba AD** or **OpenLDAP**, where there's no Windows to install the broker on, or
+- you can't or won't install a service on your domain controllers.
+
+In this mode the portal runs the same broker logic (Ship.Broker.Core, the code that decides who may do what) inside the
+container, and talks to the directory over LDAPS or StartTLS with a service account. Every page and feature works the same
+way; what changes is whose rights the directory sees.
+
+## What it costs
+
+**The container holds a directory credential.** Anyone who takes over the container, reads its secrets or its memory can
+do whatever the service account can. That is exactly what the broker design avoids, so:
+
+- Give the service account **only the rights SHIP needs**, delegated on the OUs you actually use (the tables below). Never
+  make it a Domain Admin or an OpenLDAP `rootdn`.
+- **Nothing runs as the signed-in person.** The broker uses Windows S4U to act as each user, so Active Directory's own
+  permissions decide what they can do. LDAP has no such thing, so here every read and write uses the service account,
+  and SHIP's policy is what limits it:
+  - Profile changes only write attributes in `Profile:BrokerWritableAttributes`, and only on the signed-in user's own entry.
+  - Security answers are written by the service account, only to the user's own entry.
+  - The admin console can only **change** accounts in `DirectLdap:AdminOus` (none by default, so it starts read-only).
+    Being in the admin group still decides who may use it at all.
+  - People search and the console's lists show what the service account can read, narrowed by the People policy (search
+    bases, excluded groups and OUs, the fields shown), not by each person's own read rights.
+- **Sign-in binds as the user** with the password they typed, so lockout, disabled accounts and password expiry are the
+  directory's own. There is no Kerberos, no S4U and no gMSA, and SHIP's events go to the container log instead of the
+  Windows event log.
+- **Protected accounts:** besides Active Directory's `adminCount` and built-in admin groups, members of the admin group and
+  of `DirectLdap:ProtectedGroups` count as protected: forgotten-password recovery leaves them out unless a recovery profile
+  names them and allows it, and admin changes to them need a recent sign-in. OpenLDAP has no `adminCount`, so name your
+  administrators' group there. If a group named there can't be found, every account counts as protected until it can.
+
+If you can install the broker, prefer it.
+
+## Setting it up
+
+### 1. The service account's password
+
+The password only ever comes from a file. Not from a setting, an environment variable's value or the setup page, and SHIP
+never writes it anywhere. Use a Docker secret:
+
+```yaml
+services:
+  ship:
+    image: joshlove007/ship:latest
+    ports:
+      - "8091:8080"   # website, behind the reverse proxy (no channel port needed in this mode)
+    volumes:
+      - ./config:/config
+      - ./ldap-ca.pem:/config/ldap-ca.pem:ro   # only for a private CA
+    environment:
+      - Ship__Broker__ChannelPort=0   # no broker connects in this mode
+    secrets:
+      - ship_ldap_bind_password
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  ship_ldap_bind_password:
+    file: ./secrets/ship_ldap_bind_password.txt   # chmod 600; one line
+```
+
+SHIP reads `/run/secrets/ship_ldap_bind_password`. To use another file, set `SHIP_LDAP_BIND_PASSWORD_FILE` to its path.
+A trailing line break is ignored; an empty file, one with more than one line, or one larger than 1 KB is refused. The file
+is read for every new connection, so a changed password applies without a restart.
+
+### 2. The connection
+
+Either open `/setup`, enter the setup code from the container log, choose **Direct LDAP** and fill in the form (**Test
+connection** checks everything first; **Use direct LDAP** saves it to `/config/ldap.json` and switches over at once), or
+set it in the environment, which takes precedence and can't be changed from the website:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Ship__Ldap__Flavor` | `ActiveDirectory` | `ActiveDirectory`, `Samba` or `OpenLdap` |
+| `Ship__Ldap__Server` | none | The server's DNS name as its certificate names it (an IP address only if the certificate lists it) |
+| `Ship__Ldap__Security` | `Ldaps` | `Ldaps` (TLS from the start) or `StartTls`. There is no unencrypted option |
+| `Ship__Ldap__Port` | 636 for LDAPS, 389 for StartTLS | |
+| `Ship__Ldap__BaseDn` | none | Where users, groups and OUs are, for example `DC=example,DC=com` |
+| `Ship__Ldap__BindDn` | none | The service account's distinguished name |
+| `Ship__Ldap__CaCertificateFile` | none | A PEM file with the CA that issued the server's certificate. When set, only that CA is trusted |
+| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy, for the change-password checklist |
+
+Settings are read strictly: an unknown name (a password above all), a choice written as a number, or anything that isn't a
+host name or a DN stops direct LDAP from starting (event 3202) rather than being guessed at. Setup stays closed while
+settings are there, usable or not; fix them and restart.
+
+The setup page can also name the **admin group**. If there's no `/config/policy.json` yet, SHIP creates one with
+`Admin:Group` set, so its members can sign in and open Settings to configure the rest.
+
+### 3. Certificates
+
+The server's certificate must name the server you entered and chain to a trusted root: the container's own (public CAs),
+or only the CA in `CaCertificateFile` when that's set. Revocation isn't checked for a private CA, since its lists are
+usually out of the container's reach. A certificate that fails is refused (event 3203 says why) and nothing is sent,
+not even the bind. There's no way to turn the check off.
+
+- **Active Directory:** DCs serve LDAPS once they have a certificate with the Server Authentication purpose (an AD CS
+  "Domain Controller Authentication" or "Kerberos Authentication" certificate). Export your CA's root as PEM for
+  `CaCertificateFile`.
+- **Samba:** Samba generates a self-signed CA when TLS is enabled (`tls enabled = yes`); use its `ca.pem`
+  (usually `/var/lib/samba/private/tls/ca.pem`), or configure your own certificate with `tls certfile`.
+- **OpenLDAP:** set `olcTLSCertificateFile` and `olcTLSCertificateKeyFile` (and `ldaps:///` in `SLAPD_SERVICES`, or use
+  StartTLS).
+
+## Rights for the service account
+
+Grant only what the features you turn on need.
+
+### Active Directory and Samba
+
+| For | Rights |
+|---|---|
+| Everything | Read on users, groups and OUs under the base DN (Authenticated Users usually has it) |
+| Group checks (admin group, recovery profiles, protected groups, Entra `AllowedGroups`) | Optional: membership of **Windows Authorization Access Group**, so it can read `tokenGroups`. Without it SHIP asks for nested groups with an in-chain search instead |
+| Forgotten passwords | **Reset password**, and write `lockoutTime`, on user objects in the recovery OUs |
+| Admin console changes | **Reset password**, write `pwdLastSet`, `lockoutTime` and `userAccountControl`, on user objects in `DirectLdap:AdminOus` |
+| Profile editing | Write the attributes in `Profile:BrokerWritableAttributes` (for example `mobile`, `otherMailbox`, `jpegPhoto`, `thumbnailPhoto`) on user objects |
+| Security questions (stored in the directory) | Write the answers attribute (`pwmResponseSet` by default) on user objects |
+| Self-registration | **Create user objects** in the registration OU, plus reset password and write `userAccountControl` there |
+
+Changing your own password uses the change form of `unicodePwd` (old value removed, new one added), which needs only the
+**Change password** right every user has on their own account by default.
+
+### OpenLDAP
+
+Users are `inetOrgPerson` entries, the login name is `uid` and the sign-in name is `mail`; groups are `groupOfNames`,
+`groupOfUniqueNames` or `posixGroup`. Some features need overlays:
+
+- **ppolicy** for lockout, disabling accounts (SHIP uses ppolicy's permanent lock, `pwdAccountLockedTime: 000001010000Z`),
+  "must change at next sign-in" (`pwdReset`) and self-registration (new accounts start locked).
+- **memberOf** for people search's "hide members of these groups".
+
+| For | Rights (slapd ACLs) |
+|---|---|
+| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID` |
+| Forgotten passwords and admin resets | `write` on `userPassword` (the Password Modify operation) for the accounts concerned |
+| Admin unlock, enable, disable, must change | `manage` on `pwdAccountLockedTime` and `pwdReset` |
+| Profile editing, security questions | `write` on those attributes |
+| Self-registration | `write` on the registration OU's `children` and `entry`, plus the above for the new entries |
+
+OpenLDAP has no recovery email attribute in `inetOrgPerson`; set `DirectLdap:RecoveryEmailAttribute` to one your schema has
+to use email codes. Accounts get a stand-in SID made from their `entryUUID`, so sessions and the admin console can name
+them; Sign in with Microsoft can only match them by user principal name (`mail`).
+
+## The DirectLdap policy section
+
+In this mode the policy lives in `/config/policy.json` (same format as the broker's, edited the same way in Settings).
+It gains a **Direct LDAP** section; [broker.md](broker.md#directldap-direct-ldap-mode-only) lists its settings.
+
+The SMTP password set in Settings is kept in `/config/keys/mail-password.bin`, encrypted with the portal's data protection
+keys and bound to the mail server, as on a DC; the security answer key is `/config/keys/answer-pepper.bin`. Both are
+readable only by the container's user.
+
+## Turning it off
+
+In Settings, **Directory connection**, an admin with a recent sign-in can stop using direct LDAP: `ldap.json` is removed
+and setup opens again with a new setup code, so you can pair a broker instead. `policy.json` and the key files stay. If
+the settings come from the environment, remove the `Ship__Ldap__…` variables and restart.
+
+If a broker is paired (`/config/broker.json`) and direct LDAP settings are present too, SHIP keeps using the broker and
+logs event 3202.
+
+## Events
+
+SHIP's events go to the container log (`docker logs ship`) with their IDs, the same ones the broker writes to the Windows
+event log. Direct LDAP adds 3201 to 3211; [broker.md](broker.md#7-event-ids) lists them all.

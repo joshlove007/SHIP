@@ -11,11 +11,15 @@ WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/Ship.Channel/Ship.Channel.csproj src/Ship.Channel/
 COPY src/Ship.Core/Ship.Core.csproj src/Ship.Core/
+COPY src/Ship.Broker.Core/Ship.Broker.Core.csproj src/Ship.Broker.Core/
+COPY src/Ship.Ldap/Ship.Ldap.csproj src/Ship.Ldap/
 COPY src/Ship.Portal/Ship.Portal.csproj src/Ship.Portal/
 RUN dotnet restore src/Ship.Portal/Ship.Portal.csproj -a "$TARGETARCH"
 
 COPY src/Ship.Channel/ src/Ship.Channel/
 COPY src/Ship.Core/ src/Ship.Core/
+COPY src/Ship.Broker.Core/ src/Ship.Broker.Core/
+COPY src/Ship.Ldap/ src/Ship.Ldap/
 COPY src/Ship.Portal/ src/Ship.Portal/
 RUN dotnet publish src/Ship.Portal/Ship.Portal.csproj -c Release -a "$TARGETARCH" --no-restore \
       -o /app -p:UseAppHost=false -p:SourceRevisionId="$VCS_REF" ${SHIP_VERSION:+-p:Version="$SHIP_VERSION"} \

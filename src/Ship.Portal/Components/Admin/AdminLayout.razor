@@ -34,7 +34,7 @@
                 }
             </nav>
         </div>
-        <BrokerUpdateNotice Hello="@Hub.Status.Hello" Class="mb-4" />
+        <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
         <CascadingValue Value="_capabilities">
             @Body
         </CascadingValue>

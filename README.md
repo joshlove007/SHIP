@@ -77,6 +77,10 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
    matches your portal, checks its hash, installs the service and pairs it. See [docs/broker.md](docs/broker.md).
 4. Optional: set up Sign in with Microsoft. See [docs/entra.md](docs/entra.md).
 
+Can't install a service on a domain controller, or use Samba AD or OpenLDAP? Setup also offers **direct LDAP**, where the
+portal connects to the directory itself with a service account. It's simpler, but the container then holds a directory
+password; [docs/ldap.md](docs/ldap.md) explains the trade-off and the rights to delegate.
+
 ## Building
 
 Requires the .NET 11 SDK.

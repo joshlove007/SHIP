@@ -584,6 +584,16 @@ How it's protected:
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
+### DirectLdap: direct LDAP mode only
+
+Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itself with a service account and its policy is
+`/config/policy.json` in the portal's config folder. A broker on a DC doesn't know this section and refuses it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AdminOus` | `[]` (the console only looks) | Distinguished names of the OUs, sub-OUs included, whose accounts the admin console may change (reset password, unlock, enable, disable, clear security questions) with the service account's rights. Changes to anyone else are refused (event 3207) |
+| `ProtectedGroups` | `[]` | Groups (sAMAccountName, or cn in OpenLDAP, or distinguished name) whose members, nested ones included, count as protected accounts like `adminCount=1`. Members of the admin group always count. If one can't be found, every account counts as protected until it can (event 3206) |
+| `RecoveryEmailAttribute` | none (`otherMailbox` in Active Directory and Samba, none in OpenLDAP) | The attribute that holds users' recovery email address, wherever SHIP reads or writes `otherMailbox` |
 ## 6. Mail password
 
 The SMTP password is **not** in `policy.json`. Set it in Settings (Mail, Password: Set or Change), then use **Send test
@@ -652,6 +662,18 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
+| **3200s** | | **Direct LDAP mode** (in the portal's container log; see [ldap.md](ldap.md)) |
+| 3201 | Information | Direct LDAP mode started: the kind of directory, server, port, encryption, service account and password file |
+| 3202 | Error | Direct LDAP mode can't start: its settings can't be used, or a broker is paired too |
+| 3203 | Warning | The directory server's certificate was refused, with why (wrong name, untrusted chain, not from the configured CA) |
+| 3204 | Warning | The directory refused a sign-in for a reason other than a wrong password (Active Directory's "data" code, such as 533 for disabled or 775 for locked out), or the bind failed with an error |
+| 3205 | Warning | The directory refused a password change with an unexpected result |
+| 3206 | Warning | A group in `DirectLdap:ProtectedGroups` (or the admin group) wasn't found, so every account counts as protected |
+| 3207 | Warning | An admin change was refused because the account isn't in `DirectLdap:AdminOus` |
+| 3208 | Error | The service account's password file can't be read (missing, empty, more than one line); never its content |
+| 3209 | Information | Direct LDAP mode was turned on from the setup page, from which address |
+| 3210 | Information | Direct LDAP mode was turned off in Settings, by which admin; setup is open again |
+| 3211 | Warning | A connection test from the setup page failed, with why |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
