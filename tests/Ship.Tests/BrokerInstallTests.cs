@@ -42,6 +42,19 @@ public class BrokerInstallTests
     }
 
     [Theory]
+    [InlineData(null, true)]
+    [InlineData("false", false)]
+    public async Task A_portal_built_from_a_release_also_offers_to_install_the_broker_over_WinRM_unless_that_is_turned_off(string? enabled, bool offered)
+    {
+        using var factory = new PortalFactory([.. Release, ("Ship:RemoteInstall:Enabled", enabled ?? "true")]);
+
+        var html = await RenderAsync<BrokerInstallSteps>(factory, new() { ["Token"] = Token });
+
+        Assert.Equal(offered, html.Contains("Install it for me", StringComparison.Ordinal));
+        Assert.Contains("Copy install command", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("not-a-hash")]
     public async Task Without_complete_release_information_the_setup_step_says_so_and_shows_the_manual_steps(string? scriptHash)
@@ -136,6 +149,39 @@ public class BrokerInstallTests
         Assert.Contains("Start the service and wait until it connects", output, StringComparison.Ordinal);
         Assert.Contains("Dry run finished. Nothing was changed.", output, StringComparison.Ordinal);
         Assert.DoesNotContain(Token, output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task Run_the_way_Install_it_for_me_runs_it_a_failure_ends_with_exit_code_1_only_when_unattended(bool unattended, int expectedExitCode)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        using var temp = new TempDirectory();
+        var exe = Path.Combine(temp.Path, "ship-broker.exe");
+        await File.WriteAllBytesAsync(exe, [1, 2, 3], TestContext.Current.CancellationToken);
+        // As a script block, like the pasted command; the hash doesn't match, so the script fails inside its own catch.
+        var command = $"& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '{InstallScriptPath}'))) -Version 1.2.3 -Sha256 {ExeHash} -Source '{exe}' -WhatIf" +
+                      (unattended ? " -Unattended" : string.Empty);
+
+        // WinRM starts it through cmd.exe with every stream redirected.
+        var start = new ProcessStartInfo("cmd.exe", "/c powershell.exe " + Ship.Portal.RemoteInstall.RemoteInstaller.PowerShellArguments(command))
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.Environment.Remove("PSModulePath");
+        using var process = Process.Start(start)!;
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(process.ExitCode == expectedExitCode, await output + await error);
+        Assert.Contains("doesn't match the expected SHA-256, so nothing was installed", await output, StringComparison.Ordinal);
+        Assert.DoesNotContain("CLIXML", await error, StringComparison.Ordinal);
     }
 
     private static string InstallScriptPath

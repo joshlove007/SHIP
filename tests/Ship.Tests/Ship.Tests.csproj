@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <None Include="Broker\PwmConfiguration.sample.xml" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Like the portal: .NET's own NTLM on Linux, so the remote install tests sign in the way the container does. -->
+    <RuntimeHostConfigurationOption Include="System.Net.Security.UseManagedNtlm" Value="true" />
   </ItemGroup>
 
   <ItemGroup>

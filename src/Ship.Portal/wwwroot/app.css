@@ -95,6 +95,49 @@ h1:focus {
   word-break: break-all;
 }
 
+/* The remote installer's output. column-reverse keeps the newest line in view without any script. */
+.ship-install-log {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 22rem;
+  overflow: auto;
+  padding: .75rem 1rem;
+  border-radius: 10px;
+  background: var(--mud-palette-background-gray);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+
+.ship-install-log div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ship-install-log .ship-log-step {
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+}
+
+.ship-install-log .ship-log-error {
+  color: var(--mud-palette-error);
+}
+
+.ship-certificate td:first-child {
+  white-space: nowrap;
+  padding-right: 1rem;
+  vertical-align: top;
+}
+
+.ship-certificate td:last-child {
+  overflow-wrap: anywhere;
+}
+
+/* Tab labels are sentence case like buttons (MudBlazor capitalizes them). */
+.mud-tab {
+  text-transform: none;
+}
+
 /* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
 .mud-button-filled.mud-button-filled-primary:not(:disabled),
 .ship-auth-form button {
