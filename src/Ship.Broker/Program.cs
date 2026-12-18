@@ -12,13 +12,21 @@ switch (args)
         return await MailCommand.SetPasswordAsync();
     case ["mail", "test", var address]:
         return await MailCommand.TestAsync(address);
-    case ["enroll" or "mail", ..] or ["help" or "--help" or "-h" or "/?", ..]:
+    case ["import-pwm", var file, "--dry-run"]:
+        return await ImportPwmCommand.RunAsync(file, dryRun: true);
+    case ["import-pwm", "--dry-run", var file]:
+        return await ImportPwmCommand.RunAsync(file, dryRun: true);
+    case ["import-pwm", var file]:
+        return await ImportPwmCommand.RunAsync(file, dryRun: false);
+    case ["enroll" or "mail" or "import-pwm", ..] or ["help" or "--help" or "-h" or "/?", ..]:
         Console.WriteLine("Usage:");
         Console.WriteLine("  ship-broker enroll <token>        Pair with a SHIP portal (copy the command from its setup page)");
         Console.WriteLine("  ship-broker mail set-password     Store the SMTP password (encrypted, readable only by SYSTEM and Administrators)");
         Console.WriteLine("  ship-broker mail test <address>   Send a test message with the Mail settings from policy.json");
+        Console.WriteLine("  ship-broker import-pwm <file> --dry-run");
+        Console.WriteLine("                                    Show what a PwmConfiguration.xml would change (import it in Settings)");
         Console.WriteLine("  ship-broker                       Run the broker (normally started as the 'SHIP Broker' Windows service)");
-        return args is ["enroll" or "mail", ..] ? 1 : 0;
+        return args is ["enroll" or "mail" or "import-pwm", ..] ? 1 : 0;
 }
 
 EventLogSource.EnsureRegistered();

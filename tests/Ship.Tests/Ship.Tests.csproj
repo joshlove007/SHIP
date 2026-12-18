@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Broker\PwmConfiguration.sample.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Ship.Broker.Core\Ship.Broker.Core.csproj" />
     <ProjectReference Include="..\..\src\Ship.Channel\Ship.Channel.csproj" />
     <ProjectReference Include="..\..\src\Ship.Core\Ship.Core.csproj" />

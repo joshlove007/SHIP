@@ -41,9 +41,9 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
 - [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
-- [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
 - [~] Verify a new recovery email with a code before saving it, in My profile and registration; notice to the old address
       (phone numbers wait for a text-message channel, B18)
+- [~] Import from PWM: question pool, recovery methods, registration OU, profile fields, mail, branding from PwmConfiguration.xml (preview, then saved through Settings; `import-pwm --dry-run` on the broker)
 - [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
 - [ ] "Install the broker for me" over WinRM from the setup page
 
@@ -126,6 +126,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       allowedAttributesEffective as the admin, extended DN links, attribute edits (strings, flags, FILETIME, DN by GUID)
 - [ ] Recovery email confirmation: code mail arrives at the new address, otherMailbox written as the user (and with
       BrokerWritableAttributes), old-address notice, registration with a confirmed address
+- [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
 
 ## Follow-ups
 

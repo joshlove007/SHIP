@@ -87,6 +87,7 @@ app.MapShipEntraSignIn();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
 app.MapShipBranding();
+app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
