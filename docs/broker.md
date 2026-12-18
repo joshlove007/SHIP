@@ -623,6 +623,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1005 | Information | Password changed by its owner |
 | 1006 | Warning | Password change refused, with the reason |
 | 1007 | Warning | Windows refused the password change with an unexpected error |
+| 1008 | Error | The Windows (S4U) logon for an account resolved to a different account, so the request was refused. Usually another account's UPN equals `name@<AD DNS domain>` |
 | **1100s** | | **Sign in with Microsoft Entra ID** |
 | 1101 | Information | Signed in with Entra ID, with how the account was matched |
 | 1102 | Warning | Entra sign-in refused for an account (or an Entra UPN), with the reason (no matching AD account, account may not use SHIP, expired, locked out, password must be changed, protected account matched by name, not in `AllowedGroups`, no MFA, throttled) |
@@ -658,6 +659,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 4005 | Error | A step after creating the account failed; the account is being removed |
 | 4006 | Critical | A half-created account couldn't be removed. Delete it by hand |
 | 4007 | Error | Registration is enabled but its settings can't be used, with what's wrong |
+| 4008 | Warning | Creating an account had no clear answer from AD, but the account existed with this attempt's `adminDescription` marker, so it was removed |
 | **5000s** | | **Profile editing** |
 | 5001 | Information | A user changed their own attributes |
 | 5002 | Information | The broker wrote attributes with its own rights (`BrokerWritableAttributes`) |

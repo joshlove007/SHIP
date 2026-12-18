@@ -24,4 +24,10 @@ public interface IRegistrationDirectory
 
     /// <summary>Removes an account this broker just created, after a later step failed.</summary>
     Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// After a create with no clear answer: removes the account at <paramref name="user"/>'s name only when it carries this
+    /// attempt's <see cref="NewDirectoryUser.Marker"/>. False when there was nothing of this attempt's to remove.
+    /// </summary>
+    Task<bool> DeleteIfCreatedAsync(NewDirectoryUser user, CancellationToken cancellationToken);
 }

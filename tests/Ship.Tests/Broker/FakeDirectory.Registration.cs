@@ -23,6 +23,9 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
 
     public bool FailEnable { get; set; }
 
+    /// <summary>The next create reaches the directory but its answer is lost (the call throws after the account exists).</summary>
+    public bool LoseCreateAnswer { get; set; }
+
     public Task<bool> IsNameTakenAsync(GeneratedAccountNames names, string container, CancellationToken cancellationToken)
     {
         var dn = $"CN={RelativeDistinguishedName.EscapeValue(names.CommonName)},{container}";
@@ -47,6 +50,12 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
         }
 
         Registered.Add(user.DistinguishedName, new RegisteredAccount(user, null, false));
+        if (LoseCreateAnswer)
+        {
+            LoseCreateAnswer = false;
+            throw new TimeoutException("The LDAP server didn't answer in time.");
+        }
+
         return Task.FromResult(true);
     }
 
@@ -79,6 +88,18 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
         Registered.Remove(distinguishedName);
         Deleted.Add(distinguishedName);
         return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteIfCreatedAsync(NewDirectoryUser user, CancellationToken cancellationToken)
+    {
+        if (!Registered.TryGetValue(user.DistinguishedName, out var existing) || existing.User.Marker != user.Marker)
+        {
+            return Task.FromResult(false);
+        }
+
+        Registered.Remove(user.DistinguishedName);
+        Deleted.Add(user.DistinguishedName);
+        return Task.FromResult(true);
     }
 
     public sealed record RegisteredAccount(NewDirectoryUser User, string? Password, bool Enabled);

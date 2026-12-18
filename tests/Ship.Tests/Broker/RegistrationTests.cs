@@ -254,6 +254,22 @@ public class RegistrationTests
     }
 
     [Fact]
+    public async Task A_create_with_a_lost_answer_removes_the_account_and_counts_toward_the_limit()
+    {
+        _policy["Registration:MaxPerHour"] = "1";
+
+        for (var i = 0; i < RegistrationThrottle.AttemptsPerAllowedAccount; i++)
+        {
+            _directory.LoseCreateAnswer = true;
+            Assert.Equal(BrokerErrorCodes.BrokerError, (await RegisterAsync(Ann)).ErrorCode);
+        }
+
+        Assert.Empty(_directory.Registered);
+        Assert.Equal(RegistrationThrottle.AttemptsPerAllowedAccount, _directory.Deleted.Count);
+        Assert.Equal(RegistrationErrorCodes.RateLimited, (await RegisterAsync(Ann)).ErrorCode);
+    }
+
+    [Fact]
     public void The_request_never_prints_the_password()
     {
         Assert.DoesNotContain(GoodPassword, Ann.ToString(), StringComparison.Ordinal);
