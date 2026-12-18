@@ -46,11 +46,13 @@ window.ship = {
     return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()];
   },
 
-  // Keeps the keys a grid uses (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across cells:
-  // touch pointers are captured by the first cell they touch unless released.
+  // Keeps the keys a grid's cells use (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across
+  // cells: touch pointers are captured by the first cell they touch unless released. Only keys pressed on a cell are kept:
+  // the day and hour header buttons still need Space (and the rest) to work as buttons.
   gridKeys: (element) => {
     element.addEventListener('keydown', (event) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Home', 'End'].includes(event.key)) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Home', 'End'].includes(event.key) &&
+          event.target && event.target.closest && event.target.closest('[role="gridcell"]')) {
         event.preventDefault();
       }
     });
