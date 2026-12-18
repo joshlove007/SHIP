@@ -83,6 +83,18 @@ h1:focus {
   white-space: pre-wrap;
 }
 
+.ship-manual-steps {
+  padding-left: 1.25rem;
+}
+
+.ship-manual-steps > li + li {
+  margin-top: 1rem;
+}
+
+.ship-hash {
+  word-break: break-all;
+}
+
 /* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
 .mud-button-filled.mud-button-filled-primary:not(:disabled),
 .ship-auth-form button {
