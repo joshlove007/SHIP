@@ -345,6 +345,31 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_section_that_breaks_its_rules_at_startup_is_not_used_shows_the_problem_and_can_be_reset()
+    {
+        // Saved by hand while the broker was stopped: an OU that isn't a distinguished name would hide nobody.
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "People": { "Enabled": true, "ExcludeOus": [ "Service Accounts" ] } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        var people = await SectionAsync(session, "People");
+        var refused = await UpdateAsync(session, "People", new Dictionary<string, object?> { ["Enabled"] = false });
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(Ship.Channel.PeopleOperations.Search, new PeopleSearchRequest(session, "ann", 0, PeopleSearchRequest.DefaultPageSize)));
+
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8007 && record.Message.Contains("People:ExcludeOus", StringComparison.Ordinal));
+        Assert.False(people.CanSave);
+        Assert.Contains("People:ExcludeOus", people.Problem, StringComparison.Ordinal);
+        Assert.All(people.Fields, field => Assert.Null(field.Value));
+        Assert.Equal(SettingsErrorCodes.Unreadable, refused.ErrorCode);
+        Assert.Equal("Service Accounts", File(_file)["People"]!["ExcludeOus"]![0]!.GetValue<string>());
+
+        var reset = (await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "People", people.Version))).PayloadAs<SettingsUpdateResult>()!;
+
+        Assert.True(reset.Saved);
+        Assert.True(reset.Section!.CanSave);
+        Assert.False(File(_file).ContainsKey("People"));
+    }
+
+    [Fact]
     public async Task Resetting_a_section_policy_json_refuses_removes_it_and_makes_it_editable_again()
     {
         // A password typed into the file and an unknown name both make the section unreadable.

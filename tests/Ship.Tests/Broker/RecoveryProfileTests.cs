@@ -251,11 +251,11 @@ public class RecoveryProfileTests
     public async Task A_profile_asking_for_zero_right_answers_still_needs_one()
     {
         QuestionsOnly();
+
+        Assert.Equal(1, new RecoveryProfile { CorrectAnswersRequired = 0 }.CorrectAnswersNeeded(2));
+        // Written into policy.json, it breaks the section's rules, so recovery isn't offered at all.
         _policy["Recovery:CorrectAnswersRequired"] = "0";
-
-        var answered = await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace"), _ => "wrong");
-
-        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
+        await TestBroker.RefusedForBrokenRulesAsync(() => QuestionsAsync("josh.lovelace"));
     }
 
     [Fact]
@@ -495,7 +495,6 @@ public class RecoveryProfileTests
 
     [Theory]
     [InlineData("nested.admin", false, "Domain Admins")]
-    [InlineData("nested.admin", true, null)]
     [InlineData("domain.admin", true, "Domain Admins")]
     [InlineData("Administrator", true, "Domain Admins")]
     public async Task Protected_accounts_need_a_profile_that_names_them_and_allows_it(string username, bool allowProtected, string? group)
@@ -506,6 +505,16 @@ public class RecoveryProfileTests
 
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_profile_allowing_protected_accounts_without_naming_them_is_not_used_at_all()
+    {
+        AdminProfile(allowProtected: true, group: null);
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => StartAsync("nested.admin"));
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
     }
 
     [Fact]

@@ -13,6 +13,20 @@ namespace Ship.Broker.Core.Settings;
 /// </summary>
 internal static partial class SettingValidation
 {
+    /// <summary>
+    /// Everything wrong with <paramref name="target"/> as one message naming each setting ("Section:Setting: why"), or null
+    /// when it keeps its rules.
+    /// </summary>
+    public static string? Problem(string sectionName, IReadOnlyList<SettingDescriptor> settings, object target)
+    {
+        var errors = Validate(settings, target);
+        return errors.Count == 0 ? null : string.Join(" ", Describe(sectionName, errors));
+    }
+
+    /// <summary>Each error as "Section:Setting: why".</summary>
+    public static IEnumerable<string> Describe(string sectionName, IEnumerable<SettingFieldError> errors) =>
+        errors.Select(error => $"{sectionName}{(error.Field.Length == 0 ? string.Empty : ":" + error.Field)}: {error.Message}");
+
     public static List<SettingFieldError> Validate(IReadOnlyList<SettingDescriptor> settings, object target)
     {
         var errors = new List<SettingFieldError>();

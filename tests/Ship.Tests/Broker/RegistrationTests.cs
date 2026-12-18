@@ -39,11 +39,10 @@ public class RegistrationTests
             (await TestBroker.Create(_directory, _time, policy: policy).SendAsync(_time, RegistrationOperations.GetSettings, null)).PayloadAs<RegistrationSettings>();
 
         var off = await SettingsWith([]);
-        var noOu = await SettingsWith(new(_policy) { ["Registration:CreateIn"] = "" });
         var on = await SettingsWith(new(_policy) { ["Registration:UpnSuffix"] = "@Example.TEST", ["Registration:RequireApproval"] = "true" });
 
         Assert.Equal(new RegistrationSettings(false, null, false), off);
-        Assert.Equal(new RegistrationSettings(false, null, false), noOu);
+        await TestBroker.RefusedForBrokenRulesAsync(() => SettingsWith(new(_policy) { ["Registration:CreateIn"] = "" }));
         Assert.Equal(new RegistrationSettings(true, "example.test", true), on);
     }
     [Fact]
@@ -75,9 +74,16 @@ public class RegistrationTests
         _policy["Registration:CreateIn"] = createIn;
         _policy["Registration:UpnSuffix"] = upnSuffix;
 
-        var response = await RegisterAsync(Ann);
+        if (enabled)
+        {
+            // Turned on without a usable OU and domain, the section breaks its rules and isn't used at all.
+            await TestBroker.RefusedForBrokenRulesAsync(() => RegisterAsync(Ann));
+        }
+        else
+        {
+            Assert.Equal(RegistrationErrorCodes.Disabled, (await RegisterAsync(Ann)).ErrorCode);
+        }
 
-        Assert.Equal(RegistrationErrorCodes.Disabled, response.ErrorCode);
         Assert.Empty(_directory.CreateRequests);
     }
 

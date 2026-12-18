@@ -87,10 +87,14 @@ public class PeopleTests
     public async Task Only_the_policys_search_attributes_go_into_the_filter()
     {
         _policy["People:SearchAttributes:0"] = "sn";
-        _policy["People:SearchAttributes:1"] = "mail)(objectClass=*";
-        _policy["People:SearchAttributes:2"] = "memberOf";
-        _policy["People:SearchAttributes:3"] = "department";
+        _policy["People:SearchAttributes:1"] = "memberOf";
+        _policy["People:SearchAttributes:2"] = "department";
+        var injection = new Dictionary<string, string?>(_policy) { ["People:SearchAttributes:1"] = "mail)(objectClass=*" };
+        var injected = TestBroker.Create(_directory, _time, policy: injection);
 
+        await TestBroker.RefusedForBrokenRulesAsync(async () => await injected.SendAsync(_time, PeopleOperations.Search,
+            new PeopleSearchRequest(await injected.SignInAsync(_time), "turing", 0, PeopleSearchRequest.DefaultPageSize)));
+        Assert.Null(_directory.LastPeopleQuery);
         await SearchAsync("turing");
 
         var query = _directory.LastPeopleQuery!;

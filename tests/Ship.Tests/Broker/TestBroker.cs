@@ -108,6 +108,17 @@ internal static class TestBroker
         return broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), element), TestContext.Current.CancellationToken);
     }
 
+    /// <summary>
+    /// Runs a request the broker must refuse because the policy it started with breaks a section's rules (the host turns the
+    /// exception into a failed request, event 2006).
+    /// </summary>
+    public static async Task<InvalidOperationException> RefusedForBrokenRulesAsync(Func<Task> request)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(request);
+        Assert.Contains("break their rules", refused.Message, StringComparison.Ordinal);
+        return refused;
+    }
+
     /// <summary>Signs in with the right password and returns the session the portal would keep.</summary>
     public static async Task<SessionRequest> SignInAsync(this IBrokerRequestHandler broker, TimeProvider time, string username = "josh.lovelace")
     {

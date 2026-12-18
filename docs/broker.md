@@ -202,9 +202,11 @@ A few rules apply to every section:
   24 days.
 - A file that breaks any of these rules when you edit it by hand isn't applied: the broker keeps the last good settings
   and logs event 8003 naming the setting. Settings refuses to save such values too.
-- If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), requests that
-  need that section fail, and events 8007 and 2006 in the Application log name the setting; an unknown section name makes
-  every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
+- If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), or a section
+  breaks the rules Settings checks (a number out of range, an OU that isn't a distinguished name, settings that contradict
+  each other), that section isn't used: requests that need it fail, events 8007 and 2006 in the Application log name the
+  setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. An unknown section
+  name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
   or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
   you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
   Either way, saving the fixed file is enough.

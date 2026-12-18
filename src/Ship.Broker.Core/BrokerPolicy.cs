@@ -69,13 +69,16 @@ public static class BrokerPolicy
     /// policy.json edited by hand) the next read has the new values. A class marked
     /// <see cref="SettingsSectionAttribute"/> also becomes a page in the Settings area. Every registered section is a
     /// known one: any other section name in policy.json makes every feature refuse, since it's most likely a misspelling
-    /// that would leave that feature's defaults.
+    /// that would leave that feature's defaults. A section that breaks its own rules (the ones Settings checks: ranges,
+    /// distinguished names, rules between settings) is refused too; reloads and saves never apply such values, but the file
+    /// the service starts with could have them.
     /// </summary>
     public static IServiceCollection AddBrokerPolicy<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TPolicy>(
         this IServiceCollection services, IConfiguration policy, string sectionName)
         where TPolicy : class
     {
         ArgumentNullException.ThrowIfNull(policy);
+        var settings = new Lazy<IReadOnlyList<SettingDescriptor>>(() => SettingsSchema.Describe(typeof(TPolicy)));
         services.AddOptions<TPolicy>().Configure<IEnumerable<BrokerPolicySection>>((options, sections) =>
         {
             if (Unusable(policy, sections.Select(section => section.SectionName)) is { } problem)
@@ -84,6 +87,10 @@ public static class BrokerPolicy
             }
 
             Bind(policy, sectionName, options);
+            if (SettingValidation.Problem(sectionName, settings.Value, options) is { } broken)
+            {
+                throw new InvalidOperationException($"{FileName} has settings that break their rules, so they aren't used: {broken}");
+            }
         });
         services.AddSingleton<IOptionsChangeTokenSource<TPolicy>>(new ConfigurationChangeTokenSource<TPolicy>(Options.DefaultName, policy));
         services.AddSingleton(new BrokerPolicySection(typeof(TPolicy), sectionName));

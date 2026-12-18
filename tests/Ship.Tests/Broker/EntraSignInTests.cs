@@ -277,13 +277,13 @@ public class EntraSignInTests
         var errors = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
 
         var valid = System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), errors, validateAllProperties: true);
-        var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
 
         Assert.False(valid);
         Assert.Contains(nameof(EntraSignInPolicy.AllowedGroups), Assert.Single(errors).MemberNames);
-        Assert.False(settings.Enabled);
-        Assert.Equal(EntraErrorCodes.Disabled, (await SignInAsync(ClaimsWithoutSid())).ErrorCode);
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1105 && record.Message.Contains("AllowedGroups", StringComparison.Ordinal));
+        // Written into policy.json anyway, the section isn't used at all.
+        var refused = await TestBroker.RefusedForBrokenRulesAsync(() => Broker.SendAsync(_time, EntraOperations.GetSettings, null));
+        Assert.Contains("AllowedGroups", refused.Message, StringComparison.Ordinal);
+        await TestBroker.RefusedForBrokenRulesAsync(() => SignInAsync(ClaimsWithoutSid()));
     }
 
     [Theory]
@@ -366,6 +366,7 @@ public class EntraSignInTests
         // Single sign-on issues a fresh ticket for a sign-in Entra made long ago (a browser left open); only auth_time counts.
         _policy["SecurityQuestions:Enabled"] = "true";
         _policy["SecurityQuestions:QuestionsToSet"] = "1";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "1";
         _policy["SecurityQuestions:Questions:0"] = "What street did you grow up on?";
         var claims = Claims();
         if (authMinutesAgo is { } minutes)
@@ -433,12 +434,20 @@ public class EntraSignInTests
         _policy["EntraSignIn:Enabled"] = enabled;
         _policy["EntraSignIn:TenantId"] = tenant;
 
-        var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
-        var response = await SignInAsync(Claims());
+        if (enabled == "true")
+        {
+            // Turned on with a tenant that isn't a GUID, the section breaks its rules and isn't used at all.
+            await TestBroker.RefusedForBrokenRulesAsync(() => Broker.SendAsync(_time, EntraOperations.GetSettings, null));
+            await TestBroker.RefusedForBrokenRulesAsync(() => SignInAsync(Claims()));
+        }
+        else
+        {
+            var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
+            Assert.False(settings.Enabled);
+            Assert.Null(settings.ClientId);
+            Assert.Equal(EntraErrorCodes.Disabled, (await SignInAsync(Claims())).ErrorCode);
+        }
 
-        Assert.False(settings.Enabled);
-        Assert.Null(settings.ClientId);
-        Assert.Equal(EntraErrorCodes.Disabled, response.ErrorCode);
         Assert.Equal(0, _entra.MetadataFetches);
     }
 

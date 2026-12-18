@@ -217,6 +217,7 @@ public class QuestionsTests
     public async Task Answers_saved_by_PWM_count_and_are_offered_an_upgrade()
     {
         _policy["SecurityQuestions:QuestionsToSet"] = "1";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "1";
         _directory.Responses[FakeDirectory.Josh.Sid] =
             "0002#.#.#<ResponseSet caseInsensitive=\"true\"><response adminDefined=\"true\"><challenge>What street did you grow up on?</challenge>" +
             "<answer format=\"SHA1_SALT\" hashcount=\"3\" salt=\"Qx7GmT2pVbN9cLs4WkZ1hY8rJd3FeA6u\">B:4lqO9rymTx70qx2WtvC3bGEOrQM=</answer></response></ResponseSet>";
