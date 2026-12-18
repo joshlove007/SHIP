@@ -98,6 +98,5 @@
     }
 
     internal static DateTimeOffset? ParseTime(string text) =>
-        DateTimeOffset.TryParseExact(text, ["yyyyMMddHHmmss.f'Z'", "yyyyMMddHHmmss'Z'", "yyMMddHHmmss'Z'"], CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time) ? time : null;
+        Ship.Broker.Core.Admin.AdminObjectText.GeneralizedTime(text) ?? Ship.Broker.Core.Admin.AdminObjectText.UtcTime(text);
 }

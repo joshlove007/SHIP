@@ -403,6 +403,43 @@ public class AdminObjectTests
         Assert.DoesNotContain(_directory.RequestedAttributes, name => name is "info");
     }
 
+    [Theory]
+    [InlineData("testUtcStamp", "261218120000Z", "261218120000Z")]
+    [InlineData("testUtcStamp", "2612181200Z", "261218120000Z")]
+    [InlineData("testUtcStamp", "491231235959Z", "491231235959Z")]
+    [InlineData("testUtcStamp", "500101000000Z", "500101000000Z")]
+    [InlineData("testUtcStamp", "2026-12-18 12:00", "261218120000Z")]
+    [InlineData("msTSExpireDate", "20261218120000Z", "20261218120000.0Z")]
+    [InlineData("msTSExpireDate", "20261218120000.0Z", "20261218120000.0Z")]
+    [InlineData("msTSExpireDate", "20261218120000.1234567Z", "20261218120000.0Z")]
+    [InlineData("msTSExpireDate", "2026-12-18 12:00", "20261218120000.0Z")]
+    public async Task Times_are_read_in_the_attributes_own_syntax(string attribute, string typed, string stored)
+    {
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit(attribute, [], [typed]));
+
+        Assert.True(edit.Success, edit.ErrorMessage);
+        var modification = Assert.Single(_directory.LastModifications!);
+        Assert.Equal(stored, Encoding.UTF8.GetString(Assert.Single(modification.Add)));
+    }
+
+    [Theory]
+    [InlineData("testUtcStamp", "261318120000Z")]
+    [InlineData("testUtcStamp", "20261218120000.0Z")]
+    [InlineData("testUtcStamp", "2050-01-01 00:00")]
+    [InlineData("msTSExpireDate", "261218120000Z")]
+    [InlineData("msTSExpireDate", "20261332120000Z")]
+    public async Task Times_that_dont_fit_the_attributes_syntax_are_refused(string attribute, string typed)
+    {
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit(attribute, [], [typed]));
+
+        Assert.Equal(AdminErrorCodes.InvalidValue, edit.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
     [Fact]
     public async Task Nothing_outside_the_domain_naming_context_is_read_listed_or_changed()
     {
