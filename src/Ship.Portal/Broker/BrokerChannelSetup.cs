@@ -1,4 +1,6 @@
+using System.Net;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Ship.Channel;
 using Ship.Portal.Hosting;
@@ -24,13 +26,13 @@ internal static partial class BrokerChannelSetup
         var address = hosting.GetListenAddress();
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
-            kestrel.Listen(address, hosting.HttpPort);
+            Listen(kestrel, address, hosting.HttpPort, _ => { });
             if (channel.ChannelPort <= 0)
             {
                 return;
             }
 
-            kestrel.Listen(address, channel.ChannelPort, listen => listen.UseHttps(https =>
+            Listen(kestrel, address, channel.ChannelPort, listen => listen.UseHttps(https =>
             {
                 https.ServerCertificate = identity.Certificate;
                 https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
@@ -38,6 +40,19 @@ internal static partial class BrokerChannelSetup
                 https.ClientCertificateValidation = (_, _, _) => true;
             }));
         });
+    }
+
+    // ListenAnyIP binds IPv6 with dual-stack and falls back to IPv4 on hosts without IPv6; Listen(IPv6Any) would not.
+    private static void Listen(KestrelServerOptions kestrel, IPAddress? address, int port, Action<ListenOptions> configure)
+    {
+        if (address is null)
+        {
+            kestrel.ListenAnyIP(port, configure);
+        }
+        else
+        {
+            kestrel.Listen(address, port, configure);
+        }
     }
 
     /// <summary>
