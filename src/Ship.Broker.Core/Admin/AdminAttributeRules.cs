@@ -16,7 +16,7 @@ public static class AdminAttributeRules
         "trustAuthIncoming", "trustAuthOutgoing", "initialAuthIncoming", "initialAuthOutgoing", "pekList", "msDS-ExecuteScriptPassword",
         "msDS-ManagedPassword", "ms-Mcs-AdmPwd", "msLAPS-Password", "msLAPS-EncryptedPassword", "msLAPS-EncryptedPasswordHistory",
         "msLAPS-EncryptedDSRMPassword", "msLAPS-EncryptedDSRMPasswordHistory", "msFVE-RecoveryPassword", "msFVE-KeyPackage",
-        "msTPM-OwnerInformation", "msTPM-OwnerInformationTemp", "msPKIDPAPIMasterKeys", "msPKIAccountCredentials", "msPKIRoamingTimeStamp",
+        "msTPM-OwnerInformation", "msTPM-OwnerInformationTemp", "msKds-RootKeyData", "msPKIDPAPIMasterKeys", "msPKIAccountCredentials", "msPKIRoamingTimeStamp",
         "pwmResponseSet", "pwmOtpSecret", "unixUserPassword", "msSFU30Password", "userPKCS12", "msPKI-CredentialRoamingTokens",
     };
 

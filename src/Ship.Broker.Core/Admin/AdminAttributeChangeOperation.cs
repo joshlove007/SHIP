@@ -47,7 +47,7 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         }
 
         var plan = await sheets.PlanAsync(source, input.Changes, async id =>
-            await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null);
+            await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null);
         if (plan.Refusal is { } refused)
         {
             return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);

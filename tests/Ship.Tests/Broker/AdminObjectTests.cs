@@ -371,6 +371,30 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task Nothing_outside_the_domain_naming_context_is_read_listed_or_changed()
+    {
+        var (configuration, rootKey, dnsZones) = _directory.AddOtherNamingContexts();
+        var session = await SignInAsync();
+
+        foreach (var id in new[] { configuration, rootKey, dnsZones })
+        {
+            Assert.Equal(AdminErrorCodes.NotFound, (await SendAsync(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(id)))).ErrorCode);
+            Assert.Equal(AdminErrorCodes.NotFound, (await SendAsync(AdminObjectOperations.Attributes, new AdminObjectRequest(session, Id(id)))).ErrorCode);
+            Assert.Equal(AdminErrorCodes.NotFound, (await SendAsync(AdminObjectOperations.Children, new AdminChildrenRequest(session, Id(id), false))).ErrorCode);
+            Assert.Equal(AdminErrorCodes.NotFound, (await EditAsync(session, id, new AdminAttributeEdit("description", [], ["x"]))).ErrorCode);
+        }
+
+        var top = await OkAsync<AdminObjectList>(AdminObjectOperations.Children, new AdminChildrenRequest(session, null, false, Advanced: true));
+        var search = await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "Root", AdminObjectFilter.Any));
+
+        Assert.DoesNotContain(top.Items, item => item.Id == configuration || item.Id == dnsZones);
+        Assert.Contains(top.Items, item => item.Id == FakeDirectory.StaffOuId);
+        Assert.DoesNotContain(search.Items, item => item.Id == rootKey);
+        Assert.Empty(Modifies());
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name == "msKds-RootKeyData");
+    }
+
+    [Fact]
     public async Task Group_members_change_only_through_the_membership_checks()
     {
         var session = await SignInAsync();

@@ -38,7 +38,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(target);
-        if (await objects.Directory.ReadAsync(admin, target, objects.Rules.Without(HeadAttributes), AdminObjects.MaxValues, cancellationToken) is not { } head ||
+        if (await objects.ReadInDomainAsync(admin, target, objects.Rules.Without(HeadAttributes), AdminObjects.MaxValues, cancellationToken) is not { } head ||
             AdminObjects.ToSummary(head) is not { } summary)
         {
             return null;
@@ -57,7 +57,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
         var neverRead = objects.Rules.NeverRead;
         var names = all.Where(name => schema.Attribute(name) is { } attribute && AdminAttributeRules.IsReadable(attribute, neverRead)).ToList();
         var values = names.Count == 0 ? new AdminEntry(head.DistinguishedName, []) :
-            await objects.Directory.ReadAsync(admin, AdminTarget.FromGuid(summary.Id), names, MaxValuesShown, cancellationToken);
+            await objects.ReadInDomainAsync(admin, AdminTarget.FromGuid(summary.Id), names, MaxValuesShown, cancellationToken);
         if (values is null)
         {
             return null;

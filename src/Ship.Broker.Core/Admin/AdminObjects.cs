@@ -41,6 +41,9 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
 
     public IAdminObjectDirectory Directory => directory;
 
+    // The domain's own DN, read once (it never changes while the broker runs).
+    private string? _domainDn;
+
     /// <summary>Whether this directory connection offers groups, computers, OUs, the tree and the attribute editor (<see cref="IAdminObjectDirectory.IsAvailable"/>).</summary>
     public bool IsAvailable => directory.IsAvailable;
 
@@ -67,7 +70,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
     public async Task<AdminObjectState?> ReadAsync(DirectoryAccount admin, AdminTarget? target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        if (await directory.ReadAsync(admin, target, rules.Without(DetailAttributes), MaxValues, cancellationToken) is not { } entry ||
+        if (await ReadInDomainAsync(admin, target, rules.Without(DetailAttributes), MaxValues, cancellationToken) is not { } entry ||
             ToSummary(entry) is not { } summary)
         {
             return null;
@@ -118,7 +121,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
 
         if (sid is not null && entry.Number("primaryGroupID") is { } rid && sid.LastIndexOf('-') is var dash and > 0 &&
             AdminTarget.Parse($"{sid[..dash]}-{rid}") is { } primary &&
-            await directory.ReadAsync(admin, primary, rules.Without(["objectGUID", "name"]), 1, cancellationToken) is { } group)
+            await ReadInDomainAsync(admin, primary, rules.Without(["objectGUID", "name"]), 1, cancellationToken) is { } group)
         {
             details = details with { PrimaryGroup = new AdminObjectLink(Id(group), group.Text("name") ?? AdminObjectText.ParseLink(group.DistinguishedName).Name, group.DistinguishedName) };
         }
@@ -131,14 +134,14 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         DirectoryAccount admin, AdminTarget? parent, bool containersOnly, bool advanced, string text, int page, int pageSize, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        if (await directory.ReadAsync(admin, parent, Summary, MaxValues, cancellationToken) is not { } parentEntry || ToSummary(parentEntry) is not { } parentSummary)
+        if (await ReadInDomainAsync(admin, parent, Summary, MaxValues, cancellationToken) is not { } parentEntry || ToSummary(parentEntry) is not { } parentSummary)
         {
             return null;
         }
 
         var search = new AdminEntrySearch(parentSummary.Id, false, AdminObjectFilter.Any, text, containersOnly, advanced, null,
             AdminObjectText.Filter(AdminObjectFilter.Any, text, containersOnly, advanced, rules.NeverRead), Summary, MaxScanned);
-        var found = await directory.SearchAsync(admin, search, cancellationToken);
+        var found = await SearchInDomainAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => AdminObjectText.IsContainer(item.Kind) ? 0 : 1)
             .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -152,7 +155,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         ArgumentNullException.ThrowIfNull(admin);
         var search = new AdminEntrySearch(null, true, kind, text, false, true, null,
             AdminObjectText.Filter(kind, text, containersOnly: false, advanced: true, rules.NeverRead), Summary, MaxScanned);
-        var found = await directory.SearchAsync(admin, search, cancellationToken);
+        var found = await SearchInDomainAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.DistinguishedName, StringComparer.OrdinalIgnoreCase)
@@ -189,8 +192,52 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         }
 
         var search = new AdminEntrySearch(null, true, AdminObjectFilter.Any, string.Empty, false, true, ids, AdminObjectText.GuidFilter(ids), Summary, ids.Count);
-        var found = await directory.SearchAsync(admin, search, cancellationToken);
+        var found = await SearchInDomainAsync(admin, search, cancellationToken);
         return found.Entries.Select(ToSummary).OfType<AdminObjectSummary>().Where(summary => ids.Contains(summary.Id)).DistinctBy(summary => summary.Id).ToDictionary(summary => summary.Id);
+    }
+
+    /// <summary>
+    /// One object, only when it's in the domain's own naming context (<see cref="AdminDirectoryText.IsInDomainNamingContext"/>):
+    /// an objectGUID or SID that names something in the Configuration, Schema or DNS partitions (or another domain) reads as
+    /// not found, so nothing there is shown, listed or changed. Every read, search and change of the console goes through this.
+    /// </summary>
+    public async Task<AdminEntry?> ReadInDomainAsync(
+        DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        if (await directory.ReadAsync(admin, target, attributes, maxValues, cancellationToken) is not { } entry)
+        {
+            return null;
+        }
+
+        if (target is null)
+        {
+            _domainDn ??= entry.DistinguishedName;
+            return entry;
+        }
+
+        return await DomainDnAsync(admin, cancellationToken) is { } domain && AdminDirectoryText.IsInDomainNamingContext(entry.DistinguishedName, domain) ? entry : null;
+    }
+
+    private async Task<AdminEntryPage> SearchInDomainAsync(DirectoryAccount admin, AdminEntrySearch search, CancellationToken cancellationToken)
+    {
+        var found = await directory.SearchAsync(admin, search, cancellationToken);
+        if (await DomainDnAsync(admin, cancellationToken) is not { } domain)
+        {
+            return new AdminEntryPage([], false);
+        }
+
+        return found with { Entries = [.. found.Entries.Where(entry => AdminDirectoryText.IsInDomainNamingContext(entry.DistinguishedName, domain))] };
+    }
+
+    private async Task<string?> DomainDnAsync(DirectoryAccount admin, CancellationToken cancellationToken)
+    {
+        if (_domainDn is null && await directory.ReadAsync(admin, null, ["objectGUID"], 1, cancellationToken) is { } domain)
+        {
+            _domainDn = domain.DistinguishedName;
+        }
+
+        return _domainDn;
     }
 
     /// <summary>The objectGUID of an entry, or null when it wasn't read.</summary>

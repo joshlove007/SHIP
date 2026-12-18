@@ -783,8 +783,13 @@ Besides users, the console has:
 
 What the console never does, whatever AD would allow:
 
+- **Leave the domain.** Everything it shows, lists and changes is in the domain's own naming context. An object found by
+  objectGUID or SID in the Configuration or Schema partitions, the DNS application partitions (`DomainDnsZones`,
+  `ForestDnsZones`) or another domain reads as not found, and searches and the tree leave such objects out.
+
 - **Read secrets.** `unicodePwd`, `userPassword`, `supplementalCredentials`, password history, trust and gMSA passwords,
-  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), TPM owner
+  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), the KDS
+  root key that every gMSA password is derived from (`msKds-RootKeyData`), TPM owner
   information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
   (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
   attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and

@@ -70,6 +70,23 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     public FakeObject Object(string distinguishedName) => _objects.Single(item => string.Equals(item.DistinguishedName, distinguishedName, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Adds what AD names below the domain but keeps in other naming contexts: the Configuration partition with a KDS root key,
+    /// and the DomainDnsZones partition. A real AD never returns them from a domain search; this fake does, to prove SHIP
+    /// checks for itself.
+    /// </summary>
+    public (Guid Configuration, Guid RootKey, Guid DnsZones) AddOtherNamingContexts()
+    {
+        var configuration = ObjectId(940);
+        var rootKey = ObjectId(941);
+        var dnsZones = ObjectId(942);
+        _objects.Add(Container(configuration, "CN=Configuration," + DomainDn, "configuration"));
+        _objects.Add(Make(rootKey, "CN=Root Key,CN=Master Root Keys,CN=Group Key Distribution Service,CN=Services,CN=Configuration," + DomainDn,
+            ["top", "msKds-ProvRootKey"], ("name", "Root Key"), ("description", "Root key"), ("msKds-RootKeyData", "secret")));
+        _objects.Add(Make(dnsZones, "DC=DomainDnsZones," + DomainDn, ["top", "domainDNS"], ("name", "DomainDnsZones")));
+        return (configuration, rootKey, dnsZones);
+    }
+
     /// <summary>Adds <paramref name="count"/> users to a group "Big Group" (created on first use), to try ranged membership and paging.</summary>
     public Guid AddBigGroup(int count)
     {
