@@ -1,0 +1,58 @@
+@using Ship.Portal.People
+@* One person in a list: the whole tile opens their card, and email addresses and phone numbers are links of their own. *@
+<div class="ship-person-tile @(Compact ? "compact" : null) @(Current ? "current" : null)">
+    <PersonAvatar Id="Person.Id" Name="@Person.Name" ShowPhoto="ShowPhoto" Size="@(Compact ? "sm" : "md")" />
+    <div class="ship-person-text">
+        @if (Current)
+        {
+            <span class="ship-person-name">@Person.Name</span>
+        }
+        else
+        {
+            <a class="ship-person-name ship-person-link" href="/people/@Person.Id.ToString("D")">@Person.Name</a>
+        }
+        @if (TextLine is { Length: > 0 } text)
+        {
+            <span class="ship-person-sub">@text</span>
+        }
+        @if (!Compact)
+        {
+            @foreach (var field in Person.Fields.Where(field => field.Kind != PersonFieldKind.Text))
+            {
+                @foreach (var value in field.Values)
+                {
+                    <span class="ship-person-contact" title="@field.Label">
+                        <MudIcon Icon="@PeopleLinks.IconOf(field.Kind)" Size="Size.Small" aria-hidden="true" />
+                        @if (PeopleLinks.For(field.Kind, value) is { } href)
+                        {
+                            <a href="@href" aria-label="@($"{field.Label}: {value}")">@value</a>
+                        }
+                        else
+                        {
+                            <span>@value</span>
+                        }
+                    </span>
+                }
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public PersonCard Person { get; set; } = default!;
+
+    [Parameter]
+    public bool ShowPhoto { get; set; }
+
+    /// <summary>A smaller tile with only the name and job line, for the org chart.</summary>
+    [Parameter]
+    public bool Compact { get; set; }
+
+    /// <summary>The person whose card this is, shown in their own org chart without a link.</summary>
+    [Parameter]
+    public bool Current { get; set; }
+
+    // Plain text fields (job title, department, ...) read best on one line.
+    private string TextLine => string.Join(" · ", Person.Fields.Where(item => item.Kind == PersonFieldKind.Text).SelectMany(item => item.Values));
+}

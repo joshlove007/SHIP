@@ -1,6 +1,7 @@
 @page "/"
 @attribute [Authorize]
 @inject AdminClient Admin
+@inject Ship.Portal.People.PeopleClient PeopleSearch
 
 <PageTitle>SHIP</PageTitle>
 
@@ -58,7 +59,7 @@
         {
             yield return MyProfile;
             yield return ChangePassword;
-            yield return People;
+            yield return View?.PeopleEnabled == true ? People with { Href = "/people" } : People;
             if (View?.IsAdmin == true)
             {
                 yield return DirectoryAdmin;
@@ -76,10 +77,11 @@
         var user = (await AuthenticationState).User;
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
-        View = new HomeView(firstName, isAdmin);
+        var peopleEnabled = (await PeopleSearch.GetOptionsAsync(user, CancellationToken.None)).Value?.Enabled == true;
+        View = new HomeView(firstName, isAdmin, peopleEnabled);
     }
 
-    public sealed record HomeView(string? FirstName, bool IsAdmin);
+    public sealed record HomeView(string? FirstName, bool IsAdmin, bool PeopleEnabled = false);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

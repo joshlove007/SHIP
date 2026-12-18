@@ -1,0 +1,25 @@
+@using Ship.Portal.People
+@* A person's initials, with their photo on top when there is one. A missing photo hides itself (see ship.js), so the
+   initials show without the page having to ask first whether a photo exists. *@
+<span class="ship-person-avatar ship-person-avatar-@Size" aria-hidden="true">
+    <span>@ShipText.Initials(Name)</span>
+    @if (ShowPhoto)
+    {
+        <img src="@PeopleEndpoints.PhotoPath(Id, Size == "lg")" alt="" loading="lazy" data-ship-photo />
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid Id { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = string.Empty;
+
+    [Parameter]
+    public bool ShowPhoto { get; set; }
+
+    /// <summary>"sm" (lists), "md" (result cards) or "lg" (a person's card, which gets the full photo).</summary>
+    [Parameter]
+    public string Size { get; set; } = "md";
+}

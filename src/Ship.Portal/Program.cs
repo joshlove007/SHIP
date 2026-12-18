@@ -5,6 +5,7 @@ using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Hosting;
+using Ship.Portal.People;
 using Ship.Portal.Profile;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
@@ -50,6 +51,7 @@ builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
 builder.Services.AddSingleton<AdminClient>();
+builder.AddShipPeople();
 
 var app = builder.Build();
 
@@ -76,6 +78,7 @@ app.MapShipBrokerChannel();
 app.MapShipAuthentication();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
+app.MapShipPeople();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);
