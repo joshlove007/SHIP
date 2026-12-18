@@ -262,3 +262,192 @@ h1:focus {
 .ship-auth-link + .ship-auth-link {
   margin-left: 1rem;
 }
+
+/* Directory admin */
+.ship-hide-sm {
+  display: inline;
+}
+
+@media (max-width: 600px) {
+  .ship-hide-sm {
+    display: none;
+  }
+}
+
+.ship-admin-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.ship-admin-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  color: var(--mud-palette-tertiary);
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+
+.ship-admin-tabs {
+  display: flex;
+  gap: .25rem;
+  padding: .25rem;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--mud-palette-lines-default);
+  background: var(--mud-palette-background);
+}
+
+.ship-admin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .4rem .9rem;
+  border-radius: 9px;
+  font-size: .875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mud-palette-text-secondary);
+  text-decoration: none;
+  transition: background-color .15s ease, color .15s ease;
+}
+
+.ship-admin-tab:hover:not(.soon) {
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-admin-tab.active {
+  color: var(--mud-palette-primary);
+  background: var(--mud-palette-surface);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .15);
+}
+
+.ship-admin-tab.soon {
+  opacity: .5;
+  cursor: default;
+}
+
+.ship-admin-title {
+  margin-bottom: 1rem;
+}
+
+.ship-admin-search {
+  border-radius: 14px;
+}
+
+.ship-admin-search:focus-within {
+  border-color: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 18%, transparent);
+}
+
+.ship-admin-search input {
+  font-size: 1.05rem;
+}
+
+.ship-admin-table .ship-admin-row {
+  cursor: pointer;
+}
+
+.ship-admin-name {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.ship-admin-name a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ship-admin-name a:hover {
+  color: var(--mud-palette-primary);
+}
+
+.ship-admin-sub {
+  font-size: .8rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-avatar.ship-avatar-sm {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  font-size: .85rem;
+  box-shadow: none;
+}
+
+.ship-avatar.ship-avatar-md {
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  font-size: 1.5rem;
+}
+
+.ship-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.ship-admin-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--mud-palette-tertiary) 10%, transparent), color-mix(in srgb, var(--mud-palette-primary) 8%, transparent));
+}
+
+.ship-admin-hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.25rem;
+}
+
+.ship-admin-hero-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.ship-admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.ship-admin-dn {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .5rem .75rem;
+  border-radius: 10px;
+  background: var(--mud-palette-background);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: .8rem;
+}
+
+.ship-admin-dn code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.ship-admin-gate {
+  text-align: center;
+}
+
+.ship-admin-password input {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  letter-spacing: .03em;
+}
+
+@media (max-width: 600px) {
+  .ship-admin-actions {
+    width: 100%;
+  }
+
+  .ship-admin-actions .mud-button-root {
+    flex: 1 1 auto;
+  }
+}

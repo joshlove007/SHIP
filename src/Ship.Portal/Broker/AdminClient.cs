@@ -1,0 +1,89 @@
+using System.Collections.Concurrent;
+using System.Security.Claims;
+using Ship.Channel;
+using Ship.Portal.Auth;
+
+namespace Ship.Portal.Broker;
+
+/// <summary>
+/// Calls for the directory admin console. The broker checks admin rights on every call; the cached capabilities here only
+/// decide what the portal shows (the app bar link, the console pages).
+/// </summary>
+internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider)
+{
+    private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
+    private const int MaxCachedSessions = 1000;
+
+    private readonly ConcurrentDictionary<string, (DateTimeOffset Fetched, AdminCapabilities Value)> _capabilities = new(StringComparer.Ordinal);
+
+    /// <summary>What this session may do in the console, cached briefly per portal session.</summary>
+    public async Task<BrokerResult<AdminCapabilities>> GetCapabilitiesAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        var key = user.FindFirstValue(ShipClaims.PortalSession);
+        if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
+        {
+            return new BrokerResult<AdminCapabilities>(null, BrokerErrorCodes.InvalidSession, null);
+        }
+
+        var now = timeProvider.GetUtcNow();
+        if (_capabilities.TryGetValue(key, out var cached) && now - cached.Fetched < CapabilitiesCacheTime)
+        {
+            return new BrokerResult<AdminCapabilities>(cached.Value, null, null);
+        }
+
+        var result = await broker.CallAsync<AdminCapabilities>(AdminOperations.Capabilities, ShipClaims.ToSessionRequest(user), cancellationToken);
+        if (result.Value is { } value)
+        {
+            Prune(now);
+            _capabilities[key] = (now, value);
+        }
+
+        return result;
+    }
+
+    /// <summary>Drops the cached capabilities, for example after the broker said the user is no longer an admin.</summary>
+    public void Forget(ClaimsPrincipal user)
+    {
+        if (user.FindFirstValue(ShipClaims.PortalSession) is { } key)
+        {
+            _capabilities.TryRemove(key, out _);
+        }
+    }
+
+    public Task<BrokerResult<AdminUserSearchResult>> SearchUsersAsync(ClaimsPrincipal user, string? query, int page, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserSearchResult>(AdminOperations.SearchUsers, new AdminUserSearchRequest(ShipClaims.ToSessionRequest(user), query, page), cancellationToken);
+
+    public Task<BrokerResult<AdminUserDetails>> GetUserAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(AdminOperations.GetUser, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminUserDetails>> ResetPasswordAsync(
+        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(
+            AdminOperations.ResetPassword,
+            new AdminPasswordResetRequest(ShipClaims.ToSessionRequest(user), Target(id), newPassword, mustChangeAtNextSignIn, unlock),
+            cancellationToken);
+
+    public Task<BrokerResult<AdminUserDetails>> UnlockAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(AdminOperations.Unlock, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminUserDetails>> SetEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(ShipClaims.ToSessionRequest(user), Target(id), enabled), cancellationToken);
+
+    private static string Target(Guid id) => id.ToString("D");
+
+    private void Prune(DateTimeOffset now)
+    {
+        if (_capabilities.Count < MaxCachedSessions)
+        {
+            return;
+        }
+
+        foreach (var (key, entry) in _capabilities)
+        {
+            if (now - entry.Fetched >= CapabilitiesCacheTime)
+            {
+                _capabilities.TryRemove(key, out _);
+            }
+        }
+    }
+}

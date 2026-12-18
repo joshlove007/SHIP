@@ -36,4 +36,19 @@ public class PasswordRulesTests
         Assert.Single(results);
         Assert.True(PasswordRules.AllMet(results));
     }
+
+    [Fact]
+    public void Generated_passwords_meet_the_domain_rules_and_differ_each_time()
+    {
+        var strict = new PasswordPolicy(20, true, 0, TimeSpan.Zero, null);
+
+        var passwords = Enumerable.Range(0, 50).Select(_ => PasswordGenerator.Generate(strict, "ann", "Ann Example")).ToList();
+
+        Assert.All(passwords, password =>
+        {
+            Assert.Equal(20, password.Length);
+            Assert.True(PasswordRules.AllMet(PasswordRules.Evaluate(strict, password, "ann", "Ann Example")), password);
+        });
+        Assert.Equal(passwords.Count, passwords.Distinct(StringComparer.Ordinal).Count());
+    }
 }
