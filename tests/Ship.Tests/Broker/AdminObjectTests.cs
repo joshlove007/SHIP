@@ -46,6 +46,17 @@ public class AdminObjectTests
     private static List<string> Values(FakeDirectory.FakeObject item, string name) => item.Values.GetValueOrDefault(name) ?? [];
 
     [Fact]
+    public async Task The_admin_groups_name_isnt_changed_in_the_attribute_editor_while_the_policy_finds_it_by_that_name()
+    {
+        var session = await SignInAsync();
+
+        var response = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("sAMAccountName", [FakeDirectory.AdminGroup], ["SHIP Admins Old"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Equal([FakeDirectory.AdminGroup], _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["sAMAccountName"]);
+    }
+
+    [Fact]
     public async Task Removing_the_group_an_admin_is_in_the_admin_group_through_is_put_back()
     {
         var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
