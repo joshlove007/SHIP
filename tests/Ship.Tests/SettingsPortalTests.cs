@@ -225,6 +225,80 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task A_save_locks_the_editors_and_its_answer_is_dropped_once_the_admin_opened_another_section()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+
+        var page = new SettingsPage();
+        SetMember(page, "Admin", services.GetRequiredService<AdminClient>());
+        SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
+        SetMember(page, "Time", services.GetRequiredService<TimeProvider>());
+        SetMember(page, "Panels", Array.Empty<ISettingsPanel>());
+        var state = new Ship.Portal.Components.Settings.SettingsEditState { SearchAsync = (_, _, _) => Task.FromResult<IReadOnlyList<Ship.Channel.SettingsDirectoryEntry>>([]) };
+        SetField(page, "_user", user);
+        SetField(page, "_state", state);
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        await Invoke(page, "LoadAsync");
+        await Invoke(page, "PrepareSectionAsync");
+        Assert.False(state.Disabled);
+
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            if (Interlocked.Increment(ref held) != 1)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        // Registration's save is held; meanwhile the editors are locked, and the admin opens Profile.
+        var save = Invoke(page, "SaveAsync", page.View!.Details!);
+        bool lockedWhileSaving;
+        try
+        {
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            lockedWhileSaving = state.Disabled;
+            SetMember(page, nameof(SettingsPage.Section), "Profile");
+            await Invoke(page, "LoadAsync");
+            await Invoke(page, "PrepareSectionAsync");
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await save;
+
+        Assert.True(lockedWhileSaving);
+
+        Assert.Equal("Profile", page.View?.Details?.Key);
+        Assert.StartsWith("Profile:", (string?)GetField(page, "_draftFor"), StringComparison.Ordinal);
+        Assert.False(state.Disabled);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static void SetField(object target, string name, object value) =>
+            target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
+
+        static object? GetField(object target, string name) =>
+            target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target);
+
+        static Task Invoke(SettingsPage page, string method, params object[] arguments) =>
+            (Task)typeof(SettingsPage).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, arguments)!;
+    }
+
+    [Fact]
     public void A_logo_upload_never_deletes_the_logo_it_just_saved()
     {
         using var folder = new TempDirectory();

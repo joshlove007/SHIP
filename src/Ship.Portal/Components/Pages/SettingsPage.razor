@@ -232,6 +232,9 @@
 
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
 
+    /// <summary>Editors are read-only without a recent sign-in, while policy.json has a problem, and while a change is saved.</summary>
+    private bool EditorsLocked => _saving || !HasRecentSignIn || View?.Problem is not null;
+
     private bool IsDirty => _draft is not null && _original is not null && (!JsonNode.DeepEquals(_draft, _original) || _state.Secrets.Count > 0);
 
     private SettingsPanelContext PanelContext => new(_user, new Uri(Navigation.BaseUri));
@@ -367,7 +370,7 @@
         _draftFor = $"{details.Key}:{details.Version}";
         _state.Secrets.Clear();
         _state.ServerErrors.Clear();
-        _state.Disabled = !HasRecentSignIn || View?.Problem is not null;
+        _state.Disabled = EditorsLocked;
         _conflict = false;
         var panels = await PanelsAsync(details);
         if (ReferenceEquals(Details, details))
@@ -471,11 +474,25 @@
             return;
         }
 
+        await SaveAsync(details);
+    }
+
+    /// <summary>Sends the draft. Editors are locked meanwhile, and an answer for a section the admin has left is dropped.</summary>
+    private async Task SaveAsync(SettingsSection details)
+    {
+        var generation = _loadGeneration;
         _saving = true;
+        _state.Disabled = true;
         try
         {
             var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
             var result = await SettingsApi.UpdateAsync(_user, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft), secrets, CancellationToken.None);
+            if (IsStale(generation, details.Key))
+            {
+                // The page shows another section now; its own load shows what was saved here.
+                return;
+            }
+
             switch (result.Value)
             {
                 case { Saved: true, Section: { } saved }:
@@ -519,6 +536,7 @@
         finally
         {
             _saving = false;
+            _state.Disabled = EditorsLocked;
         }
     }
 
@@ -544,10 +562,22 @@
             return;
         }
 
+        await ResetConfirmedAsync(details);
+    }
+
+    private async Task ResetConfirmedAsync(SettingsSection details)
+    {
+        var generation = _loadGeneration;
         _saving = true;
+        _state.Disabled = true;
         try
         {
             var result = await SettingsApi.ResetAsync(_user, details.Key, details.Version, CancellationToken.None);
+            if (IsStale(generation, details.Key))
+            {
+                return;
+            }
+
             switch (result.Value)
             {
                 case { Saved: true, Section: { } saved }:
@@ -585,6 +615,7 @@
         finally
         {
             _saving = false;
+            _state.Disabled = EditorsLocked;
         }
     }
 
@@ -616,6 +647,14 @@
 
     private async Task ConfirmLeavingAsync(LocationChangingContext context)
     {
+        if (_saving)
+        {
+            // Its answer would otherwise land on the next page; the editors are locked until it arrives.
+            context.PreventNavigation();
+            Snackbar.Add("Wait until the change is saved, then try again.", Severity.Info);
+            return;
+        }
+
         if (IsDirty && await Dialogs.ShowMessageBoxAsync("Discard your changes?", "You have changes on this page that aren't saved yet.",
                 yesText: "Discard", cancelText: "Keep editing") != true)
         {
