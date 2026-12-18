@@ -43,6 +43,13 @@ else
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@conflict</MudAlert>
                     }
+                    @if (draft.MustChangeWaiting && !draft.PasswordNeverExpires && !draft.MustChangePassword && draft.Conflict is null)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                            This account was already set to change its password at next logon, which Windows ignores while the password never expires.
+                            With "Password never expires" off, they'll be asked for a new password at next logon.
+                        </MudAlert>
+                    }
                     @if (draft.ReversibleEncryption && !tab.State.Options.ReversibleEncryption)
                     {
                         <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">
@@ -308,7 +315,7 @@ else
         }
 
         _expiresAt = expiresAt is { Hour: 0, Minute: 0 } ? null : expiresAt;
-        _draft = AccountDraft.From(tab.State, expiresAfter);
+        _draft = AccountDraft.From(tab, expiresAfter);
     }
 
     private async Task DiscardAsync() => await ResetDraftAsync();
@@ -354,7 +361,7 @@ else
                     : $"Account expires: at the end of {day.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}{(day.Date < Time.GetUtcNow().UtcDateTime.Date ? " (already past, so it stops working right away)" : string.Empty)}", false));
             }
 
-            if (!string.Equals(draft.LogonHours, seen.LogonHours, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(AccountRestrictions.NormalizeLogonHours(draft.LogonHours), AccountRestrictions.NormalizeLogonHours(seen.LogonHours), StringComparison.Ordinal))
             {
                 lines.Add(($"Logon hours: {HoursSummary(draft.LogonHours)}", draft.LogonHours is { } hours && AccountRestrictions.Hours(hours).All(allowed => !allowed)));
             }
@@ -371,6 +378,7 @@ else
     /// <summary>"Any time", "Never", or the hours a week and the days they fall on, in the admin's time zone.</summary>
     private string HoursSummary(string? hex)
     {
+        hex = AccountRestrictions.NormalizeLogonHours(hex);
         if (hex is null || !AccountRestrictions.IsLogonHours(hex))
         {
             return hex is null ? "Any time." : "An unusual value SHIP can't show. Setting new hours replaces it.";

@@ -136,7 +136,8 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
             AccountRestrictions.SplitWorkstations(values.Text(AdminAccountFields.Workstations)));
         return new AdminAccountTab(
             source.Summary, state, flags, encryption, note, locked,
-            [.. Attributes.Where(neverRead.Contains)]);
+            [.. Attributes.Where(neverRead.Contains)],
+            values.Text(AdminAccountFields.MustChangePassword) == "0" && Has(flags, DontExpirePassword));
     }
 
     /// <summary>
@@ -159,10 +160,10 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         var encryptionChanges = Delta(EncryptionBits, seen.Options, wanted.Options);
         var mustChange = seen.MustChangePassword != wanted.MustChangePassword;
         var expires = seen.AccountExpires != wanted.AccountExpires;
-        var wantedHours = NormalizeHours(wanted.LogonHours);
-        var hours = !string.Equals(NormalizeHours(seen.LogonHours), wantedHours, StringComparison.Ordinal);
+        var wantedHours = AccountRestrictions.NormalizeLogonHours(wanted.LogonHours);
+        var hours = !string.Equals(AccountRestrictions.NormalizeLogonHours(seen.LogonHours), wantedHours, StringComparison.Ordinal);
         var workstations = !seen.Workstations.SequenceEqual(wanted.Workstations, StringComparer.Ordinal);
-        var cannotChange = wanted.CannotChangePassword is { } wantedCannot && wantedCannot != current.CannotChangePassword ? wantedCannot : (bool?)null;
+        var cannotChange = wanted.CannotChangePassword is { } wantedCannot && wantedCannot != seen.CannotChangePassword ? wantedCannot : (bool?)null;
 
         var parts = new List<(string Field, string Label)>();
         if (optionChanges.Count > 0)
@@ -221,9 +222,13 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         }
 
         // The values the change ends with, on top of what's there now (someone may have changed other options meanwhile).
+        // Turning off "Password never expires" makes a pwdLastSet of 0 count again, so must change is worked out from the
+        // final flags rather than taken from the tab.
         var flags = tab.UserAccountControl;
         var finalFlags = DirectoryFlags.Combine(flags, optionChanges.Select(change => (change.Bit, change.On)));
-        var finalMustChange = mustChange ? wanted.MustChangePassword : current.MustChangePassword;
+        var finalMustChange = mustChange
+            ? wanted.MustChangePassword
+            : PasswordFlags.MustChange(read.Source.Values.Text(AdminAccountFields.MustChangePassword), unchecked((int)finalFlags));
         var finalCannot = cannotChange ?? current.CannotChangePassword ?? false;
         if (mustChange || cannotChange is not null || optionChanges.Any(change => change.Bit == DontExpirePassword))
         {
@@ -259,7 +264,7 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
 
         // What can't be merged with a change made meanwhile must still be what the admin saw.
         if ((expires && seen.AccountExpires != current.AccountExpires) ||
-            (hours && !string.Equals(NormalizeHours(seen.LogonHours), NormalizeHours(current.LogonHours), StringComparison.Ordinal)) ||
+            (hours && !string.Equals(AccountRestrictions.NormalizeLogonHours(seen.LogonHours), AccountRestrictions.NormalizeLogonHours(current.LogonHours), StringComparison.Ordinal)) ||
             (workstations && !seen.Workstations.SequenceEqual(current.Workstations, StringComparer.Ordinal)))
         {
             return Plan.Refused(AdminErrorCodes.ChangedMeanwhile, "The account changed since you opened it. Reload and try again.", "a value to replace changed meanwhile");
@@ -324,7 +329,9 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
             .Concat(encryptionChanges.Where(change => !change.On).Select(change => $"{change.Name} off"))
             .ToList();
 
-        return new Plan(modifications, cannotChange, optionChanges.Count + encryptionChanges.Count > 0 || cannotChange is not null, changes, weakened, null);
+        // Someone may have set it the same way meanwhile; then there's nothing to write.
+        var writeCannot = cannotChange is { } target && target != current.CannotChangePassword ? cannotChange : null;
+        return new Plan(modifications, writeCannot, optionChanges.Count + encryptionChanges.Count > 0 || cannotChange is not null, changes, weakened, null);
 
         static Plan Invalid(string label, string message) => Plan.Refused(AdminErrorCodes.InvalidValue, $"{label}: {message}", $"{label} doesn't fit: {message}");
     }
@@ -332,9 +339,6 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
     private static List<(long Bit, string Name, bool On)> Delta((long Bit, string Name, Func<AdminAccountOptions, bool> Read)[] bits, AdminAccountOptions seen, AdminAccountOptions wanted) =>
         [.. bits.Where(bit => bit.Read(seen) != bit.Read(wanted)).Select(bit => (bit.Bit, bit.Name, bit.Read(wanted)))];
 
-    /// <summary>Hex in capitals, and every hour allowed written as not set (which is what it means).</summary>
-    private static string? NormalizeHours(string? hex) =>
-        hex is null ? null : hex.ToUpperInvariant() is var upper && upper.Length == AccountRestrictions.LogonHoursBytes * 2 && upper.All(c => c == 'F') ? null : upper;
 
     private static bool Has(long value, long bit) => (value & bit) != 0;
 

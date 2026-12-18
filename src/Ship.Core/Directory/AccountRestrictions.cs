@@ -66,6 +66,10 @@ public static partial class AccountRestrictions
     /// <summary>A logonHours value as text: <see cref="LogonHoursBytes"/> bytes as hex digits.</summary>
     public static bool IsLogonHours(string? hex) => hex is { Length: LogonHoursBytes * 2 } && hex.All(Uri.IsHexDigit);
 
+    /// <summary>A logonHours value in capitals, with every hour allowed written as not set (which is what both mean).</summary>
+    public static string? NormalizeLogonHours(string? hex) =>
+        hex?.ToUpperInvariant() is { } upper && !(upper.Length == LogonHoursBytes * 2 && upper.All(c => c == 'F')) ? upper : null;
+
     /// <summary>
     /// The hours of a logonHours value, indexed from Sunday 00:00 UTC (day * 24 + hour): bit 0 of byte 0 first. A value that
     /// isn't set allows every hour.

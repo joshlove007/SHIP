@@ -248,6 +248,38 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Cannot_change_password_someone_else_set_meanwhile_is_left_alone_by_other_changes()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        _directory.CannotChangePassword.Add(Ann);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { LogonHours = WorkdayHours });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Contains(Ann, _directory.CannotChangePassword);
+        Assert.DoesNotContain(_directory.AdminCalls, call => call.StartsWith("permissions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Turning_off_never_expires_counts_a_waiting_must_change_against_cannot_change()
+    {
+        Set(Ann, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        Set(Ann, "pwdLastSet", "0");
+        _directory.CannotChangePassword.Add(Ann);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Ann);
+
+        var response = await ChangeAsync(session, Ann, tab.State, tab.State with { Options = tab.State.Options with { PasswordNeverExpires = false } });
+
+        Assert.True(tab.MustChangeWaiting);
+        Assert.False(tab.State.MustChangePassword);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task Admins_cant_change_their_own_account_settings()
     {
         var session = await SignInAsync();

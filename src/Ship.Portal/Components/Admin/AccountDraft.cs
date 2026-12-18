@@ -43,12 +43,20 @@ internal sealed class AccountDraft
     /// <summary>The "End of" day the account showed when the tab was read, so leaving it alone keeps the exact stored value.</summary>
     public DateTime? ReadExpiresAfter { get; init; }
 
-    public static AccountDraft From(AdminAccountState state, DateTime? expiresAfter)
+    /// <summary>pwdLastSet is 0 but ignored while the password never expires (<see cref="AdminAccountTab.MustChangeWaiting"/>).</summary>
+    public bool MustChangeWaiting { get; init; }
+
+    /// <summary>Whether the user will have to change their password at next logon once this is saved.</summary>
+    public bool MustChangeAfterSave => MustChangePassword || (MustChangeWaiting && !PasswordNeverExpires);
+
+    public static AccountDraft From(AdminAccountTab tab, DateTime? expiresAfter)
     {
-        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(tab);
+        var state = tab.State;
         var options = state.Options;
         return new AccountDraft
         {
+            MustChangeWaiting = tab.MustChangeWaiting,
             MustChangePassword = state.MustChangePassword,
             CannotChangePassword = state.CannotChangePassword == true,
             PasswordNeverExpires = options.PasswordNeverExpires,
@@ -79,7 +87,7 @@ internal sealed class AccountDraft
     /// <summary>Why the options can't be saved together, or null.</summary>
     public string? Conflict =>
         MustChangePassword && PasswordNeverExpires ? "\"User must change password at next logon\" doesn't work while \"Password never expires\" is on: Windows ignores it. Turn one of them off."
-        : MustChangePassword && CannotChangePassword ? "The user would have to change their password at next logon but wouldn't be allowed to, so they couldn't sign in. Turn one of them off."
+        : MustChangeAfterSave && CannotChangePassword ? "The user would have to change their password at next logon but wouldn't be allowed to, so they couldn't sign in. Turn one of them off."
         : null;
 
     /// <summary>

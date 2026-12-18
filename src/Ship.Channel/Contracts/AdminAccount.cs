@@ -79,6 +79,10 @@ public sealed record AdminAccountState(
 /// <param name="EditingNote">Why nothing here can be changed (a critical or protected account, or the admin's own), when that's the case.</param>
 /// <param name="Locked">Parts (<see cref="AdminAccountFields"/>) that can't be changed here, with why.</param>
 /// <param name="Unread">Parts whose values SHIP didn't read (the broker policy hides them).</param>
+/// <param name="MustChangeWaiting">
+/// pwdLastSet is 0 but the password is set never to expire, so Windows ignores it for now: turning off "Password never
+/// expires" makes the user change their password at next logon.
+/// </param>
 public sealed record AdminAccountTab(
     AdminObjectSummary Target,
     AdminAccountState State,
@@ -86,7 +90,8 @@ public sealed record AdminAccountTab(
     long? EncryptionTypes,
     string? EditingNote,
     IReadOnlyDictionary<string, string> Locked,
-    IReadOnlyList<string> Unread);
+    IReadOnlyList<string> Unread,
+    bool MustChangeWaiting = false);
 
 /// <summary>
 /// Payload of <see cref="AdminAccountOperations.Change"/>. Only what differs between <see cref="Seen"/> (the tab as it was
