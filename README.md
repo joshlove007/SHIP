@@ -61,7 +61,7 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 | Setting | Default | Purpose |
 |---|---|---|
 | `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame |
-| `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted |
+| `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling |
 | `Ship__Hosting__DataPath` | `/config` | Where keys and settings are stored |
 | `Ship__Broker__ChannelPort` | `8443` | TLS port the broker connects to (`0` turns it off) |
 | `Ship__Broker__AdvertisedUrl` | none | Broker channel address as seen from the DC; pre-fills the setup page |

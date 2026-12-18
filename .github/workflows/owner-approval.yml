@@ -16,9 +16,8 @@ on:
 permissions:
   pull-requests: read
 
-concurrency:
-  group: owner-approval-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: each run takes seconds, and cancelling an older run (for example when a review event fires
+# right after a push) leaves a cancelled required check that blocks merging.
 
 jobs:
   owner-approval:
