@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Admin;
 /// modify, as the admin, so Active Directory's permissions decide. Every value is checked against the attribute's syntax
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
-public sealed partial class AdminAttributeChangeOperation(AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects) : IBrokerOperation
+public sealed partial class AdminAttributeChangeOperation(AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminAccountLocks locks) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -44,6 +44,8 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
                 $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
         }
 
+        // The values the plan and the self guards check are read while holding the account's lock (see AdminAccountLocks).
+        using var held = await locks.EnterAsync(state.Id, cancellationToken);
         if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state!.Id), cancellationToken) is not { } source)
         {
             return actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);

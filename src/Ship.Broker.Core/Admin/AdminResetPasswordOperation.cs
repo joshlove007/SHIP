@@ -10,7 +10,13 @@ namespace Ship.Broker.Core.Admin;
 /// <see cref="AdminPasswordScreen"/>, as for every password an admin chooses for someone else. They're checked after the
 /// admin and the target are, so they say nothing to anyone else.
 /// </summary>
-public sealed class AdminResetPasswordOperation(AdminActions actions, IAdminDirectory directory, AdminPasswordScreen screen, AdminResetNotice notice) : IBrokerOperation
+/// <remarks>
+/// An admin resetting their own password with "must change" is refused while they can't change it, or SHIP can't read
+/// whether they can (the lockout guard of <see cref="AdminSelfChanges"/>), checked and written under the account's lock
+/// (<see cref="AdminAccountLocks"/>).
+/// </remarks>
+public sealed class AdminResetPasswordOperation(
+    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminAccountLocks locks, AdminPasswordScreen screen, AdminResetNotice notice) : IBrokerOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -36,6 +42,13 @@ public sealed class AdminResetPasswordOperation(AdminActions actions, IAdminDire
             },
             async (admin, user, ct) =>
             {
+                using var held = await locks.EnterAsync(user.Summary.Id, ct);
+                if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Sid) &&
+                    await accounts.ReadCannotChangePasswordAsync(admin.Account, user.Summary.Id, ct) != false)
+                {
+                    return AdminChangeOutcome.SelfLockout;
+                }
+
                 var outcome = await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
                 // The password changed in both cases, so the user hears about it either way.
                 if (input.Notify && outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)

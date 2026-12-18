@@ -142,6 +142,10 @@ public sealed partial class AdminActions(
                 return Refuse(AdminErrorCodes.MustChangeNotPossible,
                     "This account's password is set never to expire, so it can't be made to change it at next sign-in. Untick that option, or turn off \"Password never expires\" in Active Directory first.",
                     "the password never expires, so must change at next sign-in can't apply");
+            case AdminChangeOutcome.SelfLockout:
+                return Refuse(AdminErrorCodes.SelfAction,
+                    "You'd have to change your password at next sign-in but you aren't allowed to change it (or SHIP couldn't read whether you are), so you couldn't sign in. Untick \"must change\", or turn off \"User cannot change password\" first.",
+                    "admin tried to make their own account change its password while it can't change it, or that couldn't be read");
             case AdminChangeOutcome.Conflict:
                 return Refuse(AdminErrorCodes.ChangedMeanwhile, "It changed since you opened it. Reload and try again.", "the user changed meanwhile");
             case AdminChangeOutcome.PartiallyApplied:

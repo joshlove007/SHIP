@@ -1010,8 +1010,10 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   `userAccountControl`), change its account type bits, or delete it (or an OU it's in);
 - take themselves out of the admin group, directly (Members) or by changing their own `primaryGroupID` (refused outright:
   the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group);
-- make themselves change their password at next logon (pwdLastSet 0, or turning off "Password never expires" while it's 0)
-  while "cannot change password" is on, or while SHIP can't read it.
+- make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or
+  resetting their own password with "must change") while "cannot change password" is on, or while SHIP can't read it or
+  pwdLastSet. Changes to an account's password state (the Account tab, All attributes and resets) are made one at a time
+  per account, each reading and checking the account again first, so two saves can't combine into a lockout.
 
 And it asks them to confirm, with the reason, before saving a change to their own account that could lock them out:
 an expiry in the past, logon hours that allow no time (or not the current hour), any "Log on to" list (sign-ins to SHIP

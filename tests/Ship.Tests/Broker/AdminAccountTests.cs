@@ -516,6 +516,44 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Resetting_your_own_password_with_must_change_is_refused_while_you_cant_change_it()
+    {
+        _directory.CannotChangePassword.Add(Self);
+        var session = await SignInAsync();
+        Task<BrokerResponse> ResetAsync(bool mustChange) =>
+            SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(session, Id(Self), "Sup3r-Secret-Pass!", mustChange, Unlock: false));
+
+        var denied = await ResetAsync(mustChange: true);
+        _directory.CannotChangePassword.Remove(Self);
+        _directory.PermissionsUnreadable.Add(Self);
+        var unreadable = await ResetAsync(mustChange: true);
+        var withoutMustChange = await ResetAsync(mustChange: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, denied.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, unreadable.ErrorCode);
+        Assert.True(withoutMustChange.Success, withoutMustChange.ErrorMessage);
+        Assert.Single(_directory.AdminCalls, call => call.StartsWith("reset", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Two_saves_that_together_would_lock_you_out_dont_both_pass_on_the_old_state()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+        Task<BrokerResponse>? other = null;
+        // While the first save writes "must change", a second one turning on "cannot change" starts from the same state.
+        _directory.BeforeNextModify = () => other = ChangeAsync(session, Self, seen, seen with { CannotChangePassword = true });
+
+        var mustChange = await ChangeAsync(session, Self, seen, seen with { MustChangePassword = true });
+        var cannotChange = await other!;
+
+        Assert.True(mustChange.Success, mustChange.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, cannotChange.ErrorCode);
+        Assert.DoesNotContain(_directory.AdminCalls, call => call.StartsWith("permissions", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Options_that_make_an_account_easier_to_attack_are_logged_as_a_warning()
     {
         var session = await SignInAsync();
