@@ -2,12 +2,13 @@
 @attribute [ExcludeFromInteractiveRouting]
 @inject BrokerHub Hub
 @inject RegistrationClient Registration
+@inject BrandingStore Branding
 
-<PageTitle>Sign in · SHIP</PageTitle>
+<ShipPageTitle Text="Sign in" />
 
 <div class="ship-auth">
     <div class="ship-auth-card">
-        <img class="ship-auth-logo" src="ship-logo.svg" alt="" width="56" height="56" />
+        <img class="ship-auth-logo" src="@Branding.Current.LogoUrl" alt="" width="56" height="56" />
         <h1>Sign in</h1>
         <p class="ship-auth-muted">Use your network account, for example <em>jane.doe</em> or <em>jane.doe@example.com</em>.</p>
 

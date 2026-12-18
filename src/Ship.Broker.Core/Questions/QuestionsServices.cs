@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Questions;
 
@@ -22,6 +23,7 @@ internal static class QuestionsServices
         services.AddSingleton<SecurityQuestions>();
         services.AddSingleton<IBrokerOperation, QuestionsMineOperation>();
         services.AddSingleton<IBrokerOperation, QuestionsSaveOperation>();
+        services.AddSingleton<ISettingsAction, AnswerPepperAction>();
         return services;
     }
 }

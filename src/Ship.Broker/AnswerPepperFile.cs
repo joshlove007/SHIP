@@ -29,6 +29,9 @@ internal sealed class AnswerPepperFile : IAnswerPepper
         }
     }
 
+    public AnswerPepperStatus Status =>
+        new(true, File.Exists(DefaultPath) ? new DateTimeOffset(File.GetCreationTimeUtc(DefaultPath), TimeSpan.Zero) : null);
+
     private static byte[] LoadOrCreate()
     {
         if (ProtectedFile.Load(DefaultPath, Entropy) is { Length: 32 } existing)

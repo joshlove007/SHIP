@@ -73,7 +73,6 @@ public sealed partial class QuestionsSaveOperation(
         }
 
         var pool = policy.Pool;
-        var minimum = Math.Max(1, policy.MinimumAnswerLength);
         var questionsSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var answersSeen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < answers.Count; i++)
@@ -96,9 +95,9 @@ public sealed partial class QuestionsSaveOperation(
             }
 
             var answer = AnswerText.Normalize(answers[i].Answer, caseInsensitive: true);
-            if (answer.Length < minimum || answer.Length > policy.MaximumAnswerLength)
+            if (answer.Length < policy.MinimumAnswerLength || answer.Length > policy.MaximumAnswerLength)
             {
-                return ($"Answers must be {minimum} to {policy.MaximumAnswerLength} characters long.", i);
+                return ($"Answers must be {policy.MinimumAnswerLength} to {policy.MaximumAnswerLength} characters long.", i);
             }
 
             if (answer == AnswerText.Normalize(question, caseInsensitive: true))

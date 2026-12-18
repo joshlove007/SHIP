@@ -65,8 +65,26 @@ the policy below.
 ## 5. Policy (`policy.json`)
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
-Only SYSTEM and Administrators can change that folder, so edit the file from an elevated editor (create it if it doesn't
-exist yet). The broker reads it at startup: restart the service after a change (`Restart-Service 'SHIP Broker'`).
+The easiest way to change it is **Settings** in the portal (`https://<your SHIP site>/settings`), open to members of the
+admin group (`Admin:Group`, so set that one by hand first). Settings shows every section below with its description and
+default, checks each value, and saves it here through the broker; changes apply right away, with no restart.
+
+You can still edit the file by hand from an elevated editor (only SYSTEM and Administrators can change that folder; create
+the file if it doesn't exist yet). The broker notices when the file is saved and applies it within a second. If the new
+file can't be used (it isn't valid JSON, or a setting has the wrong type or breaks its rules), the broker keeps the last
+good settings, logs event 8003 with what's wrong, and Settings shows the problem too. Saving a section in Settings writes
+the whole file again (comments in it are not kept, and a password typed into it is removed).
+
+How Settings is protected:
+
+- The broker checks every request: a valid session of a member of the admin group, exactly like the directory admin console.
+- Saving needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`). Older sessions are sent through sign-in first.
+- A change made from an older copy is refused (someone else saved meanwhile, or the file was edited by hand).
+- Admins can't lock themselves out: the admin group can only be changed to a group they're in, and can't be removed there.
+- Event 8001 records who changed which settings, with the new values; write-only settings (the SMTP password) are only
+  recorded as changed or cleared, never their value. Event 8002 records refusals.
+- The broker writes the file in one step (a new file moved over the old one), so it keeps the folder's SYSTEM and
+  Administrators only permissions.
 
 A few rules apply to every section:
 
@@ -74,8 +92,9 @@ A few rules apply to every section:
   (registration, recovery, the admin console) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: a plain
   string where a list belongs is refused rather than guessed at.
-- If a setting can't be read (for example `"Enabled": "yes"`), requests that need that section fail, and event 2006 in the
-  Application log names the setting.
+- If a setting can't be read when the service starts (for example `"Enabled": "yes"`), requests that need that section
+  fail, and events 8007 and 2006 in the Application log name the setting. A file that isn't valid JSON at all leaves every
+  setting at its default (event 3006). Either way, saving the fixed file is enough.
 
 Here is a complete example with every section. Copy the parts you need:
 
@@ -202,6 +221,11 @@ profile names them by group or OU **and** sets `AllowProtectedAccounts`. Other p
 else, are skipped for them. Give such a profile strong methods (a code and questions, both required). The built-in
 Administrator, Guest and krbtgt accounts and disabled accounts can never use recovery, whatever the profiles say.
 
+In Settings, **Forgotten passwords** checks each profile when you save it (at least one method on, at least one right
+answer, and groups or OUs named before `AllowProtectedAccounts`), and **Check a user** shows which profile applies to a
+username with the saved settings and whether that user has what it needs (a recovery email, security answers). Each
+check is logged as event 6114.
+
 How it's protected:
 
 - **No account discovery.** Asking to start always gets the same answer after the same time, whether or not the account
@@ -301,6 +325,10 @@ Afterwards only accounts with full control or the "control access" right on the 
 on the DC) still can. If PWM keeps running for a while, its proxy account needs that right too, for example
 `dsacls "OU=People,DC=example,DC=com" /I:S /G "EXAMPLE\pwm-proxy:CA;pwmResponseSet;user"`.
 
+In Settings, **Security questions** refuses asking more questions than users set up, a shortest answer longer than the
+longest, or fewer listed questions than users must answer (unless they may write their own). **Check the answer key**
+says whether the pepper exists on this DC and when it was created.
+
 **Admins** see a "Questions set" or "Questions not set" chip on a user's page in the admin console, and can clear a user's
 answers there (with a recent sign-in), for example when they forgot them.
 
@@ -351,14 +379,15 @@ The console is off until you name the AD group whose members may use it.
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts (members of groups like Domain Admins) from the console |
 
-Being in the group only opens the console. Every search, read and change runs as the signed-in admin, so each admin can do
+Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
 change and refusal.
 
 ## 6. Mail password
 
-The SMTP password is **not** in `policy.json`. Store it from an elevated PowerShell window on the DC, then send a test
-message:
+The SMTP password is **not** in `policy.json`. Set it in Settings (Mail, Password: Set or Change), then use **Send test
+email** there, which shows the mail server's error if it fails. Or store it from an elevated PowerShell window on the DC,
+then send a test message:
 
 ```powershell
 & "$env:ProgramFiles\SHIP Broker\ship-broker.exe" mail set-password
@@ -367,7 +396,8 @@ message:
 
 `set-password` asks for the password twice without showing it, encrypts it with DPAPI for this machine (plus SHIP's own
 entropy) and saves it as `mail-password.bin` in `C:\ProgramData\SHIP Broker`, readable only by SYSTEM and Administrators.
-The service picks up a new password on its next message; no restart needed. To remove it, delete that file. `mail test`
+The service picks up a new password on its next message; no restart needed. To remove it, use Clear in Settings or delete
+that file. Settings never shows the password, only whether one is set. `mail test`
 sends a test message with the current `Mail` settings and prints the server's error if it fails.
 
 ## 7. Event IDs
@@ -397,6 +427,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3003 | Error | The broker's certificate is missing from `LocalMachine\My`. Pair again |
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
+| 3006 | Error | `policy.json` couldn't be used at all when the service started (for example not valid JSON); every setting is at its default until the file is fixed |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -438,6 +469,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6111 | Warning | An admin couldn't clear a user's answers because the store refused |
 | 6112 | Error | The admin console couldn't read whether a user has answers |
 | 6113 | Warning | Active Directory refused writing the answers attribute, with its result code |
+| 6114 | Information | An admin used Check a user in Settings to see which recovery profile applies to an account |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |
@@ -445,6 +477,14 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| **8000s** | | **Settings (policy changes)** |
+| 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
+| 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
+| 8003 | Error | `policy.json` changed but can't be used, so the last good settings stay in effect, with what's wrong |
+| 8004 | Information | `policy.json` was changed outside Settings, and the new settings apply now |
+| 8005 | Information | An admin sent a test email from Settings |
+| 8006 | Warning | A test email failed, with the mail server's error |
+| 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 
@@ -454,8 +494,9 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
   a new one on the setup page.
 - **The remote certificate is invalid**: the address reaches something other than this SHIP portal (or a different
   container instance). Check the host and port.
-- **A feature stays off after editing `policy.json`**: restart the service, then look for event 2006 (a setting that can't
-  be read) or 4007 (registration settings that can't be used).
+- **A feature stays off after editing `policy.json`**: look for event 8003 (the edit can't be used, so the last good
+  settings stay), 2006 (a setting that can't be read) or 4007 (registration settings that can't be used). Settings shows the
+  same problem at the top of each section.
 - **mail test fails with a certificate error**: `Host` must match a name on the mail server's certificate, and the DC must
   trust its issuer.
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
@@ -464,4 +505,5 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 - **Users say their security answers don't work**: look for event 6102 (why they were refused), 6110 (whether they were
   shown their own questions or decoys, and why) and 6108 (answers SHIP can't read, such as PWM's bcrypt format).
 - To pair with a different portal, run `enroll` again with a new command. To pair a different broker with the portal,
-  delete `broker.json` from the portal's config folder and restart the container (an admin option in the UI will replace this).
+  sign in as an admin and use Unpair in Settings (Broker); the page then shows a fresh setup code. If the broker can't be
+  reached to confirm you're an admin, delete `broker.json` from the portal's config folder and restart the container.

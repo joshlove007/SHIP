@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Profile;
 
 /// <summary><see cref="ProfileOperations.Update"/>: changes allow-listed attributes on the signed-in user's own entry.</summary>
 public sealed partial class ProfileUpdateOperation(
-    SessionResolver sessions, ProfileWriter writer, IOptions<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
+    SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
 {
     public string Name => ProfileOperations.Update;
 
@@ -27,7 +27,7 @@ public sealed partial class ProfileUpdateOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        var editable = policy.Value.Editable;
+        var editable = policy.CurrentValue.Editable;
         var changes = new List<AttributeChange>();
         foreach (var (attribute, value) in values)
         {

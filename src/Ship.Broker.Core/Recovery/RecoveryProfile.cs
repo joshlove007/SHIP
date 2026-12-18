@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Recovery;
 ///   "EmailCode": "Required", "SecurityQuestions": "Required", "CorrectAnswersRequired": 2 }
 /// </code>
 /// </example>
-public sealed class RecoveryProfile
+public sealed class RecoveryProfile : IValidatableObject
 {
     /// <summary>A name for the event log and the Settings area. Default: "Profile".</summary>
     [Display(Name = "Name", GroupName = "Who", Order = 1)]
@@ -64,15 +64,28 @@ public sealed class RecoveryProfile
     public int CorrectAnswersRequired { get; set; } = 2;
 
     /// <summary>Clears a lockout when the password is reset. Default: on.</summary>
-    [Display(Name = "Unlock the account", GroupName = "After the reset", Order = 20)]
+    [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = "After the reset", Order = 20)]
     public bool UnlockOnReset { get; set; } = true;
 
     /// <summary>Emails the recovery address after a reset, so the owner notices a reset they didn't make. Default: on.</summary>
-    [Display(Name = "Email a notice", GroupName = "After the reset", Order = 21)]
+    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = "After the reset", Order = 21)]
     public bool NotifyOnReset { get; set; } = true;
 
     /// <summary>True when it names groups or OUs, which is what lets it apply to protected accounts.</summary>
     public bool IsExplicit => Groups.Any(group => !string.IsNullOrWhiteSpace(group)) || Ous.Any(ou => !string.IsNullOrWhiteSpace(ou));
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (EmailCode == RecoveryMethodUse.Off && SecurityQuestions == RecoveryMethodUse.Off)
+        {
+            yield return new ValidationResult("Turn on at least one way to prove who you are.", [nameof(EmailCode), nameof(SecurityQuestions)]);
+        }
+
+        if (AllowProtectedAccounts && !IsExplicit)
+        {
+            yield return new ValidationResult("Name the groups or OUs of the protected accounts this profile is for.", [nameof(AllowProtectedAccounts)]);
+        }
+    }
 
     /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
     public RecoveryStep Next(bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible)

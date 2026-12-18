@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Profile;
@@ -15,6 +17,7 @@ namespace Ship.Broker.Core.Profile;
 /// }
 /// </code>
 /// </example>
+[SettingsSection("Profile editing", Description = "What signed-in users may change on their own account.", Order = 50)]
 public sealed class ProfilePolicy
 {
     public const string SectionName = "Profile";
@@ -23,9 +26,13 @@ public sealed class ProfilePolicy
     /// Attributes users may edit. Only attributes SHIP knows how to validate (see <c>ProfileFields</c>) can be edited;
     /// other names are ignored. An empty list turns field editing off. Default: <c>otherMailbox</c> and <c>mobile</c>.
     /// </summary>
+    [Display(Name = "Details users may edit", Description = "SHIP knows how to check otherMailbox (recovery email) and mobile; other names are ignored. Leave it empty to turn editing off.", Order = 10)]
+    [SettingEditor(SettingEditor.LdapAttribute)]
+    [MaxLength(50)]
     public IReadOnlyList<string> EditableAttributes { get; set; } = [ProfileAttributes.RecoveryEmail, ProfileAttributes.Mobile];
 
     /// <summary>Lets users set and remove their own photo (jpegPhoto and thumbnailPhoto). Default: on.</summary>
+    [Display(Name = "Let users change their photo", Description = "Sets jpegPhoto, plus a 96 by 96 thumbnailPhoto.", Order = 20)]
     public bool PhotoEnabled { get; set; } = true;
 
     /// <summary>
@@ -33,6 +40,9 @@ public sealed class ProfilePolicy
     /// means every change is made with the user's rights only. Default: <c>otherMailbox</c>, <c>mobile</c>,
     /// <c>jpegPhoto</c> and <c>thumbnailPhoto</c>.
     /// </summary>
+    [Display(Name = "Attributes the broker may write", Description = "Written with the broker's own rights when Active Directory doesn't let users write them, and only on their own account. Leave it empty so users can only change what Active Directory already lets them.", Order = 30)]
+    [SettingEditor(SettingEditor.LdapAttribute)]
+    [MaxLength(50)]
     public IReadOnlyList<string> BrokerWritableAttributes { get; set; } =
         [ProfileAttributes.RecoveryEmail, ProfileAttributes.Mobile, ProfileAttributes.Photo, ProfileAttributes.Thumbnail];
 

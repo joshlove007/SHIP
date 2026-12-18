@@ -1,0 +1,147 @@
+using System.Net;
+using System.Net.Http.Headers;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Portal.Broker;
+using Ship.Portal.Settings;
+using Ship.Tests.Broker;
+using Ship.Tests.Hosting;
+
+namespace Ship.Tests;
+
+public class SettingsPortalTests
+{
+    private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+
+    // The 8-byte PNG signature and a little more, which is all the portal checks before storing it.
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
+
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "josh.lovelace")
+    {
+        var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, username, FakeDirectory.Password)).Dispose();
+        return browser;
+    }
+
+    private static async Task<HttpResponseMessage> UploadLogoAsync(HttpClient browser, byte[] image)
+    {
+        var token = PortalWithBroker.AntiforgeryToken(await browser.GetStringAsync(new Uri("/signin", UriKind.Relative)));
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(token), "__RequestVerificationToken");
+        var file = new ByteArrayContent(image);
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(file, BrandingEndpoints.LogoField, "logo.png");
+        return await browser.PostAsync(new Uri(BrandingEndpoints.UploadPath, UriKind.Relative), form);
+    }
+
+    [Fact]
+    public async Task Settings_need_a_signed_in_user()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = portal.CreateBrowser();
+
+        using var response = await browser.GetAsync(new Uri("/settings/Recovery", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("http://localhost/signin?returnUrl=%2Fsettings%2FRecovery", response.Headers.Location?.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Other Admins", "Admins only")]
+    [InlineData(null, "Settings are turned off")]
+    public async Task Non_admins_are_refused_and_see_no_settings(string? group, string message)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = group, ["Mail:Host"] = "mail.secret.test" });
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        using var response = await browser.GetAsync(new Uri("/settings/Mail", UriKind.Relative), ct);
+        var page = await response.Content.ReadAsStringAsync(ct);
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains(message, page, StringComparison.Ordinal);
+        Assert.DoesNotContain("mail.secret.test", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/settings\"", home, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admins_get_the_link_the_tile_and_each_section_built_from_the_broker_policy()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Registration:MaxPerHour"] = "42" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+        var registration = await browser.GetStringAsync(new Uri("/settings/Registration", UriKind.Relative), ct);
+        var mail = await browser.GetStringAsync(new Uri("/settings/mail", UriKind.Relative), ct);
+        var general = await browser.GetStringAsync(new Uri("/settings", UriKind.Relative), ct);
+
+        Assert.Contains("aria-label=\"Settings\"", home, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Open Settings\"", home, StringComparison.Ordinal);
+        foreach (var title in new[] { "Directory admin", "Self-registration", "Forgotten passwords", "Profile editing", "Mail", "Broker", "General" })
+        {
+            Assert.Contains(title, registration, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("New accounts per hour", registration, StringComparison.Ordinal);
+        Assert.Contains("value=\"42\"", registration, StringComparison.Ordinal);
+        Assert.Contains("Default: 10", registration, StringComparison.Ordinal);
+        Assert.Contains("Send test email", mail, StringComparison.Ordinal);
+        Assert.Contains("nowhere to keep it", mail, StringComparison.Ordinal);
+        File.WriteAllText(@"C:\Repos\SHIP.worktrees\settings\dbg-gen.html", general);
+        Assert.Contains("Site name", general, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unknown_section_says_so_and_offers_to_try_again()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/Nope", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("There's no such settings section", page, StringComparison.Ordinal);
+        Assert.Contains("Try again", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Only_admins_can_upload_a_logo_and_everyone_sees_it_and_the_new_name()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var ct = TestContext.Current.CancellationToken;
+        using var anonymous = portal.CreateBrowser();
+        using var admin = await SignInAsync(portal);
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        using var refused = await UploadLogoAsync(admin, Png);
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Add(FakeDirectory.Josh.Sid);
+
+        using var notAnImage = await UploadLogoAsync(admin, "<svg onload=alert(1)>"u8.ToArray());
+        using var saved = await UploadLogoAsync(admin, Png);
+        portal.Factory.Services.GetRequiredService<BrandingStore>().Save("Lovelace Family", "Home network", "#7c3aed");
+        using var logo = await anonymous.GetAsync(new Uri(BrandingEndpoints.LogoPath, UriKind.Relative), ct);
+        var signIn = WebUtility.HtmlDecode(await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), ct));
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, notAnImage.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal("image/png", logo.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(Png, await logo.Content.ReadAsByteArrayAsync(ct));
+        Assert.Contains("Lovelace Family", signIn, StringComparison.Ordinal);
+        Assert.Contains("<title>Sign in · Lovelace Family</title>", signIn, StringComparison.Ordinal);
+        Assert.Contains("/branding/logo?v=", signIn, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Setup_points_a_paired_portal_to_Settings_instead_of_deleting_files()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Factory.Services.GetRequiredService<BrokerTrustStore>().Trust(new string('a', 64), DateTimeOffset.UtcNow);
+        using var browser = portal.CreateBrowser();
+
+        var setup = await browser.GetStringAsync(new Uri("/setup", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("href=\"/settings/broker\"", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("delete <code>broker.json</code>", setup, StringComparison.Ordinal);
+    }
+}

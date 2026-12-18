@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Recovery;
 
@@ -24,6 +25,7 @@ internal static class RecoveryServices
         services.AddSingleton<IBrokerOperation, RecoveryQuestionsOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryAnswerOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryResetOperation>();
+        services.AddSingleton<ISettingsAction, RecoveryProfileCheckAction>();
         return services;
     }
 }

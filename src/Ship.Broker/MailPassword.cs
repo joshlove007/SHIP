@@ -18,6 +18,9 @@ internal static class MailPassword
 
     public static bool Exists(string path) => File.Exists(path);
 
+    /// <summary>Removes the stored password (no error when there is none).</summary>
+    public static void Delete(string path) => File.Delete(path);
+
     /// <summary>Saves the password. Call <see cref="BrokerDataDirectory.Ensure"/> first.</summary>
     public static void Save(string path, string password)
     {

@@ -1,0 +1,56 @@
+@using System.Text.Json.Nodes
+@* A group of settings, with headings where the settings' groups change. Used for a whole section and for nested groups. *@
+
+@foreach (var (heading, fields) in Grouped)
+{
+    @if (heading is not null)
+    {
+        <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="ship-settings-group">@heading</MudText>
+    }
+
+    <div class="ship-settings-fields">
+        @foreach (var field in fields)
+        {
+            <SettingFieldEditor @key="field.Key" Field="field" Values="Values" Path="@PathOf(field)" />
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<SettingField> Fields { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public JsonObject Values { get; set; } = default!;
+
+    /// <summary>Where these settings sit, for error paths: empty for a section, "Limits" or "Profiles[0]" inside one.</summary>
+    [Parameter]
+    public string Path { get; set; } = string.Empty;
+
+    private IEnumerable<(string? Heading, List<SettingField> Fields)> Grouped
+    {
+        get
+        {
+            string? heading = null;
+            var current = new List<SettingField>();
+            foreach (var setting in Fields.OrderBy(candidate => candidate.Order))
+            {
+                if (setting.Group != heading && current.Count > 0)
+                {
+                    yield return (heading, current);
+                    current = [];
+                }
+
+                heading = setting.Group;
+                current.Add(setting);
+            }
+
+            if (current.Count > 0)
+            {
+                yield return (heading, current);
+            }
+        }
+    }
+
+    private string PathOf(SettingField field) => Path.Length == 0 ? field.Key : $"{Path}.{field.Key}";
+}

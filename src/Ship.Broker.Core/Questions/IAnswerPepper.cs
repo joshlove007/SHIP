@@ -8,4 +8,7 @@ namespace Ship.Broker.Core.Questions;
 public interface IAnswerPepper
 {
     ReadOnlyMemory<byte> Value { get; }
+
+    /// <summary>For Settings. Reading it never creates the pepper.</summary>
+    AnswerPepperStatus Status => new(false, null);
 }

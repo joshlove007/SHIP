@@ -33,19 +33,20 @@ public sealed class RecoveryPolicy
     public const string DefaultProfileName = "Everyone else";
 
     /// <summary>Turns password recovery on. Email codes also need mail. Default: off.</summary>
-    [Display(Name = "Password recovery", Description = "Lets users reset a forgotten password.", GroupName = "General", Order = 1)]
+    [Display(Name = "Let users reset forgotten passwords", Description = "Email codes also need mail, set up under Mail.", GroupName = "General", Order = 1)]
     public bool Enabled { get; set; }
 
     /// <summary>
     /// Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Applies to every
     /// profile. Default: empty, which means the whole domain.
     /// </summary>
-    [Display(Name = "Allowed OUs", Description = "Only users in these OUs (and their sub-OUs) can use recovery at all. Empty means the whole domain.", GroupName = "General", Order = 2)]
+    [Display(Name = "Users in these OUs", Description = "Sub-OUs included. Leave it empty for the whole domain. Applies to every profile.", GroupName = "General", Order = 2)]
     [SettingEditor(SettingEditor.DistinguishedName)]
+    [MaxLength(100)]
     public IReadOnlyList<string> AllowedOus { get; set; } = [];
 
     /// <summary>Recovery profiles, tried in order; the first that matches an account is used. Default: none.</summary>
-    [Display(Name = "Recovery profiles", Description = "Tried in order; the first that matches is used. Everyone else uses the settings below.", GroupName = "Profiles", Order = 10)]
+    [Display(Name = "Recovery profiles", Description = "Tried in order; the first that matches an account is used. Everyone else uses the settings under \"Everyone else\". Protected accounts, such as members of Domain Admins, only ever use a profile that names them and allows it.", GroupName = "Profiles", Order = 10)]
     [MaxLength(50)]
     public IReadOnlyList<RecoveryProfile> Profiles { get; set; } = [];
 
@@ -68,11 +69,11 @@ public sealed class RecoveryPolicy
     public int CorrectAnswersRequired { get; set; } = 2;
 
     /// <summary>For accounts no profile matches: clears a lockout when the password is reset. Default: on.</summary>
-    [Display(Name = "Unlock the account", GroupName = DefaultProfileName, Order = 24)]
+    [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = DefaultProfileName, Order = 24)]
     public bool UnlockOnReset { get; set; } = true;
 
     /// <summary>For accounts no profile matches: emails the recovery address after a reset. Default: on.</summary>
-    [Display(Name = "Email a notice", GroupName = DefaultProfileName, Order = 25)]
+    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = DefaultProfileName, Order = 25)]
     public bool NotifyOnReset { get; set; } = true;
 
     /// <summary>The profile for accounts no other profile matches. It never applies to protected accounts.</summary>

@@ -20,7 +20,8 @@ internal sealed partial class SetupCodeService
 
     private readonly BrokerTrustStore _trustStore;
     private readonly TimeProvider _timeProvider;
-    private readonly byte[] _codeHash;
+    private readonly ILogger<SetupCodeService> _logger;
+    private byte[] _codeHash;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, FailureCount> _failures = new(StringComparer.Ordinal);
 
@@ -28,13 +29,33 @@ internal sealed partial class SetupCodeService
     {
         _trustStore = trustStore;
         _timeProvider = timeProvider;
-        var code = string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
+        _logger = logger;
+        var code = NewCode();
         _codeHash = Hash(code);
         if (trustStore.Current is null)
         {
             LogSetupCode(logger, code);
         }
     }
+
+    /// <summary>
+    /// After an admin unpaired the broker: a fresh setup code (also written to the log), so setup can be opened again. The
+    /// admin who unpaired is shown it, since they just proved to the broker they may change settings.
+    /// </summary>
+    public string Reopen()
+    {
+        var code = NewCode();
+        lock (_gate)
+        {
+            _codeHash = Hash(code);
+            _failures.Clear();
+        }
+
+        LogSetupCode(_logger, code);
+        return code;
+    }
+
+    private static string NewCode() => string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
 
     /// <summary>True until a broker has been enrolled.</summary>
     public bool IsSetupOpen => _trustStore.Current is null;
@@ -57,7 +78,13 @@ internal sealed partial class SetupCodeService
         }
 
         var normalized = code.Trim().ToUpperInvariant().Replace(" ", string.Empty, StringComparison.Ordinal);
-        if (CryptographicOperations.FixedTimeEquals(_codeHash, Hash(normalized)))
+        byte[] expected;
+        lock (_gate)
+        {
+            expected = _codeHash;
+        }
+
+        if (CryptographicOperations.FixedTimeEquals(expected, Hash(normalized)))
         {
             return true;
         }

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using MudBlazor;
 
 namespace Ship.Portal.Components.Layout;
@@ -7,11 +9,19 @@ internal static class ShipTheme
     private static readonly string[] FontStack =
         ["\"Segoe UI Variable Text\"", "\"Segoe UI\"", "system-ui", "-apple-system", "Roboto", "\"Helvetica Neue\"", "Arial", "sans-serif"];
 
-    public static MudTheme Theme { get; } = new()
+    private static readonly ConcurrentDictionary<string, MudTheme> Accented = new(StringComparer.OrdinalIgnoreCase);
+
+    public static MudTheme Theme { get; } = Create(null);
+
+    /// <summary>The theme with an admin's accent color (from Settings) as the primary color, or SHIP's own without one.</summary>
+    public static MudTheme For(string? accentColor) =>
+        accentColor is null ? Theme : Accented.GetOrAdd(accentColor, Create);
+
+    private static MudTheme Create(string? accent) => new()
     {
         PaletteLight = new PaletteLight
         {
-            Primary = "#1d4ed8",
+            Primary = accent ?? "#1d4ed8",
             Secondary = "#0d9488",
             Tertiary = "#7c3aed",
             AppbarBackground = "#0f172a",
@@ -25,7 +35,7 @@ internal static class ShipTheme
         },
         PaletteDark = new PaletteDark
         {
-            Primary = "#60a5fa",
+            Primary = accent is null ? "#60a5fa" : Lighten(accent, 0.35),
             Secondary = "#2dd4bf",
             Tertiary = "#a78bfa",
             AppbarBackground = "#0b1220",
@@ -51,4 +61,12 @@ internal static class ShipTheme
             Button = new ButtonTypography { FontFamily = FontStack, FontWeight = "600", TextTransform = "none" },
         },
     };
+
+    /// <summary>Mixes a #rrggbb color with white, so an accent chosen for light mode stays readable on dark backgrounds.</summary>
+    private static string Lighten(string color, double amount)
+    {
+        var rgb = Convert.ToInt32(color[1..], 16);
+        int Mix(int channel) => (int)Math.Round(channel + ((255 - channel) * amount));
+        return string.Create(CultureInfo.InvariantCulture, $"#{Mix((rgb >> 16) & 0xff):x2}{Mix((rgb >> 8) & 0xff):x2}{Mix(rgb & 0xff):x2}");
+    }
 }

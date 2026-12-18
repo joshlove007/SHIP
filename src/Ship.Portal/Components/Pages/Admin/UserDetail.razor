@@ -3,7 +3,7 @@
 @inject BrokerClient Broker
 @inject IJSRuntime JS
 
-<PageTitle>@(User?.Summary.DisplayName ?? "User") · Directory admin · SHIP</PageTitle>
+<ShipPageTitle Text="@($"{User?.Summary.DisplayName ?? "User"} · Directory admin")" />
 
 <MudButton Href="/admin/users" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">Users</MudButton>
 

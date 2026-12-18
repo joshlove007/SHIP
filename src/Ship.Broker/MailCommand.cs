@@ -4,9 +4,9 @@ using System.Security.Principal;
 using System.Text;
 using MailKit;
 using MailKit.Security;
-using Microsoft.Extensions.Options;
 using MimeKit;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Mail;
 
 namespace Ship.Broker;
 
@@ -44,7 +44,7 @@ internal static class MailCommand
         Console.WriteLine($"Saved, encrypted, to {MailPassword.DefaultPath} (readable only by SYSTEM and Administrators).");
         if (string.IsNullOrWhiteSpace(settings.Username))
         {
-            Console.WriteLine("Note: policy.json has no Mail:Username yet, so the password won't be used until you add one and restart the service.");
+            Console.WriteLine("Note: policy.json has no Mail:Username yet, so the password won't be used until you add one (in Settings or policy.json).");
         }
 
         Console.WriteLine("Check it with: ship-broker mail test you@example.com");
@@ -65,12 +65,12 @@ internal static class MailCommand
         }
 
         var settings = LoadPolicy();
-        var mailer = new SmtpBrokerMailer(Options.Create(settings));
+        var mailer = new SmtpBrokerMailer(() => settings);
         if (!mailer.IsConfigured)
         {
-            await Console.Error.WriteLineAsync(settings.HasServer
+            await Console.Error.WriteLineAsync(SmtpBrokerMailer.HasServer(settings)
                 ? "policy.json names an SMTP username but no password is stored. Run: ship-broker mail set-password"
-                : $"Mail isn't configured. Add a \"Mail\" section with at least Host and From to {PolicyFile.DefaultPath}.");
+                : $"Mail isn't configured. Set it up in Settings (Mail), or add a \"Mail\" section with at least Host and From to {PolicyFile.DefaultPath}.");
             return 1;
         }
 

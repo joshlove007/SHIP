@@ -1,0 +1,537 @@
+@page "/settings"
+@page "/settings/{Section}"
+@attribute [Authorize]
+@using System.Security.Claims
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@implements IDisposable
+@inject AdminClient Admin
+@inject SettingsClient SettingsApi
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+@inject IEnumerable<ISettingsPanel> Panels
+
+<ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
+
+<PageHeader Icon="@Icons.Material.Outlined.Settings" Title="Settings" Color="Color.Info">
+    Choose who may do what in SHIP and how the site looks. Changes apply right away.
+</PageHeader>
+
+@switch (View?.Gate)
+{
+    case null:
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Loading settings…</MudText>
+        </MudStack>
+        break;
+
+    case Gate.Allowed:
+        <div class="ship-settings">
+            <nav class="ship-settings-nav" aria-label="Settings sections">
+                <a href="/settings/general" class="ship-settings-link @(IsCurrent(GeneralKey) ? "active" : null)" aria-current="@(IsCurrent(GeneralKey) ? "page" : null)">
+                    <MudIcon Icon="@Icons.Material.Outlined.Palette" Size="Size.Small" /> General
+                </a>
+                @foreach (var section in View.Sections)
+                {
+                    <a href="@($"/settings/{Uri.EscapeDataString(section.Key)}")" class="ship-settings-link @(IsCurrent(section.Key) ? "active" : null)"
+                       aria-current="@(IsCurrent(section.Key) ? "page" : null)" title="@section.Description">
+                        <MudIcon Icon="@Icons.Material.Outlined.Tune" Size="Size.Small" /> @section.Title
+                    </a>
+                }
+                <a href="/settings/broker" class="ship-settings-link @(IsCurrent(BrokerKey) ? "active" : null)" aria-current="@(IsCurrent(BrokerKey) ? "page" : null)">
+                    <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> Broker
+                </a>
+            </nav>
+
+            <section class="ship-settings-body">
+                @if (IsCurrent(GeneralKey))
+                {
+                    <GeneralSettings User="_user" />
+                }
+                else if (IsCurrent(BrokerKey))
+                {
+                    <BrokerConnectionSettings User="_user" />
+                }
+                else if (_loading)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                        <MudText>Loading…</MudText>
+                    </MudStack>
+                }
+                else if (View.Error is { } error)
+                {
+                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@error</MudAlert>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mt-4" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="ReloadAsync">Try again</MudButton>
+                }
+                else if (Details is { } details && _draft is not null)
+                {
+                    <MudText Typo="Typo.h5" HtmlTag="h2">@details.Title</MudText>
+                    @if (details.Description is { } description)
+                    {
+                        <MudText Class="mud-text-secondary mb-4">@description</MudText>
+                    }
+
+                    @if (View.Problem is { } problem)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+                            policy.json on the domain controller has a problem, so the broker still uses the last good settings: @problem
+                            Saving a section here replaces the file.
+                        </MudAlert>
+                    }
+
+                    @if (details.Problem is { } sectionProblem)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+                            These settings couldn't be read, so they're shown at their defaults: @sectionProblem
+                        </MudAlert>
+                    }
+
+                    @if (!HasRecentSignIn)
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4"
+                                  ContentAlignment="HorizontalAlignment.Start">
+                            For your security, changing settings needs a recent sign-in.
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Href="@AdminText.SignInAgainUrl(Navigation)">Sign in again</MudButton>
+                        </MudAlert>
+                    }
+
+                    @if (_conflict)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+                            Someone else changed these settings after you opened them. Reload to see their changes, then make yours again.
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="ReloadAsync">Reload</MudButton>
+                        </MudAlert>
+                    }
+
+                    <form @onsubmit="SubmitAsync">
+                        <CascadingValue Value="_state" IsFixed="true">
+                            <MudPaper Class="pa-6" Outlined="true">
+                                <SettingsFields Fields="details.Fields" Values="_draft" />
+                            </MudPaper>
+                        </CascadingValue>
+
+                        @if (IsDirty)
+                        {
+                            <div class="ship-settings-savebar" role="region" aria-label="Unsaved changes">
+                                <MudText>You have unsaved changes.</MudText>
+                                <div class="ship-form-actions mt-0">
+                                    <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="_saving">Discard</MudButton>
+                                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                                        @(_saving ? "Saving…" : "Save changes")
+                                    </MudButton>
+                                </div>
+                            </div>
+                        }
+                    </form>
+
+                    @foreach (var panel in _panels)
+                    {
+                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" />
+                    }
+                }
+            </section>
+        </div>
+        <NavigationLock ConfirmExternalNavigation="IsDirty" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
+        break;
+
+    default:
+        <div class="ship-narrow">
+            <MudPaper Outlined="true" Class="pa-8 mt-6 ship-admin-gate">
+                <MudIcon Icon="@(View.Gate == Gate.Unavailable ? Icons.Material.Outlined.CloudOff : Icons.Material.Outlined.Lock)" Size="Size.Large" />
+                <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-3 mb-2">@GateTitle</MudText>
+                <MudText Class="mud-text-secondary mb-6">@GateText</MudText>
+                @if (View.Gate == Gate.Unavailable)
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="ReloadAsync">Try again</MudButton>
+                }
+                else
+                {
+                    <MudButton Href="/" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Home">Back to start</MudButton>
+                }
+            </MudPaper>
+        </div>
+        break;
+}
+
+@code {
+    private const string GeneralKey = "general";
+    private const string BrokerKey = "broker";
+
+    public enum Gate
+    {
+        Allowed,
+        NotAdmin,
+        Disabled,
+        Unavailable,
+    }
+
+    /// <summary>What the page shows: the gate, the menu, and the open broker section (one at a time keeps it small).</summary>
+    public sealed record SettingsView(
+        Gate Gate,
+        IReadOnlyList<SettingsSectionSummary> Sections,
+        SettingsSection? Details = null,
+        string? Problem = null,
+        DateTimeOffset? RecentSignInUntil = null,
+        string? Error = null);
+
+    [Parameter]
+    public string? Section { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    // Read once while prerendering and handed to the interactive session, so the broker is asked once per visit.
+    [PersistentState]
+    public SettingsView? View { get; set; }
+
+    private ClaimsPrincipal _user = new();
+    private SettingsEditState _state = default!;
+    private JsonObject? _original;
+    private JsonObject? _draft;
+    private string? _draftFor;
+    private List<SettingsPanelContent> _panels = [];
+    private bool _loading;
+    private bool _saving;
+    private bool _conflict;
+
+    private string Key => string.IsNullOrEmpty(Section) ? GeneralKey : Section;
+
+    private SettingsSection? Details => View?.Details;
+
+    private string? CurrentTitle =>
+        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? "Broker" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
+
+    private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
+
+    private bool IsDirty => _draft is not null && _original is not null && (!JsonNode.DeepEquals(_draft, _original) || _state.Secrets.Count > 0);
+
+    private SettingsPanelContext PanelContext => new(_user, new Uri(Navigation.BaseUri));
+
+    private string GateTitle => View?.Gate switch
+    {
+        Gate.Disabled => "Settings are turned off",
+        Gate.Unavailable => "Can't reach the domain controller",
+        _ => "Admins only",
+    };
+
+    private string GateText => View?.Gate switch
+    {
+        Gate.Disabled => "Settings open once an admin group is chosen. On the domain controller, set Admin:Group in the broker's policy.json.",
+        Gate.Unavailable => "SHIP can't reach the domain controller right now, so Settings can't check your access or read them. Try again shortly.",
+        _ => "Your account isn't in the group that may change SHIP's settings. Ask your administrator if you need access.",
+    };
+
+    private bool IsCurrent(string key) => string.Equals(Key, key, StringComparison.OrdinalIgnoreCase);
+
+    private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _user = (await AuthenticationState).User;
+        _state = new SettingsEditState { SearchAsync = SearchDirectoryAsync };
+        _state.Changed += OnChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (View is null || (IsBrokerSection && !string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
+        {
+            await LoadAsync();
+        }
+
+        if (View is { Gate: not Gate.Allowed } && HttpContext is { Response.HasStarted: false } http)
+        {
+            // A plain page load gets a real status code, not a 200 with a "no access" message.
+            http.Response.StatusCode = View?.Gate == Gate.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
+        }
+
+        await PrepareSectionAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            var capabilities = await Admin.GetCapabilitiesAsync(_user, CancellationToken.None);
+            if (capabilities.ErrorCode == BrokerErrorCodes.InvalidSession)
+            {
+                ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                return;
+            }
+
+            if (capabilities.Value is not { IsAdmin: true } allowed)
+            {
+                View = new SettingsView(capabilities.Value switch
+                {
+                    { ConsoleEnabled: false } => Gate.Disabled,
+                    not null => Gate.NotAdmin,
+                    null => Gate.Unavailable,
+                }, []);
+                return;
+            }
+
+            var result = await SettingsApi.GetAsync(_user, IsBrokerSection ? Key : null, CancellationToken.None);
+            if (result.Value is { } overview)
+            {
+                // Only the open section's details are kept, so the state handed to the interactive session stays small.
+                View = new SettingsView(Gate.Allowed, overview.Sections, IsBrokerSection ? overview.Details.FirstOrDefault() : null, overview.Problem, overview.RecentSignInUntil);
+            }
+            else if (!TryHandleSessionError(result.ErrorCode))
+            {
+                View = new SettingsView(Gate.Allowed, View?.Sections ?? [], null, null, allowed.RecentSignInUntil,
+                    result.ErrorCode == SettingsErrorCodes.UnknownSection
+                        ? "There's no such settings section. Pick one from the list."
+                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."));
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    /// <summary>A fresh editable copy of the open section, and its extras.</summary>
+    private async Task PrepareSectionAsync()
+    {
+        if (Details is not { } details || !IsBrokerSection || _draftFor == $"{details.Key}:{details.Version}")
+        {
+            if (Details is null)
+            {
+                _draft = _original = null;
+                _draftFor = null;
+            }
+
+            return;
+        }
+
+        _original = SettingValueText.ToDraft(details.Fields);
+        _draft = (JsonObject)_original.DeepClone();
+        _draftFor = $"{details.Key}:{details.Version}";
+        _state.Secrets.Clear();
+        _state.ServerErrors.Clear();
+        _state.Disabled = !HasRecentSignIn;
+        _conflict = false;
+        _panels = await PanelsAsync(details);
+    }
+
+    /// <summary>The section's actions from the broker (such as "Send test email") and whatever the portal adds for it.</summary>
+    private async Task<List<SettingsPanelContent>> PanelsAsync(SettingsSection details)
+    {
+        var panels = new List<SettingsPanelContent>();
+        if (details.Actions.Count > 0)
+        {
+            panels.Add(new SettingsPanelContent(
+                "Check these settings",
+                Actions: [.. details.Actions.Select(action => new SettingsPanelAction(
+                    action.Label,
+                    (context, input, cancellationToken) => RunBrokerActionAsync(details.Key, action.Key, input, cancellationToken),
+                    action.Description,
+                    action.InputLabel,
+                    action.InputType))]));
+        }
+
+        foreach (var panel in Panels.Where(panel => string.Equals(panel.Section, details.Key, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (await panel.DescribeAsync(PanelContext, CancellationToken.None) is { } content)
+            {
+                panels.Add(content);
+            }
+        }
+
+        return panels;
+    }
+
+    private async Task<SettingsActionResult> RunBrokerActionAsync(string section, string action, string? input, CancellationToken cancellationToken)
+    {
+        var result = await SettingsApi.RunActionAsync(_user, section, action, input, cancellationToken);
+        if (result.Value is { } value)
+        {
+            return value;
+        }
+
+        TryHandleSessionError(result.ErrorCode);
+        return new SettingsActionResult(false, ShipText.Describe(result.ErrorCode, result.ErrorMessage));
+    }
+
+    private async Task<IReadOnlyList<SettingsDirectoryEntry>> SearchDirectoryAsync(SettingsDirectoryKind kind, string? query, CancellationToken cancellationToken)
+    {
+        var result = await SettingsApi.SearchDirectoryAsync(_user, kind, query?.Trim(), cancellationToken);
+        return result.Value?.Entries ?? throw new InvalidOperationException(ShipText.Describe(result.ErrorCode, "The directory couldn't be searched. Type the value instead."));
+    }
+
+    private async Task ReloadAsync()
+    {
+        View = null;
+        _draftFor = null;
+        await LoadAsync();
+        await PrepareSectionAsync();
+    }
+
+    private Task Discard()
+    {
+        _draftFor = null;
+        return PrepareSectionAsync();
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_state.IsSubmitSuppressed)
+        {
+            // That Enter added an item or picked a suggestion.
+            return;
+        }
+
+        if (Details is not { } details || _draft is null || _original is null || _saving || !IsDirty)
+        {
+            return;
+        }
+
+        var problems = new Dictionary<string, string>(StringComparer.Ordinal);
+        SettingValueText.CollectErrors(details.Fields, _draft, string.Empty, problems);
+        if (problems.Count > 0)
+        {
+            Snackbar.Add("Some settings need attention before you can save.", Severity.Warning);
+            return;
+        }
+
+        if (!HasRecentSignIn)
+        {
+            await AskToSignInAgainAsync("Your changes here will be lost, so you can make them again after signing in.");
+            return;
+        }
+
+        var changes = Summarize(details);
+        var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Save changes to {details.Title}?",
+            new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false })
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
+            var result = await SettingsApi.UpdateAsync(_user, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft), secrets, CancellationToken.None);
+            switch (result.Value)
+            {
+                case { Saved: true, Section: { } saved }:
+                    View = View! with { Details = saved, Problem = null };
+                    _draftFor = null;
+                    await PrepareSectionAsync();
+                    Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
+                    break;
+                case { Errors: { Count: > 0 } errors }:
+                    foreach (var error in errors)
+                    {
+                        _state.ServerErrors[error.Field.Length == 0 ? details.Key : error.Field] = error.Message;
+                    }
+
+                    var general = errors.Where(error => error.Field.Length == 0).Select(error => error.Message).ToList();
+                    Snackbar.Add(general.Count > 0 ? string.Join(" ", general) : "Some settings need attention. Nothing was saved.", Severity.Warning);
+                    break;
+                default:
+                    if (result.ErrorCode == SettingsErrorCodes.Conflict)
+                    {
+                        _conflict = true;
+                    }
+                    else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
+                    {
+                        await AskToSignInAgainAsync("Your changes here will be lost, so you can make them again after signing in.");
+                    }
+                    else if (!TryHandleSessionError(result.ErrorCode))
+                    {
+                        Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                    }
+
+                    break;
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private List<ChangesDialog.Change> Summarize(SettingsSection details)
+    {
+        var changes = new List<ChangesDialog.Change>();
+        foreach (var field in details.Fields.OrderBy(field => field.Order))
+        {
+            if (field.Kind == SettingKind.Secret)
+            {
+                if (_state.Secrets.TryGetValue(field.Key, out var secret))
+                {
+                    changes.Add(new ChangesDialog.Change(field.Label, null, secret is null ? "will be cleared" : "will be changed"));
+                }
+
+                continue;
+            }
+
+            var before = _original![field.Key];
+            var after = _draft![field.Key];
+            if (!JsonNode.DeepEquals(before, after))
+            {
+                changes.Add(new ChangesDialog.Change(field.Label, SettingValueText.Describe(field, before), SettingValueText.Describe(field, after)));
+            }
+        }
+
+        return changes;
+    }
+
+    private async Task ConfirmLeavingAsync(LocationChangingContext context)
+    {
+        if (IsDirty && await Dialogs.ShowMessageBoxAsync("Discard your changes?", "You have changes on this page that aren't saved yet.",
+                yesText: "Discard", cancelText: "Keep editing") != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+
+    private async Task AskToSignInAgainAsync(string detail)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", $"For your security, changing settings needs a recent sign-in. {detail}",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            _state.Secrets.Clear();
+            _original = _draft;
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+    }
+
+    private bool TryHandleSessionError(string? errorCode)
+    {
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                return true;
+            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled:
+                Admin.Forget(_user);
+                Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_state is not null)
+        {
+            _state.Changed -= OnChanged;
+        }
+    }
+}

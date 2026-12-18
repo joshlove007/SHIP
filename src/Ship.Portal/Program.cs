@@ -6,6 +6,7 @@ using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Hosting;
 using Ship.Portal.Profile;
+using Ship.Portal.Settings;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -51,6 +52,7 @@ builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
 builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminClient>();
+builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 
 var app = builder.Build();
 
@@ -77,6 +79,7 @@ app.MapShipBrokerChannel();
 app.MapShipAuthentication();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
+app.MapShipBranding();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

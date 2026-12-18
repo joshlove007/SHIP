@@ -1,0 +1,160 @@
+@using System.Text.Json.Nodes
+@* One setting, edited the way its kind and editor say, with its description, its default and any problem underneath. *@
+
+<div class="ship-setting @(Error is null ? null : "has-error")">
+    @switch (Field.Kind)
+    {
+        case SettingKind.Toggle:
+            <MudSwitch T="bool" Value="@(Node?.GetValue<bool>() == true)" ValueChanged="value => Set(JsonValue.Create(value))"
+                       Label="@Field.Label" Color="Color.Primary" Disabled="State.Disabled" Class="ml-n2" />
+            break;
+
+        case SettingKind.WholeNumber:
+            <MudNumericField T="long?" Value="@WholeNumber" ValueChanged="value => Set(value is null ? null : JsonValue.Create(value.Value))"
+                             Label="@Field.Label" Variant="Variant.Outlined" Immediate="true" Disabled="State.Disabled" Clearable="Field.Optional"
+                             Min="@((long?)Field.Rules?.Minimum)" Max="@((long?)Field.Rules?.Maximum)" Error="Error is not null" ErrorText="@Error" Class="ship-setting-number" />
+            break;
+
+        case SettingKind.Number:
+            <MudNumericField T="decimal?" Value="@Number" ValueChanged="value => Set(value is null ? null : JsonValue.Create(value.Value))"
+                             Label="@Field.Label" Variant="Variant.Outlined" Immediate="true" Disabled="State.Disabled" Clearable="Field.Optional"
+                             Error="Error is not null" ErrorText="@Error" Class="ship-setting-number" />
+            break;
+
+        case SettingKind.Duration:
+            <DurationEditor Label="@Field.Label" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(value is null ? null : JsonValue.Create(value))"
+                            Optional="Field.Optional" Error="@Error" />
+            break;
+
+        case SettingKind.Choice:
+            <MudSelect T="string" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(value is null ? null : JsonValue.Create(value))"
+                       Label="@Field.Label" Variant="Variant.Outlined" Disabled="State.Disabled" Error="Error is not null" ErrorText="@Error"
+                       Clearable="Field.Optional">
+                @foreach (var choice in Field.Choices ?? [])
+                {
+                    <MudSelectItem T="string" Value="@choice.Value">@choice.Label</MudSelectItem>
+                }
+            </MudSelect>
+            break;
+
+        case SettingKind.Text when PickerKind is { } kind:
+            <DirectoryPicker Kind="kind" Label="@Field.Label" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(Text(value))" Error="@Error" />
+            break;
+
+        case SettingKind.Text:
+            <MudTextField T="string" Value="@SettingValueText.Text(Node)" ValueChanged="value => Set(Text(value))" Label="@Field.Label"
+                          Variant="Variant.Outlined" Immediate="true" Disabled="State.Disabled" Error="Error is not null" ErrorText="@Error"
+                          Lines="@(Field.Editor == SettingEditorKind.MultilineText ? 5 : 1)" AutoGrow="@(Field.Editor == SettingEditorKind.MultilineText)"
+                          MaxLength="@(Field.Rules?.MaxLength ?? 4000)" Clearable="@(Field.Editor != SettingEditorKind.MultilineText)" />
+            break;
+
+        case SettingKind.TextList:
+            <TextListEditor Field="Field" Items="@(Node as JsonArray)" ItemsChanged="items => Set(items)" Error="@Error" />
+            break;
+
+        case SettingKind.Group:
+            <fieldset class="ship-setting-group">
+                <legend>@Field.Label</legend>
+                @if (Field.Description is { } groupDescription)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">@groupDescription</MudText>
+                }
+                <SettingsFields Fields="Field.Fields ?? []" Values="GroupValues" Path="@Path" />
+            </fieldset>
+            break;
+
+        case SettingKind.GroupList:
+            <GroupListEditor Field="Field" Items="ItemsOrNew" Path="@Path" Error="@Error" />
+            break;
+
+        case SettingKind.Secret:
+            <SecretEditor Field="Field" />
+            break;
+    }
+
+    @if (Field.Kind is not SettingKind.Group && (Field.Description is not null || Field.DefaultText is not null))
+    {
+        <div class="ship-setting-help">
+            @if (Field.Description is { } description)
+            {
+                <span>@description</span>
+            }
+            @if (Field.DefaultText is { } defaultText)
+            {
+                <span class="ship-setting-default">Default: @defaultText</span>
+            }
+        </div>
+    }
+
+    @if (Error is not null && Field.Kind is SettingKind.Toggle or SettingKind.Secret or SettingKind.Group)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block">@Error</MudText>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingField Field { get; set; } = default!;
+
+    /// <summary>The object holding this setting's value under <see cref="SettingField.Key"/>.</summary>
+    [Parameter, EditorRequired]
+    public JsonObject Values { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Path { get; set; } = string.Empty;
+
+    private JsonNode? Node => Values[Field.Key];
+
+    private long? WholeNumber => Node is JsonValue value && value.TryGetValue<long>(out var number) ? number : null;
+
+    private decimal? Number => Node is JsonValue value && value.TryGetValue<decimal>(out var number) ? number : null;
+
+    private string? Error => State.ServerErrors.GetValueOrDefault(Path) ?? SettingValueText.Check(Field, Node);
+
+    private SettingsDirectoryKind? PickerKind => Field.Editor switch
+    {
+        SettingEditorKind.DistinguishedName => SettingsDirectoryKind.Container,
+        SettingEditorKind.Group => SettingsDirectoryKind.Group,
+        SettingEditorKind.LdapAttribute => SettingsDirectoryKind.Attribute,
+        _ => null,
+    };
+
+    private JsonObject GroupValues
+    {
+        get
+        {
+            if (Node is not JsonObject group)
+            {
+                group = SettingValueText.NewItem(Field.Fields ?? []);
+                Values[Field.Key] = group;
+            }
+
+            return group;
+        }
+    }
+
+    private JsonArray ItemsOrNew
+    {
+        get
+        {
+            if (Node is not JsonArray items)
+            {
+                items = [];
+                Values[Field.Key] = items;
+            }
+
+            return items;
+        }
+    }
+
+    private static JsonValue? Text(string? value) => string.IsNullOrEmpty(value) ? null : JsonValue.Create(value);
+
+    private void Set(JsonNode? value)
+    {
+        Values[Field.Key] = value;
+        State.NotifyChanged(Path);
+    }
+}

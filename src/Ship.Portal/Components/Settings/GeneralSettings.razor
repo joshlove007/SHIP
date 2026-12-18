@@ -1,0 +1,224 @@
+@using System.Security.Claims
+@* The portal's own look: site name, tagline, accent color and logo. Kept in the portal's config folder; only admins
+   (as the broker confirms when saving) can change it. *@
+@inject BrandingStore Branding
+@inject AdminClient Admin
+@inject AntiforgeryStateProvider Antiforgery
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<MudText Typo="Typo.h5" HtmlTag="h2">General</MudText>
+<MudText Class="mud-text-secondary mb-4">How the site looks to everyone. These settings live on the portal, not on the domain controller.</MudText>
+
+<form @onsubmit="SaveAsync">
+    <MudPaper Class="pa-6" Outlined="true">
+        <div class="ship-settings-fields">
+            <div class="ship-setting">
+                <MudTextField T="string" @bind-Value="_siteName" Label="Site name" Variant="Variant.Outlined" Immediate="true"
+                              MaxLength="PortalBranding.MaxSiteNameLength" Disabled="_saving" />
+                <div class="ship-setting-help"><span>Shown in the top bar and in browser tabs.</span><span class="ship-setting-default">Default: @PortalBranding.DefaultSiteName</span></div>
+            </div>
+            <div class="ship-setting">
+                <MudTextField T="string" @bind-Value="_tagline" Label="Tagline" Variant="Variant.Outlined" Immediate="true"
+                              MaxLength="PortalBranding.MaxTaglineLength" Disabled="_saving" Clearable="true" />
+                <div class="ship-setting-help"><span>Shown next to the site name on wider screens. Leave it empty for none.</span><span class="ship-setting-default">Default: @PortalBranding.DefaultTagline</span></div>
+            </div>
+            <div class="ship-setting">
+                <MudSwitch T="bool" @bind-Value="_customAccent" Label="Use my own accent color" Color="Color.Primary" Disabled="_saving" Class="ml-n2" />
+                @if (_customAccent)
+                {
+                    <div class="ship-setting-add">
+                        <input type="color" class="ship-color-input" value="@_accent" @onchange="e => _accent = e.Value as string ?? _accent" aria-label="Accent color" disabled="@_saving" />
+                        <MudTextField T="string" @bind-Value="_accent" Label="Color" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" MaxLength="7" Disabled="_saving" />
+                    </div>
+                }
+                <div class="ship-setting-help"><span>Buttons, links and highlights. Dark mode uses a lighter shade of it.</span><span class="ship-setting-default">Default: SHIP blue</span></div>
+            </div>
+        </div>
+
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-4">@_error</MudAlert>
+        }
+
+        <div class="ship-form-actions">
+            <MudButton Variant="Variant.Text" OnClick="Reset" Disabled="@(_saving || !IsDirty)">Discard</MudButton>
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_saving || !IsDirty)">
+                @(_saving ? "Saving…" : "Save changes")
+            </MudButton>
+        </div>
+    </MudPaper>
+</form>
+
+<MudPaper Class="pa-6 mt-4" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h3">Logo</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+        A square PNG, JPEG or WebP image of up to @(PortalBranding.MaxLogoBytes / 1024) KB. It appears in the top bar and on the sign-in page.
+    </MudText>
+    <div class="ship-settings-logo">
+        <img src="@Branding.Current.LogoUrl" alt="Current logo" width="56" height="56" />
+        <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-medium ship-upload-button" for="@_inputId">
+            @(_uploading ? "Uploading…" : "Upload a logo")
+        </label>
+        <input id="@_inputId" type="file" accept="image/png,image/jpeg,image/webp" class="ship-sr-only" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
+        @if (Branding.Current.LogoFile is not null)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="RemoveLogoAsync" Disabled="_uploading">Use SHIP's logo</MudButton>
+        }
+    </div>
+</MudPaper>
+
+@code {
+    private readonly string _inputId = $"ship-logo-{Guid.NewGuid():N}";
+    private ElementReference _input;
+    private string? _siteName;
+    private string? _tagline;
+    private bool _customAccent;
+    private string _accent = "#1d4ed8";
+    private bool _saving;
+    private bool _uploading;
+    private string? _error;
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private bool IsDirty
+    {
+        get
+        {
+            var current = Branding.Current;
+            return _siteName?.Trim() != current.SiteName || (_tagline?.Trim() ?? string.Empty) != current.Tagline ||
+                   (_customAccent ? _accent.ToLowerInvariant() : null) != current.AccentColor;
+        }
+    }
+
+    protected override void OnInitialized() => Reset();
+
+    private void Reset()
+    {
+        var current = Branding.Current;
+        _siteName = current.SiteName;
+        _tagline = current.Tagline;
+        _customAccent = current.AccentColor is not null;
+        _accent = current.AccentColor ?? "#1d4ed8";
+        _error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        var accent = _customAccent ? _accent.Trim() : null;
+        if (BrandingStore.Check(_siteName, _tagline, accent) is { } problem)
+        {
+            _error = problem;
+            return;
+        }
+
+        _saving = true;
+        _error = null;
+        try
+        {
+            if (!await AuthorizeAsync())
+            {
+                return;
+            }
+
+            Branding.Save(_siteName!, _tagline, accent);
+            Reset();
+            Snackbar.Add("Saved. Everyone sees the new look right away.", Severity.Success);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task UploadAsync()
+    {
+        if (Antiforgery.GetAntiforgeryToken() is not { } token)
+        {
+            _error = ShipText.PageExpired;
+            return;
+        }
+
+        _uploading = true;
+        try
+        {
+            var result = await JS.InvokeAsync<UploadResult>("ship.uploadFile", _input, BrandingEndpoints.UploadPath, token.FormFieldName, token.Value, BrandingEndpoints.LogoField);
+            if (result.Ok)
+            {
+                Snackbar.Add("The new logo was saved.", Severity.Success);
+            }
+            else if (result.Status == StatusCodes.Status401Unauthorized)
+            {
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+            }
+            else if (result.Status == StatusCodes.Status403Forbidden && result.Message?.Contains("recent sign-in", StringComparison.Ordinal) == true)
+            {
+                await AskToSignInAgainAsync();
+            }
+            else if (result.Message is not null)
+            {
+                Snackbar.Add(result.Message, Severity.Error);
+            }
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("This browser couldn't upload the image. Try another browser.", Severity.Error);
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task RemoveLogoAsync()
+    {
+        if (await AuthorizeAsync())
+        {
+            Branding.RemoveLogo();
+            Snackbar.Add("SHIP's own logo is back.", Severity.Success);
+        }
+    }
+
+    /// <summary>The broker must still say this is an admin with a recent sign-in; otherwise explain or send them to sign in.</summary>
+    private async Task<bool> AuthorizeAsync()
+    {
+        var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+        switch (errorCode)
+        {
+            case null when allowed:
+                return true;
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                break;
+            case AdminErrorCodes.ReauthenticationRequired:
+                await AskToSignInAgainAsync();
+                break;
+            case AdminErrorCodes.NotAdmin:
+                _error = "Your account can no longer change settings.";
+                break;
+            default:
+                _error = ShipText.Describe(errorCode);
+                break;
+        }
+
+        return false;
+    }
+
+    [Inject]
+    private IDialogService Dialogs { get; set; } = default!;
+
+    private async Task AskToSignInAgainAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                "For your security, changing settings needs a recent sign-in. Sign in again and you'll come straight back here.",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+    }
+
+    private sealed record UploadResult(bool Ok, int Status, string? Message);
+}

@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker;
 
@@ -24,6 +26,7 @@ internal static class BrokerServices
         services.AddSingleton<IRecoveryDirectory>(Instance);
         services.AddSingleton<IProfileDirectory>(Instance);
         services.AddSingleton<IAdminDirectory>(Instance);
+        services.AddSingleton<ISettingsDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
@@ -41,11 +44,18 @@ internal static class BrokerServices
         return services;
     }
 
-    /// <summary>Mail over SMTP, configured by the <c>Mail</c> section of policy.json.</summary>
-    public static IServiceCollection AddSmtpMail(this IServiceCollection services, IConfiguration policy)
+    /// <summary>
+    /// Mail over SMTP, configured by the <c>Mail</c> section of policy.json (bound by the broker core), with the password
+    /// in its DPAPI file, which Settings can replace too.
+    /// </summary>
+    public static IServiceCollection AddSmtpMail(this IServiceCollection services)
     {
-        services.AddBrokerPolicy<MailPolicy>(policy, MailPolicy.SectionName);
-        services.AddSingleton<IBrokerMailer>(provider => new SmtpBrokerMailer(provider.GetRequiredService<IOptions<MailPolicy>>()));
+        services.AddSingleton<IBrokerMailer>(provider =>
+        {
+            var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
+            return new SmtpBrokerMailer(() => policy.CurrentValue);
+        });
+        services.AddSingleton<ISettingSecret, MailPasswordSecret>();
         return services;
     }
 }

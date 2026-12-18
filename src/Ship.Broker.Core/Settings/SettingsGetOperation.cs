@@ -1,0 +1,29 @@
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.Settings;
+
+/// <summary><see cref="SettingsOperations.Get"/>: the settings and their values, for admins only.</summary>
+public sealed class SettingsGetOperation(AdminGate gate, SettingsService settings) : IBrokerOperation
+{
+    public string Name => SettingsOperations.Get;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<SettingsGetRequest>(request, out var input) || input.Section is { Length: > 100 })
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (admin, refusal) = await gate.EnterAsync(request, input.Session, cancellationToken);
+        if (admin is null)
+        {
+            return refusal!;
+        }
+
+        return settings.Describe(input.Section, gate.RecentSignInUntil(admin.Ticket)) is { } overview
+            ? BrokerResponse.Ok(request.Id, overview)
+            : BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+    }
+}

@@ -22,7 +22,7 @@ namespace Ship.Broker.Core.Questions;
 /// </code>
 /// </example>
 [SettingsSection("Security questions", Description = "Questions users answer in My profile, which password recovery can ask.", Order = 41)]
-public sealed class SecurityQuestionsPolicy
+public sealed class SecurityQuestionsPolicy : IValidatableObject
 {
     public const string SectionName = "SecurityQuestions";
 
@@ -32,7 +32,7 @@ public sealed class SecurityQuestionsPolicy
     public const int MaxQuestionLength = 200;
 
     /// <summary>Lets users set up security questions in My profile. Default: off.</summary>
-    [Display(Name = "Security questions", Description = "Lets users set up security questions in My profile.", GroupName = "General", Order = 1)]
+    [Display(Name = "Let users set up security questions", Description = "In My profile. Recovery profiles decide who may use them to reset a password.", GroupName = "General", Order = 1)]
     public bool Enabled { get; set; }
 
     /// <summary>After signing in, users without enough answers are asked to set them up (they can skip it). Default: off.</summary>
@@ -118,6 +118,24 @@ public sealed class SecurityQuestionsPolicy
 
     /// <summary><see cref="QuestionsToAsk"/>, never more than users have to set up.</summary>
     public int EffectiveQuestionsToAsk => Math.Clamp(QuestionsToAsk, 1, Math.Max(1, QuestionsToSet));
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (QuestionsToAsk > QuestionsToSet)
+        {
+            yield return new ValidationResult("Recovery can't ask more questions than users set up.", [nameof(QuestionsToAsk)]);
+        }
+
+        if (MinimumAnswerLength > MaximumAnswerLength)
+        {
+            yield return new ValidationResult("The shortest answer can't be longer than the longest.", [nameof(MinimumAnswerLength)]);
+        }
+
+        if (Enabled && !AllowCustomQuestions && Pool.Count < QuestionsToSet)
+        {
+            yield return new ValidationResult($"Add at least {QuestionsToSet} questions, or let users write their own.", [nameof(Questions)]);
+        }
+    }
 
     /// <summary>The attribute name, when it's one SHIP may send to the directory.</summary>
     public string? ValidAttribute =>
