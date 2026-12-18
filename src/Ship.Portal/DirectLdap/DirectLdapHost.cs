@@ -32,7 +32,7 @@ internal sealed partial class DirectLdapHost(
     private readonly Lock _gate = new();
     private ServiceProvider? _broker;
     private PortalPolicyFile? _policyFile;
-    private CancellationTokenSource? _background;
+    private BackgroundWork? _background;
 
     /// <summary>Why direct LDAP mode is configured but not running, or null.</summary>
     public string? Problem { get; private set; }
@@ -107,8 +107,8 @@ internal sealed partial class DirectLdapHost(
 
         ServiceProvider? previous;
         PortalPolicyFile? previousFile;
-        CancellationTokenSource? previousBackground;
-        var background = new CancellationTokenSource();
+        BackgroundWork? previousBackground;
+        var background = new BackgroundWork();
         lock (_gate)
         {
             previous = _broker;
@@ -122,11 +122,11 @@ internal sealed partial class DirectLdapHost(
 
         broker.GetRequiredService<AuthenticatorKeyCheck>().AtStart();
         hub.AttachLocal(broker.GetRequiredService<IBrokerRequestHandler>(), Hello(settings));
-        Stop(previousBackground);
+        previousBackground?.Dispose();
         previous?.Dispose();
         previousFile?.Dispose();
         // Security notices and password expiry reminders, as the broker service runs them on a DC.
-        _ = broker.GetRequiredService<NotificationWorker>().RunAsync(background.Token);
+        background.Start(broker.GetRequiredService<NotificationWorker>());
         LogStarted(logger, settings.Flavor, settings.Server, settings.EffectivePort, settings.Security, settings.BindDn, password.Path);
         if (document.Problem is { } policyProblem)
         {
@@ -144,7 +144,7 @@ internal sealed partial class DirectLdapHost(
     {
         ServiceProvider? previous;
         PortalPolicyFile? previousFile;
-        CancellationTokenSource? previousBackground;
+        BackgroundWork? previousBackground;
         lock (_gate)
         {
             previous = _broker;
@@ -156,20 +156,37 @@ internal sealed partial class DirectLdapHost(
         }
 
         hub.DetachLocal();
-        Stop(previousBackground);
+        previousBackground?.Dispose();
         previous?.Dispose();
         previousFile?.Dispose();
     }
 
-    private static void Stop(CancellationTokenSource? background)
+    /// <summary>
+    /// The broker logic's background work (<see cref="NotificationWorker"/>). Disposing stops it and waits a little for it to
+    /// finish, so a reminder run saves what it sent before the next one starts on the same file.
+    /// </summary>
+    private sealed class BackgroundWork : IDisposable
     {
-        if (background is null)
-        {
-            return;
-        }
+        private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
+        private readonly CancellationTokenSource _stop = new();
+        private Task _running = Task.CompletedTask;
 
-        background.Cancel();
-        background.Dispose();
+        public void Start(NotificationWorker worker) => _running = worker.RunAsync(_stop.Token);
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            try
+            {
+                _running.Wait(StopTimeout);
+            }
+            catch (AggregateException)
+            {
+                // It failed while stopping; it's stopped either way.
+            }
+
+            _stop.Dispose();
+        }
     }
 
     public void Dispose() => Deactivate();

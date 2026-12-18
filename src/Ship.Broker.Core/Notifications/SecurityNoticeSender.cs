@@ -59,12 +59,10 @@ public sealed partial class SecurityNoticeSender(
             return;
         }
 
-        var addresses = NotificationAddresses.For(current.SendTo, contact.RecoveryEmail, contact.Mail);
-        if (notice.Kind == SecurityEvent.RecoveryEmailChanged && NotificationAddresses.Usable(contact.RecoveryEmail) is { } replaced)
-        {
-            // The new recovery email was just set by whoever made the change; the old one is told by Profile:NotifyPreviousRecoveryEmail.
-            addresses = [.. addresses.Where(address => !string.Equals(address, replaced, StringComparison.OrdinalIgnoreCase))];
-        }
+        // A changed recovery email isn't announced to itself (whoever changed it just set it; the old one is told by
+        // Profile:NotifyPreviousRecoveryEmail), so the notice goes where it would if the account had none.
+        var recoveryEmail = notice.Kind == SecurityEvent.RecoveryEmailChanged ? null : contact.RecoveryEmail;
+        var addresses = NotificationAddresses.For(current.SendTo, recoveryEmail, contact.Mail);
 
         if (addresses.Count == 0)
         {

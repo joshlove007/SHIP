@@ -206,6 +206,18 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_changed_recovery_email_goes_to_the_accounts_email_when_that_is_the_fallback()
+    {
+        _policy["Notifications:SendTo"] = "RecoveryEmailOrMail";
+        _directory.Mail[FakeDirectory.Josh.Sid] = "josh@work.example";
+        var notice = new SecurityNotice(SecurityEvent.RecoveryEmailChanged, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow(), Ip);
+
+        await Service<SecurityNoticeSender>().SendAsync(notice, TestContext.Current.CancellationToken);
+
+        Assert.Equal("josh@work.example", Assert.Single(_mailer.Sent).To);
+    }
+
+    [Fact]
     public async Task A_notice_that_keeps_failing_is_tried_three_times_then_dropped()
     {
         var attempts = 0;
@@ -355,6 +367,27 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal((0, 3, 2, true), (failed!.Sent, failed.Failed, failed.Left, failed.StoppedEarly));
         Assert.Equal(5, retried!.Sent);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6218);
+    }
+
+    [Fact]
+    public async Task Reminders_already_sent_stay_on_record_when_the_host_stops_during_a_run()
+    {
+        EnableReminders("7");
+        _policy["Notifications:RemindersPerMinute"] = "1";
+        for (var i = 0; i < 3; i++)
+        {
+            _directory.AddExpiring($"320{i}", $"person.{i}", _time.GetUtcNow().AddDays(2 + i));
+        }
+
+        using var stop = new CancellationTokenSource();
+        var run = Service<ExpiryReminders>().RunAsync(ReminderTrigger.Schedule, stop.Token);
+        await _mailer.NextAsync();
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        var next = await RunRemindersAsync();
+
+        Assert.Equal((1, 2), (next!.AlreadySent, next.Sent));
+        Assert.Contains("\"lastRun\":\"2026-12-17\"", _state.Read(), StringComparison.Ordinal);
     }
 
     [Fact]

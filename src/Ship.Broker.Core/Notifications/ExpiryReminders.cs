@@ -179,52 +179,69 @@ public sealed partial class ExpiryReminders(
         LogStarted(logger, trigger, plan.Due.Count);
         var interval = TimeSpan.FromMinutes(1) / current.RemindersPerMinute;
         var (sent, failed, failuresInARow, stoppedEarly) = (0, 0, 0, false);
-        for (var i = 0; i < plan.Due.Count; i++)
+        try
         {
-            if (i > 0)
-            {
-                await Task.Delay(interval, timeProvider, cancellationToken);
-            }
-
-            var reminder = plan.Due[i];
-            Exception? failure = null;
-            var anySent = false;
-            foreach (var address in reminder.Addresses)
-            {
-                var error = await SecurityNoticeSender.TrySendAsync(mailer, Mail(current, reminder, address, now), RetryDelays, timeProvider, cancellationToken);
-                anySent |= error is null;
-                failure ??= error;
-            }
-
-            var account = reminder.Candidate.Account;
-            if (anySent)
-            {
-                state.Record(account.Sid, reminder.Candidate.PasswordLastSet!.Value, reminder.Threshold, timeProvider.GetUtcNow());
-                sent++;
-                failuresInARow = 0;
-                if (sent % SaveEvery == 0 && !TrySave(state))
-                {
-                    stoppedEarly = true;
-                    break;
-                }
-
-                continue;
-            }
-
-            failed++;
-            LogReminderFailed(logger, failure!, account.SamAccountName, RetryDelays.Count + 1);
-            if (++failuresInARow >= MaxFailuresInARow)
-            {
-                LogStoppedEarly(logger, MaxFailuresInARow);
-                stoppedEarly = true;
-                break;
-            }
+            stoppedEarly = await SendAsync();
+        }
+        finally
+        {
+            // Also when the host stops in the middle: what went out must be on record, or it goes out again.
+            TrySave(state);
         }
 
-        TrySave(state);
         var summary = new ReminderSummary(sent, failed, plan.Due.Count - sent - failed + plan.Deferred, plan.AlreadySent, plan.NoAddress, plan.Scanned, plan.Truncated, stoppedEarly);
         LogSummary(logger, trigger, summary.Sent, summary.Failed, summary.AlreadySent, summary.NoAddress, summary.Left, summary.Scanned);
         return summary;
+
+        // True when the run stopped early (mail kept failing, or the record couldn't be saved).
+        async Task<bool> SendAsync()
+        {
+            for (var i = 0; i < plan.Due.Count; i++)
+            {
+                if (i > 0)
+                {
+                    await Task.Delay(interval, timeProvider, cancellationToken);
+                }
+
+                var reminder = plan.Due[i];
+                var account = reminder.Candidate.Account;
+                Exception? failure = null;
+                var recorded = false;
+                foreach (var address in reminder.Addresses)
+                {
+                    var error = await SecurityNoticeSender.TrySendAsync(mailer, Mail(current, reminder, address, now), RetryDelays, timeProvider, cancellationToken);
+                    failure ??= error;
+                    if (error is null && !recorded)
+                    {
+                        // On record as soon as one address got it, before anything else can stop the run.
+                        state.Record(account.Sid, reminder.Candidate.PasswordLastSet!.Value, reminder.Threshold, timeProvider.GetUtcNow());
+                        recorded = true;
+                    }
+                }
+
+                if (recorded)
+                {
+                    sent++;
+                    failuresInARow = 0;
+                    if (sent % SaveEvery == 0 && !TrySave(state))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                failed++;
+                LogReminderFailed(logger, failure!, account.SamAccountName, RetryDelays.Count + 1);
+                if (++failuresInARow >= MaxFailuresInARow)
+                {
+                    LogStoppedEarly(logger, MaxFailuresInARow);
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     private async Task<(ReminderPlan? Plan, string? Refusal)> PlanAsync(NotificationsPolicy current, ReminderState state, DateTimeOffset now, CancellationToken cancellationToken)
