@@ -1,0 +1,71 @@
+@* SHIP's events, newest first: when, how it ended, which part of SHIP, who, and what happened. Stacks into cards on phones. *@
+
+<MudTable T="AdminActivityEvent" Items="Events" Hover="true" Outlined="true" Elevation="0" Loading="Loading" Breakpoint="Breakpoint.Sm" Dense="Dense"
+          Class="ship-admin-table ship-activity-table" RowsPerPage="Math.Max(Events.Count, 1)" LoadingProgressColor="Color.Primary">
+    <HeaderContent>
+        <MudTh>When</MudTh>
+        <MudTh>Outcome</MudTh>
+        <MudTh>Event</MudTh>
+        <MudTh>Who</MudTh>
+        <MudTh>What happened</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="When">
+            <span title="@context.Time.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", System.Globalization.CultureInfo.InvariantCulture)">@ShipText.DateTime(context.Time)</span>
+        </MudTd>
+        <MudTd DataLabel="Outcome">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@OutcomeColor(context.Outcome)" Icon="@OutcomeIcon(context.Outcome)">
+                @Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)
+            </MudChip>
+        </MudTd>
+        <MudTd DataLabel="Event">
+            <div>@context.EventId</div>
+            <div class="ship-admin-sub">@(AdminActivityFeatures.Find(context.Feature)?.Label ?? "Other")</div>
+        </MudTd>
+        <MudTd DataLabel="Who">
+            @if (context.Actor is { } actor)
+            {
+                <span title="@context.ActorSid">@actor</span>
+            }
+            else
+            {
+                <span class="mud-text-secondary">Not signed in</span>
+            }
+        </MudTd>
+        <MudTd DataLabel="What happened"><span class="ship-activity-message">@context.Message</span></MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        @if (!Loading)
+        {
+            <MudText Class="py-4">@Empty</MudText>
+        }
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<AdminActivityEvent> Events { get; set; } = [];
+
+    [Parameter]
+    public bool Loading { get; set; }
+
+    [Parameter]
+    public bool Dense { get; set; }
+
+    [Parameter]
+    public string Empty { get; set; } = "Nothing found.";
+
+    private static Color OutcomeColor(AdminActivityOutcome outcome) => outcome switch
+    {
+        AdminActivityOutcome.Succeeded => Color.Success,
+        AdminActivityOutcome.Refused => Color.Warning,
+        _ => Color.Error,
+    };
+
+    private static string OutcomeIcon(AdminActivityOutcome outcome) => outcome switch
+    {
+        AdminActivityOutcome.Succeeded => Icons.Material.Outlined.CheckCircle,
+        AdminActivityOutcome.Refused => Icons.Material.Outlined.Block,
+        _ => Icons.Material.Outlined.ErrorOutline,
+    };
+}

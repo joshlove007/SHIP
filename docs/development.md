@@ -44,6 +44,7 @@ Ship.Broker.Core/
   AdminCreate/     creating users, groups, OUs, contacts and computers in the console, and object templates
   Queries/         saved queries, the built-in query pack and bulk actions in the admin console
   AdminLifecycle/  the console's Copy (users), Rename, Move and Delete, with their own policy section
+  History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -111,6 +112,16 @@ in the table in [broker.md](broker.md#7-event-ids); add new ones there. Phrase r
 whenever there is one) and Active Directory refusals as "Active Directory refused <what> for {Account}: {Result} ({Reason}).".
 Never log passwords, codes, tokens or attribute values.
 
+**Who and what.** The router runs every request inside an `AuditScope` (`Ship.Broker.Core.Operations`), which the event log
+writes as lines of their own before each event's message (`Actor:`, `ActorSid:`, `Targets:`); the Activity page and each
+object's SHIP activity find events by those lines, never by message text. So a feature doesn't put identifiers in its
+messages for that, but it does tell the scope who and what a request is about, once it knows for sure: `SessionResolver`
+and the sign-in paths call `AuditScope.SetActor` when a session or a proof names the account, and the code that resolves
+the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`AdminObjects.ReadAsync`,
+`AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups already do). A
+loop over many objects wraps each one in `using (AuditScope.Item())`, so an object is only named in its own events, and a
+read that only looks (the History tab) wraps it the same way so looking isn't recorded as something done to the object.
+
 | Range | Feature |
 |---|---|
 | 1000s | Sign-in and passwords |
@@ -119,7 +130,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog; 7500 to 7529: attribute history and the activity log) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 

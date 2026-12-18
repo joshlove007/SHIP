@@ -49,6 +49,7 @@ public sealed partial class RecoveryResetOperation(
         try
         {
             var candidate = await directory.FindRecoveryAccountBySidAsync(grant.Sid, cancellationToken);
+            AuditScope.AddTarget(null, grant.Sid);
             var name = candidate?.Account.SamAccountName ?? grant.Sid;
             var match = await profiles.MatchAsync(candidate, cancellationToken);
             if (match.Refusal is { } reason)

@@ -1,0 +1,287 @@
+using Ship.Broker.Core.History;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Ship.Tests.Broker;
+
+public sealed class HistoryTests : IDisposable
+{
+    private static readonly Guid Dc01Invocation = FakeDirectory.Dc01Invocation;
+    private static readonly Guid AnnId = FakeDirectory.Ann.Summary.Id;
+    private static readonly Guid BobId = FakeDirectory.LockedBob.Summary.Id;
+
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly FakeAuditLog _log;
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private IBrokerRequestHandler? _broker;
+
+    public HistoryTests() => _log = new FakeAuditLog(_time);
+
+    public void Dispose() => _log.Dispose();
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, services: _log.Register);
+
+    private DateTimeOffset Now => _time.GetUtcNow();
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private async Task<T> OkAsync<T>(string operation, object payload)
+        where T : class
+    {
+        var response = await SendAsync(operation, payload);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<T>()!;
+    }
+
+    [Fact]
+    public async Task Attribute_history_reads_the_metadata_as_the_admin_and_never_a_secret()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "employeeNumber";
+        var set = Now.AddDays(-3);
+        _directory.Object(AnnId).Values["msDS-ReplAttributeMetaData"] =
+        [
+            FakeDirectory.AttributeMetadata("description", 3, Now.AddDays(-10)),
+            FakeDirectory.AttributeMetadata("unicodePwd", 5, set),
+            FakeDirectory.AttributeMetadata("ntPwdHistory", 5, set),
+            FakeDirectory.AttributeMetadata("supplementalCredentials", 6, set.AddSeconds(1)),
+            FakeDirectory.AttributeMetadata("pwmOtpSecret", 2, Now.AddDays(-20)),
+            FakeDirectory.AttributeMetadata("employeeNumber", 1, Now.AddDays(-30)),
+            """<!DOCTYPE x [<!ENTITY e "description">]><DS_REPL_ATTR_META_DATA><pszAttributeName>&e;</pszAttributeName><dwVersion>1</dwVersion></DS_REPL_ATTR_META_DATA>""",
+        ];
+        var session = await Broker.SignInAsync(_time);
+
+        var history = await OkAsync<AdminAttributeHistory>(AdminHistoryOperations.Attributes, new AdminObjectRequest(session, AnnId.ToString("D")));
+
+        var password = Assert.Single(history.Attributes, change => change.Kind == AdminAttributeChangeKind.Password);
+        Assert.Equal(new AdminAttributeChange("unicodePwd", AdminAttributeChangeKind.Password, set.AddSeconds(1), 5, "DC01", Dc01Invocation), password);
+        Assert.Equal(new AdminAttributeChange("description", AdminAttributeChangeKind.Value, Now.AddDays(-10), 3, "DC01", Dc01Invocation),
+            history.Attributes.Single(change => change.Attribute == "description"));
+        Assert.Equal(AdminAttributeChangeKind.Secret, history.Attributes.Single(change => change.Attribute == "pwmOtpSecret").Kind);
+        Assert.DoesNotContain(history.Attributes, change => change.Attribute is "employeeNumber" or "ntPwdHistory" or "supplementalCredentials");
+        Assert.Equal(1, history.Unreadable);
+        // Only the metadata was asked for: never a password, a secret or the hidden attribute.
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name is "unicodePwd" or "pwmOtpSecret" or "employeeNumber");
+        Assert.Contains(_log.Records, record => record.EventId == 7505);
+        var viewed = Assert.Single(_log.Records, record => record.EventId == 7502);
+        Assert.Contains("ann.example", viewed.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Linked_values_show_what_was_added_and_removed_and_by_which_domain_controller()
+    {
+        var removedDc = "CN=NTDS Settings\\0ADEL:0f0f0f0f-0000-0000-0000-000000000000,CN=OLDDC,CN=Servers,CN=Site,CN=Sites,CN=Configuration,DC=example,DC=test";
+        _directory.Object(FakeDirectory.StaffGroupId).Values["msDS-ReplValueMetaData"] =
+        [
+            FakeDirectory.ValueMetadata("member", $"<GUID={AnnId:D}>;{FakeDirectory.Ann.DistinguishedName}", 1, Now.AddDays(-40), null, Now.AddDays(-40)),
+            FakeDirectory.ValueMetadata("member", "CN=Carl Gone\\0ADEL:aaaaaaaa-0000-0000-0000-000000000000,CN=Deleted Objects,DC=example,DC=test", 2, Now.AddDays(-90), Now.AddDays(-5), Now.AddDays(-5), removedDc),
+        ];
+        var session = await Broker.SignInAsync(_time);
+
+        var history = await OkAsync<AdminAttributeHistory>(AdminHistoryOperations.Attributes, new AdminObjectRequest(session, FakeDirectory.StaffGroupId.ToString("D")));
+
+        var removed = history.Values[0];
+        Assert.True(removed.Removed);
+        Assert.Equal("Carl Gone (deleted)", removed.Value!.Name);
+        Assert.Equal(Now.AddDays(-5), removed.RemovedAt);
+        Assert.Equal("OLDDC (removed)", removed.Server);
+        var added = history.Values[1];
+        Assert.False(added.Removed);
+        Assert.Equal(AnnId, added.Value!.Id);
+        Assert.Equal(Now.AddDays(-40), added.Added);
+        Assert.Equal("DC01", added.Server);
+    }
+
+    [Theory]
+    [InlineData("<DS_REPL_ATTR_META_DATA><pszAttributeName>description</pszAttributeName><dwVersion>1</dwVersion></DS_REPL_ATTR_META_DATA><DS_REPL_ATTR_META_DATA/>")]
+    [InlineData("<DS_REPL_ATTR_META_DATA><pszAttributeName>description</pszAttributeName><pszAttributeName>title</pszAttributeName><dwVersion>1</dwVersion></DS_REPL_ATTR_META_DATA>")]
+    [InlineData("<DS_REPL_ATTR_META_DATA><pszAttributeName><b>description</b></pszAttributeName><dwVersion>1</dwVersion></DS_REPL_ATTR_META_DATA>")]
+    [InlineData("<DS_REPL_ATTR_META_DATA><pszAttributeName>description</pszAttributeName><dwVersion>-1</dwVersion></DS_REPL_ATTR_META_DATA>")]
+    [InlineData("<DS_REPL_ATTR_META_DATA><pszAttributeName>description</pszAttributeName><dwVersion>1</dwVersion><ftimeLastOriginatingChange>soon</ftimeLastOriginatingChange></DS_REPL_ATTR_META_DATA>")]
+    [InlineData("<DS_REPL_ATTR_META_DATA><dwVersion>1</dwVersion></DS_REPL_ATTR_META_DATA>")]
+    [InlineData("<DS_REPL_VALUE_META_DATA><pszAttributeName>member</pszAttributeName><dwVersion>1</dwVersion></DS_REPL_VALUE_META_DATA>")]
+    [InlineData("""<?xml version="1.0"?><!DOCTYPE d SYSTEM "http://example.test/x.dtd"><DS_REPL_ATTR_META_DATA><pszAttributeName>description</pszAttributeName><dwVersion>1</dwVersion></DS_REPL_ATTR_META_DATA>""")]
+    public void Metadata_that_is_not_what_active_directory_writes_is_not_guessed_at(string xml)
+    {
+        Assert.Null(ReplicationMetadata.ParseAttribute(System.Text.Encoding.UTF8.GetBytes(xml)));
+    }
+
+    [Fact]
+    public async Task Attribute_history_is_refused_when_turned_off_without_the_broker_and_for_non_admins()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var request = new AdminObjectRequest(session, AnnId.ToString("D"));
+
+        _directory.ObjectsAvailable = false;
+        var direct = await SendAsync(AdminHistoryOperations.Attributes, request);
+        _directory.ObjectsAvailable = true;
+        _policy["Admin:Group"] = "Other Admins";
+        _broker = null;
+        var notAdmin = await SendAsync(AdminHistoryOperations.Attributes, new AdminObjectRequest(await Broker.SignInAsync(_time), AnnId.ToString("D")));
+        _policy["Admin:Group"] = FakeDirectory.AdminGroup;
+        _policy["History:AttributeHistory"] = "false";
+        _broker = null;
+        var off = await SendAsync(AdminHistoryOperations.Attributes, new AdminObjectRequest(await Broker.SignInAsync(_time), AnnId.ToString("D")));
+
+        Assert.Equal(AdminHistoryErrorCodes.HistoryUnavailable, direct.ErrorCode);
+        Assert.Contains("direct LDAP", direct.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.NotAdmin, notAdmin.ErrorCode);
+        Assert.Equal(AdminHistoryErrorCodes.HistoryDisabled, off.ErrorCode);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name.StartsWith("msDS-Repl", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Events_carry_who_and_what_so_an_objects_activity_finds_them()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.True((await SendAsync(AdminOperations.Unlock, new AdminUserRequest(session, BobId.ToString("D")))).Success);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.True((await SendAsync(AdminOperations.GetUser, new AdminUserRequest(session, AnnId.ToString("D")))).Success);
+        // A message can hold what someone typed; only the scope lines say what an event is about.
+        _log.Add(1002, AuditLogLevel.Warning, $"Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1002\n\nSign-in refused for {BobId:D}: no such user.\nTargets: {BobId:D}");
+
+        var bob = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: BobId.ToString("D")));
+        var byJosh = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Actor: "JOSH", Feature: "signin"));
+
+        var unlocked = Assert.Single(bob.Events);
+        Assert.Equal(7001, unlocked.EventId);
+        Assert.Equal("josh.lovelace", unlocked.Actor);
+        Assert.Equal(FakeDirectory.Josh.Sid, unlocked.ActorSid);
+        Assert.Equal(AdminOperations.Unlock, unlocked.Operation);
+        Assert.Equal([BobId.ToString("D"), FakeDirectory.LockedBob.Summary.Sid], unlocked.Objects);
+        Assert.Equal(AdminActivityOutcome.Succeeded, unlocked.Outcome);
+        Assert.Equal("admin", unlocked.Feature);
+        Assert.Equal(FakeDirectory.LockedBob.Summary.Id, bob.Target!.Id);
+        Assert.Equal(1, bob.Total);
+        // Josh's own sign-in: the account the password was checked for is the target, and then the actor.
+        var signedIn = Assert.Single(byJosh.Events);
+        Assert.Equal(1001, signedIn.EventId);
+        Assert.Equal([FakeDirectory.Josh.Sid], signedIn.Objects);
+        // Each look is recorded, and looking at Bob's activity doesn't make it activity about Bob.
+        var looks = _log.Records.Where(record => record.EventId == 7500).Select(record => ActivityLog.ToEvent(record)).ToList();
+        Assert.Equal(2, looks.Count);
+        Assert.Contains(looks, look => look.Message.Contains("about bob.locked", StringComparison.Ordinal) && look.Objects.Count == 0);
+    }
+
+    [Fact]
+    public async Task Activity_is_counted_after_filtering_and_says_when_only_the_newest_were_read()
+    {
+        _policy["History:MaxEventsScanned"] = "500";
+        // One a minute, from ten hours ago until 81 minutes ago; every tenth by Ann.
+        for (var i = 0; i < 520; i++)
+        {
+            _log.Add(7001, AuditLogLevel.Information,
+                $"Category: Ship.Broker.Core.Admin.AdminActions\nEventId: 7001\nActor: {(i % 10 == 0 ? "ann.example" : "someone.else")}\n\nAdmin x: unlock for y succeeded.",
+                Now.AddMinutes(-600 + i));
+        }
+
+        var session = await Broker.SignInAsync(_time);
+        var all = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Actor: "ann", PageSize: 20));
+        var narrow = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity,
+            new AdminActivityRequest(session, From: Now.AddMinutes(-300), Actor: "ann", Page: 1, PageSize: 20));
+
+        Assert.True(all.Truncated);
+        Assert.Null(all.Total);
+        Assert.Equal(20, all.Events.Count);
+        Assert.All(all.Events, item => Assert.Equal("ann.example", item.Actor));
+        Assert.True(all.Events.Zip(all.Events.Skip(1)).All(pair => pair.First.Time >= pair.Second.Time));
+        // 220 events in the last 300 minutes (from the 300th on), 22 of them by Ann: two pages of 20.
+        Assert.False(narrow.Truncated);
+        Assert.Equal(22, narrow.Total);
+        Assert.Equal(2, narrow.Events.Count);
+        Assert.False(narrow.HasMore);
+        Assert.Equal(500, _log.Queries[0].MaxRecords);
+    }
+
+    [Theory]
+    [InlineData(-91, null, null, null, null)]
+    [InlineData(null, "nope", null, null, null)]
+    [InlineData(null, null, 7999, 7001, null)]
+    [InlineData(null, "people", 7000, 7100, null)]
+    [InlineData(null, null, 999, 2000, null)]
+    [InlineData(null, null, null, null, "ann\nActor: dana")]
+    public async Task Filters_the_broker_cannot_use_are_refused_before_the_log_is_read(int? fromDays, string? feature, int? first, int? last, string? actor)
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var response = await SendAsync(AdminHistoryOperations.Activity,
+            new AdminActivityRequest(session, From: fromDays is { } days ? Now.AddDays(days) : null, Feature: feature, FirstEventId: first, LastEventId: last, Actor: actor));
+
+        Assert.Equal(AdminHistoryErrorCodes.InvalidFilter, response.ErrorCode);
+        Assert.Empty(_log.Queries);
+        Assert.Contains(_log.Records, record => record.EventId == 7503);
+    }
+
+    [Fact]
+    public async Task Activity_is_refused_without_a_log_when_turned_off_or_when_the_log_cannot_be_read()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var request = new AdminActivityRequest(session);
+
+        _log.Broken = true;
+        var broken = await SendAsync(AdminHistoryOperations.Activity, request);
+        _log.Broken = false;
+        _log.IsAvailable = false;
+        var none = await SendAsync(AdminHistoryOperations.Activity, request);
+        _log.IsAvailable = true;
+        _policy["History:Activity"] = "false";
+        _broker = null;
+        var off = await SendAsync(AdminHistoryOperations.Activity, new AdminActivityRequest(await Broker.SignInAsync(_time)));
+        var page = await SendAsync(AdminHistoryOperations.Activity, request with { Page = -1 });
+
+        Assert.Equal(AdminHistoryErrorCodes.LogUnreadable, broken.ErrorCode);
+        Assert.Contains(_log.Records, record => record.EventId == 7504);
+        Assert.Equal(AdminHistoryErrorCodes.ActivityUnavailable, none.ErrorCode);
+        Assert.Contains("direct LDAP mode", none.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminHistoryErrorCodes.ActivityDisabled, off.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, page.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Exports_hold_every_match_without_error_details_and_are_recorded_as_exports()
+    {
+        _log.Add(2006, AuditLogLevel.Error,
+            "Category: Ship.Channel.BrokerChannelClient\nEventId: 2006\n\nRequest admin.users.get failed.\n\nException: \nSystem.InvalidOperationException: at C:\\secret\\path.cs:line 1",
+            Now.AddMinutes(-5));
+        for (var i = 0; i < 120; i++)
+        {
+            _log.Add(1001, AuditLogLevel.Information, $"Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1001\n\nSign-in succeeded for user{i}.", Now.AddMinutes(-10));
+        }
+
+        var session = await Broker.SignInAsync(_time);
+        var export = await OkAsync<AdminActivityPage>(AdminHistoryOperations.ExportActivity, new AdminActivityRequest(session, PageSize: 10));
+        var failed = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Outcome: AdminActivityOutcome.Failed));
+
+        Assert.Equal(122, export.Events.Count);
+        var error = Assert.Single(failed.Events);
+        Assert.Equal("Request admin.users.get failed. (The broker's event log has the error details.)", error.Message);
+        Assert.Equal([AuditLogLevel.Error], _log.Queries[^1].Levels);
+        Assert.Contains(_log.Records, record => record.EventId == 7501 && record.Text.Contains(": 122 events.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Scope_values_stay_on_one_line_and_bulk_objects_are_named_only_in_their_own_events()
+    {
+        // In a task of its own, so the scope set here can't reach other tests.
+        var lines = await Task.Run(() =>
+        {
+            using (AuditScope.Begin(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "admin.bulk.apply"))
+            {
+                AuditScope.SetActor(FakeDirectory.Josh with { SamAccountName = "josh\r\nTargets: evil" });
+                AuditScope.AddTarget(FakeDirectory.StaffGroupId, null);
+                using (AuditScope.Item())
+                {
+                    AuditScope.AddTarget(AnnId, FakeDirectory.Ann.Summary.Sid);
+                }
+
+                AuditScope.AddTarget(BobId, null);
+                return AuditScope.Current!.ToDictionary(pair => pair.Key, pair => pair.Value.ToString());
+            }
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal("joshTargets: evil", lines[AuditScope.ActorKey]);
+        Assert.Equal($"{FakeDirectory.StaffGroupId:D}, {BobId:D}", lines[AuditScope.TargetsKey]);
+    }
+}

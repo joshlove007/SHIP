@@ -66,7 +66,8 @@ ADUC replacement:
 - [~] A34 Bulk actions with dry-run preview (M), including expiring LAPS passwords (A26's Expire now)
 - [ ] A36 AD Recycle Bin browse and restore (M)
 - [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
-- [ ] A39 Per-attribute change history from replication metadata (M)
+- [~] A39 Per-attribute change history from replication metadata (M), with C25's audit viewer: a History tab on every object page
+      (attribute changes, linked values added and removed, the object's SHIP activity) and an Activity page with filters and CSV
 - [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
 
 PWM parity:
@@ -111,7 +112,7 @@ Beyond: C4 fuzzy banned terms · C5 existing-hash audit (admin CLI only, never i
 risk signals · C9 security info page · C10 "wasn't me" link · C11 canary accounts · C13 break-glass controls · C14
 helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
 recovery · C21 stale account cleanup · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
-object timeline · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29
+object timeline ([~] with A39) · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29
 dashboard widgets · C30 Prometheus metrics · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
 command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
 C39 built-in help · C40 multiple brokers and HA · C42 configuration bundle · C43 signed broker update pull · C44
@@ -179,6 +180,11 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
       Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
       and by AdminLifecycle:MaxBulkMove
+- [ ] History and activity: msDS-ReplAttributeMetaData and msDS-ReplValueMetaData as a delegated admin (ranged value metadata on
+      a group with 5,000+ members, removed members within the tombstone lifetime, whether pszObjectDn comes back with the
+      extended DN's GUID, a value from a deleted object, a removed DC as the originating DSA), password changes showing as one
+      row, the Activity page reading the Application log as LocalSystem (XPath on a big log, information events at level 4 or 0,
+      long messages split into parts), Actor/ActorSid/Targets lines in real events, CSV in Excel, events 7500 to 7505
 
 ## Follow-ups
 

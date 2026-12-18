@@ -25,7 +25,8 @@ namespace Ship.Tests.Hosting;
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
-/// "Password123!" and "Brand-New-Pass-1" as breached.
+/// "Password123!" and "Brand-New-Pass-1" as breached. The Activity page lists what the broker logged since it started (as it
+/// would read the Application log on a DC), and the History tabs of Ann Example and the Staff group have replication metadata.
 /// </summary>
 public class DevHarness
 {
@@ -100,10 +101,13 @@ public class DevHarness
             ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
             ("Ship:Hosting:ListenAddress", "127.0.0.1"));
         factory.UseKestrel();
+        // The Activity page reads what the broker logs while you click around, as it reads the Application log on a DC.
+        using var auditLog = new FakeAuditLog(TimeProvider.System);
         await using var portal = await PortalWithBroker.StartAsync(
             policy: policy,
             brokerServices: services =>
             {
+                auditLog.Register(services);
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
                 services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
@@ -135,6 +139,8 @@ public class DevHarness
         portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
         portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
+        // The History tab has replication metadata to show for Ann and the Staff group, including a removed member.
+        portal.Directory.AddHistorySamples(now);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);

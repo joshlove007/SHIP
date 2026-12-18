@@ -1,0 +1,302 @@
+@page "/admin/activity"
+@using Ship.Portal.History
+@inject HistoryClient History
+
+<ShipPageTitle Text="Activity · Directory admin" />
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Activity</MudText>
+    <MudText Class="mud-text-secondary">
+        What SHIP did: sign-ins, password resets, changes made in this console and more, from the broker's event log on the domain
+        controller. Each search here is recorded too.
+    </MudText>
+</div>
+
+<MudPaper Outlined="true" Class="pa-3 mb-4">
+    <form @onsubmit="SearchAsync" @onsubmit:preventDefault="true" class="ship-query-parameters ship-activity-filters" aria-label="Filter the activity">
+        <MudDatePicker Label="From" Date="_from" DateChanged="date => _from = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
+                       Editable="true" Clearable="true" HelperText="First day included" />
+        <MudDatePicker Label="To" Date="_to" DateChanged="date => _to = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
+                       Editable="true" Clearable="true" HelperText="Last day included" />
+        <MudSelect T="string" @bind-Value="_feature" Label="Part of SHIP" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Dense="true">
+            @foreach (var feature in AdminActivityFeatures.All)
+            {
+                <MudSelectItem T="string" Value="@feature.Key">@feature.Label</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="AdminActivityOutcome?" @bind-Value="_outcome" Label="Outcome" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Dense="true">
+            @foreach (var outcome in Enum.GetValues<AdminActivityOutcome>())
+            {
+                <MudSelectItem T="AdminActivityOutcome?" Value="@outcome">@ActivityCsv.Outcome(outcome)</MudSelectItem>
+            }
+        </MudSelect>
+        <MudTextField T="string" @bind-Value="_actor" Label="Who" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+                      HelperText="Part of a username" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        <MudTextField T="string" @bind-Value="_text" Label="Words" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+                      HelperText="In what happened" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
+        <div class="ship-activity-object">
+            @if (_target is { } target)
+            {
+                <MudChip T="string" Icon="@Icons.Material.Outlined.Link" OnClose="_ => ClearTarget()" CloseIcon="@Icons.Material.Outlined.Close" Variant="Variant.Outlined"
+                         Color="Color.Primary">@(_targetName ?? target.ToString("D"))</MudChip>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync">About an object…</MudButton>
+            }
+        </div>
+        <div class="ship-admin-actions">
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search">Search</MudButton>
+            <MudButton Href="@ActivityEndpoints.PagePath" Variant="Variant.Text">Clear filters</MudButton>
+        </div>
+    </form>
+</MudPaper>
+
+@if (_invalidAddress)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+        This address has filters SHIP doesn't understand. Choose them again above, or clear them.
+    </MudAlert>
+}
+else
+{
+    <div class="ship-query-toolbar mb-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary" aria-live="polite">@CountText</MudText>
+        @if (Result is not null)
+        {
+            <MudButton Href="@ActivityEndpoints.Url(Filter, path: ActivityEndpoints.ExportPath)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Outlined.Download" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        }
+    </div>
+
+    @if (Result is { Truncated: true })
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+            More events happened in this time than SHIP reads at once, so only the newest are searched. Choose a shorter time, a part of SHIP or an outcome.
+        </MudAlert>
+    }
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="@(_canRetry ? Severity.Error : Severity.Info)" Variant="Variant.Outlined" Class="mb-3">
+            @_error
+            @if (_canRetry)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="ReloadAsync">Try again</MudButton>
+            }
+        </MudAlert>
+    }
+
+    <ActivityTable Events="@(Result?.Events ?? [])" Loading="_loading" Empty="Nothing SHIP did matches these filters." />
+
+    @if (Result is { } paged && (paged.Page > 0 || paged.HasMore))
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">Page @(paged.Page + 1)@(paged.Total is { } total ? $" of {((total - 1) / paged.PageSize) + 1}" : null)</MudText>
+            <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(paged.Page == 0 || _loading)" OnClick="() => GoToPage(paged.Page - 1)" />
+            <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!paged.HasMore || _loading)" OnClick="() => GoToPage(paged.Page + 1)" />
+        </MudStack>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "from")]
+    public string? FromQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")]
+    public string? ToQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "feature")]
+    public string? FeatureQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "outcome")]
+    public string? OutcomeQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "actor")]
+    public string? ActorQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "object")]
+    public string? ObjectQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "text")]
+    public string? TextQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminActivityPage? Result { get; set; }
+
+    [PersistentState]
+    public string? ResultKey { get; set; }
+
+    private ActivityFilter Filter { get; set; } = new();
+
+    private int PageNumber => Math.Max(PageQuery ?? 0, 0);
+
+    private string Key => $"{Filter.Key}\n{PageNumber}";
+
+    private DateTime? _from;
+    private DateTime? _to;
+    private string? _feature;
+    private AdminActivityOutcome? _outcome;
+    private string? _actor;
+    private string? _text;
+    private Guid? _target;
+    private string? _targetName;
+    private string? _formKey;
+    private bool _invalidAddress;
+    private bool _loading;
+    private bool _canRetry;
+    private string? _error;
+    private int _version;
+
+    private string CountText => Result switch
+    {
+        null when _loading => "Searching…",
+        null => string.Empty,
+        { Events.Count: 0 } => string.Empty,
+        { } page => $"{ShipText.Date(page.From)} to {ShipText.Date(page.To)}" +
+                    (page.Total is { } total ? $": {total:N0} event{(total == 1 ? "" : "s")}." : "."),
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!ActivityEndpoints.TryParse(Blank(FromQuery), Blank(ToQuery), Blank(FeatureQuery), Blank(OutcomeQuery), Blank(ActorQuery), Blank(ObjectQuery), Blank(TextQuery), out var filter))
+        {
+            // Nothing to show for an address that can't be searched; a search still running must not fill the page either.
+            _version++;
+            _invalidAddress = true;
+            _loading = false;
+            Result = null;
+            ResultKey = null;
+            return;
+        }
+
+        _invalidAddress = false;
+        Filter = filter;
+        if (_formKey != filter.Key)
+        {
+            _formKey = filter.Key;
+            _from = filter.From?.ToDateTime(TimeOnly.MinValue);
+            _to = filter.To?.ToDateTime(TimeOnly.MinValue);
+            _feature = filter.Feature;
+            _outcome = filter.Outcome;
+            _actor = filter.Actor;
+            _text = filter.Text;
+            if (_target != filter.Target)
+            {
+                _targetName = null;
+            }
+
+            _target = filter.Target;
+        }
+
+        if (Result is not null && ResultKey == Key)
+        {
+            // Back on the results already shown: a search still going for other filters or another page must not replace them.
+            _version++;
+            _loading = false;
+            SetTargetName(Result);
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private Task ReloadAsync()
+    {
+        ResultKey = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_version;
+        var key = Key;
+        var filter = Filter;
+        var page = PageNumber;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await History.SearchAsync(user, filter, page, AdminActivityRequest.DefaultPageSize, CancellationToken.None);
+            if (version != _version || key != Key)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Result = value;
+                ResultKey = key;
+                SetTargetName(value);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Result = null;
+                ResultKey = null;
+                _canRetry = result.ErrorCode is BrokerErrorCodes.Busy or BrokerErrorCodes.Unavailable or AdminHistoryErrorCodes.LogUnreadable or BrokerErrorCodes.BrokerError;
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _version)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private void SetTargetName(AdminActivityPage page)
+    {
+        if (page.Target is { } target && target.Id == _target)
+        {
+            _targetName = target.Name;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        var filter = new ActivityFilter(
+            _from is { } from ? DateOnly.FromDateTime(from) : null,
+            _to is { } to ? DateOnly.FromDateTime(to) : null,
+            _feature,
+            _outcome,
+            Blank(_actor?.Trim()),
+            _target,
+            Blank(_text?.Trim()));
+        var url = ActivityEndpoints.Url(filter);
+        if (filter.Key == Filter.Key && PageNumber == 0)
+        {
+            // The same search again: read the log again for what happened since.
+            await ReloadAsync();
+            return;
+        }
+
+        Navigation.NavigateTo(url);
+    }
+
+    private void GoToPage(int page) => Navigation.NavigateTo(ActivityEndpoints.Url(Filter, Math.Max(page, 0)));
+
+    private async Task PickTargetAsync()
+    {
+        var picked = await PickAsync("Activity about an object", "Choose", [AdminObjectFilter.Any, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer], multiple: false);
+        if (picked is [var item, ..])
+        {
+            _target = item.Id;
+            _targetName = item.Name;
+        }
+    }
+
+    private void ClearTarget()
+    {
+        _target = null;
+        _targetName = null;
+    }
+
+    private static string? Blank(string? value) => string.IsNullOrEmpty(value) ? null : value;
+}

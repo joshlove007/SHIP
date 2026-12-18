@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -78,6 +79,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         }
 
         var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
+        AuditScope.AddTarget(summary.Id, sid);
         var details = new AdminObjectDetails(
             summary,
             sid,

@@ -44,7 +44,10 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         var items = new List<AdminBulkItem>();
         foreach (var id in targets)
         {
-            items.Add((await actions.EvaluateAsync(admin!, target!, id, cancellationToken)).ToItem());
+            using (AuditScope.Item())
+            {
+                items.Add((await actions.EvaluateAsync(admin!, target!, id, cancellationToken)).ToItem());
+            }
         }
 
         var changes = items.Where(item => item.State == AdminBulkItemState.Change).ToDictionary(item => item.Id, item => item.Name);
