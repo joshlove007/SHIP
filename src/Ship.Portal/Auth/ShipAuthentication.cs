@@ -44,6 +44,9 @@ internal static class ShipAuthentication
         builder.Services.AddSingleton<SessionActivity>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ClientAddress>();
+        builder.Services.AddScoped<CircuitHandler, ClientAddressCircuitHandler>();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
