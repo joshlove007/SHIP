@@ -1,9 +1,14 @@
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker;
 
@@ -18,20 +23,44 @@ internal static class BrokerServices
     {
         services.AddSingleton<ActiveDirectory>();
         services.AddSingleton<IAccountDirectory>(Instance);
+        services.AddSingleton<IEntraDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
+        services.AddSingleton<IQuestionsDirectory>(Instance);
         services.AddSingleton<IRecoveryDirectory>(Instance);
         services.AddSingleton<IProfileDirectory>(Instance);
         services.AddSingleton<IAdminDirectory>(Instance);
+        services.AddSingleton<IPeopleDirectory>(Instance);
+        services.AddSingleton<ISettingsDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
     }
 
-    /// <summary>Mail over SMTP, configured by the <c>Mail</c> section of policy.json.</summary>
-    public static IServiceCollection AddSmtpMail(this IServiceCollection services, IConfiguration policy)
+    /// <summary>
+    /// Security answers' secrets on this DC: the answer pepper, and the encrypted answer files for
+    /// <see cref="ResponseStorage.BrokerFiles"/>. Registered before the broker core, which only adds an in-memory pepper
+    /// when the host has none.
+    /// </summary>
+    public static IServiceCollection AddBrokerSecrets(this IServiceCollection services)
     {
-        services.AddBrokerPolicy<MailPolicy>(policy, MailPolicy.SectionName);
-        services.AddSingleton<IBrokerMailer>(provider => new SmtpBrokerMailer(provider.GetRequiredService<IOptions<MailPolicy>>()));
+        services.AddSingleton<IAnswerPepper, AnswerPepperFile>();
+        services.AddSingleton<IResponseStore, BrokerResponseFiles>();
+        return services;
+    }
+
+    /// <summary>
+    /// Mail over SMTP, configured by the <c>Mail</c> section of policy.json (bound by the broker core), with the password
+    /// in its DPAPI file, which Settings can replace too.
+    /// </summary>
+    public static IServiceCollection AddSmtpMail(this IServiceCollection services)
+    {
+        services.AddMailPasswordStore(MailPassword.Open());
+        services.AddSingleton<IBrokerMailer>(provider =>
+        {
+            var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
+            var credentials = provider.GetRequiredService<MailCredentials>();
+            return new SmtpBrokerMailer(() => policy.CurrentOrNull(), credentials.PasswordFor, () => credentials.IsSet);
+        });
         return services;
     }
 }

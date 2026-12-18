@@ -1,3 +1,4 @@
+using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Registration;
 using Ship.Core.Naming;
@@ -29,7 +30,8 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
     public Task<bool> IsNameTakenAsync(GeneratedAccountNames names, string container, CancellationToken cancellationToken)
     {
         var dn = $"CN={RelativeDistinguishedName.EscapeValue(names.CommonName)},{container}";
-        string[] logins = [names.SamAccountName, names.UserPrincipalName, names.Mail];
+        // As in ActiveDirectory: sam@<any suffix lookups drop> as someone's UPN counts as taken too.
+        string[] logins = [names.SamAccountName, names.UserPrincipalName, names.Mail, .. UpnSuffixes.Select(suffix => $"{names.SamAccountName}@{suffix}")];
         var taken = Registered.ContainsKey(dn) ||
                     logins.Any(OtherNames.Contains) ||
                     _accounts.Any(account => logins.Contains(account.SamAccountName, StringComparer.OrdinalIgnoreCase) ||
@@ -48,7 +50,7 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
             return Task.FromResult(false);
         }
 
-        Registered.Add(user.DistinguishedName, new RegisteredAccount(user, null, false));
+        Registered.Add(user.DistinguishedName, new RegisteredAccount(user, null, false) { Sid = $"S-1-5-21-100-200-300-{Interlocked.Increment(ref _lastRegisteredRid)}" });
         if (LoseCreateAnswer)
         {
             LoseCreateAnswer = false;
@@ -101,5 +103,17 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
         return Task.FromResult(true);
     }
 
-    public sealed record RegisteredAccount(NewDirectoryUser User, string? Password, bool Enabled);
+    private int _lastRegisteredRid = 5000;
+
+    // The password a registered account was given, until it's changed.
+    private string? RegisteredPassword(string sid) => Registered.Values.FirstOrDefault(registered => registered.Sid == sid)?.Password;
+
+    public sealed record RegisteredAccount(NewDirectoryUser User, string? Password, bool Enabled)
+    {
+        /// <summary>A made-up SID, as AD would give the new account.</summary>
+        public string Sid { get; init; } = string.Empty;
+
+        public DirectoryAccount Account =>
+            new(Sid, User.Names.SamAccountName, User.Names.UserPrincipalName, User.Names.DisplayName, User.DistinguishedName, Enabled);
+    }
 }

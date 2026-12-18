@@ -55,6 +55,40 @@ public class BrokerPolicyTests
         Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Lists_of_groups_of_settings_replace_the_default_too_at_any_depth()
+    {
+        var configured = Bind<TestProfilesPolicy>(
+            """{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Groups": [ "Staff" ] } ], "Limits": { "Tags": [] } } }""",
+            TestProfilesPolicy.SectionName);
+        var emptied = Bind<TestProfilesPolicy>("""{ "TestProfiles": { "Profiles": [] } }""", TestProfilesPolicy.SectionName);
+        var untouched = Bind<TestProfilesPolicy>("""{ "TestProfiles": { "Limits": { "PerHour": 7 } } }""", TestProfilesPolicy.SectionName);
+
+        var profile = Assert.Single(configured.Profiles);
+        Assert.Equal("Staff", profile.Name);
+        Assert.Equal(["Staff"], profile.Groups);
+        Assert.Empty(configured.Limits.Tags);
+        Assert.Empty(emptied.Profiles);
+        Assert.Equal("Default", Assert.Single(untouched.Profiles).Name);
+        Assert.Equal(["a"], untouched.Limits.Tags);
+        Assert.Throws<InvalidOperationException>(() => Bind<TestProfilesPolicy>("""{ "TestProfiles": { "Profiles": "Staff" } }""", TestProfilesPolicy.SectionName));
+    }
+
+    [Fact]
+    public void Options_monitors_see_a_new_policy_as_soon_as_it_applies()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Profile": { "PhotoEnabled": false } }""");
+        var document = new Ship.Broker.Core.Settings.BrokerPolicyDocument(file);
+        using var services = new ServiceCollection().AddBrokerPolicy<ProfilePolicy>(document.Configuration, ProfilePolicy.SectionName).BuildServiceProvider();
+        var monitor = services.GetRequiredService<IOptionsMonitor<ProfilePolicy>>();
+        Assert.False(monitor.CurrentValue.PhotoEnabled);
+
+        document.Apply(System.Text.Json.Nodes.JsonNode.Parse("""{ "Profile": { "PhotoEnabled": true, "EditableAttributes": [] } }""")!.AsObject(), null);
+
+        Assert.True(monitor.CurrentValue.PhotoEnabled);
+        Assert.Empty(monitor.CurrentValue.EditableAttributes);
+    }
+
     [Theory]
     [InlineData("""{ "Recovery": { "NotifyOnReset": null } }""")]
     [InlineData("""{ "Recovery": { "NotifyOnReset": {} } }""")]
@@ -189,6 +223,29 @@ public class BrokerPolicyTests
         Assert.Throws<FormatException>(() => BrokerPolicy.Parse("""{ "Recovery": { "Enabled": false, "enabled": true } }"""));
     }
 
+    [Fact]
+    public void The_complete_example_in_broker_md_is_accepted_and_names_every_section()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(directory!.FullName, "Ship.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        var markdown = File.ReadAllText(Path.Combine(directory.FullName, "docs", "broker.md"));
+        var start = markdown.IndexOf("```json", markdown.IndexOf("Here is a complete example", StringComparison.Ordinal), StringComparison.Ordinal) + "```json".Length;
+        var example = BrokerPolicy.Parse(markdown[start..markdown.IndexOf("```", start, StringComparison.Ordinal)]);
+        using var services = new ServiceCollection().AddShipBrokerCore(example).BuildServiceProvider();
+
+        foreach (var section in services.GetServices<BrokerPolicySection>())
+        {
+            Assert.True(example.GetSection(section.SectionName).Exists(), $"{section.SectionName} is missing from the example.");
+            var optionsType = typeof(IOptions<>).MakeGenericType(section.PolicyType);
+            var options = services.GetRequiredService(optionsType);
+            Assert.NotNull(optionsType.GetProperty("Value")!.GetValue(options));
+        }
+    }
+
     [Theory]
     [InlineData("""{ "Recovery": { "AllowedOus": [ null ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": null } }""")]
@@ -196,6 +253,7 @@ public class BrokerPolicyTests
     [InlineData("""{ "Recovery": { "AllowedOus": "" } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", [] ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ {} ] } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ " " ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
     public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
     {
@@ -203,5 +261,18 @@ public class BrokerPolicyTests
         var error = Assert.Throws<InvalidOperationException>(() => Bind<RecoveryPolicy>(json, RecoveryPolicy.SectionName));
 
         Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff" }, null ] } }""")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff" }, "Family" ] } }""")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Groups": [ "Staff", null ] } ] } }""")]
+    [InlineData("""{ "TestProfiles": { "Profiles": null } }""")]
+    [InlineData("""{ "TestProfiles": { "Profiles": {} } }""")]
+    public void A_null_or_a_plain_value_inside_a_list_of_groups_is_refused_rather_than_dropped(string json)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => Bind<TestProfilesPolicy>(json, TestProfilesPolicy.SectionName));
+
+        Assert.Contains("TestProfiles:Profiles", error.Message, StringComparison.Ordinal);
     }
 }

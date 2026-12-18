@@ -1,0 +1,99 @@
+@* A text setting with suggestions from the directory (OUs, groups or attributes), searched as the signed-in admin. Typing a value that isn't suggested is fine too. *@
+
+<div @onkeydown="OnKeyDown">
+    <MudAutocomplete T="string" Value="@Value" ValueChanged="OnValueChanged" Label="@Label" Variant="Variant.Outlined"
+                     SearchFunc="SearchAsync" CoerceValue="@(!ClearAfterPick)" TextChanged="TextChanged" CoerceText="false" DebounceInterval="300" MaxItems="null"
+                     ShowProgressIndicator="true" Clearable="@(!ClearAfterPick)" Disabled="State.Disabled" ResetValueOnEmptyText="true"
+                     Error="Error is not null" ErrorText="@Error" Placeholder="@Placeholder" AdornmentIcon="@Icon" Adornment="Adornment.Start">
+        <ItemTemplate Context="value">
+            <div class="ship-picker-item">
+                <span>@(_entries.GetValueOrDefault(value)?.Label ?? value)</span>
+                @if (_entries.GetValueOrDefault(value)?.Detail is { } detail)
+                {
+                    <span class="ship-admin-sub">@detail</span>
+                }
+            </div>
+        </ItemTemplate>
+        <NoItemsTemplate>
+            <MudText Typo="Typo.body2" Class="pa-3 mud-text-secondary">@(_failed ?? "Nothing found. You can still type a value.")</MudText>
+        </NoItemsTemplate>
+    </MudAutocomplete>
+</div>
+
+@code {
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingsDirectoryKind Kind { get; set; }
+
+    [Parameter]
+    public string? Label { get; set; }
+
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    /// <summary>What's typed so far, for adding a value that isn't suggested.</summary>
+    [Parameter]
+    public EventCallback<string?> TextChanged { get; set; }
+
+    /// <summary>For adding to a list: only a picked suggestion is a value (typed text is added with the list's Add button).</summary>
+    [Parameter]
+    public bool ClearAfterPick { get; set; }
+
+    private readonly Dictionary<string, SettingsDirectoryEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private string? _failed;
+
+    private string Icon => Kind switch
+    {
+        SettingsDirectoryKind.Group => Icons.Material.Outlined.Groups,
+        SettingsDirectoryKind.Attribute => Icons.Material.Outlined.DataObject,
+        _ => Icons.Material.Outlined.AccountTree,
+    };
+
+    private string Placeholder => Kind switch
+    {
+        SettingsDirectoryKind.Group => "Type to find a group",
+        SettingsDirectoryKind.Attribute => "Type to find an attribute",
+        _ => "Type to find an OU",
+    };
+
+    private async Task<IEnumerable<string>> SearchAsync(string? text, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<SettingsDirectoryEntry> found;
+        try
+        {
+            found = await State.SearchAsync(Kind, text, cancellationToken);
+            _failed = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _failed = ex.Message;
+            return [];
+        }
+
+        foreach (var entry in found)
+        {
+            _entries[entry.Value] = entry;
+        }
+
+        return found.Select(entry => entry.Value);
+    }
+
+    private Task OnValueChanged(string? value) => ValueChanged.InvokeAsync(value);
+
+    // Enter picks a suggestion here; it shouldn't also save the whole form.
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            State.SuppressSubmitBriefly();
+        }
+    }
+}

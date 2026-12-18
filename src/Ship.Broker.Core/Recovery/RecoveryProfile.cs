@@ -1,0 +1,152 @@
+using System.ComponentModel.DataAnnotations;
+using Ship.Broker.Core.Settings;
+
+namespace Ship.Broker.Core.Recovery;
+
+/// <summary>
+/// One recovery profile: which accounts it applies to, and how they prove who they are before resetting a forgotten
+/// password. Profiles are tried in order and the first that matches is used; everyone else gets the policy's own
+/// settings (<see cref="RecoveryPolicy.DefaultProfile"/>).
+/// </summary>
+/// <example>
+/// <code>
+/// { "Name": "Administrators", "Groups": [ "Domain Admins" ], "AllowProtectedAccounts": true,
+///   "EmailCode": "Required", "SecurityQuestions": "Required", "CorrectAnswersRequired": 2 }
+/// </code>
+/// </example>
+public sealed class RecoveryProfile : IValidatableObject
+{
+    /// <summary>A name for the event log and the Settings area. Default: "Profile".</summary>
+    [Display(Name = "Name", GroupName = "Who", Order = 1)]
+    [Required]
+    [MaxLength(64)]
+    public string Name { get; set; } = "Profile";
+
+    /// <summary>
+    /// Groups (sAMAccountName or distinguished name) whose members use this profile; nested membership counts. When OUs
+    /// are listed too, an account must match both. Default: none.
+    /// </summary>
+    [Display(Name = "Groups", Description = "Members of any of these groups, directly or through nested groups.", GroupName = "Who", Order = 2)]
+    [SettingEditor(SettingEditor.Group)]
+    public IReadOnlyList<string> Groups { get; set; } = [];
+
+    /// <summary>Distinguished names of OUs whose users use this profile, sub-OUs included. Default: none.</summary>
+    [Display(Name = "OUs", Description = "Users in any of these OUs or their sub-OUs.", GroupName = "Who", Order = 3)]
+    [SettingEditor(SettingEditor.DistinguishedName)]
+    public IReadOnlyList<string> Ous { get; set; } = [];
+
+    /// <summary>
+    /// Lets protected accounts (adminCount=1, members of groups like Domain Admins) that match this profile's groups or OUs
+    /// recover their password with its methods. A profile without groups or OUs never applies to them. Default: off.
+    /// </summary>
+    [Display(Name = "Allow protected accounts", Description = "Lets administrators matched by the groups or OUs above recover with this profile. Require strong methods.", GroupName = "Who", Order = 4)]
+    public bool AllowProtectedAccounts { get; set; }
+
+    /// <summary>A code emailed to the recovery address. Default: required.</summary>
+    [Display(Name = "Code by email", GroupName = "How", Order = 10)]
+    public RecoveryMethodUse EmailCode { get; set; } = RecoveryMethodUse.Required;
+
+    /// <summary>Security questions. Default: off.</summary>
+    [Display(Name = "Security questions", GroupName = "How", Order = 11)]
+    public RecoveryMethodUse SecurityQuestions { get; set; } = RecoveryMethodUse.Off;
+
+    /// <summary>
+    /// How many optional methods are needed on top of the required ones. With no required method at least one is always
+    /// needed. Default: 0.
+    /// </summary>
+    [Display(Name = "Optional methods needed", GroupName = "How", Order = 12)]
+    [Range(0, 2)]
+    public int MinimumOptionalMethods { get; set; }
+
+    /// <summary>How many of the questions asked must be answered right. Default: 2.</summary>
+    [Display(Name = "Right answers needed", Description = "Out of the questions asked during recovery (see Security questions).", GroupName = "How", Order = 13)]
+    [Range(1, 10)]
+    public int CorrectAnswersRequired { get; set; } = 2;
+
+    /// <summary>Clears a lockout when the password is reset. Default: on.</summary>
+    [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = "After the reset", Order = 20)]
+    public bool UnlockOnReset { get; set; } = true;
+
+    /// <summary>Emails the recovery address after a reset, so the owner notices a reset they didn't make. Default: on.</summary>
+    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = "After the reset", Order = 21)]
+    public bool NotifyOnReset { get; set; } = true;
+
+    /// <summary>True when it names groups or OUs (not just blank entries), which is what lets it apply to protected accounts.</summary>
+    public bool IsExplicit => Groups.Any(group => !string.IsNullOrWhiteSpace(group)) || Ous.Any(ou => !string.IsNullOrWhiteSpace(ou));
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (EmailCode == RecoveryMethodUse.Off && SecurityQuestions == RecoveryMethodUse.Off)
+        {
+            yield return new ValidationResult("Turn on at least one way to prove who you are.", [nameof(EmailCode), nameof(SecurityQuestions)]);
+        }
+
+        if (AllowProtectedAccounts && !IsExplicit)
+        {
+            yield return new ValidationResult("Name the groups or OUs of the protected accounts this profile is for.", [nameof(AllowProtectedAccounts)]);
+        }
+
+        if (OptionalMethodsProblem(EmailCode, SecurityQuestions, MinimumOptionalMethods) is { } problem)
+        {
+            yield return problem;
+        }
+    }
+
+    /// <summary>
+    /// Why <paramref name="minimum"/> optional methods can never be met with these settings (more than are set to Optional),
+    /// or null. Both methods off is a different problem (or, for everyone no profile matches, a way of turning recovery off).
+    /// </summary>
+    internal static ValidationResult? OptionalMethodsProblem(RecoveryMethodUse emailCode, RecoveryMethodUse securityQuestions, int minimum)
+    {
+        RecoveryMethodUse[] uses = [emailCode, securityQuestions];
+        var optional = uses.Count(use => use == RecoveryMethodUse.Optional);
+        var required = uses.Count(use => use == RecoveryMethodUse.Required);
+        if (required + optional == 0 || minimum <= optional)
+        {
+            return null;
+        }
+
+        return new ValidationResult(
+            optional == 0 ? "No method is set to Optional, so no optional methods can be asked for. Set this to 0." : $"Only {optional} method is set to Optional, so ask for at most {optional}.",
+            [nameof(MinimumOptionalMethods)]);
+    }
+
+    /// <summary>How many right answers this profile needs when <paramref name="asked"/> questions are asked: at least one, at most all.</summary>
+    public int CorrectAnswersNeeded(int asked) => Math.Clamp(CorrectAnswersRequired, 1, Math.Max(1, asked));
+
+    /// <summary>Whether <paramref name="correctAnswers"/> right answers (with <paramref name="asked"/> asked now) are enough for this profile.</summary>
+    public bool AnswersSuffice(int correctAnswers, int asked) => correctAnswers > 0 && correctAnswers >= CorrectAnswersNeeded(asked);
+
+    /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
+    public RecoveryStep Next(bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible)
+    {
+        var methods = new[]
+        {
+            (Step: RecoveryStep.Code, Use: EmailCode, Proven: emailProven, Possible: emailPossible),
+            (Step: RecoveryStep.Questions, Use: SecurityQuestions, Proven: questionsProven, Possible: questionsPossible),
+        };
+        var required = methods.Where(method => method.Use == RecoveryMethodUse.Required).ToList();
+        var optional = methods.Where(method => method.Use == RecoveryMethodUse.Optional).ToList();
+        // Never lowered to what's available: asking for more optional methods than are turned on can't be met (the Settings
+        // area refuses that, and a hand-written policy that does it lets nobody through rather than fewer proofs).
+        var neededOptional = required.Count == 0 ? Math.Max(1, MinimumOptionalMethods) : MinimumOptionalMethods;
+        if ((required.Count == 0 && optional.Count == 0) || neededOptional > optional.Count)
+        {
+            return RecoveryStep.Impossible;
+        }
+
+        if (required.FirstOrDefault(method => !method.Proven) is { Step: not RecoveryStep.Done } missing)
+        {
+            return missing.Possible ? missing.Step : RecoveryStep.Impossible;
+        }
+
+        var stillNeeded = neededOptional - optional.Count(method => method.Proven);
+        if (stillNeeded <= 0)
+        {
+            return RecoveryStep.Done;
+        }
+
+        var open = optional.Where(method => !method.Proven && method.Possible).ToList();
+        return open.Count >= stillNeeded ? open[0].Step : RecoveryStep.Impossible;
+    }
+}

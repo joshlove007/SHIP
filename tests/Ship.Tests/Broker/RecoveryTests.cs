@@ -62,8 +62,8 @@ public class RecoveryTests
     private Task<BrokerResponse> VerifyAsync(string username, string code, string portalSession = PortalSession) =>
         SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest(username, code, portalSession));
 
-    private Task<BrokerResponse> ResetAsync(string token, string password = NewPassword, string portalSession = PortalSession) =>
-        SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(token, portalSession, password));
+    private Task<BrokerResponse> ResetAsync(string? token, string password = NewPassword, string portalSession = PortalSession) =>
+        SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(token!, portalSession, password));
 
     private async Task<string> CodeForAsync(string username)
     {
@@ -265,7 +265,7 @@ public class RecoveryTests
     public async Task A_reset_token_cant_be_moved_to_another_account_or_used_after_it_expires()
     {
         var verified = await VerifiedAsync();
-        var parts = verified.ResetToken.Split('.');
+        var parts = verified.ResetToken!.Split('.');
         var body = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(System.Buffers.Text.Base64Url.DecodeFromChars(parts[1]))!;
         body["sid"] = JsonSerializer.SerializeToElement(FakeDirectory.Expired.Sid);
         var forged = $"{parts[0]}.{System.Buffers.Text.Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(body))}.{parts[2]}";
@@ -332,7 +332,7 @@ public class RecoveryTests
     {
         var code = await CodeForAsync("josh.lovelace");
         var verify = await VerifyAsync("josh.lovelace", code);
-        var token = verify.PayloadAs<RecoveryVerifyResult>()!.ResetToken;
+        var token = verify.PayloadAs<RecoveryVerifyResult>()!.ResetToken!;
         Assert.True((await ResetAsync(token, "short")).Success is false);
         Assert.True((await ResetAsync(token)).Success);
         await _mailer.NextAsync();

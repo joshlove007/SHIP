@@ -30,12 +30,13 @@ internal sealed class BrokerClient(BrokerHub hub)
         CallAsync<PasswordChangeResult>(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken);
 
     /// <summary>For feature clients (registration, admin, ...) that wrap their own operations.</summary>
-    internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken)
+    /// <param name="timeout">How long to wait for the answer, for operations that wait on something slow (such as a mail server).</param>
+    internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null)
         where T : class
     {
         try
         {
-            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken));
+            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken, timeout));
         }
         catch (BrokerUnavailableException ex)
         {

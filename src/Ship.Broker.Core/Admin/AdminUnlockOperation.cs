@@ -11,6 +11,6 @@ public sealed class AdminUnlockOperation(AdminActions actions, IAdminDirectory d
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
         BrokerRequests.TryRead<AdminUserRequest>(request, out var input)
             ? actions.RunAsync(request, input.Session, input.Target, "unlock", alwaysNeedsRecentSignIn: false, check: null,
-                (admin, user, ct) => directory.UnlockAsync(admin.Account, user, ct), cancellationToken)
+                (admin, user, ct) => directory.UnlockAsync(admin.Account, user.Summary.Id, ct), cancellationToken)
             : Task.FromResult(BrokerRequests.InvalidRequest(request));
 }

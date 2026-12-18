@@ -5,7 +5,9 @@ using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Hosting;
+using Ship.Portal.People;
 using Ship.Portal.Profile;
+using Ship.Portal.Settings;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -15,6 +17,9 @@ if (args is ["--healthcheck", ..])
 }
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Release images carry the matching broker's version and hashes next to the app (see BrokerRelease).
+builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, BrokerRelease.FileName), optional: true, reloadOnChange: false);
 
 var hosting = new PortalHostingOptions();
 builder.Configuration.GetSection(PortalHostingOptions.SectionName).Bind(hosting);
@@ -46,10 +51,14 @@ builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.AddShipBrokerChannel(hosting, channel);
 builder.AddShipAuthentication();
+builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
+builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminClient>();
+builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
+builder.AddShipPeople();
 
 var app = builder.Build();
 
@@ -74,8 +83,11 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapHealthChecks("/healthz");
 app.MapShipBrokerChannel();
 app.MapShipAuthentication();
+app.MapShipEntraSignIn();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
+app.MapShipBranding();
+app.MapShipPeople();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

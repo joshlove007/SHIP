@@ -19,7 +19,7 @@ public sealed class AdminResetPasswordOperation(AdminActions actions, IAdminDire
             (input.MustChangeAtNextSignIn ? ", must change at next sign-in" : string.Empty) +
             (input.Unlock ? ", unlock" : string.Empty);
         return actions.RunAsync(request, input.Session, input.Target, action, alwaysNeedsRecentSignIn: true, check: null,
-            (admin, user, ct) => directory.ResetPasswordAsync(admin.Account, user, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct),
+            (admin, user, ct) => directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct),
             cancellationToken);
     }
 }

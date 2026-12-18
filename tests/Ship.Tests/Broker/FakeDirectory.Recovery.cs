@@ -29,6 +29,8 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
         return account;
     }
 
+    public Task<IReadOnlyList<string>> GetUpnSuffixesAsync(CancellationToken cancellationToken) => Task.FromResult(UpnSuffixes);
+
     /// <summary>When set, recovery lookups of existing accounts fail the way an LDAP error would.</summary>
     public bool FailRecoveryLookups { get; set; }
 

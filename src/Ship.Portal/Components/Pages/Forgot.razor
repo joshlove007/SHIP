@@ -5,23 +5,23 @@
 @inject BrokerClient Broker
 @inject ClientAddress Client
 
-<PageTitle>Forgot password · SHIP</PageTitle>
+<ShipPageTitle Text="Forgot password" />
 
 <div class="ship-narrow">
     <PageHeader Icon="@StepIcon" Title="@StepTitle">@StepSubtitle</PageHeader>
 
     <ol class="ship-steps" aria-label="Progress">
-        @foreach (var (step, label) in Steps)
+        @foreach (var (stage, label) in Stages)
         {
-            <li class="@StepClass(step)" aria-current="@(step == _step ? "step" : null)">
+            <li class="@StageClass(stage)" aria-current="@(stage == CurrentStage ? "step" : null)">
                 <span class="ship-step-dot">
-                    @if (step < _step)
+                    @if (stage < CurrentStage)
                     {
                         <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" />
                     }
                     else
                     {
-                        @((int)step + 1)
+                        @((int)stage + 1)
                     }
                 </span>
                 <span class="ship-step-label">@label</span>
@@ -33,6 +33,11 @@
         @if (_error is not null)
         {
             <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+        }
+
+        @if (_notice is not null && _step is Step.Code or Step.Questions)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">@_notice</MudAlert>
         }
 
         @switch (_step)
@@ -47,11 +52,11 @@
                             @if (_busy)
                             {
                                 <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                                <span>Sending…</span>
+                                <span>Checking…</span>
                             }
                             else
                             {
-                                <span>Send me a code</span>
+                                <span>Continue</span>
                             }
                         </MudButton>
                     </MudStack>
@@ -59,11 +64,6 @@
                 break;
 
             case Step.Code:
-                @if (_notice is not null)
-                {
-                    <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">@_notice</MudAlert>
-                }
-
                 <form @onsubmit="VerifyAsync">
                     <MudStack Spacing="3">
                         <MudTextField @bind-Value="_code" Label="@($"{_codeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
@@ -84,6 +84,45 @@
 
                 <div class="ship-recovery-actions">
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="ResendAsync">Send a new code</MudButton>
+                    @if (_questionsOffered && !_proven)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
+                    }
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+                </div>
+                break;
+
+            case Step.Questions:
+                <form @onsubmit="AnswerAsync">
+                    <MudStack Spacing="3">
+                        @foreach (var question in _questions)
+                        {
+                            <div>
+                                <MudText Class="mb-2"><b>@question.Text</b></MudText>
+                                <MudTextField T="string" Value="@_answers.GetValueOrDefault(question.Text)" ValueChanged="@(value => _answers[question.Text] = value ?? string.Empty)"
+                                              Label="Answer" Variant="Variant.Outlined" Immediate="true" MaxLength="500"
+                                              UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = question.Text, ["autocomplete"] = "off", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                            </div>
+                        }
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || !AnswersComplete)">
+                            @if (_busy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Checking…</span>
+                            }
+                            else
+                            {
+                                <span>Continue</span>
+                            }
+                        </MudButton>
+                    </MudStack>
+                </form>
+
+                <div class="ship-recovery-actions">
+                    @if (_codeOffered && !_proven)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                    }
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
                 </div>
                 break;
@@ -123,6 +162,12 @@
                 <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
                     Your password has been reset. Use the new one everywhere you sign in, including on your phone and other devices.
                 </MudAlert>
+                @if (_updateQuestions)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">
+                        Your security questions were set up in the old password portal. Sign in and save them again in My profile so SHIP can protect your answers better.
+                    </MudAlert>
+                }
                 <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
                 break;
         }
@@ -141,17 +186,29 @@
     {
         Account,
         Code,
+        Questions,
         Password,
         Done,
     }
 
-    private static readonly (Step Step, string Label)[] Steps = [(Step.Account, "Account"), (Step.Code, "Code"), (Step.Password, "New password")];
+    // The progress bar shows three stages; the code and the questions are both "Verify".
+    private enum Stage
+    {
+        Account,
+        Verify,
+        Password,
+        Done,
+    }
+
+    private static readonly (Stage Stage, string Label)[] Stages = [(Stage.Account, "Account"), (Stage.Verify, "Verify"), (Stage.Password, "New password")];
 
     [PersistentState]
     public PasswordPolicy? Policy { get; set; }
 
-    // Ties the broker's reset token to this page: it is never sent to the browser.
+    // Ties the broker's reset token and recovery progress to this page: the token is never sent to the browser.
     private readonly string _portalSessionId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+    private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+    private IReadOnlyList<RecoveryQuestion> _questions = [];
     private Step _step;
     private string? _username;
     private string? _code;
@@ -163,20 +220,36 @@
     private string? _error;
     private string? _notice;
     private int _codeLength = 8;
+    private bool _codeOffered = true;
+    private bool _questionsOffered;
+
+    // True once a code or answers were accepted; from then on the broker decides what comes next.
+    private bool _proven;
+    private bool _updateQuestions;
     private RecoveryVerifyResult? _verified;
+
+    private Stage CurrentStage => _step switch
+    {
+        Step.Account => Stage.Account,
+        Step.Code or Step.Questions => Stage.Verify,
+        Step.Password => Stage.Password,
+        _ => Stage.Done,
+    };
 
     private string StepTitle => _step switch
     {
         Step.Account => "Forgot your password?",
         Step.Code => "Check your email",
+        Step.Questions => "Answer your security questions",
         Step.Password => "Choose a new password",
         _ => "All done",
     };
 
     private string StepSubtitle => _step switch
     {
-        Step.Account => "Enter your username and we'll email a one-time code to the recovery email on your account.",
+        Step.Account => "Enter your username. Then we'll check it's you with a code sent to your recovery email, or with your security questions if your organization uses them.",
         Step.Code => "Enter the code from the email. It expires 15 minutes after it was sent.",
+        Step.Questions => "Answer them the way you did when you set them up.",
         Step.Password => "Pick something you haven't used before.",
         _ => "You can sign in with your new password now.",
     };
@@ -185,17 +258,20 @@
     {
         Step.Account => Icons.Material.Outlined.LockReset,
         Step.Code => Icons.Material.Outlined.MarkEmailRead,
+        Step.Questions => Icons.Material.Outlined.Quiz,
         Step.Password => Icons.Material.Outlined.Password,
         _ => Icons.Material.Outlined.TaskAlt,
     };
 
-    private string StepClass(Step step) => step < _step ? "done" : step == _step ? "current" : "upcoming";
+    private string StageClass(Stage stage) => stage < CurrentStage ? "done" : stage == CurrentStage ? "current" : "upcoming";
 
     private bool CodeComplete => (_code ?? string.Empty).Count(char.IsAsciiDigit) == _codeLength;
 
+    private bool AnswersComplete => _questions.Count > 0 && _questions.All(question => !string.IsNullOrWhiteSpace(_answers.GetValueOrDefault(question.Text)));
+
     private PasswordCheck Check => new(Policy, _new, _verified?.SamAccountName, _verified?.DisplayName, Confirm: _confirm);
 
-    private bool CanReset => !_busy && _verified is not null && Check.AllMet;
+    private bool CanReset => !_busy && _verified?.ResetToken is not null && Check.AllMet;
 
     private async Task LoadPolicyAsync()
     {
@@ -220,26 +296,59 @@
         await RunAsync(async () =>
         {
             var result = await Recovery.StartAsync(Client.Value, _username.Trim(), _portalSessionId, CancellationToken.None);
-            if (result.Value is { } started)
+            if (result.Value is not { } started)
             {
-                _codeLength = started.CodeLength;
-                _notice = started.Message;
-                _code = null;
-                _step = Step.Code;
+                _error = Describe(result.ErrorCode, result.ErrorMessage);
                 return;
             }
 
-            _error = Describe(result.ErrorCode, result.ErrorMessage);
+            _codeLength = started.CodeLength;
+            _codeOffered = started.CodeOffered;
+            _questionsOffered = started.QuestionsOffered;
+            _proven = false;
+            _code = null;
+            if (_codeOffered)
+            {
+                _notice = started.Message;
+                _step = Step.Code;
+            }
+            else
+            {
+                await LoadQuestionsAsync();
+            }
         });
     }
 
     private async Task ResendAsync()
     {
         await StartAsync();
-        if (_error is null)
+        if (_error is null && _step == Step.Code)
         {
             _notice = "If the account can use recovery, a new code is on its way unless one was sent in the last minute. Only the newest code works.";
         }
+    }
+
+    private Task UseQuestionsAsync() => RunAsync(LoadQuestionsAsync);
+
+    // Always questions, whatever the username: the broker shows stand-ins when the account can't use them.
+    private async Task LoadQuestionsAsync()
+    {
+        var result = await Recovery.QuestionsAsync(Client.Value, _username!.Trim(), _portalSessionId, CancellationToken.None);
+        if (result.Value is not { } loaded)
+        {
+            _error = Describe(result.ErrorCode, result.ErrorMessage);
+            return;
+        }
+
+        ShowQuestions(loaded.Questions, null);
+    }
+
+    private void UseCode()
+    {
+        _error = null;
+        _notice = null;
+        _code = null;
+        _step = Step.Code;
     }
 
     private void StartOver()
@@ -248,6 +357,9 @@
         _code = null;
         _notice = null;
         _error = null;
+        _proven = false;
+        _questions = [];
+        _answers.Clear();
     }
 
     private async Task VerifyAsync()
@@ -261,21 +373,73 @@
         {
             var result = await Recovery.VerifyAsync(Client.Value, _username!.Trim(), _code!, _portalSessionId, CancellationToken.None);
             _code = null;
-            if (result.Value is { } verified)
-            {
-                _verified = verified;
-                _notice = null;
-                _step = Step.Password;
-                if (Policy is null)
-                {
-                    await LoadPolicyAsync();
-                }
+            await ContinueAsync(result);
+        });
+    }
 
-                return;
+    private async Task AnswerAsync()
+    {
+        if (_busy || !AnswersComplete)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var answers = _questions.Select(question => new RecoveryAnswer(question.Text, _answers.GetValueOrDefault(question.Text) ?? string.Empty)).ToList();
+            var result = await Recovery.AnswerAsync(Client.Value, _username!.Trim(), answers, _portalSessionId, CancellationToken.None);
+            await ContinueAsync(result);
+        });
+    }
+
+    // After a code or answers: the broker either allows the reset or says what it needs next.
+    private async Task ContinueAsync(BrokerResult<RecoveryVerifyResult> result)
+    {
+        if (result.Value is not { } step)
+        {
+            _error = Describe(result.ErrorCode, result.ErrorMessage);
+            if (result.ErrorCode == RecoveryErrorCodes.InvalidAnswers)
+            {
+                _answers.Clear();
             }
 
-            _error = Describe(result.ErrorCode, result.ErrorMessage);
-        });
+            return;
+        }
+
+        _proven = true;
+        if (step.ResetToken is not null)
+        {
+            _verified = step;
+            _notice = null;
+            _answers.Clear();
+            _step = Step.Password;
+            if (Policy is null)
+            {
+                await LoadPolicyAsync();
+            }
+        }
+        else if (step.Questions is { Count: > 0 } questions)
+        {
+            ShowQuestions(questions, "Thanks. To finish checking it's you, answer your security questions too.");
+        }
+        else if (step.CodeNeeded)
+        {
+            _code = null;
+            _notice = "Thanks. To finish checking it's you, enter the code we emailed to your recovery address too.";
+            _step = Step.Code;
+        }
+        else
+        {
+            _error = ShipText.SomethingWentWrong;
+        }
+    }
+
+    private void ShowQuestions(IReadOnlyList<RecoveryQuestion> questions, string? notice)
+    {
+        _questions = questions;
+        _answers.Clear();
+        _notice = notice;
+        _step = Step.Questions;
     }
 
     private async Task ResetAsync()
@@ -287,11 +451,12 @@
 
         await RunAsync(async () =>
         {
-            var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken, _portalSessionId, _new!, CancellationToken.None);
-            if (result.Value is not null)
+            var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken!, _portalSessionId, _new!, CancellationToken.None);
+            if (result.Value is { } reset)
             {
                 _new = _confirm = null;
                 _verified = null;
+                _updateQuestions = reset.UpdateQuestions;
                 _step = Step.Done;
                 return;
             }
@@ -301,6 +466,7 @@
             {
                 _new = _confirm = null;
                 _verified = null;
+                _proven = false;
                 _step = Step.Account;
             }
         });
@@ -323,8 +489,8 @@
     private static string Describe(string? errorCode, string? message) => errorCode switch
     {
         BrokerErrorCodes.InvalidRequest => "Check what you entered and try again.",
-        RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or
-            BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied
+        RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or RecoveryErrorCodes.InvalidAnswers or
+            RecoveryErrorCodes.MethodUnavailable or BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied
             => message ?? ShipText.SomethingWentWrong,
         _ => ShipText.Describe(errorCode),
     };

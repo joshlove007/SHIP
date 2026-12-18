@@ -22,12 +22,14 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             var upn = LdapFilter.Escape(names.UserPrincipalName);
             var mail = LdapFilter.Escape(names.Mail);
             // Any kind of object (user, group, computer, contact) can hold these names. Every account also answers to
-            // sam@<AD DNS domain> (its implicit UPN), so the new sAMAccountName must not equal another account's explicit
-            // UPN there, and a new UPN in the DNS domain must not equal another account's implicit one.
+            // sam@<any suffix the directory knows as its own> at sign-in (the implicit UPN at the AD DNS domain, and the
+            // other suffixes lookups drop), so the new sAMAccountName must not equal another account's UPN at one of them,
+            // and a new UPN at one of them must not have another account's sAMAccountName before the @.
+            var suffixes = UpnSuffixes(connection);
             var terms = $"(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail})" +
-                        $"(userPrincipalName={LdapFilter.Escape($"{names.SamAccountName}@{_dnsDomain}")})";
+                        string.Concat(suffixes.Select(suffix => $"(userPrincipalName={sam}@{LdapFilter.Escape(suffix)})"));
             var at = names.UserPrincipalName.LastIndexOf('@');
-            if (at > 0 && string.Equals(names.UserPrincipalName[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
+            if (at > 0 && suffixes.Contains(names.UserPrincipalName[(at + 1)..], StringComparer.OrdinalIgnoreCase))
             {
                 terms += $"(sAMAccountName={LdapFilter.Escape(names.UserPrincipalName[..at])})";
             }

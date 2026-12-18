@@ -1,13 +1,25 @@
 @page "/"
 @attribute [Authorize]
+@using Ship.Portal.Profile
 @inject AdminClient Admin
+@inject QuestionsClient Questions
+@inject Ship.Portal.People.PeopleClient PeopleSearch
 
-<PageTitle>SHIP</PageTitle>
+<ShipPageTitle />
 
 <section class="ship-hero">
     <MudText Typo="Typo.h4" HtmlTag="h1">@(View?.FirstName is { } name ? $"Hi {name}" : "Welcome")</MudText>
     <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">Keep your profile up to date and your password fresh.</MudText>
 </section>
+
+@if (View?.PromptQuestions == true && !_questionsPromptDismissed)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _questionsPromptDismissed = true"
+              Icon="@Icons.Material.Outlined.Quiz">
+        Set up your security questions so you can reset your password yourself if you ever forget it.
+        <MudLink Href="/me#questions" Class="ml-1">Set them up now</MudLink>
+    </MudAlert>
+}
 
 <MudGrid Spacing="3">
     @foreach (var feature in Features)
@@ -43,6 +55,7 @@
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
     private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
     private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
+    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Info, "/settings");
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 
     [CascadingParameter]
@@ -52,16 +65,19 @@
     [PersistentState]
     public HomeView? View { get; set; }
 
+    private bool _questionsPromptDismissed;
+
     private IEnumerable<Feature> Features
     {
         get
         {
             yield return MyProfile;
             yield return ChangePassword;
-            yield return People;
+            yield return View?.PeopleEnabled == true ? People with { Href = "/people" } : People;
             if (View?.IsAdmin == true)
             {
                 yield return DirectoryAdmin;
+                yield return Settings;
             }
         }
     }
@@ -76,10 +92,13 @@
         var user = (await AuthenticationState).User;
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
-        View = new HomeView(firstName, isAdmin);
+        // The broker's policy can ask users without enough security answers to set them up; it's a nudge, not a gate.
+        var promptQuestions = (await Questions.GetMineAsync(user, CancellationToken.None)).Value?.PromptToSetUp == true;
+        var peopleEnabled = (await PeopleSearch.GetOptionsAsync(user, CancellationToken.None)).Value?.Enabled == true;
+        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled);
     }
 
-    public sealed record HomeView(string? FirstName, bool IsAdmin);
+    public sealed record HomeView(string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

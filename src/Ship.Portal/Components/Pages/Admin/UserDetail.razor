@@ -3,7 +3,7 @@
 @inject BrokerClient Broker
 @inject IJSRuntime JS
 
-<PageTitle>@(User?.Summary.DisplayName ?? "User") · Directory admin · SHIP</PageTitle>
+<ShipPageTitle Text="@($"{User?.Summary.DisplayName ?? "User"} · Directory admin")" />
 
 <MudButton Href="/admin/users" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">Users</MudButton>
 
@@ -49,6 +49,11 @@ else
                 {
                     <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Outlined.CheckCircle"
                                Disabled="@(!CanAct || _busy)" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
+                }
+                @if (user.SecurityQuestionsSet == true)
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
+                               Disabled="@(!CanAct || _busy)" OnClick="ClearQuestionsAsync">Clear security questions</MudButton>
                 }
             </div>
         </div>
@@ -289,6 +294,21 @@ else
 
         await RunAsync(user.Summary.Id, principal => Admin.SetEnabledAsync(principal, user.Summary.Id, enabled, CancellationToken.None),
             enabled ? $"{user.Summary.DisplayName} is enabled." : $"{user.Summary.DisplayName} is disabled.");
+    }
+
+    private async Task ClearQuestionsAsync()
+    {
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
+            await Dialogs.ShowMessageBoxAsync(
+                "Clear security questions?",
+                $"{user.Summary.DisplayName}'s security answers will be deleted. They won't be able to reset a forgotten password with security questions until they set them up again in My profile.",
+                yesText: "Clear", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
+            $"{user.Summary.DisplayName}'s security questions were cleared.");
     }
 
     /// <summary>Asks for a fresh sign-in before starting something the broker would refuse with an older one.</summary>

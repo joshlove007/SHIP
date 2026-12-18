@@ -31,14 +31,31 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
             return new BrokerResult<AdminCapabilities>(cached.Value, null, null);
         }
 
-        var result = await broker.CallAsync<AdminCapabilities>(AdminOperations.Capabilities, ShipClaims.ToSessionRequest(user), cancellationToken);
-        if (result.Value is { } value)
+        return await FetchAsync(user, key, cancellationToken);
+    }
+
+    /// <summary>
+    /// Asks the broker now, bypassing the cache, for decisions the portal makes itself (portal settings, unpairing): only a
+    /// current admin who signed in recently passes.
+    /// </summary>
+    public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        var key = user.FindFirstValue(ShipClaims.PortalSession);
+        if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
         {
-            Prune(now);
-            _capabilities[key] = (now, value);
+            return (false, BrokerErrorCodes.InvalidSession);
         }
 
-        return result;
+        // Straight to the broker, never through the cache: forgetting first isn't enough, since a request running meanwhile
+        // could put an older answer back before this one reads it.
+        var result = await FetchAsync(user, key, cancellationToken);
+        return result.Value switch
+        {
+            null => (false, result.ErrorCode),
+            { IsAdmin: false } => (false, AdminErrorCodes.NotAdmin),
+            { RecentSignInUntil: { } until } when until > timeProvider.GetUtcNow() => (true, null),
+            _ => (false, AdminErrorCodes.ReauthenticationRequired),
+        };
     }
 
     /// <summary>Drops the cached capabilities, for example after the broker said the user is no longer an admin.</summary>
@@ -69,7 +86,28 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
     public Task<BrokerResult<AdminUserDetails>> SetEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.SetEnabled, new AdminSetEnabledRequest(ShipClaims.ToSessionRequest(user), Target(id), enabled), cancellationToken);
 
+    public Task<BrokerResult<AdminUserDetails>> ClearQuestionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(AdminOperations.ClearQuestions, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
+
+    // Asks the broker and remembers the answer (or forgets an old one when there's none).
+    private async Task<BrokerResult<AdminCapabilities>> FetchAsync(ClaimsPrincipal user, string key, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        var result = await broker.CallAsync<AdminCapabilities>(AdminOperations.Capabilities, ShipClaims.ToSessionRequest(user), cancellationToken);
+        if (result.Value is { } value)
+        {
+            Prune(now);
+            _capabilities[key] = (now, value);
+        }
+        else
+        {
+            _capabilities.TryRemove(key, out _);
+        }
+
+        return result;
+    }
 
     private void Prune(DateTimeOffset now)
     {

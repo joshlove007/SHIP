@@ -1,0 +1,29 @@
+@* A command to paste somewhere else, with a button that copies exactly what is shown. *@
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<div class="ship-command">
+    <code>@Command</code>
+    <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" OnClick="CopyAsync" aria-label="@CopyLabel" />
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Command { get; set; } = default!;
+
+    [Parameter]
+    public string CopyLabel { get; set; } = "Copy command";
+
+    private async Task CopyAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", Command);
+            Snackbar.Add("Copied", Severity.Success);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Couldn't copy. Select the command and copy it manually.", Severity.Warning);
+        }
+    }
+}

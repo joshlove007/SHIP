@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Admin;
 
@@ -18,6 +19,8 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminResetPasswordOperation>();
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
+        services.AddSingleton<IBrokerOperation, AdminClearQuestionsOperation>();
+        services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }
 }

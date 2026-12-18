@@ -10,9 +10,10 @@ namespace Ship.Broker.Core.Admin;
 /// (nested groups count). Nothing the portal says about the user's role is trusted.
 /// </summary>
 public sealed partial class AdminGate(
-    SessionResolver sessions, IAdminDirectory directory, IOptions<AdminPolicy> policy, TimeProvider timeProvider, ILogger<AdminGate> logger)
+    SessionResolver sessions, IAdminDirectory directory, IOptionsMonitor<AdminPolicy> policy, TimeProvider timeProvider, ILogger<AdminGate> logger)
 {
-    public AdminPolicy Policy => policy.Value;
+    /// <summary>The admin policy as it is now; changes saved in Settings apply on the next request.</summary>
+    public AdminPolicy Policy => policy.CurrentValue;
 
     public async Task<(AdminAccess Access, ResolvedSession? Session)> CheckAsync(SessionRequest? session, CancellationToken cancellationToken)
     {
@@ -21,12 +22,13 @@ public sealed partial class AdminGate(
             return (AdminAccess.InvalidSession, null);
         }
 
-        if (!Policy.ConsoleEnabled)
+        var current = Policy;
+        if (!current.ConsoleEnabled)
         {
             return (AdminAccess.ConsoleDisabled, resolved);
         }
 
-        return await directory.IsMemberOfGroupAsync(resolved.Account, Policy.Group!.Trim(), cancellationToken)
+        return await directory.IsMemberOfGroupAsync(resolved.Account, current.Group!.Trim(), cancellationToken)
             ? (AdminAccess.Admin, resolved)
             : (AdminAccess.NotAdmin, resolved);
     }
@@ -52,16 +54,17 @@ public sealed partial class AdminGate(
         }
     }
 
-    public DateTimeOffset RecentSignInUntil(SessionTicket ticket)
+    /// <summary>Until when the session counts as a recent sign-in; null when it never does (an Entra sign-in without auth_time).</summary>
+    public DateTimeOffset? RecentSignInUntil(SessionTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(ticket);
-        return ticket.IssuedAt + Policy.ProtectedActionMaxSignInAge;
+        return ticket.RecentSignInUntil(Policy.ProtectedActionMaxSignInAge);
     }
 
     public bool HasRecentSignIn(AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return timeProvider.GetUtcNow() <= RecentSignInUntil(admin.Ticket);
+        return admin.Ticket.IsRecentSignIn(Policy.ProtectedActionMaxSignInAge, timeProvider.GetUtcNow());
     }
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]

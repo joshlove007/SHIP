@@ -4,7 +4,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.GetUser"/>, read as the admin.</summary>
-public sealed class AdminGetUserOperation(AdminGate gate, IAdminDirectory directory) : IBrokerOperation
+public sealed class AdminGetUserOperation(AdminGate gate, AdminActions actions) : IBrokerOperation
 {
     public string Name => AdminOperations.GetUser;
 
@@ -21,7 +21,7 @@ public sealed class AdminGetUserOperation(AdminGate gate, IAdminDirectory direct
             return refusal!;
         }
 
-        return await AdminActions.ReadAsync(directory, admin, target, cancellationToken) is { } user
+        return await actions.ReadUserAsync(admin, target, cancellationToken) is { } user
             ? BrokerResponse.Ok(request.Id, user)
             : AdminActions.NotFound(request);
     }

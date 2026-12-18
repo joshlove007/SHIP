@@ -1,20 +1,26 @@
 @inherits LayoutComponentBase
+@implements IDisposable
+@inject BrandingStore Branding
 
-<MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.Theme" @bind-IsDarkMode="_isDarkMode" />
+<MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" @bind-IsDarkMode="_isDarkMode" />
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
 <MudLayout>
     <MudAppBar Elevation="0">
-        <a href="/" class="ship-brand" aria-label="SHIP home">
-            <img src="ship-logo.svg" alt="" width="30" height="30" />
-            <span class="ship-brand-name">SHIP</span>
-            <span class="ship-brand-tag">Self-Hosted Identity Portal</span>
+        <a href="/" class="ship-brand" aria-label="@($"{_branding.SiteName} home")">
+            <img src="@_branding.LogoUrl" alt="" width="30" height="30" />
+            <span class="ship-brand-name">@_branding.SiteName</span>
+            @if (_branding.Tagline.Length > 0)
+            {
+                <span class="ship-brand-tag">@_branding.Tagline</span>
+            }
         </a>
         <MudSpacer />
         <AuthorizeView>
             <Authorized>
+                <PeopleNavButton />
                 <AdminNavButton />
                 <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
                            Class="ship-user-button">@ShipClaims.DisplayNameOf(context.User)</MudButton>
@@ -50,6 +56,22 @@
 @code {
     private MudThemeProvider? _themeProvider;
     private bool _isDarkMode;
+    private PortalBranding _branding = new();
+
+    protected override void OnInitialized()
+    {
+        _branding = Branding.Current;
+        Branding.Changed += OnBrandingChanged;
+    }
+
+    // A change saved in Settings shows in every open tab.
+    private void OnBrandingChanged() => _ = InvokeAsync(() =>
+    {
+        _branding = Branding.Current;
+        StateHasChanged();
+    });
+
+    public void Dispose() => Branding.Changed -= OnBrandingChanged;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

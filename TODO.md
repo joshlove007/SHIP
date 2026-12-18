@@ -1,7 +1,8 @@
 # SHIP to-do
 
 The running plan: what's done, what's in flight, and what's next. Goal: replace PWM and LAM, cover the vast majority of
-what admins do in Active Directory Users and Computers (ADUC), and go beyond both. Check items off as they land on `main`.
+what admins do in Active Directory Users and Computers (ADUC) and the AD Administrative Center (ADAC), and go beyond
+both. Items are checked off as they land on `main`. Effort: S small, M medium, L large, XL very large.
 
 Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · **[ ]** to do
 
@@ -13,62 +14,116 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 - [x] Broker foundation: one class per operation, shared checks, policy.json (#11)
 - [x] Repo setup: PR-only main, Copilot review, owner approval, Dependabot, secret scanning, Docker Hub publishing
 - [x] Release tag ruleset (v* admins only) and immutable releases
-- [ ] Process: every PR goes through the local review loop (review, fix, repeat until clean) before it's pushed
+- [x] Process: local review loop (review, fix, repeat until clean) before every push
 
-## Wave 1 (PR #18, in the local review loop)
+## Wave 1 (PR #18)
 
 - [~] Self-registration into a configured OU, generated first.last names, approval option, hourly limits
 - [~] Forgotten password by emailed code (broker sends mail; admins excluded unless a recovery profile allows it)
-- [~] Profile editing: recovery email, mobile phone, photo (crop/zoom)
+- [~] Profile editing: recovery email, mobile phone, photo
 - [~] Directory admin console, users: search, details, reset password, unlock, enable/disable
-- [~] One consistent UI (page header, password checklist, wording, dates), signed-out landing on sign-in
-- [~] Strict policy.json reader that fails closed on anything malformed
+- [~] One consistent UI, signed-out landing on sign-in, strict fail-closed policy.json reader
 
-## Wave 2 (PRs #13 to #17, built; review loop then push after wave 1)
+## Wave 2
 
-- [~] Settings area generated from policy, live reload, audit, branding, unpair (#16)
-- [~] SMTP password write-only and bound to the server it was entered for (#16)
-- [~] Security questions (reads PWM's pwmResponseSet) and recovery profiles, admins included when configured (#17)
-- [~] People search with org chart and photos, run as the signed-in user (#13)
-- [~] Sign in with Microsoft Entra ID, validated by the broker, SID mapping (#14)
-- [~] Signed releases and a one-paste broker installer, upgrade and uninstall (#15)
+- [~] Settings area generated from policy, live reload, audit, branding, unpair; SMTP password bound to its server
+- [~] Security questions (reads PWM's pwmResponseSet) and recovery profiles, admins included when configured
+- [~] People search with org chart and photos, run as the signed-in user
+- [~] Sign in with Microsoft Entra ID, validated by the broker, SID mapping
+- [~] Signed releases and a one-paste broker installer, upgrade and uninstall
 
-## Wave 3 (starting from the combined wave 2 base)
+## Wave 3 (building)
 
-- [ ] Directory admin: Groups, Computers and OUs (membership, create, move, rename, delete)
-- [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally reading/writing pwmOtpSecret)
+- [ ] Directory admin: Groups, Computers and OUs, with a tree navigator (A3), full group membership (A11), computer
+      details (A25)
+- [ ] **All-attributes view and editor** for any object (A1): every attribute the class allows, set or not; editors by
+      syntax (multi-valued, integers, large integers, booleans, timestamps as dates, DN pickers, binary as hex, SIDs and
+      GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
+      allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
+- [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
 - [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
-- [ ] Verify a new recovery email or phone number with a code before saving it (registration and profile)
+- [ ] Verify a new recovery email or phone number with a code before saving it
 - [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
-- [ ] "Install the broker for me" over WinRM from the setup page (admin credentials held in memory for that one install)
+- [ ] "Install the broker for me" over WinRM from the setup page
 
-## ADUC replacement
+## Next up (wave 4 candidates, best value first)
 
-- [ ] **All attributes view and editor** for any object (like ADUC's Attribute Editor): every attribute, including empty
-      ones from the schema, syntax-aware display and editing (multi-valued, DNs with pickers, GUIDs, SIDs, timestamps,
-      integers, binary as hex/base64, userAccountControl and other flags decoded), filter box, show only set values,
-      copy value, history of changes made through SHIP. Edits run as the signed-in admin, so AD's own permissions decide.
-- [ ] Ideas from the research agent to be curated here (ADUC/ADAC parity)
+ADUC replacement:
+- [ ] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
+- [ ] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M)
+- [ ] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
+- [ ] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
+- [ ] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M)
+- [ ] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
+- [ ] A34 Bulk actions with dry-run preview (M)
+- [ ] A36 AD Recycle Bin browse and restore (M)
+- [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
+- [ ] A39 Per-attribute change history from replication metadata (M)
+- [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
 
-## PWM parity and beyond
+PWM parity:
+- [ ] B1 Helpdesk module and B2 caller verification (M + M)
+- [ ] B7 Forced enrollment and profile completeness at sign-in (S-M)
+- [ ] B10 Extra password rules beyond AD's (M) · B19 Recovery method matrix and unlock-only path (M)
+- [ ] B13 Password and account expiry reminder emails (M)
+- [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
 
-- [ ] Ideas from the research agent to be curated here
+Beyond:
+- [ ] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
+- [ ] C1 Passkeys for sign-in, recovery and step-up (L)
+- [ ] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M)
+- [ ] C12 Security posture dashboard, PingCastle-lite (M)
+- [ ] C15 Self-service groups: join/leave open groups, owners manage members (M)
+- [ ] C20 Joiner/mover/leaver wizards (M)
+- [ ] C24 Reports pack with scheduled email (M)
+- [ ] C41 Health dashboard: broker, clock skew, certificate expiry, mail, policy errors (M)
+
+## Backlog
+
+ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
+properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates, telephones, address) · A15
+PowerShell equivalent of each action · A16 deep links by GUID · A18 profile tab (paths; no folder creation) · A21 mail
+attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
+duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
+domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A35 CSV/LDIF import and export · A38
+domain policy view · A40 ACL viewer · A41 effective permissions · A43 replication status · A44 sites, subnets, roles ·
+A45 GPO links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50
+multi-domain · A51 authentication policies and silos.
+
+PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
+B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
+details · B14 active on all DCs check · B15 intruder dashboard · B16 CAPTCHA (self-hosted proof of work) · B17 email and
+SMS templates with preview · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
+questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
+B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
+
+Beyond: C4 fuzzy banned terms · C5 existing-hash audit (admin CLI only, never in the broker) · C7 step-up rules · C8
+risk signals · C9 security info page · C10 "wasn't me" link · C11 canary accounts · C13 break-glass controls · C14
+helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
+recovery · C21 stale account cleanup · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
+object timeline · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29
+dashboard widgets · C30 Prometheus metrics · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
+command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
+C39 built-in help · C40 multiple brokers and HA · C42 configuration bundle · C43 signed broker update pull · C44
+two-person rule for risky settings · C45 Samba AD in CI · C46 household setup wizard · C47 kid accounts · C48
+schedule-based access · C49 Wi-Fi/NPS helper · C50 "apps that use your password".
+
+Full descriptions, value/effort and least-privilege notes for every item: [docs/ideas.md](docs/ideas.md).
 
 ## Live tests owed on the DC
 
-Code that can't run in CI and needs a check on WIN25VM01 before or right after release:
-
 - [ ] Registration create/password/enable/delete, name collisions with other UPN suffixes
-- [ ] Recovery reset with password history, unlock, notice mail; questions read from pwmResponseSet; ship1 format write
+- [ ] Recovery reset with password history, unlock, notice mail; questions from pwmResponseSet; ship1 write
 - [ ] Profile writes as the user (S4U) with broker fallback; photo upload
-- [ ] Admin console: reset with 0000052D rejections, must-change on a never-expires account, atomic enable/disable
-- [ ] Settings: policy.json write keeps its ACL, file watcher, OU/group/attribute pickers, SMTP fingerprint file
+- [ ] Admin console: reset rejections (0000052D), must-change on a never-expires account, atomic enable/disable
+- [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
 
 ## Follow-ups
 
+- [ ] architecture.md says anonymous flows run as a SHIP-SelfService gMSA; broker.md says LocalSystem. Reconcile
 - [ ] Issue #5: circuit idle test, ranged memberOf
 - [ ] Issue #12: retire PWM (confidential flag on pwm* attributes, remove pwm account and container, rotate noreply)
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)

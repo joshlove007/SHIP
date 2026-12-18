@@ -1,0 +1,133 @@
+@* Extras on a settings section (see ISettingsPanel): read-only values with copy buttons, links and actions. *@
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<MudPaper Class="pa-6 mt-4" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h3">@Content.Title</MudText>
+    @if (Content.Description is { } description)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">@description</MudText>
+    }
+
+    @if (Content.Items is { Count: > 0 } items)
+    {
+        <dl class="ship-details ship-settings-info">
+            @foreach (var item in items)
+            {
+                <dt>@item.Label</dt>
+                <dd>
+                    <span class="ship-settings-value">
+                        <code>@item.Value</code>
+                        @if (item.Copyable)
+                        {
+                            <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="@($"Copy {item.Label}")"
+                                           OnClick="() => CopyAsync(item.Value)" />
+                        }
+                    </span>
+                    @if (item.Help is { } help)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">@help</MudText>
+                    }
+                </dd>
+            }
+        </dl>
+    }
+
+    @if (Content.Links is { Count: > 0 } || Content.Actions is { Count: > 0 })
+    {
+        <div class="ship-admin-actions mt-2">
+            @foreach (var link in Content.Links ?? [])
+            {
+                <MudButton Href="@link.Href" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@(link.Icon ?? Icons.Material.Outlined.OpenInNew)"
+                           UserAttributes="@(link.Download ? new Dictionary<string, object?> { ["download"] = "" } : null)">@link.Label</MudButton>
+            }
+            @foreach (var action in Content.Actions ?? [])
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayArrow"
+                           Disabled="@(_running is not null || NeedsSignIn || (action.NeedsSavedSettings && HasUnsavedChanges))" OnClick="() => RunAsync(action)">
+                    @(_running == action ? "Working…" : action.Label)
+                </MudButton>
+            }
+        </div>
+        @if (NeedsSignIn && Content.Actions is { Count: > 0 })
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">These need a recent sign-in, like changes do.</MudText>
+        }
+        else if (HasUnsavedChanges && Content.Actions?.Any(action => action.NeedsSavedSettings) == true)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save your changes first; these use the saved settings.</MudText>
+        }
+    }
+
+    @if (_result is { } result)
+    {
+        <MudAlert Severity="@(result.Succeeded ? Severity.Success : Severity.Error)" Variant="Variant.Outlined" Class="mt-4"
+                  ShowCloseIcon="true" CloseIconClicked="() => _result = null">@result.Message</MudAlert>
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public SettingsPanelContent Content { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingsPanelContext Context { get; set; } = default!;
+
+    [Parameter]
+    public bool HasUnsavedChanges { get; set; }
+
+    /// <summary>True while the admin's sign-in is too old for actions (they use stored settings and secrets, like changes).</summary>
+    [Parameter]
+    public bool NeedsSignIn { get; set; }
+
+    private SettingsPanelAction? _running;
+    private SettingsActionResult? _result;
+
+    private async Task RunAsync(SettingsPanelAction action)
+    {
+        string? input = null;
+        if (action.InputLabel is { } label)
+        {
+            var dialog = await Dialogs.ShowAsync<ActionInputDialog>(action.Label,
+                new DialogParameters<ActionInputDialog>
+                {
+                    { x => x.Label, label },
+                    { x => x.InputType, action.InputType },
+                    { x => x.Description, action.Description },
+                    { x => x.ConfirmText, action.Label },
+                },
+                new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
+            if (await dialog.Result is not { Canceled: false, Data: string value })
+            {
+                return;
+            }
+
+            input = value;
+        }
+
+        _running = action;
+        _result = null;
+        try
+        {
+            _result = await action.RunAsync(Context, input, CancellationToken.None);
+        }
+        finally
+        {
+            _running = null;
+        }
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", text);
+            Snackbar.Add("Copied.", Severity.Info);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The browser didn't allow copying.", Severity.Warning);
+        }
+    }
+}

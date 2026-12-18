@@ -43,6 +43,16 @@ internal sealed class BrokerTrustStore
         return current is not null && string.Equals(current.Fingerprint, fingerprint, StringComparison.Ordinal);
     }
 
+    /// <summary>Stops trusting the paired broker (an admin unpaired it), which opens setup again.</summary>
+    public void Forget()
+    {
+        lock (_gate)
+        {
+            File.Delete(_path);
+            _current = null;
+        }
+    }
+
     /// <summary>Pins a new broker, replacing any previous one.</summary>
     public void Trust(string fingerprint, DateTimeOffset enrolledAt)
     {

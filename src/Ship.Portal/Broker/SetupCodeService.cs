@@ -20,7 +20,9 @@ internal sealed partial class SetupCodeService
 
     private readonly BrokerTrustStore _trustStore;
     private readonly TimeProvider _timeProvider;
-    private readonly byte[] _codeHash;
+    private readonly ILogger<SetupCodeService> _logger;
+    private byte[] _codeHash;
+    private long _generation;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, FailureCount> _failures = new(StringComparer.Ordinal);
 
@@ -28,13 +30,35 @@ internal sealed partial class SetupCodeService
     {
         _trustStore = trustStore;
         _timeProvider = timeProvider;
-        var code = string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
+        _logger = logger;
+        var code = NewCode();
         _codeHash = Hash(code);
         if (trustStore.Current is null)
         {
             LogSetupCode(logger, code);
         }
     }
+
+    /// <summary>
+    /// After an admin unpaired the broker: a fresh setup code (also written to the log), so setup can be opened again. The
+    /// admin who unpaired is shown it, since they just proved to the broker they may change settings.
+    /// </summary>
+    public string Reopen()
+    {
+        var code = NewCode();
+        lock (_gate)
+        {
+            _codeHash = Hash(code);
+            // Pages unlocked with the old code (before the broker was paired) don't stay unlocked.
+            _generation++;
+            _failures.Clear();
+        }
+
+        LogSetupCode(_logger, code);
+        return code;
+    }
+
+    private static string NewCode() => string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
 
     /// <summary>True until a broker has been enrolled.</summary>
     public bool IsSetupOpen => _trustStore.Current is null;
@@ -49,21 +73,44 @@ internal sealed partial class SetupCodeService
         }
     }
 
-    public bool Verify(string? code, string client)
+    public bool Verify(string? code, string client) => Unlock(code, client) is not null;
+
+    /// <summary>
+    /// Checks the code. When it's right, returns which code it was (a generation that <see cref="Reopen"/> ends); pass that
+    /// to <see cref="IsUnlocked"/> before doing anything setup allows, so a page unlocked with an old code stops working.
+    /// </summary>
+    public long? Unlock(string? code, string client)
     {
         if (!IsSetupOpen || string.IsNullOrWhiteSpace(code) || IsThrottled(client))
         {
-            return false;
+            return null;
         }
 
         var normalized = code.Trim().ToUpperInvariant().Replace(" ", string.Empty, StringComparison.Ordinal);
-        if (CryptographicOperations.FixedTimeEquals(_codeHash, Hash(normalized)))
+        byte[] expected;
+        long generation;
+        lock (_gate)
         {
-            return true;
+            expected = _codeHash;
+            generation = _generation;
+        }
+
+        if (CryptographicOperations.FixedTimeEquals(expected, Hash(normalized)))
+        {
+            return generation;
         }
 
         RecordFailure(client);
-        return false;
+        return null;
+    }
+
+    /// <summary>Whether setup is open and <paramref name="generation"/> (from <see cref="Unlock"/>) is still the current code's.</summary>
+    public bool IsUnlocked(long? generation)
+    {
+        lock (_gate)
+        {
+            return generation == _generation && IsSetupOpen;
+        }
     }
 
     private void RecordFailure(string client)

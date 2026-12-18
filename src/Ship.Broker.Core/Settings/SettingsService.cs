@@ -1,0 +1,726 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.Settings;
+
+/// <summary>
+/// Keeps the broker policy: describes it to the Settings area, saves admins' changes to policy.json, and picks up changes
+/// made to the file by hand. Every change is checked before it applies; a file that can't be used leaves the last good
+/// settings in place. Once applied, features see the new values on their next <c>IOptionsMonitor</c> read, with no restart.
+/// </summary>
+public sealed partial class SettingsService : IDisposable
+{
+    private const int MaxLoggedValueLength = 200;
+
+    private readonly BrokerPolicyDocument _document;
+    private readonly List<Section> _sections;
+    private readonly IReadOnlyList<ISettingSecret> _secrets;
+    private readonly IReadOnlyList<ISettingsAction> _actions;
+    private readonly IReadOnlyList<ISettingsCheck> _checks;
+    private readonly ILogger<SettingsService> _logger;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly IDisposable _watch;
+    private string? _reportedProblem;
+
+    public SettingsService(
+        BrokerPolicyDocument document,
+        IEnumerable<BrokerPolicySection> sections,
+        IEnumerable<ISettingSecret> secrets,
+        IEnumerable<ISettingsAction> actions,
+        IEnumerable<ISettingsCheck> checks,
+        ILogger<SettingsService> logger)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        _document = document;
+        _sections =
+        [
+            .. sections
+                .DistinctBy(section => section.SectionName, StringComparer.OrdinalIgnoreCase)
+                .Select(section => new Section(
+                    section.PolicyType,
+                    section.SectionName,
+                    section.PolicyType.GetCustomAttribute<SettingsSectionAttribute>(),
+                    [.. SettingsSchema.Describe(section.PolicyType).OrderBy(setting => setting.Order)])),
+        ];
+        _secrets = [.. secrets];
+        _actions = [.. actions];
+        _checks = [.. checks];
+        _logger = logger;
+
+        // A file that couldn't be read at all is the host's to report (it decides whether that's worth stopping for).
+        var problems = Problems(document.Snapshot());
+        if (problems.Count > 0)
+        {
+            LogStartupProblems(_logger, BrokerPolicy.FileName, string.Join(" ", problems));
+        }
+
+        _reportedProblem = document.Problem;
+        _watch = ChangeToken.OnChange(document.File.Watch, OnFileChanged);
+    }
+
+    /// <summary>Reads the policy file again and applies it if it changed and can be used.</summary>
+    public void Reload()
+    {
+        _gate.Wait();
+        try
+        {
+            ReloadLocked();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Every section in menu order, with the details of <paramref name="sectionKey"/> (or of all of them).</summary>
+    /// <returns>Null when <paramref name="sectionKey"/> names no section.</returns>
+    public SettingsOverview? Describe(string? sectionKey, DateTimeOffset? recentSignInUntil)
+    {
+        _gate.Wait();
+        try
+        {
+            ReloadLocked();
+            var visible = Visible().ToList();
+            var chosen = visible.Where(section => sectionKey is null || string.Equals(section.Name, sectionKey, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (sectionKey is not null && chosen.Count == 0)
+            {
+                return null;
+            }
+
+            var document = _document.Snapshot();
+            return new SettingsOverview(
+                [.. visible.Select(section => new SettingsSectionSummary(section.Name, section.Attribute!.Title, section.Attribute.Description, section.Attribute.Order))],
+                [.. chosen.Select(section => DescribeSection(section, document))],
+                _document.Problem,
+                recentSignInUntil);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Checks and saves one section's new values. The admin's recent sign-in has already been checked.</summary>
+    public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(input);
+        var name = admin.Account.SamAccountName;
+        if (Find(input.Section) is not { } section)
+        {
+            return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ReloadLocked();
+            if ((FilePending(request, admin, section) ?? Unreadable(request, admin, section)) is { } refused)
+            {
+                return refused;
+            }
+
+            var document = _document.Snapshot();
+            var key = PolicyJson.FindKey(document, section.Name);
+            var stored = key is null ? null : document[key];
+            if (!string.Equals(PolicyJson.Version(stored), input.Version, StringComparison.Ordinal))
+            {
+                RecordRefusal(admin, section.Name, "the settings changed after the admin read them");
+                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
+                    "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then make yours again.");
+            }
+
+            var before = BindOrDefault(section, out _);
+            var policy = BindOrDefault(section, out _);
+            var errors = new List<SettingFieldError>();
+            SettingValues.Apply(section.Settings, policy, input.Values, string.Empty, errors);
+            var secrets = ReadSecrets(section, input.Secrets, errors);
+            if (errors.Count == 0)
+            {
+                errors.AddRange(SettingValidation.Validate(section.Settings, policy));
+            }
+
+            if (errors.Count == 0)
+            {
+                foreach (var check in _checks)
+                {
+                    errors.AddRange(await check.CheckAsync(
+                        new SettingsChange(section.Name, policy, admin) { Previous = before, ChangedSecrets = [.. secrets.Select(entry => entry.Secret.Setting)] },
+                        cancellationToken));
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                RecordRefusal(admin, section.Name, "not valid: " + string.Join(", ", errors.Select(error => error.Field.Length == 0 ? section.Name : error.Field).Distinct()));
+                return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(null, errors));
+            }
+
+            var updated = WriteSection(section, policy, stored as JsonObject);
+            var changed = !JsonNode.DeepEquals(stored ?? new JsonObject(), updated);
+            string? text = null;
+            if (changed)
+            {
+                if (key is not null)
+                {
+                    document.Remove(key);
+                }
+
+                if (updated.Count > 0)
+                {
+                    document[key ?? section.Name] = updated;
+                }
+
+                // The same check a hand edit gets, so the file is never written with something the broker couldn't read back.
+                if (Problems(document, section) is { Count: > 0 } problems)
+                {
+                    throw new InvalidOperationException($"The new {section.Name} settings wouldn't read back: {string.Join(" ", problems)}");
+                }
+
+                text = PolicyJson.Serialize(document);
+            }
+
+            if (ChangedMeanwhile(request, admin, section) is { } changedMeanwhile)
+            {
+                return changedMeanwhile;
+            }
+
+            // Secrets first, saved for the new values: if the policy write below then fails, a secret tied to other settings
+            // (the SMTP password to its server) just doesn't match the policy in force and is held back. The other order
+            // could leave new settings paired with an old secret.
+            foreach (var (secret, value) in secrets)
+            {
+                if (value is null)
+                {
+                    secret.Clear();
+                }
+                else
+                {
+                    secret.Save(value, policy);
+                }
+            }
+
+            if (text is not null)
+            {
+                _document.File.Write(text);
+                _document.Apply(document, text);
+                _reportedProblem = null;
+            }
+
+            var changes = string.Join("; ", Changes(section, before, policy, secrets));
+            if (changes.Length > 0)
+            {
+                LogChanged(_logger, name, section.Name, changes);
+            }
+
+            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Removes a section from policy.json, so every setting in it is back at its default (secrets stay as they are). The
+    /// admin's recent sign-in has already been checked. The defaults go through the same checks a save does, so for example
+    /// the admin group can't be reset away.
+    /// </summary>
+    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(input);
+        if (Find(input.Section) is not { } section)
+        {
+            return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ReloadLocked();
+            if (FilePending(request, admin, section) is { } pending)
+            {
+                return pending;
+            }
+
+            if (_document.IsUnreadable || Unusable(_document.Configuration) is not null)
+            {
+                // The file as a whole is the problem; writing it from here would drop every other section.
+                RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} can't be read as a whole");
+                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Unreadable,
+                    $"{BrokerPolicy.FileName} can't be read as a whole, so it has to be fixed by hand: {_document.Problem ?? Unusable(_document.Configuration)}");
+            }
+
+            var document = _document.Snapshot();
+            var key = PolicyJson.FindKey(document, section.Name);
+            var stored = key is null ? null : document[key];
+            if (!string.Equals(PolicyJson.Version(stored), input.Version, StringComparison.Ordinal))
+            {
+                RecordRefusal(admin, section.Name, "the settings changed after the admin read them");
+                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
+                    "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then try again.");
+            }
+
+            var before = BindOrDefault(section, out _);
+            var defaults = Activator.CreateInstance(section.PolicyType)!;
+            var errors = SettingValidation.Validate(section.Settings, defaults);
+            if (errors.Count == 0)
+            {
+                foreach (var check in _checks)
+                {
+                    errors.AddRange(await check.CheckAsync(new SettingsChange(section.Name, defaults, admin) { Previous = before }, cancellationToken));
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                RecordRefusal(admin, section.Name, "reset to defaults not valid: " + string.Join(", ", errors.Select(error => error.Field.Length == 0 ? section.Name : error.Field).Distinct()));
+                return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(null, errors));
+            }
+
+            if (ChangedMeanwhile(request, admin, section) is { } changedMeanwhile)
+            {
+                return changedMeanwhile;
+            }
+
+            if (key is not null)
+            {
+                document.Remove(key);
+                if (Problems(document, section) is { Count: > 0 } problems)
+                {
+                    throw new InvalidOperationException($"The {section.Name} defaults wouldn't read back: {string.Join(" ", problems)}");
+                }
+
+                var text = PolicyJson.Serialize(document);
+                _document.File.Write(text);
+                _document.Apply(document, text);
+                _reportedProblem = null;
+                LogChanged(_logger, admin.Account.SamAccountName, section.Name, "reset to defaults");
+            }
+
+            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Runs one of a section's actions for the admin.</summary>
+    public async Task<BrokerResponse> RunActionAsync(BrokerRequest request, AdminSession admin, SettingsActionRequest input, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(input);
+        if (Find(input.Section) is not { } section)
+        {
+            return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        }
+
+        var action = _actions.FirstOrDefault(candidate =>
+            string.Equals(candidate.Section, section.Name, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(candidate.Info.Key, input.Action, StringComparison.Ordinal));
+        return action is null
+            ? BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownAction, "This broker can't do that. Reload the page.")
+            : BrokerResponse.Ok(request.Id, await action.RunAsync(admin, input.Input?.Trim(), cancellationToken));
+    }
+
+    /// <summary>Writes the audit event for a refused change.</summary>
+    public void RecordRefusal(AdminSession admin, string section, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        LogRefused(_logger, admin.Account.SamAccountName, section, reason);
+    }
+
+    public void Dispose()
+    {
+        _watch.Dispose();
+        _gate.Dispose();
+    }
+
+    private void OnFileChanged()
+    {
+        // Runs on the file watcher's thread, where an exception would end the service.
+        try
+        {
+            Reload();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogRejected(_logger, ex, BrokerPolicy.FileName, ex.Message);
+        }
+    }
+
+    private void ReloadLocked()
+    {
+        string? text;
+        try
+        {
+            text = _document.File.Read();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Reject($"{BrokerPolicy.FileName} couldn't be read: {ex.Message}");
+            return;
+        }
+
+        // After a start with a file that couldn't be read nothing is applied yet (Text is null), so a file deleted since then
+        // also reads as null; it has to be applied (as the empty policy) rather than taken as unchanged.
+        if (text == _document.Text && !_document.IsUnreadable)
+        {
+            // Unchanged, or the broker's own write, or a broken edit that has been undone.
+            _document.Problem = null;
+            _reportedProblem = null;
+            return;
+        }
+
+        if (!PolicyJson.TryParse(text, out var document, out var problem))
+        {
+            Reject(problem!);
+            return;
+        }
+
+        if (Problems(document) is { Count: > 0 } problems)
+        {
+            Reject(string.Join(" ", problems));
+            return;
+        }
+
+        _document.Apply(document, text);
+        _reportedProblem = null;
+        LogReloaded(_logger, BrokerPolicy.FileName);
+    }
+
+    private void Reject(string problem)
+    {
+        _document.Problem = problem;
+        if (problem != _reportedProblem)
+        {
+            LogRejected(_logger, null, BrokerPolicy.FileName, problem);
+            _reportedProblem = problem;
+        }
+    }
+
+    /// <summary>What's wrong with a document: settings that can't be read, or that break their own rules.</summary>
+    private List<string> Problems(JsonObject document, Section? only = null)
+    {
+        if (!PolicyJson.Flatten(document, out var data, out var problem))
+        {
+            return [problem!];
+        }
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(data).Build();
+        if (Unusable(configuration) is { } unusable)
+        {
+            return [unusable];
+        }
+
+        var problems = new List<string>();
+        foreach (var section in _sections.Where(section => only is null || section == only))
+        {
+            object policy;
+            try
+            {
+                policy = Bind(section, configuration);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or TargetInvocationException)
+            {
+                problems.Add(ex.Message);
+                continue;
+            }
+
+            problems.AddRange(SettingValidation.Describe(section.Name, SettingValidation.Validate(section.Settings, policy)));
+        }
+
+        return problems;
+    }
+
+    // The file has a hand edit the broker refused: writing the file now would throw that edit away, so nothing is saved
+    // until it's fixed or undone by hand (the next reload then clears the problem).
+    private BrokerResponse? FilePending(BrokerRequest request, AdminSession admin, Section section)
+    {
+        if (_document.IsUnreadable || _document.Problem is not { } problem)
+        {
+            return null;
+        }
+
+        RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} has a change the broker couldn't read");
+        return BrokerResponse.Fail(request.Id, SettingsErrorCodes.FilePending,
+            $"{BrokerPolicy.FileName} has a change the broker couldn't read: {problem} Fix or undo it by hand, then try again.");
+    }
+
+    // The checks wait on the directory, and the file may be edited by hand meanwhile; writing it (or a secret bound to the
+    // new values) now would replace that edit unseen, and the watcher would then find nothing new to report. So read it
+    // again right before writing, still holding the gate, and stop if it changed.
+    private BrokerResponse? ChangedMeanwhile(BrokerRequest request, AdminSession admin, Section section)
+    {
+        string? text;
+        try
+        {
+            text = _document.File.Read();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReloadLocked();
+            return FilePending(request, admin, section) ?? throw new IOException($"{BrokerPolicy.FileName} couldn't be read before saving.", ex);
+        }
+
+        if (text == _document.Text)
+        {
+            return null;
+        }
+
+        // Pick the edit up now, the way the watcher would, so the admin sees it (or why it can't be used).
+        ReloadLocked();
+        if (FilePending(request, admin, section) is { } pending)
+        {
+            return pending;
+        }
+
+        RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} was changed while the change was being checked");
+        return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
+            $"{BrokerPolicy.FileName} was changed while your change was being checked, so nothing was saved. Reload to see the new settings, then make your change again.");
+    }
+
+    // A section that can't be read is never saved: the admin was shown no values, and saving would replace what's written.
+    private BrokerResponse? Unreadable(BrokerRequest request, AdminSession admin, Section section)
+    {
+        BindOrDefault(section, out var problem);
+        if (problem is null)
+        {
+            return null;
+        }
+
+        RecordRefusal(admin, section.Name, "its settings in " + BrokerPolicy.FileName + " can't be read");
+        return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Unreadable,
+            $"These settings can't be saved here because what's in {BrokerPolicy.FileName} can't be read: {problem} Fix {BrokerPolicy.FileName} by hand, or reset this section to its defaults.");
+    }
+
+    private IEnumerable<Section> Visible() =>
+        _sections.Where(section => section.Attribute is not null).OrderBy(section => section.Attribute!.Order).ThenBy(section => section.Attribute!.Title, StringComparer.Ordinal);
+
+    private Section? Find(string? name) =>
+        Visible().FirstOrDefault(section => string.Equals(section.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    private static object Bind(Section section, IConfiguration configuration)
+    {
+        var policy = Activator.CreateInstance(section.PolicyType)!;
+        BrokerPolicy.Bind(configuration, section.Name, policy);
+        return policy;
+    }
+
+    // A file that couldn't be read, or a section no feature knows, makes every section refuse.
+    private string? Unusable(IConfiguration configuration) =>
+        BrokerPolicy.Unusable(configuration, _sections.Select(section => section.Name));
+
+    /// <summary>
+    /// The section as it applies now; when it can't be read, or breaks its rules (only possible for what the service started
+    /// with: reloads and saves never apply such values), its defaults and why. Its features refuse it the same way.
+    /// </summary>
+    private object BindOrDefault(Section section, out string? problem)
+    {
+        problem = Unusable(_document.Configuration);
+        if (problem is not null)
+        {
+            return Activator.CreateInstance(section.PolicyType)!;
+        }
+
+        try
+        {
+            var policy = Bind(section, _document.Configuration);
+            problem = SettingValidation.Problem(section.Name, section.Settings, policy);
+            return problem is null ? policy : Activator.CreateInstance(section.PolicyType)!;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or TargetInvocationException)
+        {
+            problem = ex.Message;
+            return Activator.CreateInstance(section.PolicyType)!;
+        }
+    }
+
+    private SettingsSection DescribeSection(Section section, JsonObject document)
+    {
+        var key = PolicyJson.FindKey(document, section.Name);
+        var policy = BindOrDefault(section, out var problem);
+        var defaults = Activator.CreateInstance(section.PolicyType)!;
+        return new SettingsSection(
+            section.Name,
+            section.Attribute!.Title,
+            section.Attribute.Description,
+            section.Attribute.Order,
+            PolicyJson.Version(key is null ? null : document[key]),
+            // A section that can't be read shows no values at all, rather than defaults that look like what's in force.
+            [.. section.Settings.Select(setting => ToField(section.Name, setting, problem is null ? policy : null, defaults))],
+            [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
+            problem);
+    }
+
+    private SettingField ToField(string section, SettingDescriptor setting, object? owner, object defaults)
+    {
+        var defaultValue = SettingValues.ToJson(setting, setting.Property.GetValue(defaults));
+        var secret = setting.IsSecret ? FindSecret(section, setting.Key) : null;
+        var itemDefaults = setting.Children.Count > 0 ? Activator.CreateInstance(setting.ValueType)! : null;
+        return new SettingField
+        {
+            Key = setting.Key,
+            Label = setting.Label,
+            Description = setting.Description,
+            Group = setting.Group,
+            Order = setting.Order,
+            Kind = setting.Kind,
+            Editor = setting.Editor,
+            Optional = setting.Optional,
+            Rules = SettingsSchema.RulesOf(setting),
+            Choices = setting.Choices,
+            Fields = itemDefaults is null ? null : [.. setting.Children.OrderBy(child => child.Order).Select(child => ToField(section, child, null, itemDefaults))],
+            Default = setting.IsSecret ? null : ToElement(defaultValue),
+            DefaultText = setting.IsSecret ? null : SettingValues.Describe(setting, defaultValue),
+            Value = owner is null || setting.IsSecret ? null : ToElement(SettingValues.ToJson(setting, setting.Property.GetValue(owner))),
+            IsSet = setting.IsSecret ? secret?.IsSet == true : null,
+            CanStore = setting.IsSecret ? secret is not null : null,
+        };
+    }
+
+    private static JsonElement? ToElement(JsonNode? node) => node is null ? null : JsonSerializer.SerializeToElement(node);
+
+    private ISettingSecret? FindSecret(string section, string setting) =>
+        _secrets.FirstOrDefault(secret =>
+            string.Equals(secret.Section, section, StringComparison.OrdinalIgnoreCase) && string.Equals(secret.Setting, setting, StringComparison.OrdinalIgnoreCase));
+
+    private List<(ISettingSecret Secret, string? Value)> ReadSecrets(Section section, IReadOnlyList<SettingSecretChange>? changes, List<SettingFieldError> errors)
+    {
+        var result = new List<(ISettingSecret, string?)>();
+        foreach (var change in changes ?? [])
+        {
+            var setting = section.Settings.FirstOrDefault(candidate => candidate.IsSecret && string.Equals(candidate.Key, change.Field, StringComparison.OrdinalIgnoreCase));
+            var secret = setting is null ? null : FindSecret(section.Name, setting.Key);
+            if (setting is null)
+            {
+                errors.Add(new SettingFieldError(change.Field ?? string.Empty, "This isn't a write-only setting."));
+            }
+            else if (secret is null)
+            {
+                errors.Add(new SettingFieldError(setting.Key, "This broker has nowhere to keep this setting."));
+            }
+            else if (change.Value is not null && !BrokerRequests.IsValidPassword(change.Value))
+            {
+                errors.Add(new SettingFieldError(setting.Key, $"Enter up to {BrokerRequests.MaxPasswordLength} characters."));
+            }
+            else if (result.Any(entry => entry.Item1 == secret))
+            {
+                errors.Add(new SettingFieldError(setting.Key, "This setting was changed twice."));
+            }
+            else
+            {
+                result.Add((secret, change.Value));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The section's new content for policy.json: settings that differ from their defaults, plus settings of the policy class
+    /// that Settings doesn't show, but never a secret. Names that aren't settings at all are left out, since policy.json
+    /// refuses them; a null inside a group is left out too (it means "not set", and a null is refused where a value belongs).
+    /// </summary>
+    private static JsonObject WriteSection(Section section, object policy, JsonObject? stored)
+    {
+        var defaults = Activator.CreateInstance(section.PolicyType)!;
+        var result = new JsonObject();
+        foreach (var setting in section.Settings.Where(setting => setting.IsStored))
+        {
+            var value = SettingValues.ToJson(setting, setting.Property.GetValue(policy));
+            if (!JsonNode.DeepEquals(value, SettingValues.ToJson(setting, setting.Property.GetValue(defaults))))
+            {
+                // Cleared text whose default isn't empty is kept as "", because a missing setting means "the default".
+                result[setting.Key] = WithoutNulls(value) ?? (setting.Kind == SettingKind.Text ? JsonValue.Create(string.Empty) : null);
+            }
+        }
+
+        foreach (var (name, node) in stored ?? [])
+        {
+            var property = section.PolicyType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            if (property?.SetMethod is { IsPublic: true } &&
+                !section.Settings.Any(setting => string.Equals(setting.Key, name, StringComparison.OrdinalIgnoreCase)) && PolicyJson.FindKey(result, name) is null)
+            {
+                result[name] = node?.DeepClone();
+            }
+        }
+
+        return result;
+    }
+
+    private static JsonNode? WithoutNulls(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject group:
+                foreach (var name in group.Where(entry => entry.Value is null).Select(entry => entry.Key).ToList())
+                {
+                    group.Remove(name);
+                }
+
+                foreach (var (_, child) in group)
+                {
+                    WithoutNulls(child);
+                }
+
+                break;
+            case JsonArray items:
+                foreach (var item in items)
+                {
+                    WithoutNulls(item);
+                }
+
+                break;
+        }
+
+        return node;
+    }
+
+    /// <summary>What changed, for the audit log: names and new values, but for secrets only that they changed.</summary>
+    private static List<string> Changes(Section section, object before, object after, List<(ISettingSecret Secret, string? Value)> secrets)
+    {
+        var changes = new List<string>();
+        foreach (var setting in section.Settings.Where(setting => setting.IsStored))
+        {
+            var old = SettingValues.ToJson(setting, setting.Property.GetValue(before));
+            var now = SettingValues.ToJson(setting, setting.Property.GetValue(after));
+            if (!JsonNode.DeepEquals(old, now))
+            {
+                var text = now?.ToJsonString() ?? "(none)";
+                changes.Add($"{setting.Key} = {(text.Length > MaxLoggedValueLength ? text[..MaxLoggedValueLength] + "..." : text)}");
+            }
+        }
+
+        changes.AddRange(secrets.Select(entry => $"{entry.Secret.Setting} {(entry.Value is null ? "cleared" : "changed")}"));
+        return changes;
+    }
+
+    private sealed record Section(Type PolicyType, string Name, SettingsSectionAttribute? Attribute, IReadOnlyList<SettingDescriptor> Settings);
+
+    [LoggerMessage(EventId = 8001, Level = LogLevel.Information, Message = "Settings changed by {Admin} in {Section}: {Changes}.")]
+    private static partial void LogChanged(ILogger logger, string admin, string section, string changes);
+
+    [LoggerMessage(EventId = 8002, Level = LogLevel.Warning, Message = "Settings change refused for {Admin} in {Section}: {Reason}.")]
+    private static partial void LogRefused(ILogger logger, string admin, string section, string reason);
+
+    [LoggerMessage(EventId = 8003, Level = LogLevel.Error, Message = "{File} changed, but the broker can't use it, so the last good settings stay in effect: {Problem}")]
+    private static partial void LogRejected(ILogger logger, Exception? exception, string file, string problem);
+
+    [LoggerMessage(EventId = 8004, Level = LogLevel.Information, Message = "{File} was changed outside Settings; the new settings apply now.")]
+    private static partial void LogReloaded(ILogger logger, string file);
+
+    [LoggerMessage(EventId = 8007, Level = LogLevel.Error, Message = "{File} has problems, so requests that need those settings may fail until it's fixed: {Problems}")]
+    private static partial void LogStartupProblems(ILogger logger, string file, string problems);
+}

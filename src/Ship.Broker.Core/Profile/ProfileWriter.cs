@@ -8,7 +8,7 @@ namespace Ship.Broker.Core.Profile;
 /// <see cref="ProfilePolicy.BrokerWritableAttributes"/> that the user isn't allowed to write. The object is always the
 /// account behind the session; nothing in a request can point a write elsewhere.
 /// </summary>
-public sealed partial class ProfileWriter(IProfileDirectory directory, IOptions<ProfilePolicy> policy, ILogger<ProfileWriter> logger)
+public sealed partial class ProfileWriter(IProfileDirectory directory, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileWriter> logger)
 {
     public async Task<ProfileWriteOutcome> WriteAsync(DirectoryAccount account, IReadOnlyList<AttributeChange> changes, CancellationToken cancellationToken)
     {
@@ -21,7 +21,7 @@ public sealed partial class ProfileWriter(IProfileDirectory directory, IOptions<
         }
 
         // AD doesn't say which attribute was the problem, so split by what the broker may write on the user's behalf.
-        var brokerWritable = policy.Value.BrokerWritable;
+        var brokerWritable = policy.CurrentValue.BrokerWritable;
         var forBroker = changes.Where(change => brokerWritable.Contains(change.Attribute)).ToList();
         var userOnly = changes.Where(change => !brokerWritable.Contains(change.Attribute)).ToList();
         if (forBroker.Count == 0)

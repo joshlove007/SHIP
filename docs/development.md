@@ -12,6 +12,7 @@ security model there is not optional.
 | `src/Ship.Broker.Core` | The broker's decisions, one folder per feature (see below). Cross-platform so CI can test it |
 | `src/Ship.Broker` | Windows-only. `ActiveDirectory` is a partial class: `ActiveDirectory.cs` holds what every feature shares, and each feature has `ActiveDirectory.<Feature>.cs` implementing its directory interface. `BrokerServices` registers it for every interface |
 | `src/Ship.Portal` | The website. Feature pages in `Components/Pages`, feature-specific broker calls in a small client class that wraps `BrokerClient.CallAsync` |
+| `deploy` | `install-broker.ps1`, the broker installer the setup page's one-line command runs (published with each release) |
 | `tests/Ship.Tests` | Tests. Broker tests live in `Broker/`, one `<Feature>Tests` class per feature folder; `PortalWithBroker` runs the real portal against the real broker logic |
 
 ### Inside `Ship.Broker.Core`
@@ -30,10 +31,15 @@ Ship.Broker.Core/
   OneTimeCodes/    codes the broker mails to prove someone reads a mailbox
   DirectoryText/   LDAP filter and DN escaping, login names, photo data URLs
   Passwords/       sign-in with a password, password changes, CredentialGate, SignInThrottle
+  Entra/           sign-in with Microsoft Entra ID: token checks, signing keys, account matching
   Registration/    self-registration
-  Recovery/        forgotten passwords
+  Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
+  Recovery/        forgotten passwords and recovery profiles
   Profile/         reading and editing your own profile and photo
   Admin/           the directory admin console
+  Mail/            the mail settings (the host supplies the mailer and stores the password)
+  Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
+  People/          people search: finding colleagues, their cards and the org chart
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -52,8 +58,12 @@ A feature folder holds everything that belongs to the feature and nothing else:
   `C:\ProgramData\SHIP Broker\policy.json`. Each feature has one section and one policy class: a `SectionName` constant, a
   `policy.json` example in its summary, defaults set as property initializers and stated as "Default: ..." in each
   property's summary, and lists typed `IReadOnlyList<string>`. Bind it with `services.AddBrokerPolicy<T>(policy, T.SectionName)`
-  so a configured list replaces the default. Document every setting in the feature's table in [broker.md](broker.md).
-  Tests pass policy values as a dictionary, like `["Registration:Enabled"] = "true"`.
+  so a configured list replaces the default (lists of groups of settings too, at any depth). Document every setting in the feature's table in [broker.md](broker.md).
+  policy.json is read strictly (unknown section or setting names, a section that isn't an object, null or a list for a
+  single setting, anything but a JSON array for a list, a choice that isn't one of its names, and durations not written as
+  hours:minutes:seconds are refused), so a feature needs no checks of its own for those; [broker.md](broker.md) lists the rules.
+  Tests pass policy values as a dictionary, like `["Registration:Enabled"] = "true"`, with `BrokerPolicy.EmptyList` for an
+  empty list (a null value leaves the setting out).
 - **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
@@ -112,6 +122,17 @@ classes, so a feature never builds its own settings page:
   "not set".
 - Read policy through `IOptionsMonitor<T>.CurrentValue` at the moment you need it (never cache it in a field or a
   constructor), so a change saved in Settings applies right away without restarting the broker.
+- Rules between settings ("CreateIn is needed when Enabled") go in `IValidatableObject.Validate` on the policy class.
+  Checks that need the directory or the admin (for example "don't lock yourself out") are an `ISettingsCheck`; buttons
+  such as "Send test email" are an `ISettingsAction` for the section; the host stores secrets through an `ISettingSecret`.
+  Register them in the feature's `Add<Feature>`.
+- Settings sends back field errors by path (`Profiles[0].Name`) and refuses a save made from an older copy. Hand edits to
+  policy.json are validated the same way; one that fails keeps the last good settings, and Settings saves nothing
+  (`settings_file_pending`) until the file reads again, so it never writes over the edit. A section that can't be read at all
+  is shown as an error with no values and can't be saved, only fixed by hand or reset to its defaults (`settings.reset`).
+- When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
+  `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
+  the section's settings. Don't build a separate settings page.
 - Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
   portal's `/config` folder; everything that decides who may do what stays in broker policy.
 
@@ -119,6 +140,7 @@ classes, so a feature never builds its own settings page:
 
 Pages look and read like one app. Before adding a page, look at `ChangePassword.razor`, `Forgot.razor` and `MyProfile.razor`.
 
+- **Title:** `<ShipPageTitle Text="My profile" />` (it adds the site name an admin chose in Settings), not `<PageTitle>`.
 - **Layout:** start with `<PageHeader Icon=... Title=... Color=...>explanation</PageHeader>` using the same icon and color as
   the feature's Home tile; put forms in `<MudPaper Class="pa-6" Outlined="true">` inside `ship-narrow` (or a wider container
   for dashboards and tables); put secondary links in `<div class="ship-page-footer">`. Success states are an outlined
@@ -131,8 +153,8 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
   ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
   Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
-- **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400`; add
-  your feature's policy there so it can be clicked through. Never listen on anything but 127.0.0.1 during development.
+- **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
+  `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 
@@ -140,6 +162,10 @@ Broker tests follow one pattern (see `TestBroker`): a `FakeDirectory`, a clock f
 policy as a `_policy` dictionary that tests adjust before their first request, a broker created on first use, and the
 shared `SendAsync` and `SignInAsync` helpers. `FakeDirectory` is partial: add `FakeDirectory.<Feature>.cs` implementing the
 feature's directory interface, and `TestBroker` serves it automatically. Pass `logs:` to check the audit trail.
+
+`deploy/install-broker.ps1` must stay plain ASCII (the setup page's command hashes it as text) and work in Windows
+PowerShell 5.1 as well as PowerShell 7. `BrokerInstallTests` runs it with `-WhatIf` on Windows; also run
+`Invoke-ScriptAnalyzer deploy/install-broker.ps1` after changing it. Only ever run it for real on a test server.
 
 ## Rules every change follows
 
@@ -171,3 +197,34 @@ feature's directory interface, and `TestBroker` serves it automatically. Pass `l
   thread. The `Build`, `Docker image` and `Owner approval` checks must pass.
 - Write titles, descriptions, commit messages and replies the way a person would: plain language, no em dashes, and no
   "[Copilot]" prefixes.
+
+## Releasing
+
+A release is a version tag on `main`. Pick the next version (`1.2.3`, or `1.2.3-rc.1` for a prerelease), then tag the
+merged commit and push the tag:
+
+```bash
+git switch main && git pull
+git tag -a v1.2.3 -m "SHIP 1.2.3"
+git push origin v1.2.3
+```
+
+The **Release** workflow (`.github/workflows/release.yml`) then:
+
+1. refuses tags that aren't on `main` or don't look like `vX.Y.Z`,
+2. builds and tests everything, and publishes `ship-broker.exe` with that version,
+3. writes `SHA256SUMS` and creates a GitHub artifact attestation for `ship-broker.exe` and `deploy/install-broker.ps1`,
+4. builds the portal image with the version and both hashes baked in (`/app/broker-release.json`, read by `BrokerRelease`),
+   and smoke tests it; that's how the setup page knows which broker belongs to it and can offer the one-paste install,
+5. creates the GitHub release with `ship-broker.exe`, `install-broker.ps1` and `SHA256SUMS`,
+6. pushes `joshlove007/ship:1.2.3` and `latest` (prereleases only get their version tag) when the `DOCKERHUB_TOKEN`
+   secret is set. Pushes to `main` publish `joshlove007/ship:main` and `sha-...` tags, never `latest`.
+
+To try it without publishing anything, run the workflow by hand (Actions, Release, Run workflow) on any branch: it builds,
+tests and smoke tests a `0.0.0-dryrun` (or the version you enter) and uploads the files as the `release-files` artifact,
+but creates no attestation, release or image tag. If the image push fails after the release was created, re-run the failed
+job rather than tagging again.
+
+Never move a tag or replace a release's files: every portal image of that version pins their hashes, so its install command
+would refuse them. Fix forward with a new version instead. Releases aren't Authenticode-signed yet; the workflow marks where
+signing goes once there is a code-signing certificate.

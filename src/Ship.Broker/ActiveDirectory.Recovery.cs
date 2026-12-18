@@ -18,6 +18,9 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
     // Built on first use: static initializers in different partial files run in no guaranteed order.
     private static string[] RecoveryAttributes => field ??= [.. AccountAttributes, "otherMailbox", "adminCount"];
 
+    public Task<IReadOnlyList<string>> GetUpnSuffixesAsync(CancellationToken cancellationToken) =>
+        Task.Run(() => (IReadOnlyList<string>)UpnSuffixes(connection: null), cancellationToken);
+
     public Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>
             FindUserByLogin(connection, login, RecoveryAttributes) is { } entry ? ToRecoveryAccount(connection, entry) : null), cancellationToken);
@@ -56,6 +59,10 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
     public Task UnlockAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>
             connection.SendRequest(new ModifyRequest(account.DistinguishedName, DirectoryAttributeOperation.Replace, "lockoutTime", "0"))), cancellationToken);
+
+    // Group names come from a recovery profile in the broker policy, never from the portal.
+    public Task<string?> FindGroupSidAsync(string group, CancellationToken cancellationToken) =>
+        Task.Run(() => FindGroupSid(group)?.Value, cancellationToken);
 
     private RecoveryAccount ToRecoveryAccount(LdapConnection connection, SearchResultEntry entry)
     {

@@ -1,13 +1,17 @@
 using System.Net.WebSockets;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Entra;
 using Ship.Channel;
 
 namespace Ship.Broker;
 
-/// <summary>Keeps the outbound connection to the SHIP portal open, reconnecting with backoff, and serves its requests.</summary>
 /// <summary>What happened to the settings folder and policy before the host started, for the service to report.</summary>
 internal sealed record BrokerStartup(bool DiscardedUntrustedSettings, string? PolicyError);
 
-internal sealed partial class BrokerService(BrokerChannelClient client, BrokerStartup startup, ILogger<BrokerService> logger) : BackgroundService
+/// <summary>Keeps the outbound connection to the SHIP portal open, reconnecting with backoff, and serves its requests.</summary>
+internal sealed partial class BrokerService(
+    BrokerChannelClient client, BrokerStartup startup, IOptionsMonitor<EntraSignInPolicy> entraSignIn, ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
@@ -23,6 +27,12 @@ internal sealed partial class BrokerService(BrokerChannelClient client, BrokerSt
         if (startup.PolicyError is { } policyError)
         {
             LogPolicyUnreadable(logger, Path.Combine(BrokerDataDirectory.Path, "policy.json"), policyError);
+        }
+
+        // A policy that can't be read is already reported (3006 or 8007); it mustn't stop the service from starting.
+        if (entraSignIn.CurrentOrNull() is { Enabled: true, ConfigurationProblem: { } entraProblem })
+        {
+            LogEntraSignInUnusable(logger, entraProblem);
         }
 
         var backoff = TimeSpan.FromSeconds(1);
@@ -88,7 +98,7 @@ internal sealed partial class BrokerService(BrokerChannelClient client, BrokerSt
     [LoggerMessage(EventId = 3001, Level = LogLevel.Error, Message = "{Directory} could be changed by users other than SYSTEM and Administrators, so its contents were discarded. Pair the broker again from the SHIP setup page.")]
     private static partial void LogDiscardedUntrustedSettings(ILogger logger, string directory);
 
-    [LoggerMessage(EventId = 3006, Level = LogLevel.Error, Message = "{PolicyPath} can't be read, so every feature that reads the policy refuses until it's fixed and the service restarted: {Reason}")]
+    [LoggerMessage(EventId = 3006, Level = LogLevel.Error, Message = "{PolicyPath} can't be read, so every feature that reads the policy refuses until it's fixed (saving the fixed file is enough): {Reason}")]
     private static partial void LogPolicyUnreadable(ILogger logger, string policyPath, string reason);
 
     [LoggerMessage(EventId = 3002, Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]
@@ -102,4 +112,8 @@ internal sealed partial class BrokerService(BrokerChannelClient client, BrokerSt
 
     [LoggerMessage(EventId = 3005, Level = LogLevel.Information, Message = "The SHIP portal closed the connection; reconnecting.")]
     private static partial void LogDisconnected(ILogger logger);
+
+    [LoggerMessage(EventId = 1107, Level = LogLevel.Warning, Message = "Sign in with Microsoft is turned on but stays off because the EntraSignIn settings in policy.json can't be used: {Problem}.")]
+    private static partial void LogEntraSignInUnusable(ILogger logger, string problem);
+
 }

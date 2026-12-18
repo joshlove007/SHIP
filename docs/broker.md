@@ -4,7 +4,7 @@ The broker is a small Windows service that runs on a domain controller. It conne
 needs no inbound firewall rule. It runs as `LocalSystem` because it performs directory changes on behalf of signed-in users
 (see [architecture.md](architecture.md)).
 
-> The setup wizard will soon do all of this for you over WinRM. Until then, install it by hand as below.
+Installing it is one command, pasted into PowerShell on the DC. (A later version may offer to do that for you over WinRM.)
 
 ## 1. Make the channel port reachable from the DC
 
@@ -19,37 +19,56 @@ and **don't** publish it through your reverse proxy:
 
 The portal answers only `/broker/channel` on this port, and only to clients presenting a certificate.
 
-## 2. Get the broker
-
-Open the [CI runs for pushes to `main`](https://github.com/joshlove007/SHIP/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush),
-pick the latest successful one, and download the `ship-broker-win-x64` artifact. Only `main` pushes publish it, so it's always
-reviewed, merged code. Never install a broker built from a pull request or a fork: it runs as `LocalSystem` on your domain
-controller. Signed releases will replace this step.
-
-## 3. Install the service (elevated PowerShell on the DC)
-
-```powershell
-$dir = "$env:ProgramFiles\SHIP Broker"
-New-Item -ItemType Directory -Path $dir -Force | Out-Null
-Copy-Item .\ship-broker.exe $dir -Force
-New-Service -Name 'SHIP Broker' -BinaryPathName "`"$dir\ship-broker.exe`"" -DisplayName 'SHIP Broker' `
-    -Description 'Performs directory changes for the SHIP portal after verifying the requester.' -StartupType Automatic
-sc.exe failure 'SHIP Broker' reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
-```
-
-## 4. Pair it with the portal
+## 2. Install and pair the broker
 
 1. Open `https://<your SHIP site>/setup` and enter the setup code from the container log (`docker logs ship`).
 2. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
    create the pairing command.
-3. Run the command in the elevated PowerShell window, then start the service:
+3. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
+   PowerShell 7) and paste the command. It looks like this, all on one line:
 
 ```powershell
-& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" enroll SHIP1.eyJ1cmwiOi...
-Start-Service 'SHIP Broker'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $s = Invoke-RestMethod 'https://github.com/joshlove007/SHIP/releases/download/v1.2.3/install-broker.ps1'; if ((Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($s)))).Hash -ne '<hash of install-broker.ps1>') { throw '...' }; & ([scriptblock]::Create($s)) -Version '1.2.3' -Sha256 '<hash of ship-broker.exe>' -Token 'SHIP1.eyJ1cmwiOi...'
 ```
 
-The setup page shows **Connected** with the DC's name within a few seconds.
+The setup page shows **Connected** with the DC's name within a few seconds, and the command ends with
+*Done. SHIP broker 1.2.3 is running and connected to the SHIP portal.*
+
+Before you paste it, check that it downloads from `github.com/joshlove007/SHIP`: you're about to run it as an administrator
+on a domain controller. Each portal image knows the broker release it was built with, and the command is pinned to it:
+
+- It downloads `install-broker.ps1` from that release and refuses to run it unless its SHA-256 is the one baked into the
+  portal image.
+- The script downloads `ship-broker.exe` for that version over HTTPS and refuses to install it unless its SHA-256 matches
+  `-Sha256` (also baked into the image). If the GitHub CLI (`gh`) is installed and signed in, it also verifies the file's
+  [attestation](#checking-a-release-yourself).
+- Every install and upgrade gets a brand-new `C:\Program Files\SHIP Broker` folder: the script stops the service, moves
+  the current folder aside, creates a new one that only SYSTEM and Administrators can change (before anything is written
+  to it), downloads `ship-broker.exe` into it, checks it, then creates the *SHIP Broker* service (automatic with delayed
+  start, restarted 5, 30 and 60 seconds after a failure), pairs it with `-Token`, starts it and waits until it has
+  connected (event 2001). An existing folder is never reused, because no check of it can prove that nobody still holds a
+  handle that lets them change it later.
+- The old folder becomes `C:\Program Files\SHIP Broker.previous` (replacing an older one), for a rollback. If something
+  in it was owned by, or could be changed by, anyone other than SYSTEM, Administrators or TrustedInstaller (or it held a
+  link), it becomes `C:\Program Files\SHIP Broker.untrusted-<date and time>` instead, is never used again, and event 3106
+  records it: look at it, then delete it. Nothing is lost either way: the settings live in `C:\ProgramData\SHIP Broker`.
+- If the old folder can't be moved because something still has it open, or anything fails before the new exe is in
+  place, nothing is installed and the previous folder is put back. The service is started again (if it was running) only
+  when the folder it would run from is known to be SHIP's own. If that folder can't be trusted, couldn't be checked (the
+  check counts anything it can't read as untrusted) or couldn't be put back, the service is left stopped and set to
+  **Disabled**, so it doesn't start after a restart either, and event 3106 says why. Restart the server and run the
+  command again (or delete or rename the folder yourself first); a successful install sets the service back to automatic
+  (delayed) start.
+- It never prints the token, and running it again is safe. Add `-WhatIf` to the end to see what it would do without
+  changing anything.
+
+If the DC can't reach github.com, download `ship-broker.exe` and `install-broker.ps1` from the release page elsewhere, copy
+them to the DC and run the script from the folder with them, using the version, hash and token from the setup page's
+command:
+
+```powershell
+.\install-broker.ps1 -Source .\ship-broker.exe -Version 1.2.3 -Sha256 <hash of ship-broker.exe> -Token SHIP1.eyJ1cmwiOi...
+```
 
 What pairing does:
 
@@ -62,33 +81,140 @@ What pairing does:
 Sign-in, password changes and viewing your own profile work as soon as the broker is paired. Everything else is set up in
 the policy below.
 
+### Checking a release yourself
+
+Every release lists the SHA-256 of its files in `SHA256SUMS`, and GitHub keeps a signed record (an artifact attestation)
+of which workflow built them from which tag. To check a downloaded file with the [GitHub CLI](https://cli.github.com/):
+
+```powershell
+Get-FileHash .\ship-broker.exe
+gh attestation verify ship-broker.exe -R joshlove007/SHIP
+```
+
+The install script runs a stricter version of that check when `gh` is available: the file must have been built by
+`.github/workflows/release.yml` from the tag of the version you asked for. If `gh` can't reach GitHub from the DC, add
+`-SkipAttestation`; the SHA-256 check still applies. The broker isn't Authenticode-signed yet (SHIP has no code-signing
+certificate), so Windows shows no publisher for it.
+
+### Installing by hand
+
+The setup page shows these steps too, under *Show manual steps*. It shows only these when the portal wasn't built from a
+release (a development or CI build), because then it doesn't know which broker belongs to it.
+
+1. Download `ship-broker.exe` from the [release](https://github.com/joshlove007/SHIP/releases) that matches your portal
+   image and check `Get-FileHash .\ship-broker.exe` against its `SHA256SUMS`. For a development build, use the
+   `ship-broker-win-x64` artifact of the latest successful
+   [CI run for `main`](https://github.com/joshlove007/SHIP/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush).
+   Never install a broker built from a pull request or a fork: it runs as `LocalSystem` on your domain controller.
+2. Install the service from an elevated PowerShell window in the folder with the download:
+
+   ```powershell
+   $dir = "$env:ProgramFiles\SHIP Broker"
+   New-Item -ItemType Directory -Path $dir -Force | Out-Null
+   Copy-Item .\ship-broker.exe $dir -Force
+   New-Service -Name 'SHIP Broker' -BinaryPathName "`"$dir\ship-broker.exe`"" -DisplayName 'SHIP Broker' `
+       -Description 'Performs directory changes for the SHIP portal after verifying the requester.' -StartupType Automatic
+   sc.exe config 'SHIP Broker' start= delayed-auto | Out-Null
+   sc.exe failure 'SHIP Broker' reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
+   ```
+
+3. Pair it with the command from the setup page and start it:
+
+   ```powershell
+   & "$env:ProgramFiles\SHIP Broker\ship-broker.exe" enroll SHIP1.eyJ1cmwiOi...
+   Start-Service 'SHIP Broker'
+   ```
+
+## 3. Upgrading
+
+The broker reports its version to the portal. When it isn't the version the portal image was released with, the broker
+status on the setup page and the directory admin console say **Broker update available** and show the same kind of
+command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, installs the
+new `ship-broker.exe` in a new folder (keeping the old folder as `SHIP Broker.previous`), starts it again and waits until
+it has reconnected. The pairing, `policy.json` and the mail password stay as they are.
+
+So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
+rename `C:\Program Files\SHIP Broker` to something else, rename `SHIP Broker.previous` to `SHIP Broker` and start the
+service again.
+
+## 4. Uninstalling
+
+Download `install-broker.ps1` from any [release](https://github.com/joshlove007/SHIP/releases) and run it on the DC from
+PowerShell opened with **Run as administrator**:
+
+```powershell
+.\install-broker.ps1 -Uninstall
+```
+
+It stops and deletes the service, removes the *SHIP Broker channel* certificate and its key from `LocalMachine\My`, and
+deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders earlier upgrades left behind. It leaves any
+`SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
+and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
+later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
+broker with the portal, delete `broker.json` from the portal's config folder and restart the container.
 ## 5. Policy (`policy.json`)
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
-Only SYSTEM and Administrators can change that folder, so edit the file from an elevated editor (create it if it doesn't
-exist yet). The broker reads it at startup: restart the service after a change (`Restart-Service 'SHIP Broker'`).
+The easiest way to change it is **Settings** in the portal (`https://<your SHIP site>/settings`), open to members of the
+admin group (`Admin:Group`, so set that one by hand first). Settings shows every section below with its description and
+default, checks each value, and saves it here through the broker; changes apply right away, with no restart.
+
+You can still edit the file by hand from an elevated editor (only SYSTEM and Administrators can change that folder; create
+the file if it doesn't exist yet). The broker notices when the file is saved and applies it within a second. If the new
+file can't be used (it isn't valid JSON, or a setting has the wrong type or breaks its rules), the broker keeps the last
+good settings, logs event 8003 with what's wrong, and Settings shows it at the top of the page. Until you fix or undo that
+edit, Settings saves nothing, so it never writes over it. Saving a section in Settings writes the whole file again
+(comments in it are not kept).
+
+A section the broker can't read when the service starts (for example a misspelled setting, or a password typed into the
+file) shows in Settings as an error with the reason, and without its settings: it can't be saved there, because that would
+replace what you wrote with values you never saw, and saving other sections leaves it exactly as it is. Fix it in the file,
+or use **Reset this section to defaults**, which removes the section from the file (write-only settings such as the SMTP
+password are kept; event 8001 records the reset).
+
+How Settings is protected:
+
+- The broker checks every request: a valid session of a member of the admin group, exactly like the directory admin console.
+- Saving needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`). Older sessions are sent through sign-in first.
+- A change made from an older copy is refused (someone else saved meanwhile, or the file was edited by hand).
+- Actions such as Send test email need a recent sign-in too.
+- Admins can't lock themselves out: the admin group can only be changed to a group they're in, and can't be removed there.
+- Event 8001 records who changed which settings, with the new values; write-only settings (the SMTP password) are only
+  recorded as changed or cleared, never their value. Event 8002 records refusals.
+- The broker writes the file in one step (a new file moved over the old one), so it keeps the folder's SYSTEM and
+  Administrators only permissions.
 
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console) stay off until you turn them on.
+  (registration, recovery, the admin console, people search, Entra sign-in) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
-  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null` inside the array) is refused rather than
-  guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`).
+  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]`, `{}` or blank text inside the array) is refused
+  rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
+  groups of settings (such as recovery `Profiles`), each item must be an object with at least one setting.
 - A setting name the broker doesn't know (a typo such as `"AllowedOu"`), or a section name it doesn't know (such as
-  `"Profle"`), is refused too, instead of being ignored. Each section must be a JSON object (`{}` keeps the defaults);
-  `null`, `[]` or a plain value for a whole section is refused.
+  `"Profle"`), is refused too, instead of being ignored. Each section, and each group of settings inside one, must be a
+  JSON object (`{}` keeps the defaults); `null`, `[]` or a plain value there is refused.
 - A single setting (a switch, number, text or choice) must be a single value, not `null`, a list or an object.
-  Durations are written as hours:minutes:seconds, for example `"00:15:00"`: a bare number such as `15` is refused,
-  because it would otherwise be read as 15 days.
-- If a setting can't be read (for example `"Enabled": "yes"`, or an unknown name), requests that need that section fail,
-  and event 2006 in the Application log names the setting.
-- If the file can't be read at all (not valid JSON, a setting written twice, or `"[]"` / `"{}"` in quotes), the broker
-  doesn't fall back to the defaults, which could be more permissive than what you wrote. Every feature that reads the
-  policy refuses (event 2006 on each request) and event 3006 names the problem. Fix the file and restart the service.
-- A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations need all three
-  parts, hours:minutes:seconds with hours 0 to 23 (`"00:15:00"`), and days as `"1.00:00:00"`: `"15:00"` and
-  `"24:00:00"` are refused, since .NET would read them as 15 hours and 24 days.
+  A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations are positive and
+  written with all three parts, hours:minutes:seconds with hours 0 to 23 (`"00:15:00"`), and days as `"1.00:00:00"`: a
+  bare number such as `15`, `"15:00"` and `"24:00:00"` are refused, since .NET would read them as 15 days, 15 hours and
+  24 days.
+- A file that breaks any of these rules when you edit it by hand isn't applied: the broker keeps the last good settings
+  and logs event 8003 naming the setting. Settings refuses to save such values too.
+- If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), or a section
+  breaks the rules Settings checks (a number out of range, an OU that isn't a distinguished name, settings that contradict
+  each other), that section isn't used: requests that need it fail, events 8007 and 2006 in the Application log name the
+  setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. Other features
+  keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
+  while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
+  mail not configured, and the admin console's user page leaves out whether security answers are set. Recovery needs
+  both `Recovery` and `SecurityQuestions`, so if either can't be used every recovery request fails the same way, before
+  any account is looked up; name-matched Entra sign-ins are refused while `Admin` can't be used, since nobody can be
+  shown not to be an admin. An unknown section name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
+  or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
+  you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
+  Either way, saving the fixed file is enough.
 
 Here is a complete example with every section. Copy the parts you need:
 
@@ -104,8 +230,22 @@ Here is a complete example with every section. Copy the parts you need:
   "Recovery": {
     "Enabled": true,
     "AllowedOus": [ "OU=People,DC=example,DC=com" ],
+    "EmailCode": "Required",
+    "SecurityQuestions": "Optional",
     "UnlockOnReset": true,
-    "NotifyOnReset": true
+    "NotifyOnReset": true,
+    "Profiles": [
+      { "Name": "Administrators", "Groups": [ "Domain Admins" ], "AllowProtectedAccounts": true,
+        "EmailCode": "Required", "SecurityQuestions": "Required", "CorrectAnswersRequired": 2 }
+    ]
+  },
+  "SecurityQuestions": {
+    "Enabled": true,
+    "Questions": [ "What street did you grow up on?", "What was the name of your first pet?", "In what city were you born?" ],
+    "QuestionsToSet": 3,
+    "QuestionsToAsk": 2,
+    "Storage": "DirectoryAttribute",
+    "Attribute": "pwmResponseSet"
   },
   "Mail": {
     "Host": "mail.example.com",
@@ -124,6 +264,23 @@ Here is a complete example with every section. Copy the parts you need:
     "Group": "SHIP Admins",
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true
+  },
+  "People": {
+    "Enabled": true,
+    "SearchBases": [ "OU=People,DC=example,DC=com" ],
+    "ExcludeGroups": [ "Service Accounts" ],
+    "ResultFields": [
+      { "Attribute": "title", "Label": "Job title" },
+      { "Attribute": "mail", "Label": "Email" }
+    ]
+  },
+  "EntraSignIn": {
+    "Enabled": true,
+    "TenantId": "00000000-0000-0000-0000-000000000000",
+    "ClientId": "11111111-1111-1111-1111-111111111111",
+    "AccountMatching": "OnPremisesSid",
+    "AllowedGroups": [],
+    "RequireMfa": false
   }
 }
 ```
@@ -147,15 +304,46 @@ Here is a complete example with every section. Copy the parts you need:
 
 ### Recovery: forgotten passwords
 
-Users enter their username, the broker emails an 8-digit code to the account's recovery email (the `otherMailbox`
-attribute), and after entering it they choose a new password.
+Users enter their username, prove who they are, and choose a new password. How they prove it is decided by **recovery
+profiles**: a code the broker emails to the account's recovery email (the `otherMailbox` attribute), [security
+questions](#securityquestions-security-questions), or both. Out of the box there are no profiles and everyone uses the
+settings at the top of the section: an emailed code, never for protected accounts. That's how recovery has always worked.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Enabled` | `false` | Turns password recovery on. It also needs [mail](#mail-sending-codes-and-notices) |
-| `AllowedOus` | `[]` (the whole domain) | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included |
+| `Enabled` | `false` | Turns password recovery on. Email codes also need [mail](#mail-sending-codes-and-notices) |
+| `AllowedOus` | `[]` (the whole domain) | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Applies to every profile |
+| `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
+| `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
+| `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones. With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
+| `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
-| `NotifyOnReset` | `true` | Emails the recovery address after a reset, so the owner notices a reset they didn't make |
+| `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
+
+Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `SecurityQuestions`,
+`MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
+
+| Profile setting | Default | Meaning |
+|---|---|---|
+| `Groups` | `[]` | Groups (sAMAccountName or distinguished name) whose members use the profile; nested membership counts |
+| `Ous` | `[]` | OUs whose users use the profile, sub-OUs included. When both are set, an account has to match both |
+| `AllowProtectedAccounts` | `false` | Lets protected accounts that match the profile's groups or OUs recover with it |
+
+A profile with neither groups nor OUs matches everyone. Blank entries match nothing, so a list of only blank entries
+matches no one (like `AllowedOus`). For example, to let kids recover with questions only and admins
+with a code **and** their answers:
+
+```json
+"Recovery": {
+  "Enabled": true,
+  "Profiles": [
+    { "Name": "Administrators", "Groups": [ "Domain Admins" ], "AllowProtectedAccounts": true,
+      "EmailCode": "Required", "SecurityQuestions": "Required", "CorrectAnswersRequired": 2, "UnlockOnReset": true },
+    { "Name": "Kids", "Ous": [ "OU=Kids,OU=People,DC=example,DC=com" ], "EmailCode": "Off", "SecurityQuestions": "Required" }
+  ]
+}
+```
 
 Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with PowerShell:
 
@@ -163,22 +351,147 @@ Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with P
 Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 ```
 
+**Admins.** Recovering an admin's password is the reason the broker exists: it resets the password on the DC, so no
+domain admin credential ever sits in the portal. Protected accounts (`adminCount=1`, or a member, direct or nested, of
+Administrators, Domain Admins, Enterprise Admins, Schema Admins, Account, Server, Print and Backup Operators, Replicator,
+Key Admins, Enterprise Key Admins, Group Policy Creator Owners or the domain controller groups) are left out unless a
+profile names them by group or OU **and** sets `AllowProtectedAccounts`. Other profiles, and the settings for everyone
+else, are skipped for them. Give such a profile strong methods (a code and questions, both required). The built-in
+Administrator, Guest and krbtgt accounts and disabled accounts can never use recovery, whatever the profiles say.
+
+In Settings, **Forgotten passwords** checks each profile when you save it (at least one method on, at least one right
+answer, and groups or OUs named before `AllowProtectedAccounts`), and **Check a user** shows which profile applies to a
+username with the saved settings and whether that user has what it needs (a recovery email, security answers). Each
+check is logged as event 6114.
+
 How it's protected:
 
-- **No account discovery.** Asking for a code always gets the same answer after the same time, whether or not the account
-  exists, may use recovery or has a recovery email. The address is never shown, not even masked.
-- **Who can never use it:** disabled accounts, the built-in Administrator, Guest and krbtgt, any account with
-  `adminCount=1`, members (direct or nested) of Administrators, Domain Admins, Enterprise Admins, Schema Admins, Account,
-  Server, Print and Backup Operators, Replicator, Key Admins, Enterprise Key Admins, Group Policy Creator Owners and the
-  domain controller groups, and anyone outside `AllowedOus`. This is checked again right before the reset.
+- **No account discovery.** Asking to start always gets the same answer after the same time, whether or not the account
+  exists, may use recovery, has a recovery email or answers, and whichever profile it matches. The address is never shown,
+  not even masked. The answer only says what the policy as a whole offers (whether any profile uses email codes, whether
+  any can start with questions), never anything about the account.
+- **Questions without telling who has them.** When a profile lets an account start with questions (its `EmailCode` isn't
+  `Required`), asking for the questions always returns `SecurityQuestions:QuestionsToAsk` questions after the same time:
+  the account's own when it can use them, otherwise decoys from the admin's list, picked with a key only the broker has
+  from the name the way the directory resolves it, so the same name always gets the same ones whether or not the account
+  exists. Lookups and decoys share one list of the directory's own suffixes (the AD DNS domain, the forest's alternate
+  UPN suffixes and `Registration:UpnSuffix`): `jdoe`, `jdoe@<AD DNS domain>` and `jdoe@<UPN suffix>` count as the same
+  name and get the same questions, and other spellings (`jdoe@other.example`) different ones, for real accounts and
+  unknown names alike. The forest's suffixes are read once an hour; if they can't be read, the rest of the list is used
+  (event 6118). When `name@<suffix>` is one account's UPN and another's username plus a known suffix, the UPN wins (as
+  in Windows sign-in), and self-registration never creates a username whose `name@<suffix>` is already someone's UPN.
+  Answers to decoys fail with the same message as wrong answers. When a profile requires the code, the account's
+  questions only come back after a correct code, so its questions are never shown to someone who hasn't read its
+  mailbox. The questions asked are also picked once per set of answers, so asking again can't be used to wait for easier
+  ones. Two limits remain, and they're why admin profiles should require the code: an account whose UPN prefix differs
+  from its username (UPN `jane@example.com` for `jane.doe`) answers `jane@example.com` with its own questions while
+  `jane` gets decoys, and questions that aren't in the admin's list (users' own, or ones imported from PWM) can't be
+  decoys. Put the questions you used in PWM in `SecurityQuestions:Questions`. If the answer key can't be read, every
+  account gets questions picked without it (event 6117) until it can.
+- **What a profile asks is checked by the broker.** A code or correct answers are remembered for that browser session and
+  account for 15 minutes; the reset token is only issued once the profile is satisfied. Everything is checked again right
+  before the reset, including the profile.
 - **Codes:** 8 digits, valid 15 minutes, 5 wrong tries, one active code per account (a new request replaces it, at most once
   a minute). Codes only exist in the broker's memory, as keyed hashes. Restarting the broker cancels them.
-- **Reset:** a correct code gives the portal a reset token that works once, for 10 minutes, only in the browser session that
-  entered the code and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes, and each
-  visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor limit for
-  password attempts (shared with sign-in and password changes).
+- **Wrong answers:** each account gets `SecurityQuestions:MaxWrongAnswers` wrong tries before answers are refused for
+  `SecurityQuestions:LockoutDuration`, right or wrong (with the same message, so the pause doesn't reveal the account). A
+  try is reserved before the answers are checked, so parallel requests can't get around the limit. The recovery email, if
+  there is one, is told once when a pause starts. This budget is separate from sign-in. A profile always needs at least
+  one right answer, whatever `CorrectAnswersRequired` says.
+- **Reset:** a satisfied profile gives the portal a reset token that works once, for 10 minutes, only in the browser
+  session that proved it and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes,
+  and each visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor
+  limit for password attempts (shared with sign-in and password changes).
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
   complexity and history rules apply.
+- Without mail, recovery still works for profiles that can be satisfied with security questions alone.
+- **Directory errors look like any other refusal.** If looking up the account, the groups the profiles name, or the
+  stored answers fails, the request gets the same answer after the same time as an ineligible account (decoy questions,
+  no code), and events 6012, 6115 or 6116 record it. A failed group lookup refuses recovery rather than falling through
+  to another profile that might ask for less, and so does a group that isn't in the directory: while a profile names one,
+  accounts that profile (or one listed before it) would decide on can't recover, and event 6107 names the group.
+  Settings refuses to save a profile with such a group, and **Check a user** says which group is missing.
+
+### SecurityQuestions: security questions
+
+Users set up their questions in **My profile** (choose from the admin's list, or write their own if allowed); recovery
+profiles decide who may use them. Answers are never shown again, and changing them needs a recent sign-in.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Lets users set up security questions |
+| `PromptAfterSignIn` | `false` | After signing in, users without enough answers see a reminder (they aren't blocked) |
+| `SaveMaxSignInAge` | `00:15:00` | Saving answers needs a sign-in at most this old |
+| `Questions` | eight common questions | The questions users choose from. Include the questions you used in PWM |
+| `AllowCustomQuestions` | `false` | Lets users write their own questions |
+| `QuestionsToSet` | `3` | How many questions each user answers |
+| `QuestionsToAsk` | `2` | How many of them recovery asks (the same number for every account, so it never hints at a profile) |
+| `MinimumAnswerLength` | `4` | Shortest answer when setting up |
+| `MaximumAnswerLength` | `200` | Longest answer when setting up |
+| `CaseInsensitive` | `true` | Ignores upper and lower case in answers saved from now on |
+| `Storage` | `DirectoryAttribute` | `DirectoryAttribute`: an attribute on the user. `BrokerFiles`: encrypted files on this DC |
+| `Attribute` | `pwmResponseSet` | The attribute for `DirectoryAttribute` |
+| `MaxWrongAnswers` | `5` | Wrong answers during recovery before answers are paused |
+| `LockoutDuration` | `00:30:00` | How long answers are refused after that |
+
+**Where answers are kept.**
+
+- `DirectoryAttribute` (the default) keeps them in `pwmResponseSet`, where PWM keeps them, so the answers your users set
+  up in PWM keep working. Users save their own answers with their own rights when AD allows it; otherwise the broker
+  writes that one attribute, only on the user's own entry (event 6106). Admins clearing answers always use their own rights.
+- `BrokerFiles` keeps them in `C:\ProgramData\SHIP Broker\responses\<SID>.bin`, each encrypted with DPAPI for this machine
+  (plus SHIP's own entropy) and readable only by SYSTEM and Administrators, like the mail password. Nothing goes into AD,
+  but the files aren't replicated or backed up with AD, and they don't follow you to another DC.
+
+**PWM compatibility.** SHIP reads PWM's response sets (ldapchai's `0002#.#.#<ResponseSet ...>` values) and checks them
+exactly like PWM: the answer is trimmed and, for case-insensitive sets, lower-cased the way Java does it; then
+`PBKDF2_SHA512`, `PBKDF2_SHA256` and `PBKDF2` (PBKDF2 with HMAC-SHA512/256/1, the `salt` text as salt, `hashcount`
+iterations, 192/128/64 bytes, base64), the older `SHA512_SALT`, `SHA256_SALT`, `SHA1_SALT`, `SHA1` and `MD5` digests, and
+plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again.
+So can users whose answers take more work to check than 1,500,000 PBKDF2-SHA512 iterations (PWM's `PBKDF2_SHA512` at
+500,000 `hashcount` is the most; SHA-256 and SHA-1 count four iterations per `hashcount`).
+
+**Timing and load.** The first time it's needed, the broker measures how long that hash takes on the DC. Every failed recovery answer
+(unknown or ineligible account, answers paused, wrong answers) is then answered no sooner than checking `QuestionsToAsk`
+answers of the most allowed cost would take there (with a margin), or the usual 3.5 seconds if that's longer, so the time
+never tells an account that may use questions from one that can't. Refusals hash nothing; they just wait. Real answers
+are checked in at most half as many slots as the DC has processors; when none frees up in time, the answers get the same
+refusal at the same time and the try doesn't count against the account, so a flood of requests can neither keep the DC's
+processors busy nor lock real users out. PWM's
+own "required" and "random" rules are replaced by `QuestionsToAsk` and the profile's `CorrectAnswersRequired`.
+
+**Better than PWM.** SHIP never writes PWM's format. It writes `ship1#` followed by the questions in clear and, for each
+answer, `HMAC-SHA256(pepper, PBKDF2-SHA512(answer, random salt, 210,000 iterations))`. Answers are normalized first
+(Unicode compatibility form, spaces collapsed, case folded), so "Elm  Street" and "elm street" match. The pepper is 32
+random bytes in `C:\ProgramData\SHIP Broker\answer-pepper.bin`, created on first use and encrypted like the mail password,
+so someone who can read the attribute (in a default AD every authenticated user can) can't test guesses offline. The
+trade-off:
+
+- Once a user saves answers in SHIP, **PWM can no longer check them**. That's fine because SHIP replaces PWM; don't run
+  both for recovery. Answers still in PWM's format keep working in SHIP, and My profile (and the end of a recovery that
+  used them) suggests saving them again.
+- The pepper belongs to this DC. If it's lost (rebuilt DC, or the folder discarded as untrusted, event 3001), answers saved
+  by SHIP stop working and users set them up again. Answers still in PWM's format aren't affected.
+
+**Make the attribute confidential.** By default every authenticated user can read `pwmResponseSet`, which helps guessing
+(PWM's hashes) and shows everyone's questions. Mark it confidential (bit 128 of `searchFlags`; PWM's schema sets `1`, so
+use `129`). This needs Schema Admins:
+
+```powershell
+$schema = (Get-ADRootDSE).schemaNamingContext
+Set-ADObject "CN=pwmResponseSet,$schema" -Replace @{ searchFlags = 129 }
+```
+
+Afterwards only accounts with full control or the "control access" right on the attribute can read it. The broker (SYSTEM
+on the DC) still can. If PWM keeps running for a while, its proxy account needs that right too, for example
+`dsacls "OU=People,DC=example,DC=com" /I:S /G "EXAMPLE\pwm-proxy:CA;pwmResponseSet;user"`.
+
+In Settings, **Security questions** refuses asking more questions than users set up, a shortest answer longer than the
+longest, or fewer listed questions than users must answer (unless they may write their own). **Check the answer key**
+says whether the pepper exists on this DC and when it was created.
+
+**Admins** see a "Questions set" or "Questions not set" chip on a user's page in the admin console, and can clear a user's
+answers there (with a recent sign-in), for example when they forgot them.
 
 ### Mail: sending codes and notices
 
@@ -227,14 +540,91 @@ The console is off until you name the AD group whose members may use it.
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts (members of groups like Domain Admins) from the console |
 
-Being in the group only opens the console. Every search, read and change runs as the signed-in admin, so each admin can do
+Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
 change and refusal.
 
+### People: finding colleagues
+
+Signed-in users search the directory by name, email address, job title and so on, and open a card with the person's
+details, photo, manager chain and direct reports. It replaces PWM's People Search.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns people search on for every signed-in user |
+| `SearchBases` | `[]` (the whole domain) | Distinguished names of the OUs to search, sub-OUs included. People outside them are never shown, not even as someone's manager |
+| `ExcludeDisabled` | `true` | Leaves out disabled accounts |
+| `ExcludeGroups` | `[]` | Groups (sAMAccountName or distinguished name) whose members never appear, nested membership included, for example service accounts. Membership through the primary group (`primaryGroupID`, which AD leaves out of `memberOf`) counts too. If a group can't be found, or the primary groups nested in it can't be worked out, searches are refused (events 9004, 9006) rather than show its members |
+| `ExcludeOus` | `[]` | Distinguished names of OUs whose accounts never appear, sub-OUs included |
+| `SearchAttributes` | `displayName`, `givenName`, `sn`, `mail`, `sAMAccountName`, `title`, `department`, `telephoneNumber`, `mobile` | Attributes the search box matches, anywhere in the value. Every word typed has to match one of them |
+| `MinQueryLength` | `2` | The fewest characters a search needs (in its longest word), so nobody lists the whole directory |
+| `MaxResults` | `100` | The most matches a search returns; broader searches ask people to type more |
+| `ResultFields` | job title, department, email, phone | What each search result shows under the name, in order, as `{ "Attribute": "title", "Label": "Job title" }` |
+| `DetailFields` | job title, department, company, office, email, phone, mobile phone | What a person's card shows, in order, written the same way |
+| `ShowPhotos` | `true` | Shows photos: `thumbnailPhoto` in lists and `jpegPhoto` on cards, falling back to the other one. Without a photo, people show their initials |
+| `ShowOrgChart` | `true` | Shows each person's manager chain up to the top (from `manager`) and their direct reports |
+
+What people can and can't see:
+
+- **Active Directory decides first.** Every search, card and photo is read as the signed-in user (S4U), never with the
+  broker's own rights. If a user can't read an attribute or an account in ADUC, SHIP doesn't show it either. The settings
+  above only narrow that further.
+- **Only listed attributes leave the broker.** The broker reads the name (`displayName`, or the object's own name) and the
+  attributes in `ResultFields` and `DetailFields`, and nothing else is ever sent to the portal. Group memberships are never
+  shown. Email addresses (`mail`) become email links and phone numbers (`telephoneNumber`, `mobile`, `homePhone`, `ipPhone`
+  and the like) call links.
+- **The search text stays out of filters and logs.** Searches only match the attributes in `SearchAttributes`, and the
+  text is escaped, so `*` and brackets are just characters. The built-in Administrator, Guest and krbtgt accounts never
+  appear. The Application log records whose card someone opened (by objectGUID), never what they typed or any attribute
+  values. Searches themselves are only logged at Debug level (who searched and how many people they found), because the
+  search box runs one as people type.
+- Excluding a group relies on users being able to read `memberOf`, which Authenticated Users can by default. Photos are
+  only sent to the signed-in user who asked, and the browser is told not to keep them.
+
+### EntraSignIn: sign in with Microsoft
+
+Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
+registration in your tenant; [entra.md](entra.md) walks through it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns Entra sign-in on. It also needs `TenantId` and `ClientId` |
+| `TenantId` | none | The directory (tenant) ID, a GUID. Only tokens issued by this tenant are accepted |
+| `ClientId` | none | The application (client) ID of SHIP's app registration, a GUID. Only tokens issued to this app are accepted |
+| `AccountMatching` | `OnPremisesSid` | How a token is tied to an AD account: `OnPremisesSid` (the synced objectSid in the `onprem_sid` claim), `OnPremisesSidOrUserPrincipalName` (the SID when the token has one, else the `upn` claim), or `UserPrincipalName` (the `upn` claim matched exactly to `userPrincipalName`; never `preferred_username`). **Matching by name lets a cloud-only Entra user with the same UPN as an unsynced AD account sign in as it**; it needs `AllowedGroups` and never reaches protected or SHIP admin accounts. See [entra.md](entra.md#how-accounts-are-matched) |
+| `AllowedGroups` | `[]` (everyone) | AD groups (sAMAccountName or distinguished name) whose members may sign in with Entra. Nested membership counts. Required when `AccountMatching` can match by name |
+| `RequireMfa` | `false` | Only accepts tokens whose `amr` claim contains `mfa`. Needs the `amr` optional claim; Conditional Access is the better place to require MFA, and this is a second check |
+
+**Network:** the DC needs outbound HTTPS (TCP 443) to `login.microsoftonline.com`. The broker fetches the tenant's signing
+keys from there (`/<tenant id>/v2.0/.well-known/openid-configuration` and the key set it names), keeps them for 12 hours,
+and fetches them again early, at most every 5 minutes, when a token is signed with a key it doesn't have yet. If Microsoft
+can't be reached it keeps using the keys it has; without any, Entra sign-ins fail (event 1104) and passwords keep working.
+
+How it's protected:
+
+- **The broker checks the token, not the portal.** The portal only passes on the ID token it got from Microsoft. The broker
+  verifies the RS256 signature against the tenant's keys, the issuer and `tid` against `TenantId`, the audience against
+  `ClientId`, the lifetime (2 minutes of clock skew, issued within the last 10 minutes), and the nonce. Guest and other
+  external accounts (tokens with an `idp` claim) are refused, and each token signs in once.
+- **Bound to one browser session.** The nonce is derived from the portal session the ticket will belong to, so a token
+  copied from somewhere can't open a session for anyone else, not even through a compromised portal.
+- **What Windows would check.** No password logon happens, so the broker refuses disabled, expired and locked-out accounts,
+  the built-in Administrator, Guest and krbtgt, and computer accounts itself, and sends people whose password has expired or
+  must be changed to change it. After 10 refused Entra sign-ins in 15 minutes an account is throttled (shared with password
+  sign-in). Logon hours and workstation restrictions don't apply.
+- **Names are weaker than SIDs.** A match by user principal name never signs in to a protected account (`adminCount=1` or
+  a member of a protected group, nested included) or a member of the SHIP admin group, and needs `AllowedGroups`.
+- **Recent sign-ins.** The session's sign-in time is the token's `auth_time`, so the admin console's
+  `ProtectedActionMaxSignInAge` applies to Entra sign-ins too. Signing in again for a protected action makes Microsoft ask
+  for credentials again. A token without `auth_time` never counts as recent.
+- Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
+  matched) and never contain the token.
+
 ## 6. Mail password
 
-The SMTP password is **not** in `policy.json`. Store it from an elevated PowerShell window on the DC, then send a test
-message:
+The SMTP password is **not** in `policy.json`. Set it in Settings (Mail, Password: Set or Change), then use **Send test
+email** there, which shows the mail server's error if it fails. Or store it from an elevated PowerShell window on the DC,
+then send a test message:
 
 ```powershell
 & "$env:ProgramFiles\SHIP Broker\ship-broker.exe" mail set-password
@@ -243,7 +633,17 @@ message:
 
 `set-password` asks for the password twice without showing it, encrypts it with DPAPI for this machine (plus SHIP's own
 entropy) and saves it as `mail-password.bin` in `C:\ProgramData\SHIP Broker`, readable only by SYSTEM and Administrators.
-The service picks up a new password on its next message; no restart needed. To remove it, delete that file. `mail test`
+The service picks up a new password on its next message; no restart needed. To remove it, use Clear in Settings or delete
+that file. Settings never shows the password, only whether one is set.
+
+The password is tied to the server it was entered for: a fingerprint of `Host`, the port, `Security` and `Username` is
+encrypted together with it in `mail-password.bin` (replaced in one step on every save), and the password is never sent
+anywhere else. So whoever can change the Mail settings can't point them at their own server and collect the stored
+password. Changing any
+of those four in Settings needs the password entered again in the same save. If they're changed in `policy.json` by hand,
+mail that needs the password stops (event 8008, and Send test email says why) until the password is entered again.
+Passwords stored before this check existed have no fingerprint, so enter the password once more after upgrading (an old
+`mail-password.endpoint` file is removed then). `mail test`
 sends a test message with the current `Mail` settings and prints the server's error if it fails.
 
 ## 7. Event IDs
@@ -261,6 +661,14 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1006 | Warning | Password change refused, with the reason |
 | 1007 | Warning | Windows refused the password change with an unexpected error |
 | 1008 | Error | The Windows (S4U) logon for an account resolved to a different account, so the request was refused. Usually another account's UPN equals `name@<AD DNS domain>` |
+| **1100s** | | **Sign in with Microsoft Entra ID** |
+| 1101 | Information | Signed in with Entra ID, with how the account was matched |
+| 1102 | Warning | Entra sign-in refused for an account (or an Entra UPN), with the reason (no matching AD account, account may not use SHIP, expired, locked out, password must be changed, protected account matched by name, not in `AllowedGroups`, no MFA, throttled) |
+| 1103 | Warning | An ID token was rejected, with the check it failed (signature, issuer, tenant, audience, lifetime, nonce, guest account, already used) |
+| 1104 | Error | The tenant's signing keys couldn't be fetched from `login.microsoftonline.com`, including the exception |
+| 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
+| 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
+| 1107 | Warning | At startup: `EntraSignIn` is turned on but its settings can't be used (for example name matching without `AllowedGroups`), so it stays off |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -268,13 +676,19 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
 | 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read) |
-| **3000s** | | **Service** |
+| **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |
 | 3003 | Error | The broker's certificate is missing from `LocalMachine\My`. Pair again |
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
-| 3006 | Error | `policy.json` can't be read; every feature that reads the policy refuses until it's fixed and the service restarted |
+| 3006 | Error | `policy.json` couldn't be read when the service started (for example not valid JSON); every feature that reads the policy refuses until the file is fixed (saving the fixed file is enough) |
+| 3101 | Information | `install-broker.ps1` installed the broker, with the version and who ran it |
+| 3102 | Information | `install-broker.ps1` upgraded the broker, with both versions and who ran it |
+| 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
+| 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
+| 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
+| 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators, or it couldn't be checked) and moved it aside, or couldn't move it and installed nothing; or a failed install left the service stopped and disabled because the folder it would run from isn't known to be trusted |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -282,8 +696,8 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 4004 | Error | Creating the account failed |
 | 4005 | Error | A step after creating the account failed; the account is being removed |
 | 4006 | Critical | A half-created account couldn't be removed. Delete it by hand |
-| 4008 | Warning | Creating an account had no clear answer from AD, but the account existed with this attempt's `adminDescription` marker, so it was removed |
 | 4007 | Error | Registration is enabled but its settings can't be used, with what's wrong |
+| 4008 | Warning | Creating an account had no clear answer from AD, but the account existed with this attempt's `adminDescription` marker, so it was removed |
 | **5000s** | | **Profile editing** |
 | 5001 | Information | A user changed their own attributes |
 | 5002 | Information | The broker wrote attributes with its own rights (`BrokerWritableAttributes`) |
@@ -293,40 +707,92 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 5006 | Warning | Active Directory refused a profile change, with its result code |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
-| 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account") |
+| 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |
 | 6003 | Error | Sending the code failed (the mail server refused) |
-| 6004 | Information | Code verified |
+| 6004 | Information | Code verified, with the recovery profile |
 | 6005 | Warning | Code refused |
-| 6006 | Information | Password reset through recovery |
+| 6006 | Information | Password reset through recovery, with how it was proven and the recovery profile |
 | 6007 | Warning | Reset refused, with the reason |
 | 6008 | Warning | Recovery is turned off or mail isn't configured |
 | 6009 | Error | Sending the reset notice failed |
 | 6010 | Error | The password was reset, but unlocking the account failed |
 | 6011 | Warning | Active Directory refused the new password, with its result code |
 | 6012 | Error | Looking up an account for recovery failed; it was refused like any other |
+| **6100s** | | **Security questions and recovery profiles** |
+| 6101 | Information | Security answers accepted during recovery, with the profile and the stored format (PWM or SHIP) |
+| 6102 | Warning | Security answers refused, with the reason (wrong answers, decoys for an unknown or ineligible account, paused, code needed first) |
+| 6103 | Warning | Answers for an account are paused after too many wrong ones; the recovery email is told |
+| 6104 | Information | A user saved their security questions |
+| 6105 | Warning | Saving security questions refused, with the reason (old sign-in, a broken rule, the store refused) |
+| 6106 | Information | The user can't write the answers attribute, so the broker wrote it on their own entry |
+| 6107 | Warning | A group a recovery profile names wasn't found, so recovery is refused for the accounts that profile (or an earlier one) would decide on |
+| 6108 | Error | A user's stored answers couldn't be read (damaged, or a format SHIP doesn't know) |
+| 6109 | Error | Sending the notice about wrong answers failed |
+| 6110 | Information | Security questions were shown during recovery: the account's own, or decoys and why |
+| 6111 | Warning | An admin couldn't clear a user's answers because the store refused |
+| 6112 | Error | The admin console couldn't read whether a user has answers |
+| 6113 | Warning | Active Directory refused writing the answers attribute, with its result code |
+| 6114 | Information | An admin used Check a user in Settings to see which recovery profile applies to an account |
+| 6115 | Error | Looking up the groups the recovery profiles name failed; recovery was refused like any other |
+| 6116 | Error | Reading or using an account's security answers during recovery failed (the store or the answer key); they were treated as not set up |
+| 6117 | Error | The answer key couldn't be read, so recovery showed questions picked without it, for every account alike |
+| 6118 | Warning | The forest's UPN suffixes couldn't be read, so names are matched with the AD DNS domain and the registration suffix only for now |
 | **7000s** | | **Directory admin console** |
-| 7001 | Information | An admin's change succeeded |
+| 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |
 | 7003 | Warning | Someone who isn't an admin (or with the console off) tried to use the console |
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| **8000s** | | **Settings (policy changes)** |
+| 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
+| 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
+| 8003 | Error | `policy.json` changed but can't be used, so the last good settings stay in effect, with what's wrong |
+| 8004 | Information | `policy.json` was changed outside Settings, and the new settings apply now |
+| 8005 | Information | An admin sent a test email from Settings |
+| 8006 | Warning | A test email failed, with the mail server's error |
+| 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
+| 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
+| **9000s** | | **People search** |
+| 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
+| 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
+| 9003 | Warning | A people request was refused because people search is turned off |
+| 9004 | Warning | A group in `ExcludeGroups` wasn't found (or the user can't read it), so the search was refused |
+| 9005 | Warning | A `SearchBases` entry wasn't found or the user can't read it; it was skipped |
+| 9006 | Warning | People search was refused because it couldn't work out which primary groups put accounts in an `ExcludeGroups` group (a group's SID can't be read, or more than 200 groups are nested in it) |
 
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 
 ## 8. Troubleshooting
 
+- **install-broker.ps1 is not the one this SHIP portal expects** or **ship-broker.exe doesn't match the expected SHA-256**:
+  nothing was installed. Either something between the DC and GitHub changed the download, or the release files were
+  replaced after your portal image was built. Try again; if it keeps happening, compare with `SHA256SUMS` and the
+  attestation on the release page before installing anything.
+- **The GitHub attestation didn't verify**: `gh` on the DC couldn't confirm the file was built by SHIP's release workflow.
+  If `gh` simply can't reach GitHub from the DC, run the command again with `-SkipAttestation` added.
+- **Couldn't download**: the DC can't reach github.com over HTTPS. Use the offline install in [section 2](#2-install-and-pair-the-broker).
+- **Installed and running, but hasn't connected**: the installer shows the broker's latest warning (usually event 3004).
+  Check the channel address and that the DC can reach the portal's channel port.
 - **Pairing failed: ... 403**: the command was already used, is older than 30 minutes, or a newer one was created. Create
   a new one on the setup page.
 - **The remote certificate is invalid**: the address reaches something other than this SHIP portal (or a different
   container instance). Check the host and port.
-- **A feature stays off after editing `policy.json`**: restart the service, then look for event 3006 (the file can't be read, so
-  every feature refuses until it's fixed), 2006 (a setting that can't be read or a misspelled setting name) or 4007 (registration
-  settings that can't be used).
+- **A feature stays off after editing `policy.json`**: look for event 8003 (the edit can't be used, so the last good
+  settings stay), 3006 (the file couldn't be read when the service started, so every feature refuses until it's fixed),
+  2006 (a setting that can't be read or a misspelled setting name) or 4007 (registration settings that can't be used).
+  Settings shows the same problem at the top of each section.
 - **mail test fails with a certificate error**: `Host` must match a name on the mail server's certificate, and the DC must
   trust its issuer.
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
   from the DC to the CA's CRL host (for Let's Encrypt, `*.lencr.org`). Don't pin certificates to work around it.
 - **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused).
+- **Users say their security answers don't work**: look for event 6102 (why they were refused), 6110 (whether they were
+  shown their own questions or decoys, and why) and 6108 (answers SHIP can't read, such as PWM's bcrypt format).
+- **Sign in with Microsoft fails**: event 1104 means the DC can't reach `login.microsoftonline.com`; 1103 usually means a
+  wrong `TenantId` or `ClientId` or a DC clock that's off; 1102 *no AD account matches its on-premises SID* means the
+  `onprem_sid` optional claim is missing from the app registration or the user isn't synced. [entra.md](entra.md#troubleshooting)
+  has more.
 - To pair with a different portal, run `enroll` again with a new command. To pair a different broker with the portal,
-  delete `broker.json` from the portal's config folder and restart the container (an admin option in the UI will replace this).
+  sign in as an admin and use Unpair in Settings (Broker); the page then shows a fresh setup code. If the broker can't be
+  reached to confirm you're an admin, delete `broker.json` from the portal's config folder and restart the container.

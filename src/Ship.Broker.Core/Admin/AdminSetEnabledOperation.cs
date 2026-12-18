@@ -19,7 +19,7 @@ public sealed class AdminSetEnabledOperation(AdminActions actions, IAdminDirecto
             (admin, user) => !input.Enabled && string.Equals(admin.Account.Sid, user.Summary.Sid, StringComparison.OrdinalIgnoreCase)
                 ? (AdminErrorCodes.SelfAction, "You can't disable your own account here.", "admin tried to disable their own account")
                 : null,
-            (admin, user, ct) => directory.SetEnabledAsync(admin.Account, user, input.Enabled, ct),
+            (admin, user, ct) => directory.SetEnabledAsync(admin.Account, user.Summary.Id, input.Enabled, ct),
             cancellationToken);
     }
 }

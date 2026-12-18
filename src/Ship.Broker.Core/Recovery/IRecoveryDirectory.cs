@@ -3,6 +3,14 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>Directory calls for forgotten passwords. They run with the broker's own rights, so the caller checks eligibility first.</summary>
 public interface IRecoveryDirectory
 {
+    /// <summary>
+    /// The UPN suffixes the lookups below treat as the directory's own (<see cref="DirectoryText.LoginName.LookupKey"/>):
+    /// the AD DNS domain, the forest's alternate UPN suffixes and the registration suffix. Decoy questions use the same
+    /// set, so they treat spellings of a name exactly as the lookup does. Never fails: if the forest's list can't be read,
+    /// the rest is returned.
+    /// </summary>
+    Task<IReadOnlyList<string>> GetUpnSuffixesAsync(CancellationToken cancellationToken);
+
     /// <summary>Finds a user by sAMAccountName or userPrincipalName, like <see cref="IAccountDirectory.FindByLoginAsync"/>.</summary>
     Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken);
 
@@ -13,4 +21,7 @@ public interface IRecoveryDirectory
 
     /// <summary>Clears a lockout.</summary>
     Task UnlockAsync(DirectoryAccount account, CancellationToken cancellationToken);
+
+    /// <summary>The SID of a group named by sAMAccountName or distinguished name (from a recovery profile), or null when there's no such group.</summary>
+    Task<string?> FindGroupSidAsync(string group, CancellationToken cancellationToken);
 }

@@ -22,6 +22,7 @@ internal static partial class BrokerChannelSetup
         builder.Services.AddSingleton<EnrollmentService>();
         builder.Services.AddSingleton<SetupCodeService>();
         builder.Services.AddSingleton<BrokerHub>();
+        builder.Services.AddSingleton(BrokerRelease.FromConfiguration(builder.Configuration));
 
         var address = hosting.GetListenAddress();
         builder.WebHost.ConfigureKestrel(kestrel =>
@@ -118,7 +119,8 @@ internal static partial class BrokerChannelSetup
             }
 
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await hub.RunConnectionAsync(socket, context.RequestAborted);
+            // Trust is checked again when the hello arrives: an unpair in between must not let this broker back in.
+            await hub.RunConnectionAsync(socket, context.RequestAborted, () => trust.IsTrusted(fingerprint));
             return Results.Empty;
         });
 

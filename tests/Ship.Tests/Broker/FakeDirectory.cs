@@ -1,4 +1,5 @@
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -32,19 +33,38 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     /// <summary>Makes password checks slow, like a real DC, so concurrent attempts overlap.</summary>
     public TimeSpan CheckDelay { get; set; }
 
+    // The known accounts, plus enabled accounts self-registration created (so they can sign in, in the dev harness too).
+    private IEnumerable<DirectoryAccount> SignInAccounts() => _accounts.Concat(Registered.Values.Where(registered => registered.Enabled).Select(registered => registered.Account));
+
     public void Replace(DirectoryAccount account)
     {
         _accounts.RemoveAll(existing => existing.Sid == account.Sid);
         _accounts.Add(account);
     }
 
-    public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
-        Task.FromResult(_accounts.SingleOrDefault(account =>
+    /// <summary>Like a DC: the AD DNS domain differs from the UPN suffix the accounts use, which is an alternate UPN suffix.</summary>
+    public const string DnsDomain = "corp.example.test";
+
+    public static readonly IReadOnlyList<string> UpnSuffixes = [DnsDomain, "example.test"];
+
+    // As in ActiveDirectory: the sAMAccountName, the UPN, or the name before a suffix the directory knows; when that finds
+    // two accounts, the one whose UPN is exactly the login wins.
+    public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken)
+    {
+        var matches = SignInAccounts().Where(account =>
             string.Equals(account.SamAccountName, login, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase)));
+            string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(account.SamAccountName, LoginName.LookupKey(login, UpnSuffixes), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count > 1)
+        {
+            matches = [.. matches.Where(account => string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase))];
+        }
+
+        return Task.FromResult(matches.Count == 1 ? matches[0] : null);
+    }
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
-        Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));
+        Task.FromResult(SignInAccounts().SingleOrDefault(account => account.Sid == sid));
 
     public async Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
     {
@@ -54,7 +74,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
             await Task.Delay(CheckDelay, cancellationToken);
         }
 
-        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
+        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : RegisteredPassword(account.Sid) ?? Password;
         return password != expected || !account.IsEnabled ? PasswordCheckOutcome.Invalid
             : account.Sid == Expired.Sid && changed is null ? PasswordCheckOutcome.ChangeRequired
             : PasswordCheckOutcome.Valid;
@@ -68,7 +88,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     public Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _passwordChecks);
-        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
+        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : RegisteredPassword(account.Sid) ?? Password;
         if (currentPassword != expected || !account.IsEnabled)
         {
             return Task.FromResult(PasswordChangeOutcome.WrongCurrentPassword);

@@ -1,0 +1,103 @@
+@using System.Text.Json.Nodes
+@* A list of groups of settings (for example recovery profiles): one card per item, each with its own settings, to add,
+   remove and reorder. *@
+
+<div class="ship-setting-list">
+    <MudText Typo="Typo.body1" Class="ship-setting-label">@Field.Label</MudText>
+    @if (Items.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">None yet.</MudText>
+    }
+
+    @for (var i = 0; i < Items.Count; i++)
+    {
+        var index = i;
+        if (Items[index] is not JsonObject item)
+        {
+            continue;
+        }
+
+        <MudPaper Outlined="true" Class="ship-setting-item" @key="item">
+            <div class="ship-setting-item-head">
+                <MudText Typo="Typo.subtitle2">@TitleOf(item, index)</MudText>
+                @if (!State.Disabled)
+                {
+                    <div>
+                        <MudIconButton Icon="@Icons.Material.Outlined.ArrowUpward" Size="Size.Small" Disabled="index == 0"
+                                       OnClick="() => Move(index, -1)" aria-label="@($"Move {TitleOf(item, index)} up")" />
+                        <MudIconButton Icon="@Icons.Material.Outlined.ArrowDownward" Size="Size.Small" Disabled="index == Items.Count - 1"
+                                       OnClick="() => Move(index, 1)" aria-label="@($"Move {TitleOf(item, index)} down")" />
+                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Color="Color.Error"
+                                       OnClick="() => Remove(index)" aria-label="@($"Remove {TitleOf(item, index)}")" />
+                    </div>
+                }
+            </div>
+            <SettingsFields Fields="Field.Fields ?? []" Values="item" Path="@($"{Path}[{index}]")" />
+        </MudPaper>
+    }
+
+    @if (!State.Disabled)
+    {
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="Add">Add</MudButton>
+    }
+
+    @if (Error is not null)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block mt-1">@Error</MudText>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingField Field { get; set; } = default!;
+
+    /// <summary>The list itself; edits change it in place.</summary>
+    [Parameter, EditorRequired]
+    public JsonArray Items { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Path { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    // The first text setting (usually a name) labels each item.
+    private string TitleOf(JsonObject item, int index) =>
+        Field.Fields?.FirstOrDefault(field => field.Kind == SettingKind.Text) is { } name && SettingValueText.Text(item[name.Key]) is { Length: > 0 } text
+            ? text
+            : $"Item {index + 1}";
+
+    private void Add()
+    {
+        Items.Add(SettingValueText.NewItem(Field.Fields ?? []));
+        Changed();
+    }
+
+    private void Remove(int index)
+    {
+        Items.RemoveAt(index);
+        Changed();
+    }
+
+    private void Move(int index, int by)
+    {
+        var item = Items[index];
+        Items.RemoveAt(index);
+        Items.Insert(index + by, item);
+        Changed();
+    }
+
+    // Paths of items move with them, so the broker's old messages no longer point at the right place.
+    private void Changed()
+    {
+        foreach (var key in State.ServerErrors.Keys.Where(key => key.StartsWith(Path, StringComparison.Ordinal)).ToList())
+        {
+            State.ServerErrors.Remove(key);
+        }
+
+        State.NotifyChanged(Path);
+    }
+}

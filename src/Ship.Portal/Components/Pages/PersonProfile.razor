@@ -1,0 +1,220 @@
+@page "/people/{Id:guid}"
+@attribute [Authorize]
+@using Ship.Portal.People
+@inject PeopleClient People
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+
+<PageTitle>@(Details?.Person.Name ?? "Person") · People · SHIP</PageTitle>
+
+<MudButton Href="/people" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">People</MudButton>
+
+@if (_notFound)
+{
+    <div class="ship-narrow">
+        <MudPaper Outlined="true" Class="pa-8 mt-6 ship-people-state">
+            <MudIcon Icon="@Icons.Material.Outlined.PersonOff" Size="Size.Large" Color="Color.Default" />
+            <MudText Typo="Typo.h5" HtmlTag="h1" Class="mt-3 mb-2">Person not found</MudText>
+            <MudText Class="mud-text-secondary mb-6">They may have left, or their entry isn't one you can see.</MudText>
+            <MudButton Href="/people" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search">Search people</MudButton>
+        </MudPaper>
+    </div>
+}
+else if (_disabled)
+{
+    <div class="ship-narrow">
+        <MudPaper Outlined="true" Class="pa-8 mt-6 ship-people-state">
+            <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Large" Color="Color.Default" />
+            <MudText Typo="Typo.h5" HtmlTag="h1" Class="mt-3 mb-2">People search is turned off</MudText>
+            <MudText Class="mud-text-secondary mb-6">An administrator can turn it on in the SHIP broker's policy on the domain controller.</MudText>
+            <MudButton Href="/" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Home">Back to start</MudButton>
+        </MudPaper>
+    </div>
+}
+else if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
+}
+else if (Details is not { } details)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading…</MudText>
+    </MudStack>
+}
+else
+{
+    <MudPaper Class="ship-people-hero pa-6 mb-4" Outlined="true">
+        <div class="ship-people-hero-row">
+            <PersonAvatar Id="details.Person.Id" Name="@details.Person.Name" ShowPhoto="ShowPhotos" Size="lg" />
+            <div class="ship-people-hero-text">
+                <MudText Typo="Typo.h4" HtmlTag="h1">@details.Person.Name</MudText>
+                @if (JobLine is { Length: > 0 } job)
+                {
+                    <MudText Class="mud-text-secondary">@job</MudText>
+                }
+                @if (Contacts.Count > 0)
+                {
+                    <div class="ship-people-actions">
+                        @foreach (var (label, value, href, kind) in Contacts)
+                        {
+                            <MudButton Href="@href" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@PeopleLinks.IconOf(kind)" aria-label="@($"{label}: {value}")">@label</MudButton>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </MudPaper>
+
+    <MudGrid Spacing="3">
+        <MudItem xs="12" md="@(ShowOrgChart ? 6 : 12)">
+            <MudPaper Class="pa-6 ship-card" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Details</MudText>
+                @if (details.Fields.Count == 0)
+                {
+                    <MudText Class="mud-text-secondary">There are no details you can see for this person.</MudText>
+                }
+                else
+                {
+                    <dl class="ship-details ship-people-details">
+                        @foreach (var field in details.Fields)
+                        {
+                            <dt>@field.Label</dt>
+                            <dd>
+                                @foreach (var value in field.Values)
+                                {
+                                    <div>
+                                        @if (PeopleLinks.For(field.Kind, value) is { } href)
+                                        {
+                                            <a href="@href">@value</a>
+                                        }
+                                        else
+                                        {
+                                            @value
+                                        }
+                                    </div>
+                                }
+                            </dd>
+                        }
+                    </dl>
+                }
+            </MudPaper>
+        </MudItem>
+
+        @if (ShowOrgChart)
+        {
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-6 ship-card" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Org chart</MudText>
+                    @if (details.Managers.Count == 0 && details.DirectReports.Count == 0)
+                    {
+                        <MudText Class="mud-text-secondary">No manager or direct reports are listed for this person.</MudText>
+                    }
+                    else
+                    {
+                        <ol class="ship-org-chain" aria-label="Reporting line, from the top">
+                            @foreach (var manager in details.Managers.Reverse())
+                            {
+                                <li><PersonTile @key="manager.Id" Person="manager" ShowPhoto="ShowPhotos" Compact="true" /></li>
+                            }
+                            <li aria-current="true"><PersonTile Person="details.Person" ShowPhoto="ShowPhotos" Compact="true" Current="true" /></li>
+                        </ol>
+                        @if (details.DirectReports.Count > 0)
+                        {
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mt-4 mb-2">Direct reports (@details.DirectReports.Count)</MudText>
+                            <ul class="ship-org-reports">
+                                @foreach (var report in details.DirectReports)
+                                {
+                                    <li><PersonTile @key="report.Id" Person="report" ShowPhoto="ShowPhotos" Compact="true" /></li>
+                                }
+                            </ul>
+                        }
+                    }
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+}
+
+@code {
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+
+    // Read while prerendering and handed to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public PersonDetails? Details { get; set; }
+
+    [PersistentState]
+    public PeopleOptions? Options { get; set; }
+
+    private bool _notFound;
+    private bool _disabled;
+    private string? _error;
+
+    private bool ShowPhotos => Options?.ShowPhotos == true;
+
+    private bool ShowOrgChart => Options?.ShowOrgChart == true;
+
+    // The text fields from the result card (job title, department) under the name.
+    private string JobLine => string.Join(" · ", Details?.Person.Fields.Where(item => item.Kind == PersonFieldKind.Text).SelectMany(item => item.Values) ?? []);
+
+    private List<(string Label, string Value, string Href, PersonFieldKind Kind)> Contacts =>
+        [.. (Details?.Fields ?? [])
+            .Where(item => item.Kind != PersonFieldKind.Text)
+            .SelectMany(item => item.Values.Select(value => (item.Label, Value: value, Href: PeopleLinks.For(item.Kind, value), item.Kind)))
+            .Where(contact => contact.Href is not null)
+            .Select(contact => (contact.Label, contact.Value, contact.Href!, contact.Kind))];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Details?.Person.Id == Id)
+        {
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var id = Id;
+        Details = null;
+        _notFound = false;
+        _disabled = false;
+        _error = null;
+        var user = (await AuthenticationState).User;
+        Options ??= (await People.GetOptionsAsync(user, CancellationToken.None)).Value;
+        var result = await People.GetAsync(user, id, CancellationToken.None);
+        if (id != Id)
+        {
+            // The page moved on to another person while this lookup ran.
+            return;
+        }
+
+        switch (result.ErrorCode)
+        {
+            case null:
+                Details = result.Value;
+                return;
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+                return;
+            case PeopleErrorCodes.NotFound:
+                _notFound = true;
+                return;
+            case PeopleErrorCodes.Disabled:
+                People.Forget(user);
+                _disabled = true;
+                return;
+            default:
+                _error = PeopleClient.Explain(result);
+                return;
+        }
+    }
+}

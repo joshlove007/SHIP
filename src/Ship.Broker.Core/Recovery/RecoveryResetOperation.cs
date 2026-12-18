@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -8,13 +7,16 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>
 /// <see cref="RecoveryOperations.Reset"/>: with a valid reset token, checks the account is still eligible and sets the
 /// new password using the broker's own rights. The token works once; it survives only a password the domain rejected.
+/// Unlocking and the notice follow the account's recovery profile.
 /// </summary>
 public sealed partial class RecoveryResetOperation(
     RecoveryCoordinator recovery,
     IRecoveryDirectory directory,
-    IOptions<RecoveryPolicy> policy,
+    RecoveryProfiles profiles,
+    RecoveryProgress progress,
     RecoveryThrottle throttle,
     ResetTokenService tokens,
+    Questions.SecurityQuestions questions,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
 {
     public const string InvalidTokenMessage = "This reset has expired or was already used. Start again to get a new code.";
@@ -46,7 +48,8 @@ public sealed partial class RecoveryResetOperation(
         {
             var candidate = await directory.FindRecoveryAccountBySidAsync(grant.Sid, cancellationToken);
             var name = candidate?.Account.SamAccountName ?? grant.Sid;
-            if (RecoveryEligibility.Refusal(candidate, policy.Value) is { } reason)
+            var match = await profiles.MatchAsync(candidate, cancellationToken);
+            if (match.Refusal is { } reason)
             {
                 tokens.Spend(grant);
                 spent = true;
@@ -55,6 +58,20 @@ public sealed partial class RecoveryResetOperation(
             }
 
             var account = candidate!.Account;
+            var profile = match.Profile!;
+
+            // The token says what was proven to get it; the profile may have changed since (another profile now matches, or
+            // its requirements were raised). Those proofs must still be enough on their own, or recovery starts over.
+            var answersSuffice = profile.AnswersSuffice(grant.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
+            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false) != RecoveryStep.Done)
+            {
+                tokens.Spend(grant);
+                spent = true;
+                progress.Clear(input.PortalSessionId, account.Sid);
+                LogResetRefused(logger, name, $"recovery profile '{profile.Name}' now asks for more than was proven for this reset");
+                return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidToken, InvalidTokenMessage);
+            }
+
             if (!throttle.TryReserveAttempt(account.Sid))
             {
                 LogResetRefused(logger, name, "throttled after repeated attempts");
@@ -85,8 +102,10 @@ public sealed partial class RecoveryResetOperation(
             tokens.Spend(grant);
             spent = true;
             throttle.Reset(account.Sid);
+            var proven = progress.Get(input.PortalSessionId, account.Sid);
+            progress.Clear(input.PortalSessionId, account.Sid);
             var unlocked = false;
-            if (policy.Value.UnlockOnReset)
+            if (profile.UnlockOnReset)
             {
                 try
                 {
@@ -101,13 +120,20 @@ public sealed partial class RecoveryResetOperation(
                 }
             }
 
-            LogPasswordReset(logger, name, unlocked ? " (any lockout cleared)" : string.Empty);
-            if (policy.Value.NotifyOnReset)
+            var how = (grant.EmailProven, grant.QuestionsProven) switch
             {
-                _ = recovery.SendInBackground(RecoveryMail.ResetNotice(candidate, recovery.UtcNow()), name, isCode: false);
+                (true, true) => "using a code sent to this address and the account's security questions",
+                (true, false) => "using a code sent to this address",
+                (false, true) => "using the account's security questions",
+                _ => "through password recovery",
+            };
+            LogPasswordReset(logger, name, how, profile.Name, unlocked ? " Any lockout was cleared." : string.Empty);
+            if (profile.NotifyOnReset && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
+            {
+                _ = recovery.SendInBackground(RecoveryMail.ResetNotice(candidate, recovery.UtcNow(), how), name, isCode: false);
             }
 
-            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName));
+            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers));
         }
         finally
         {
@@ -118,8 +144,8 @@ public sealed partial class RecoveryResetOperation(
         }
     }
 
-    [LoggerMessage(EventId = 6006, Level = LogLevel.Information, Message = "Password of {Account} reset through recovery{Unlocked}.")]
-    private static partial void LogPasswordReset(ILogger logger, string account, string unlocked);
+    [LoggerMessage(EventId = 6006, Level = LogLevel.Information, Message = "Password of {Account} reset through recovery {How} (recovery profile '{Profile}').{Unlocked}")]
+    private static partial void LogPasswordReset(ILogger logger, string account, string how, string profile, string unlocked);
 
     [LoggerMessage(EventId = 6007, Level = LogLevel.Warning, Message = "Password reset through recovery refused for {Account}: {Reason}.")]
     private static partial void LogResetRefused(ILogger logger, string account, string reason);

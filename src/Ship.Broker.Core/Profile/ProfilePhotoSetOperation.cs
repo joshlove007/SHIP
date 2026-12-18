@@ -8,7 +8,7 @@ namespace Ship.Broker.Core.Profile;
 
 /// <summary><see cref="ProfileOperations.SetPhoto"/>: replaces the signed-in user's photo and thumbnail after checking both are real JPEGs.</summary>
 public sealed partial class ProfilePhotoSetOperation(
-    SessionResolver sessions, ProfileWriter writer, IOptions<ProfilePolicy> policy, ILogger<ProfilePhotoSetOperation> logger) : IBrokerOperation
+    SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfilePhotoSetOperation> logger) : IBrokerOperation
 {
     public string Name => ProfileOperations.SetPhoto;
 
@@ -24,7 +24,7 @@ public sealed partial class ProfilePhotoSetOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        if (!policy.Value.PhotoEnabled)
+        if (!policy.CurrentValue.PhotoEnabled)
         {
             return ProfileResponses.PhotoDisabled(request);
         }

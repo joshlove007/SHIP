@@ -104,8 +104,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
+          # "latest" is the newest release (see release.yml); main gets its own tag.
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=main,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=ref,event=pr
           labels: |

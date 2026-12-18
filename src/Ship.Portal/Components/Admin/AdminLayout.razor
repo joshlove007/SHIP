@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @layout MainLayout
 @inject AdminClient Admin
+@inject BrokerHub Hub
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 
@@ -33,6 +34,7 @@
                 }
             </nav>
         </div>
+        <BrokerUpdateNotice Hello="@Hub.Status.Hello" Class="mb-4" />
         <CascadingValue Value="_capabilities">
             @Body
         </CascadingValue>

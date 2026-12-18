@@ -16,7 +16,8 @@ namespace Ship.Broker.Core.Recovery;
 public sealed class ResetTokenService
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
-    private const string Prefix = "r1.";
+    // r3 tokens carry the proofs, with how many answers were right; older tokens can't be checked against the profile and are refused.
+    private const string Prefix = "r3.";
     private const int MaxTokenLength = 2048;
     internal const int MaxTracked = 100_000;
 
@@ -33,7 +34,9 @@ public sealed class ResetTokenService
         _timeProvider = timeProvider;
     }
 
-    public (string Token, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId)
+    /// <param name="emailProven">The account proved it reads its recovery email (an emailed code).</param>
+    /// <param name="correctAnswers">How many of its security answers the account got right (0: none were checked).</param>
+    public (string Token, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId, bool emailProven, int correctAnswers)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
@@ -43,7 +46,9 @@ public sealed class ResetTokenService
             Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)),
             now.ToUnixTimeSeconds(),
             (now + Lifetime).ToUnixTimeSeconds(),
-            Base64Url.EncodeToString(HashSession(portalSessionId)));
+            Base64Url.EncodeToString(HashSession(portalSessionId)),
+            emailProven,
+            Math.Max(0, correctAnswers));
         var body = Prefix + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(wire, ChannelProtocol.JsonOptions));
         return (body + "." + Base64Url.EncodeToString(Sign(body)), DateTimeOffset.FromUnixTimeSeconds(wire.Exp));
     }
@@ -137,7 +142,7 @@ public sealed class ResetTokenService
         var now = _timeProvider.GetUtcNow();
         var issued = DateTimeOffset.FromUnixTimeSeconds(wire.Iat);
         var expires = DateTimeOffset.FromUnixTimeSeconds(wire.Exp);
-        return expires <= now || issued > now + ReplayGuard.AllowedClockSkew ? null : new ResetGrant(wire.Sid, wire.Jti, expires);
+        return expires <= now || issued > now + ReplayGuard.AllowedClockSkew ? null : new ResetGrant(wire.Sid, wire.Jti, expires, wire.Email, Math.Max(0, wire.Correct));
     }
 
     private byte[] Sign(string body) => HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes(body));
@@ -155,5 +160,5 @@ public sealed class ResetTokenService
         return _claimed.Count < MaxTracked;
     }
 
-    private sealed record Wire(string Sid, string Jti, long Iat, long Exp, string Psh);
+    private sealed record Wire(string Sid, string Jti, long Iat, long Exp, string Psh, bool Email, int Correct);
 }

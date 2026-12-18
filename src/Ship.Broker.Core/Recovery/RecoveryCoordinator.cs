@@ -1,13 +1,15 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Recovery;
 
-/// <summary>What the three recovery operations share: the availability check, the timing floor and sending mail.</summary>
+/// <summary>What the recovery operations share: the availability check, the timing floor and sending mail.</summary>
 public sealed partial class RecoveryCoordinator(
-    IOptions<RecoveryPolicy> policy,
+    IOptionsMonitor<RecoveryPolicy> policy,
+    IOptionsMonitor<SecurityQuestionsPolicy> questionsPolicy,
     IBrokerMailer mailer,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
@@ -21,8 +23,12 @@ public sealed partial class RecoveryCoordinator(
     public BrokerResponse? RefuseIfUnavailable(BrokerRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var reason = !policy.Value.Enabled ? "it is turned off in the broker policy"
-            : !mailer.IsConfigured ? "mail isn't configured on the broker"
+        // Recovery depends on both sections, so either one being refused fails every recovery request here, before any
+        // account is looked up: the same failure whoever asks. (Mail that can't be used counts as not configured.)
+        var current = policy.CurrentValue;
+        _ = questionsPolicy.CurrentValue;
+        var reason = !current.Enabled ? "it is turned off in the broker policy"
+            : !mailer.IsConfigured && !WorksWithoutMail(current) ? "mail isn't configured on the broker"
             : null;
         if (reason is null)
         {
@@ -33,31 +39,58 @@ public sealed partial class RecoveryCoordinator(
         return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.Unavailable, UnavailableMessage);
     }
 
+    /// <summary>Whether any profile emails codes (and mail works). Says nothing about any one account.</summary>
+    public bool CodeOffered => mailer.IsConfigured && policy.CurrentValue.AllProfiles.Any(profile => profile.EmailCode != RecoveryMethodUse.Off);
+
+    /// <summary>Whether any profile lets an account start with security questions. Says nothing about any one account.</summary>
+    public bool QuestionsOffered => questionsPolicy.CurrentValue.Enabled &&
+        policy.CurrentValue.AllProfiles.Any(profile => profile.SecurityQuestions != RecoveryMethodUse.Off && profile.EmailCode != RecoveryMethodUse.Required);
+
     public long Now() => timeProvider.GetTimestamp();
 
     public DateTimeOffset UtcNow() => timeProvider.GetUtcNow();
 
     /// <summary>Waits until <see cref="BrokerOperationOptions.MinimumFailureDuration"/> has passed since <paramref name="started"/>.</summary>
-    public async Task HoldUntilFloorAsync(long started, CancellationToken cancellationToken)
+    public Task HoldUntilFloorAsync(long started, CancellationToken cancellationToken) =>
+        HoldUntilFloorAsync(started, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Waits until the floor, or <paramref name="atLeast"/> if that's longer, has passed since <paramref name="started"/>.</summary>
+    public async Task HoldUntilFloorAsync(long started, TimeSpan atLeast, CancellationToken cancellationToken)
     {
-        var remaining = options.MinimumFailureDuration - timeProvider.GetElapsedTime(started);
+        var remaining = TimeLeft(started, atLeast);
         if (remaining > TimeSpan.Zero)
         {
             await Task.Delay(remaining, timeProvider, cancellationToken);
         }
     }
 
+    /// <summary>How long until the floor (or <paramref name="atLeast"/>, if longer) has passed since <paramref name="started"/>.</summary>
+    public TimeSpan TimeLeft(long started, TimeSpan atLeast) =>
+        (atLeast > options.MinimumFailureDuration ? atLeast : options.MinimumFailureDuration) - timeProvider.GetElapsedTime(started);
+
     /// <summary>
     /// Sends in the background, so how long the mail server takes never shows in the broker's answer (that would tell
     /// an eligible account from an unknown one). Failures go to the event log.
     /// </summary>
     public Task SendInBackground(BrokerMail mail, string account, bool isCode) =>
+        mailer.IsConfigured ? Send(mail, account, isCode ? MailKind.Code : MailKind.ResetNotice) : Task.CompletedTask;
+
+    /// <summary>Tells the recovery address that answers are paused after too many wrong ones, in the background like the rest.</summary>
+    public Task SendLockoutNoticeInBackground(BrokerMail mail, string account) =>
+        mailer.IsConfigured ? Send(mail, account, MailKind.LockoutNotice) : Task.CompletedTask;
+
+    // Without mail some profiles still work, with security questions alone.
+    private bool WorksWithoutMail(RecoveryPolicy current) =>
+        questionsPolicy.CurrentValue.Enabled &&
+        current.AllProfiles.Any(profile => profile.Next(false, false, emailPossible: false, questionsPossible: true) != RecoveryStep.Impossible);
+
+    private Task Send(BrokerMail mail, string account, MailKind kind) =>
         Task.Run(async () =>
         {
             try
             {
                 await mailer.SendAsync(mail, CancellationToken.None);
-                if (isCode)
+                if (kind == MailKind.Code)
                 {
                     LogCodeSent(logger, account);
                 }
@@ -66,13 +99,17 @@ public sealed partial class RecoveryCoordinator(
             catch (Exception ex)
 #pragma warning restore CA1031
             {
-                if (isCode)
+                switch (kind)
                 {
-                    LogCodeSendFailed(logger, ex, account);
-                }
-                else
-                {
-                    LogNoticeSendFailed(logger, ex, account);
+                    case MailKind.Code:
+                        LogCodeSendFailed(logger, ex, account);
+                        break;
+                    case MailKind.ResetNotice:
+                        LogNoticeSendFailed(logger, ex, account);
+                        break;
+                    default:
+                        LogLockoutNoticeSendFailed(logger, ex, account);
+                        break;
                 }
             }
         });
@@ -111,4 +148,14 @@ public sealed partial class RecoveryCoordinator(
 
     [LoggerMessage(EventId = 6009, Level = LogLevel.Error, Message = "Sending the password reset notice to the recovery email of {Account} failed.")]
     private static partial void LogNoticeSendFailed(ILogger logger, Exception exception, string account);
+
+    [LoggerMessage(EventId = 6109, Level = LogLevel.Error, Message = "Sending the notice about wrong security answers to the recovery email of {Account} failed.")]
+    private static partial void LogLockoutNoticeSendFailed(ILogger logger, Exception exception, string account);
+
+    private enum MailKind
+    {
+        Code,
+        ResetNotice,
+        LockoutNotice,
+    }
 }

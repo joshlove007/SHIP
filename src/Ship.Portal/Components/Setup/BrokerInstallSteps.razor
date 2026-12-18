@@ -1,0 +1,83 @@
+@* Step 3 of setup: how to get the broker onto the domain controller and pair it. One command for portals built from a
+   release (they know which broker belongs to them), the manual steps otherwise. *@
+@inject BrokerRelease Release
+
+@if (Release.IsConfigured)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        On the domain controller, open PowerShell with <b>Run as administrator</b> and paste this. It downloads SHIP broker
+        @Release.Version from <code>github.com/@Release.Repository</code>, checks it against the hash this portal expects,
+        installs the service and pairs it. It works once and expires in @Minutes minutes.
+    </MudText>
+    <CommandBlock Command="@Release.InstallCommand(Token)" CopyLabel="Copy install command" />
+    <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-3" OnClick="() => _showManual = !_showManual"
+               EndIcon="@(_showManual ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+               aria-expanded="@(_showManual ? "true" : "false")">
+        @(_showManual ? "Hide manual steps" : "Show manual steps")
+    </MudButton>
+    @if (_showManual)
+    {
+        @ManualSteps
+    }
+}
+else
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
+        This portal wasn't built from a SHIP release (it's a development or CI build), so it doesn't know which broker
+        belongs to it and can't offer the one-paste installer. Install the broker by hand instead.
+    </MudAlert>
+    @ManualSteps
+}
+
+@code {
+    private const string InstallServiceCommand = """
+        $dir = "$env:ProgramFiles\SHIP Broker"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Copy-Item .\ship-broker.exe $dir -Force
+        New-Service -Name 'SHIP Broker' -BinaryPathName "`"$dir\ship-broker.exe`"" -DisplayName 'SHIP Broker' `
+            -Description 'Performs directory changes for the SHIP portal after verifying the requester.' -StartupType Automatic
+        sc.exe config 'SHIP Broker' start= delayed-auto | Out-Null
+        sc.exe failure 'SHIP Broker' reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
+        """;
+
+    /// <summary>The pairing token from <see cref="EnrollmentService"/>.</summary>
+    [Parameter, EditorRequired]
+    public string Token { get; set; } = default!;
+
+    private bool _showManual;
+
+    private static int Minutes => (int)EnrollmentService.CodeLifetime.TotalMinutes;
+
+    private string PairCommand => $"& \"$env:ProgramFiles\\SHIP Broker\\ship-broker.exe\" enroll {Token}\nStart-Service 'SHIP Broker'";
+
+    private string CiRunsUrl => $"https://github.com/{Release.Repository}/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush";
+
+    private RenderFragment ManualSteps => @<ol class="ship-manual-steps mt-3">
+        <li>
+            @if (Release.IsConfigured)
+            {
+                <MudText Typo="Typo.body2">
+                    Download <code>ship-broker.exe</code> from the
+                    <MudLink Href="@Release.ReleasePage.AbsoluteUri" Target="_blank" Typo="Typo.body2">SHIP @Release.Version release</MudLink>
+                    and check that <code>Get-FileHash .\ship-broker.exe</code> shows <code class="ship-hash">@Release.Sha256.ToUpperInvariant()</code>.
+                </MudText>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2">
+                    Download the <code>ship-broker-win-x64</code> artifact from the latest successful
+                    <MudLink Href="@CiRunsUrl" Target="_blank" Typo="Typo.body2">CI run for main</MudLink>.
+                    Never install a broker built from a pull request or a fork: it runs as LocalSystem on your domain controller.
+                </MudText>
+            }
+        </li>
+        <li>
+            <MudText Typo="Typo.body2" Class="mb-2">In an elevated PowerShell window, in the folder with the download, install the service:</MudText>
+            <CommandBlock Command="@InstallServiceCommand" CopyLabel="Copy service commands" />
+        </li>
+        <li>
+            <MudText Typo="Typo.body2" Class="mb-2">Pair it and start it. This works once and expires in @Minutes minutes.</MudText>
+            <CommandBlock Command="@PairCommand" CopyLabel="Copy pairing command" />
+        </li>
+    </ol>;
+}

@@ -1,63 +1,33 @@
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
+using Ship.Broker.Core.Mail;
 
 namespace Ship.Broker;
 
 /// <summary>
-/// The SMTP password, encrypted with DPAPI for this machine (plus SHIP's own entropy) in a file only SYSTEM and
-/// Administrators can read. DPAPI's machine scope alone would let any local process decrypt it; the file's permissions
-/// are what keep it to the service and admins.
+/// The SMTP password file, <c>mail-password.bin</c>: the password and the fingerprint of the server it's for, encrypted
+/// together with DPAPI for this machine (plus SHIP's own entropy), in a file only SYSTEM and Administrators can read. DPAPI's
+/// machine scope alone would let any local process decrypt it; the file's permissions are what keep it to the service and
+/// admins. The format and the one-step replacement are in <see cref="MailPasswordFile"/>.
 /// </summary>
-internal static class MailPassword
+internal sealed class MailPassword : IMailPasswordProtection
 {
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, "mail-password.bin");
 
     private static readonly byte[] Entropy = "SHIP Broker SMTP password v1"u8.ToArray();
 
-    public static bool Exists(string path) => File.Exists(path);
+    /// <summary>The password file in the settings folder. Call <see cref="BrokerDataDirectory.Ensure"/> before saving.</summary>
+    public static MailPasswordFile Open() => new(DefaultPath, new MailPassword());
 
-    /// <summary>Saves the password. Call <see cref="BrokerDataDirectory.Ensure"/> first.</summary>
-    public static void Save(string path, string password)
-    {
-        var plain = Encoding.UTF8.GetBytes(password);
-        try
-        {
-            var encrypted = ProtectedData.Protect(plain, Entropy, DataProtectionScope.LocalMachine);
-            var temp = path + ".tmp";
-            // Created with its final permissions, so the encrypted password is never readable by others, even briefly.
-            using (var stream = new FileInfo(temp).Create(FileMode.Create, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity()))
-            {
-                stream.Write(encrypted);
-            }
+    public byte[] Protect(byte[] plain) => ProtectedData.Protect(plain, Entropy, DataProtectionScope.LocalMachine);
 
-            File.Move(temp, path, overwrite: true);
-            new FileInfo(path).SetAccessControl(CreateSecurity());
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(plain);
-        }
-    }
+    public byte[] Unprotect(byte[] protectedData) => ProtectedData.Unprotect(protectedData, Entropy, DataProtectionScope.LocalMachine);
 
-    public static string? Load(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return null;
-        }
+    public Stream Create(string path) =>
+        new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity());
 
-        var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), Entropy, DataProtectionScope.LocalMachine);
-        try
-        {
-            return Encoding.UTF8.GetString(plain);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(plain);
-        }
-    }
+    public void Secure(string path) => new FileInfo(path).SetAccessControl(CreateSecurity());
 
     private static FileSecurity CreateSecurity()
     {

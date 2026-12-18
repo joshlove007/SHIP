@@ -17,7 +17,15 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
     private const string Prefix = "t1.";
     private const int MaxTicketLength = 4096;
 
-    public (string Ticket, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId, string method)
+    /// <summary>A ticket for someone who just proved who they are to the broker (a password).</summary>
+    public (string Ticket, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId, string method) =>
+        Issue(account, portalSessionId, method, timeProvider.GetUtcNow());
+
+    /// <summary>
+    /// A ticket for someone who proved who they are somewhere else (Entra ID) at <paramref name="signedInAt"/>; null when
+    /// that isn't known, which never counts as a recent sign-in.
+    /// </summary>
+    public (string Ticket, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
@@ -28,7 +36,8 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
             method,
             now.ToUnixTimeSeconds(),
             (now + Lifetime).ToUnixTimeSeconds(),
-            Base64Url.EncodeToString(HashSession(portalSessionId)));
+            Base64Url.EncodeToString(HashSession(portalSessionId)),
+            signedInAt is { } at ? Math.Min(at.ToUnixTimeSeconds(), now.ToUnixTimeSeconds()) : 0);
         var body = Prefix + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(wire, ChannelProtocol.JsonOptions));
         return (body + "." + Base64Url.EncodeToString(Sign(body)), DateTimeOffset.FromUnixTimeSeconds(wire.Exp));
     }
@@ -75,12 +84,14 @@ public sealed class SessionTicketService(ITicketKey key, TimeProvider timeProvid
             return null;
         }
 
-        return new SessionTicket(wire.Sid, wire.Sam, wire.M, issued, expires);
+        DateTimeOffset? signedInAt = wire.At > 0 ? DateTimeOffset.FromUnixTimeSeconds(wire.At) : null;
+        return new SessionTicket(wire.Sid, wire.Sam, wire.M, issued, expires, signedInAt);
     }
 
     private byte[] Sign(string body) => HMACSHA256.HashData(key.Value.Span, Encoding.UTF8.GetBytes(body));
 
     private static byte[] HashSession(string portalSessionId) => SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId));
 
-    private sealed record Wire(string Sid, string Sam, string M, long Iat, long Exp, string Psh);
+    /// <param name="At">When the user signed in (Unix seconds); 0 when unknown.</param>
+    private sealed record Wire(string Sid, string Sam, string M, long Iat, long Exp, string Psh, long At);
 }
