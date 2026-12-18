@@ -121,6 +121,20 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
     public Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
+    /// <summary>What the New wizard offers for <paramref name="kind"/>, and whether <paramref name="parent"/> can hold it.</summary>
+    public Task<BrokerResult<AdminCreateOptions>> GetCreateOptionsAsync(ClaimsPrincipal user, AdminNewObjectKind kind, Guid? parent, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminCreateOptions>(AdminCreateOperations.Options,
+            new AdminCreateOptionsRequest(ShipClaims.ToSessionRequest(user), kind, parent is { } id ? Target(id) : null), cancellationToken);
+
+    public Task<BrokerResult<AdminNameCheck>> CheckNamesAsync(
+        ClaimsPrincipal user, AdminNewObjectKind kind, Guid? parent, string? name, string? samAccountName, string? userPrincipalName, string? mail, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminNameCheck>(AdminCreateOperations.CheckNames,
+            new AdminNameCheckRequest(ShipClaims.ToSessionRequest(user), kind, parent is { } id ? Target(id) : null, name, samAccountName, userPrincipalName, mail), cancellationToken);
+
+    /// <summary>Creates the object; <paramref name="request"/>'s session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminCreateResult>> CreateAsync(ClaimsPrincipal user, AdminCreateRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminCreateResult>(AdminCreateOperations.Create, request with { Session = ShipClaims.ToSessionRequest(user) }, cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).

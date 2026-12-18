@@ -1,0 +1,1109 @@
+@page "/admin/new/{Kind}"
+@using Ship.Core.Naming
+@implements IDisposable
+@inject BrokerClient Broker
+
+@* The New wizard for users, groups, OUs, contacts and computers: names (checked as they're typed), then what the kind needs
+   (a password, members, groups), then a review. The broker checks everything again and creates it as the admin. *@
+
+<ShipPageTitle Text="@($"{Title} · Directory admin")" />
+
+<MudButton Href="@BackHref" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">@BackLabel</MudButton>
+
+@if (_kind is not { } kind)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        SHIP can't create that. Choose a user, group, OU, contact or computer from a New menu.
+    </MudAlert>
+}
+else
+{
+    <div class="ship-admin-form">
+        <PageHeader Icon="@AdminCreateUi.Icon(kind)" Title="@Title">@Intro</PageHeader>
+
+        @if (_created is { } created)
+        {
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+                @created.Created.Name was created in @created.Created.Location.
+            </MudAlert>
+            @foreach (var group in created.Groups.Where(group => !group.Done))
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-2">
+                    It couldn't join @group.Name: @ShipText.Describe(group.ErrorCode, group.ErrorMessage)
+                </MudAlert>
+            }
+            @if (created.Groups.Any(group => group.Done))
+            {
+                <MudText Class="mb-2">It joined @string.Join(", ", created.Groups.Where(group => group.Done).Select(group => group.Name)).</MudText>
+            }
+            @foreach (var note in created.Notes)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@note</MudText>
+            }
+            <MudButton Href="@AdminObjectUi.Href(created.Created.Kind, created.Created.Id)" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                       EndIcon="@Icons.Material.Outlined.ArrowForward" Class="mt-4">Open @created.Created.Name</MudButton>
+            <div class="ship-page-footer">
+                <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="StartOver">Create another @Noun</MudButton>
+            </div>
+        }
+        else if (_loadError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+                @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadOptionsAsync">Try again</MudButton>
+            </MudAlert>
+        }
+        else if (Options is not { } options)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                <MudText>Loading…</MudText>
+            </MudStack>
+        }
+        else
+        {
+            <ol class="ship-steps" aria-label="Steps">
+                @for (var i = 0; i < Steps.Count; i++)
+                {
+                    var index = i;
+                    <li class="@(index < _step ? "done" : index == _step ? "current" : null)" aria-current="@(index == _step ? "step" : null)">
+                        <span class="ship-step-dot">
+                            @if (index < _step)
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" />
+                            }
+                            else
+                            {
+                                @(index + 1)
+                            }
+                        </span>
+                        <span class="ship-step-label">@StepLabel(Steps[index])</span>
+                    </li>
+                }
+            </ol>
+
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+            }
+
+            <MudPaper Class="pa-6" Outlined="true">
+                <form @onsubmit="NextAsync" novalidate>
+                    <fieldset class="ship-fieldset" disabled="@_busy" aria-busy="@(_busy ? "true" : "false")">
+                        @switch (CurrentStep)
+                        {
+                            case Step.Names:
+                                @NamesStep(kind, options)
+                                break;
+                            case Step.Password:
+                                @PasswordStep()
+                                break;
+                            case Step.Members:
+                                @MembersStep()
+                                break;
+                            case Step.Groups:
+                                @GroupsStep()
+                                break;
+                            default:
+                                @ReviewStep(kind, options)
+                                break;
+                        }
+                    </fieldset>
+                    <div class="ship-wizard-actions">
+                        @if (_step > 0)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="Back">Back</MudButton>
+                        }
+                        else
+                        {
+                            <span></span>
+                        }
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !CanContinue)"
+                                   EndIcon="@(CurrentStep == Step.Review ? null : Icons.Material.Outlined.ArrowForward)">
+                            @if (_busy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>@(CurrentStep == Step.Review ? "Creating…" : "Checking…")</span>
+                            }
+                            else
+                            {
+                                <span>@(CurrentStep == Step.Review ? $"Create {Noun}" : "Next")</span>
+                            }
+                        </MudButton>
+                    </div>
+                </form>
+            </MudPaper>
+        }
+    </div>
+}
+
+@code {
+    private enum Step
+    {
+        Names,
+        Password,
+        Members,
+        Groups,
+        Review,
+    }
+
+    private static readonly string[] NameFields = ["name", "samAccountName", "userPrincipalName", "mail"];
+
+    [Parameter]
+    public string? Kind { get; set; }
+
+    /// <summary>The container to create it in (objectGUID).</summary>
+    [SupplyParameterFromQuery(Name = "in")]
+    public Guid? In { get; set; }
+
+    // Loaded while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminCreateOptions? Options { get; set; }
+
+    [PersistentState]
+    public string? OptionsKey { get; set; }
+
+    [PersistentState]
+    public PasswordPolicy? Policy { get; set; }
+
+    private AdminNewObjectKind? _kind;
+    private int _step;
+    private bool _busy;
+    private bool _tried;
+    private string? _error;
+    private string? _loadError;
+    private AdminCreateResult? _created;
+    private int _optionsVersion;
+    private int _checkVersion;
+    private int _formVersion;
+    private CancellationTokenSource? _checkDelay;
+    private bool _disposed;
+    private Dictionary<string, string> _clashes = new(StringComparer.Ordinal);
+
+    // What the admin typed. The automatic names follow the person's name until the admin changes them.
+    private string? _template;
+    private string? _given;
+    private string? _initials;
+    private string? _surname;
+    private string? _name;
+    private string? _displayName;
+    private string? _upnPrefix;
+    private string? _upnSuffix;
+    private string? _sam;
+    private string? _mail;
+    private string? _description;
+    private bool _nameEdited;
+    private bool _upnEdited;
+    private bool _samEdited;
+    private string? _password;
+    private bool _showPassword;
+    private bool _mustChange = true;
+    private bool _neverExpires;
+    private bool _disabled;
+    private AdminNewGroupScope _scope = AdminNewGroupScope.Global;
+    private bool _security = true;
+    private bool _protect = true;
+    private AdminObjectSummary? _managedBy;
+    private readonly List<AdminObjectSummary> _members = [];
+    private readonly List<AdminObjectSummary> _groups = [];
+
+    private string Title => _kind is null ? "New object" : $"New {Noun}";
+
+    private string Noun => _kind switch
+    {
+        AdminNewObjectKind.User => "user",
+        AdminNewObjectKind.Group => "group",
+        AdminNewObjectKind.OrganizationalUnit => "OU",
+        AdminNewObjectKind.Contact => "contact",
+        AdminNewObjectKind.Computer => "computer account",
+        _ => "object",
+    };
+
+    private string Intro => _kind switch
+    {
+        AdminNewObjectKind.User => "A new account people sign in with. It's created as you, so Active Directory's permissions decide where you can add users.",
+        AdminNewObjectKind.Group => "A security group (for permissions) or a distribution group (for email), with its first members.",
+        AdminNewObjectKind.OrganizationalUnit => "An organizational unit (OU) to keep users, groups and computers in.",
+        AdminNewObjectKind.Contact => "Someone outside the domain, such as a supplier, so they show up in address lists and can be in groups.",
+        _ => "A computer account made ahead of time, so the computer joins the domain into the right OU.",
+    };
+
+    private string BackHref => Options?.Parent is { } parent ? AdminObjectUi.Href(parent.Kind, parent.Id) : _kind switch
+    {
+        AdminNewObjectKind.User => "/admin/users",
+        AdminNewObjectKind.Group => "/admin/groups",
+        AdminNewObjectKind.Computer => "/admin/computers",
+        _ => "/admin/browse",
+    };
+
+    private string BackLabel => Options?.Parent is { } parent ? parent.Name : _kind switch
+    {
+        AdminNewObjectKind.User => "Users",
+        AdminNewObjectKind.Group => "Groups",
+        AdminNewObjectKind.Computer => "Computers",
+        _ => "Browse",
+    };
+
+    private List<Step> Steps => _kind switch
+    {
+        AdminNewObjectKind.User => [Step.Names, Step.Password, Step.Groups, Step.Review],
+        AdminNewObjectKind.Group => [Step.Names, Step.Members, Step.Review],
+        AdminNewObjectKind.OrganizationalUnit => [Step.Names, Step.Review],
+        _ => [Step.Names, Step.Groups, Step.Review],
+    };
+
+    private Step CurrentStep => Steps[Math.Min(_step, Steps.Count - 1)];
+
+    private static string StepLabel(Step step) => step switch
+    {
+        Step.Names => "Name",
+        Step.Password => "Password",
+        Step.Members => "Members",
+        Step.Groups => "Groups",
+        _ => "Review",
+    };
+
+    private AdminTemplateInfo? ChosenTemplate => Options?.Templates.FirstOrDefault(template => template.Name == _template);
+
+    private string? Upn => string.IsNullOrWhiteSpace(_upnPrefix) || string.IsNullOrEmpty(_upnSuffix) ? null : $"{_upnPrefix.Trim()}@{_upnSuffix}";
+
+    private PasswordCheck PasswordRules => new(Policy, _password, Clean(_sam), Clean(_name), ForSomeoneElse: true) { AsksTwice = false };
+
+    private bool CanContinue => CurrentStep switch
+    {
+        Step.Names => Options?.Parent is not null,
+        Step.Password => PasswordRules.AllMet && !(_mustChange && _neverExpires),
+        _ => true,
+    };
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private RenderFragment Location(AdminCreateOptions options) =>
+        @<div class="ship-create-where mb-4">
+            <div>
+                <MudText Typo="Typo.subtitle2">Create in</MudText>
+                @if (options.Parent is { } parent)
+                {
+                    <MudText Class="ship-create-path"><MudIcon Icon="@AdminObjectUi.Icon(parent.Kind)" Size="Size.Small" /> @parent.Location@(parent.Kind == AdminObjectKind.Domain ? null : $"/{parent.Name}")</MudText>
+                }
+                else
+                {
+                    <MudText Class="mud-text-secondary">@(options.ParentProblem ?? "Choose an OU or container.")</MudText>
+                }
+            </div>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove" OnClick="ChooseContainerAsync"
+                       Disabled="_busy">@(options.Parent is null ? "Choose" : "Change")</MudButton>
+        </div>;
+
+    private RenderFragment TemplatePicker(AdminCreateOptions options) =>
+        @<div class="mb-4">
+            @if (options.TemplatesUnavailable)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">Templates can't be used right now: their settings have a problem. An administrator can fix them under Settings, Object templates.</MudAlert>
+            }
+            else if (options.Templates.Count > 0)
+            {
+                <MudSelect T="string" Value="_template" ValueChanged="ApplyTemplateAsync" Label="Template" Variant="Variant.Outlined" Clearable="true"
+                           HelperText="@(ChosenTemplate is null ? "Fills in where it goes, some details and groups." : null)">
+                    <MudSelectItem T="string" Value="@((string?)null)">No template</MudSelectItem>
+                    @foreach (var template in options.Templates)
+                    {
+                        <MudSelectItem T="string" Value="template.Name" Disabled="@(template.Problem is not null)">
+                            @template.Name@(template.Problem is null ? null : " (can't be used now)")
+                        </MudSelectItem>
+                    }
+                </MudSelect>
+                @foreach (var broken in options.Templates.Where(template => template.Problem is not null))
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">@broken.Name can't be used now: @broken.Problem</MudText>
+                }
+            }
+        </div>;
+
+    private RenderFragment NamesStep(AdminNewObjectKind kind, AdminCreateOptions options) =>
+        @<div>
+            @Location(options)
+            @TemplatePicker(options)
+            <MudGrid Spacing="2">
+                @switch (kind)
+                {
+                    case AdminNewObjectKind.User or AdminNewObjectKind.Contact:
+                        <MudItem xs="12" sm="5">
+                            <MudTextField T="string" Value="_given" ValueChanged="value => OnPersonChanged(() => _given = value)" Label="First name" Variant="Variant.Outlined"
+                                          Immediate="true" MaxLength="64" AutoFocus="true" UserAttributes="Off" />
+                        </MudItem>
+                        <MudItem xs="12" sm="2">
+                            <MudTextField T="string" Value="_initials" ValueChanged="value => OnPersonChanged(() => _initials = value)" Label="Initials" Variant="Variant.Outlined"
+                                          Immediate="true" MaxLength="6" UserAttributes="Off" />
+                        </MudItem>
+                        <MudItem xs="12" sm="5">
+                            <MudTextField T="string" Value="_surname" ValueChanged="value => OnPersonChanged(() => _surname = value)" Label="Last name" Variant="Variant.Outlined"
+                                          Immediate="true" MaxLength="64" UserAttributes="Off" />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudTextField T="string" Value="_name" ValueChanged="OnNameEdited" Label="Full name" Variant="Variant.Outlined" Immediate="true" MaxLength="64"
+                                          HelperText="Its name in the container, and the name people see." Error="@(Problem("name") is not null)" ErrorText="@Problem("name")" UserAttributes="Off" />
+                        </MudItem>
+                        break;
+                    default:
+                        <MudItem xs="12">
+                            <MudTextField T="string" Value="_name" ValueChanged="OnNameEdited" Label="@(kind == AdminNewObjectKind.Computer ? "Computer name" : "Name")"
+                                          Variant="Variant.Outlined" Immediate="true" MaxLength="@(kind == AdminNewObjectKind.Computer ? 15 : 64)" AutoFocus="true"
+                                          Error="@(Problem("name") is not null)" ErrorText="@Problem("name")" UserAttributes="Off" />
+                        </MudItem>
+                        break;
+                }
+
+                @if (kind == AdminNewObjectKind.User)
+                {
+                    <MudItem xs="12" sm="7">
+                        <MudTextField T="string" Value="_upnPrefix" ValueChanged="OnUpnEdited" Label="Sign-in name" Variant="Variant.Outlined" Immediate="true" MaxLength="64"
+                                      Error="@(Problem("userPrincipalName") is not null)" ErrorText="@Problem("userPrincipalName")" UserAttributes="Off" />
+                    </MudItem>
+                    <MudItem xs="12" sm="5">
+                        <MudSelect T="string" Value="_upnSuffix" ValueChanged="OnSuffixChanged" Label="Domain" Variant="Variant.Outlined">
+                            @foreach (var suffix in options.UpnSuffixes)
+                            {
+                                <MudSelectItem T="string" Value="suffix">@($"@{suffix}")</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                }
+
+                @if (kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Computer)
+                {
+                    <MudItem xs="12">
+                        <MudTextField T="string" Value="_sam" ValueChanged="OnSamEdited" Label="Name (pre-Windows 2000)" Variant="Variant.Outlined" Immediate="true"
+                                      MaxLength="@(kind == AdminNewObjectKind.User ? 20 : kind == AdminNewObjectKind.Computer ? 15 : 64)"
+                                      HelperText="@(kind == AdminNewObjectKind.User ? "The old-style username, up to 20 characters." : kind == AdminNewObjectKind.Computer ? "Up to 15 letters, digits and hyphens. The account gets a $ at the end." : null)"
+                                      Error="@(Problem("samAccountName") is not null)" ErrorText="@Problem("samAccountName")" UserAttributes="Off" />
+                    </MudItem>
+                }
+
+                @if (kind == AdminNewObjectKind.Contact)
+                {
+                    <MudItem xs="12">
+                        <MudTextField T="string" @bind-Value="_displayName" Label="Display name" Variant="Variant.Outlined" Immediate="true" MaxLength="256"
+                                      HelperText="Leave it empty to use the full name." UserAttributes="Off" />
+                    </MudItem>
+                }
+
+                @if (kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Contact)
+                {
+                    <MudItem xs="12">
+                        <MudTextField T="string" Value="_mail" ValueChanged="OnMailEdited" Label="Email (optional)"
+                                      Variant="Variant.Outlined" Immediate="true" InputType="InputType.Email" MaxLength="256"
+                                      Error="@(Problem("mail") is not null)" ErrorText="@Problem("mail")" UserAttributes="Off" />
+                    </MudItem>
+                }
+
+                @if (kind == AdminNewObjectKind.Group)
+                {
+                    <MudItem xs="12" sm="6">
+                        <MudRadioGroup T="AdminNewGroupScope" @bind-Value="_scope" aria-label="Group scope">
+                            <MudText Typo="Typo.subtitle2">Scope</MudText>
+                            <MudRadio T="AdminNewGroupScope" Value="AdminNewGroupScope.DomainLocal" Color="Color.Primary">Domain local</MudRadio>
+                            <MudRadio T="AdminNewGroupScope" Value="AdminNewGroupScope.Global" Color="Color.Primary">Global</MudRadio>
+                            <MudRadio T="AdminNewGroupScope" Value="AdminNewGroupScope.Universal" Color="Color.Primary">Universal</MudRadio>
+                        </MudRadioGroup>
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudRadioGroup T="bool" @bind-Value="_security" aria-label="Group type">
+                            <MudText Typo="Typo.subtitle2">Type</MudText>
+                            <MudRadio T="bool" Value="true" Color="Color.Primary">Security</MudRadio>
+                            <MudRadio T="bool" Value="false" Color="Color.Primary">Distribution</MudRadio>
+                        </MudRadioGroup>
+                    </MudItem>
+                }
+
+                @if (kind != AdminNewObjectKind.User)
+                {
+                    <MudItem xs="12">
+                        <MudTextField T="string" @bind-Value="_description" Label="Description (optional)" Variant="Variant.Outlined" Immediate="true" MaxLength="1024" UserAttributes="Off" />
+                    </MudItem>
+                }
+
+                @if (kind is AdminNewObjectKind.OrganizationalUnit or AdminNewObjectKind.Computer)
+                {
+                    <MudItem xs="12">@ManagedByPicker()</MudItem>
+                }
+
+                @if (kind == AdminNewObjectKind.OrganizationalUnit)
+                {
+                    <MudItem xs="12">
+                        <MudCheckBox T="bool" @bind-Value="_protect" Color="Color.Primary" Label="Protect from accidental deletion" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary ml-8">
+                            Like ADUC, SHIP denies Everyone the right to delete this OU or its whole subtree, so it can't be deleted by a slip.
+                            Deleting it later means turning the protection off first.
+                        </MudText>
+                    </MudItem>
+                }
+
+                @if (kind == AdminNewObjectKind.Computer)
+                {
+                    <MudItem xs="12">
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            Who may join the computer to this account follows Active Directory's permissions on the OU. Choosing one user or
+                            group for it, as ADUC offers, isn't available here yet.
+                        </MudText>
+                    </MudItem>
+                }
+            </MudGrid>
+        </div>;
+
+    private RenderFragment ManagedByPicker() =>
+        @<div class="ship-create-pick">
+            <div>
+                <MudText Typo="Typo.subtitle2">Managed by</MudText>
+                <MudText Class="@(_managedBy is null ? "mud-text-secondary" : null)">@(_managedBy?.Name ?? "Nobody")</MudText>
+            </div>
+            <div>
+                @if (_managedBy is not null)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="() => _managedBy = null">Clear</MudButton>
+                }
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Disabled="_busy" OnClick="ChooseManagerAsync">Choose</MudButton>
+            </div>
+        </div>;
+
+    private RenderFragment PasswordStep() =>
+        @<div>
+            <MudTextField T="string" @bind-Value="_password" Label="Password" Variant="Variant.Outlined" Immediate="true"
+                          InputType="@(_showPassword ? InputType.Text : InputType.Password)" Class="ship-admin-password" AutoFocus="true"
+                          Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                          AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _showPassword = !_showPassword"
+                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
+            <MudStack Row="true" Spacing="1" Class="mt-1">
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" OnClick="GeneratePassword">Generate</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ContentCopy" Disabled="@string.IsNullOrEmpty(_password)"
+                           OnClick="CopyPasswordAsync">Copy</MudButton>
+            </MudStack>
+            <PasswordChecklist Check="PasswordRules" Class="mb-4" OnRetry="LoadPolicyAsync" />
+            <MudCheckBox T="bool" @bind-Value="_mustChange" Color="Color.Primary" Dense="true" Label="User must change the password at next sign-in" />
+            <MudCheckBox T="bool" @bind-Value="_neverExpires" Color="Color.Primary" Dense="true" Label="Password never expires" />
+            <MudCheckBox T="bool" @bind-Value="_disabled" Color="Color.Primary" Dense="true" Label="Account is disabled" />
+            @if (_mustChange && _neverExpires)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                    A password that never expires can't be made to change at next sign-in (Windows ignores it). Untick one of them.
+                </MudAlert>
+            }
+        </div>;
+
+    private RenderFragment MembersStep() =>
+        @<div>
+            @ManagedByPicker()
+            <MudDivider Class="my-4" />
+            @ObjectList("Members", "Users, groups, computers and contacts in the group from the start.", _members, [], "Add members", AddMembersAsync)
+            <MudDivider Class="my-4" />
+            @ObjectList("Member of", "Groups this group joins.", _groups, ChosenTemplate?.Groups ?? [], "Add groups", AddGroupsAsync)
+        </div>;
+
+    private RenderFragment GroupsStep() =>
+        @<div>
+            @ObjectList("Member of", $"Groups the new {Noun} joins. You can skip this and add groups later.", _groups, ChosenTemplate?.Groups ?? [], "Add groups", AddGroupsAsync)
+        </div>;
+
+    private RenderFragment ObjectList(string title, string help, List<AdminObjectSummary> items, IReadOnlyList<AdminObjectSummary> fixedItems, string addText, Func<Task> add) =>
+        @<section aria-label="@title">
+            <MudText Typo="Typo.subtitle2">@title</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">@help</MudText>
+            <div class="ship-chips mb-2">
+                @foreach (var item in fixedItems)
+                {
+                    <MudChip T="string" Size="Size.Small" Icon="@AdminObjectUi.Icon(item.Kind)" Class="ma-0">@item.Name (from the template)</MudChip>
+                }
+                @foreach (var item in items)
+                {
+                    <MudChip T="string" Size="Size.Small" Icon="@AdminObjectUi.Icon(item.Kind)" OnClose="() => items.Remove(item)" Class="ma-0"
+                             CloseIcon="@Icons.Material.Outlined.Close">@item.Name</MudChip>
+                }
+                @if (items.Count == 0 && fixedItems.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">None yet.</MudText>
+                }
+            </div>
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" Disabled="_busy" OnClick="add">@addText</MudButton>
+        </section>;
+
+    private RenderFragment ReviewStep(AdminNewObjectKind kind, AdminCreateOptions options) =>
+        @<div>
+            <MudText Class="mb-4">Check the details, then create the @Noun. You can change everything else on its page afterwards.</MudText>
+            <dl class="ship-details">
+                <dt>Create in</dt>
+                <dd>@(options.Parent is { } parent ? parent.Kind == AdminObjectKind.Domain ? parent.Location : $"{parent.Location}/{parent.Name}" : "Not chosen")</dd>
+                @if (ChosenTemplate is { } template)
+                {
+                    <dt>Template</dt>
+                    <dd>@template.Name</dd>
+                }
+                <dt>@(kind is AdminNewObjectKind.User or AdminNewObjectKind.Contact ? "Full name" : "Name")</dt>
+                <dd>@Clean(_name)</dd>
+                @if (kind == AdminNewObjectKind.User)
+                {
+                    <dt>Sign-in name</dt>
+                    <dd>@Upn</dd>
+                }
+                @if (kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Computer)
+                {
+                    <dt>Name (pre-Windows 2000)</dt>
+                    <dd>@(kind == AdminNewObjectKind.Computer ? $"{Clean(_sam)?.ToUpperInvariant()}$" : Clean(_sam))</dd>
+                }
+                @if (kind == AdminNewObjectKind.Contact && Clean(_displayName) is { } display)
+                {
+                    <dt>Display name</dt>
+                    <dd>@display</dd>
+                }
+                @if (Clean(_mail) is { } mail)
+                {
+                    <dt>Email</dt>
+                    <dd>@mail</dd>
+                }
+                @if (kind == AdminNewObjectKind.Group)
+                {
+                    <dt>Group</dt>
+                    <dd>@AdminObjectUi.Scope(_scope switch { AdminNewGroupScope.DomainLocal => AdminGroupScope.DomainLocal, AdminNewGroupScope.Universal => AdminGroupScope.Universal, _ => AdminGroupScope.Global }) @(_security ? "security" : "distribution") group</dd>
+                }
+                @if (kind == AdminNewObjectKind.User)
+                {
+                    <dt>Password</dt>
+                    <dd>@(string.Join(", ", new[] { _mustChange ? "must be changed at next sign-in" : null, _neverExpires ? "never expires" : null }.OfType<string>()) is { Length: > 0 } flags ? $"Set ({flags})" : "Set")</dd>
+                    <dt>Account</dt>
+                    <dd>@(_disabled ? "Disabled" : "Enabled")</dd>
+                }
+                @if (kind == AdminNewObjectKind.OrganizationalUnit)
+                {
+                    <dt>Protected from accidental deletion</dt>
+                    <dd>@(_protect ? "Yes" : "No")</dd>
+                }
+                @if (Clean(_description) is { } description)
+                {
+                    <dt>Description</dt>
+                    <dd>@description</dd>
+                }
+                @if (_managedBy is { } manager)
+                {
+                    <dt>Managed by</dt>
+                    <dd>@manager.Name</dd>
+                }
+                @if (_members.Count > 0)
+                {
+                    <dt>Members</dt>
+                    <dd>@string.Join(", ", _members.Select(member => member.Name))</dd>
+                }
+                @if (AllGroups.Count > 0)
+                {
+                    <dt>Member of</dt>
+                    <dd>@string.Join(", ", AllGroups.Select(group => group.Name))</dd>
+                }
+                @foreach (var value in ChosenTemplate?.Attributes.Where(value => kind == AdminNewObjectKind.User || !string.Equals(value.Attribute, "description", StringComparison.OrdinalIgnoreCase)) ?? [])
+                {
+                    <dt>@value.Attribute <span class="ship-admin-sub">(template)</span></dt>
+                    <dd>@value.Value</dd>
+                }
+            </dl>
+        </div>;
+
+    private List<AdminObjectSummary> AllGroups => [.. (ChosenTemplate?.Groups ?? []).Concat(_groups).DistinctBy(group => group.Id)];
+
+    private static Dictionary<string, object?> Off => new() { ["autocomplete"] = "off", ["spellcheck"] = "false" };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Leaving the page updates the query parameters (to the next page's) just before this page goes away.
+        if (!Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("admin/new/", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var kind = AdminCreateUi.Parse(Kind);
+        if (kind != _kind)
+        {
+            _kind = kind;
+            ResetForm();
+            if (OptionsKey is not null && !OptionsKey.StartsWith($"{kind}|", StringComparison.Ordinal))
+            {
+                Options = null;
+            }
+        }
+
+        if (_kind is not { } current)
+        {
+            return;
+        }
+
+        var key = $"{current}|{In}";
+        if (Options is not null && OptionsKey == key)
+        {
+            // Back on what's already shown: a load still running for another container must not replace it.
+            _optionsVersion++;
+            return;
+        }
+
+        await LoadOptionsAsync(current, key);
+        if (current == AdminNewObjectKind.User && Policy is null)
+        {
+            await LoadPolicyAsync();
+        }
+    }
+
+    private Task ReloadOptionsAsync() => _kind is { } kind ? LoadOptionsAsync(kind, $"{kind}|{In}") : Task.CompletedTask;
+
+    private async Task LoadOptionsAsync(AdminNewObjectKind kind, string key)
+    {
+        var version = ++_optionsVersion;
+        _loadError = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetCreateOptionsAsync(user, kind, In, CancellationToken.None);
+        if (_disposed || version != _optionsVersion || key != $"{_kind}|{In}")
+        {
+            return;
+        }
+
+        if (result.Value is { } options)
+        {
+            Options = options;
+            OptionsKey = key;
+            _upnSuffix ??= options.UpnSuffixes.FirstOrDefault();
+            if (_template is not null && options.Templates.All(template => template.Name != _template || template.Problem is not null))
+            {
+                _template = null;
+            }
+
+            ScheduleCheck();
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _loadError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task LoadPolicyAsync() => Policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value ?? Policy;
+
+    private void ResetForm()
+    {
+        _formVersion++;
+        _checkVersion++;
+        _step = 0;
+        _busy = false;
+        _tried = false;
+        _error = null;
+        _created = null;
+        _clashes = new(StringComparer.Ordinal);
+        _template = null;
+        _given = _initials = _surname = _name = _displayName = _upnPrefix = _sam = _mail = _description = _password = null;
+        _upnSuffix = Options?.UpnSuffixes.FirstOrDefault();
+        _nameEdited = _upnEdited = _samEdited = _showPassword = false;
+        _mustChange = true;
+        _neverExpires = _disabled = false;
+        _scope = AdminNewGroupScope.Global;
+        _security = true;
+        _protect = true;
+        _managedBy = null;
+        _members.Clear();
+        _groups.Clear();
+    }
+
+    private void StartOver()
+    {
+        ResetForm();
+        _upnSuffix = Options?.UpnSuffixes.FirstOrDefault();
+    }
+
+    // Names follow the person's name the way ADUC fills them in, until the admin types their own.
+    private void OnPersonChanged(Action set)
+    {
+        set();
+        var given = Clean(_given);
+        var surname = Clean(_surname);
+        GeneratedAccountNames? generated = null;
+        if (given is not null && surname is not null)
+        {
+            try
+            {
+                generated = new AccountNameGenerator(_upnSuffix ?? "example.invalid").Generate(given, Clean(_initials), surname);
+            }
+            catch (ArgumentException)
+            {
+                // No letters or digits to make a sign-in name from; the admin types one.
+            }
+        }
+
+        if (!_nameEdited)
+        {
+            _name = generated?.DisplayName ?? string.Join(' ', new[] { given, Clean(_initials) is { } initials ? initials.TrimEnd('.') + "." : null, surname }.OfType<string>());
+        }
+
+        if (_kind == AdminNewObjectKind.User && !_upnEdited && generated is not null)
+        {
+            _upnPrefix = generated.UserPrincipalName[..generated.UserPrincipalName.LastIndexOf('@')];
+            if (!_samEdited)
+            {
+                _sam = generated.SamAccountName;
+            }
+        }
+
+        ScheduleCheck();
+    }
+
+    private void OnNameEdited(string? value)
+    {
+        _name = value;
+        _nameEdited = !string.IsNullOrWhiteSpace(value);
+        if (!_samEdited)
+        {
+            _sam = _kind switch
+            {
+                AdminNewObjectKind.Group => SamFrom(value, 64),
+                AdminNewObjectKind.Computer => SamFrom(value, 15)?.ToUpperInvariant(),
+                _ => _sam,
+            };
+        }
+
+        ScheduleCheck();
+    }
+
+    private void OnUpnEdited(string? value)
+    {
+        _upnPrefix = value;
+        _upnEdited = !string.IsNullOrWhiteSpace(value);
+        if (!_samEdited)
+        {
+            _sam = SamFrom(value, 20);
+        }
+
+        ScheduleCheck();
+    }
+
+    private void OnSuffixChanged(string? value)
+    {
+        _upnSuffix = value;
+        ScheduleCheck();
+    }
+
+    private void OnSamEdited(string? value)
+    {
+        _sam = value;
+        _samEdited = !string.IsNullOrWhiteSpace(value);
+        ScheduleCheck();
+    }
+
+    private void OnMailEdited(string? value)
+    {
+        _mail = value;
+        ScheduleCheck();
+    }
+
+    /// <summary>A pre-Windows 2000 name from another name: without the characters Windows refuses, at most <paramref name="max"/> long.</summary>
+    private static string? SamFrom(string? value, int max)
+    {
+        var text = new string((value ?? string.Empty).Trim().Where(c => !"\"/\\[]:;|=,+*?<>@".Contains(c) && !char.IsControl(c)).ToArray());
+        text = text[..Math.Min(text.Length, max)].Trim().TrimEnd('.');
+        return text.Length == 0 ? null : text;
+    }
+
+    private async Task ApplyTemplateAsync(string? name)
+    {
+        _template = name;
+        if (ChosenTemplate is not { } template)
+        {
+            return;
+        }
+
+        if (template.UpnSuffix is { } suffix && Options?.UpnSuffixes.Contains(suffix, StringComparer.OrdinalIgnoreCase) == true)
+        {
+            _upnSuffix = Options.UpnSuffixes.First(item => string.Equals(item, suffix, StringComparison.OrdinalIgnoreCase));
+        }
+
+        _mustChange = template.MustChangePassword;
+        _neverExpires = template.PasswordNeverExpires;
+        _disabled = template.Disabled;
+        _scope = template.GroupScope;
+        _security = template.SecurityGroup;
+        if (_kind != AdminNewObjectKind.User && template.Attributes.FirstOrDefault(value => string.Equals(value.Attribute, "description", StringComparison.OrdinalIgnoreCase)) is { } description &&
+            string.IsNullOrWhiteSpace(_description))
+        {
+            _description = description.Value;
+        }
+
+        if (template.DefaultContainer is { } container && container.Id != In)
+        {
+            Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("in", container.Id.ToString("D")), replace: true);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private async Task ChooseContainerAsync()
+    {
+        var picked = await PickAsync("Choose where to create it", "Choose", [AdminObjectFilter.Container], multiple: false);
+        if (picked is [var container, ..])
+        {
+            Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("in", container.Id.ToString("D")), replace: true);
+        }
+    }
+
+    private async Task ChooseManagerAsync()
+    {
+        var picked = await PickAsync("Choose who manages it", "Choose", [AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Contact], multiple: false);
+        if (picked is [var manager, ..])
+        {
+            _managedBy = manager;
+        }
+    }
+
+    private async Task AddMembersAsync()
+    {
+        var picked = await PickAsync("Add members", "Add", [AdminObjectFilter.Member, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer, AdminObjectFilter.Contact],
+            multiple: true, exclude: _members.Select(member => member.Id).ToHashSet());
+        _members.AddRange(picked.Where(item => _members.All(member => member.Id != item.Id)).Take(AdminCreateRequest.MaxMembers - _members.Count));
+    }
+
+    private async Task AddGroupsAsync()
+    {
+        var picked = await PickAsync("Add to groups", "Add", [AdminObjectFilter.Group], multiple: true, exclude: AllGroups.Select(group => group.Id).ToHashSet());
+        _groups.AddRange(picked.Where(item => _groups.All(group => group.Id != item.Id)).Take(AdminCreateRequest.MaxGroups - _groups.Count));
+    }
+
+    private void GeneratePassword()
+    {
+        _password = PasswordGenerator.Generate(Policy ?? new PasswordPolicy(0, true, 0, TimeSpan.Zero, null), Clean(_sam), Clean(_name));
+        _showPassword = true;
+    }
+
+    private Task CopyPasswordAsync() => string.IsNullOrEmpty(_password) ? Task.CompletedTask : CopyAsync(_password, "Password copied.");
+
+    private void Back()
+    {
+        _error = null;
+        _step = Math.Max(0, _step - 1);
+    }
+
+    private string? Problem(string field) =>
+        _clashes.GetValueOrDefault(field) ?? (_tried ? Missing().GetValueOrDefault(field) : null);
+
+    /// <summary>What the names step still needs, by field.</summary>
+    private Dictionary<string, string> Missing()
+    {
+        var missing = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (Clean(_name) is null)
+        {
+            missing["name"] = _kind is AdminNewObjectKind.User or AdminNewObjectKind.Contact ? "Enter the full name." : "Enter a name.";
+        }
+
+        if (_kind == AdminNewObjectKind.User && Clean(_upnPrefix) is null)
+        {
+            missing["userPrincipalName"] = "Enter the name they sign in with.";
+        }
+
+        if (_kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Computer && Clean(_sam) is null)
+        {
+            missing["samAccountName"] = "Enter the pre-Windows 2000 name.";
+        }
+
+        return missing;
+    }
+
+    private void ScheduleCheck()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _checkDelay?.Cancel();
+        _checkDelay?.Dispose();
+        _checkDelay = new CancellationTokenSource();
+        _ = CheckLaterAsync(_checkDelay.Token);
+    }
+
+    private async Task CheckLaterAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(400), Time, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            await CheckNamesAsync();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>Asks the broker which names are taken; an answer for names that changed meanwhile is dropped.</summary>
+    private async Task<bool> CheckNamesAsync()
+    {
+        if (_kind is not { } kind || Options is null)
+        {
+            return true;
+        }
+
+        var version = ++_checkVersion;
+        var sam = kind is AdminNewObjectKind.OrganizationalUnit or AdminNewObjectKind.Contact ? null : Clean(_sam);
+        var upn = kind == AdminNewObjectKind.User ? Upn : null;
+        var mail = kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Contact ? Clean(_mail) : null;
+        if (Clean(_name) is null && sam is null && upn is null && mail is null)
+        {
+            _clashes = new(StringComparer.Ordinal);
+            return true;
+        }
+
+        var user = await GetUserAsync();
+        var result = await Admin.CheckNamesAsync(user, kind, Options.Parent?.Id, Clean(_name), sam, upn, mail, CancellationToken.None);
+        if (version != _checkVersion)
+        {
+            return false;
+        }
+
+        if (result.Value is { } check)
+        {
+            _clashes = check.Clashes.Where(clash => NameFields.Contains(clash.Field)).GroupBy(clash => clash.Field).ToDictionary(group => group.Key, group => group.First().Message, StringComparer.Ordinal);
+            return _clashes.Count == 0;
+        }
+
+        if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+
+        return false;
+    }
+
+    private async Task NextAsync()
+    {
+        if (_busy || !CanContinue || _kind is not { } kind)
+        {
+            return;
+        }
+
+        _error = null;
+        if (CurrentStep == Step.Review)
+        {
+            await CreateAsync(kind);
+            return;
+        }
+
+        if (CurrentStep == Step.Names)
+        {
+            _tried = true;
+            if (Missing().Count > 0)
+            {
+                return;
+            }
+
+            _busy = true;
+            var formVersion = _formVersion;
+            try
+            {
+                _checkDelay?.Cancel();
+                if (!await CheckNamesAsync() || formVersion != _formVersion)
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                if (formVersion == _formVersion)
+                {
+                    _busy = false;
+                }
+            }
+        }
+
+        _step = Math.Min(_step + 1, Steps.Count - 1);
+    }
+
+    private async Task CreateAsync(AdminNewObjectKind kind)
+    {
+        if (Options?.Parent is not { } parent || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User))
+        {
+            return;
+        }
+
+        var name = Clean(_name)!;
+        var request = new AdminCreateRequest(
+            new SessionRequest(string.Empty, string.Empty),
+            kind,
+            parent.Id.ToString("D"),
+            name,
+            _template,
+            Description: kind == AdminNewObjectKind.User ? null : Clean(_description),
+            ManagedBy: _managedBy?.Id.ToString("D"),
+            User: kind == AdminNewObjectKind.User
+                ? new AdminNewUser(Clean(_given), Clean(_initials), Clean(_surname), name, Clean(_upnPrefix)!, _upnSuffix ?? string.Empty, Clean(_sam)!, Clean(_mail),
+                    _password ?? string.Empty, _mustChange, _neverExpires, _disabled)
+                : null,
+            Group: kind == AdminNewObjectKind.Group ? new AdminNewGroup(Clean(_sam)!, _scope, _security, Clean(_mail)) : null,
+            Ou: kind == AdminNewObjectKind.OrganizationalUnit ? new AdminNewOu(_protect) : null,
+            Contact: kind == AdminNewObjectKind.Contact ? new AdminNewContact(Clean(_given), Clean(_initials), Clean(_surname), Clean(_displayName), Clean(_mail)) : null,
+            Computer: kind == AdminNewObjectKind.Computer ? new AdminNewComputer(Clean(_sam)!) : null,
+            MemberOf: kind == AdminNewObjectKind.OrganizationalUnit ? null : [.. _groups.Select(group => group.Id.ToString("D"))],
+            Members: kind == AdminNewObjectKind.Group ? [.. _members.Select(member => member.Id.ToString("D"))] : null);
+
+        var formVersion = _formVersion;
+        _busy = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.CreateAsync(user, request, CancellationToken.None);
+            if (formVersion != _formVersion)
+            {
+                // The admin moved on to another form; say what happened without touching the one in front of them.
+                if (result.Value is { } done)
+                {
+                    Snackbar.Add($"{done.Created.Name} was created.", Severity.Success);
+                }
+
+                return;
+            }
+
+            if (result.Value is { } created)
+            {
+                _password = null;
+                _created = created;
+                return;
+            }
+
+            if (TryHandleSessionError(user, result.ErrorCode))
+            {
+                return;
+            }
+
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            switch (result.ErrorCode)
+            {
+                case AdminCreateErrorCodes.NameTaken or AdminCreateErrorCodes.InvalidFields or AdminCreateErrorCodes.WrongContainer or AdminCreateErrorCodes.TemplateUnusable:
+                    _step = 0;
+                    await CheckNamesAsync();
+                    break;
+                case AdminErrorCodes.PasswordRejected:
+                    _step = Steps.IndexOf(Step.Password);
+                    break;
+            }
+        }
+        finally
+        {
+            if (formVersion == _formVersion)
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _checkDelay?.Cancel();
+        _checkDelay?.Dispose();
+        _checkDelay = null;
+    }
+}

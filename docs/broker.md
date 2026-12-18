@@ -812,6 +812,65 @@ A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `
 `msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
 groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
 
+**Creating objects.** The **New** menus (on the Users, Groups, Computers and Browse pages, and on every OU and container)
+open a wizard for a user, group, OU, contact or computer account. Everything is created as the signed-in admin (S4U), so
+Active Directory's permissions decide where each admin may create what; direct LDAP mode doesn't offer it.
+
+- **Where:** an OU, an ordinary container (such as Users) or the domain itself. Nothing is created in system containers
+  (System and anything under it, Builtin, LostAndFound, or anything ADUC only shows with Advanced Features), and OUs only go
+  in the domain or another OU.
+- **Names:** the wizard fills in the full name, sign-in name (`first.last`) and pre-Windows 2000 name the way ADUC does,
+  and the sign-in name suffix is the AD DNS domain or one of the forest's UPN suffixes. Every name is checked as it's typed
+  and again when creating: the sAMAccountName anywhere in the domain, including another account's implicit sign-in name
+  (`name@<a suffix of the forest>`), the UPN (and, at one of those suffixes, another account's sAMAccountName before the @),
+  the name in its container, and the email address against `mail` and `proxyAddresses`. This check runs with the broker's
+  rights, so names held by objects the admin can't see still count; it only says which name is taken, never by what.
+- **Users** need a recent sign-in, like a password reset. The account is added disabled, then gets its password (the
+  domain's rules are shown as the admin types it), and only then its final flags (enabled or not, password never expires,
+  must change at next sign-in; the last two can't be combined because Windows ignores "must change" then). If the domain
+  refuses the password, or any step after the add fails, the account is deleted again, so no half-made account is left.
+- **Groups** get their `groupType` from the scope (domain local, global, universal) and type (security, distribution), with
+  their first members and `managedBy` in the same add. **OUs** are protected from accidental deletion unless the admin
+  unticks it: SHIP adds the entry ADUC adds, Everyone denied Delete and Delete subtree on the OU (if that fails the OU is
+  removed again). **Computers** are pre-staged as ADUC does it (`NAME$`, a workstation account that may join with a blank
+  password); choosing one user or group who may join it isn't offered yet. **Contacts** get their names and email.
+- **Groups to join** come last, each in its own change like the Member of tab (events 7101 and 7102). The same rules apply:
+  protected groups and members need a recent sign-in and follow `AllowProtectedAccounts`. A group that refuses doesn't undo
+  the new object; the wizard says which one.
+- Events 7250 to 7257 record every creation and refusal, never a password or an attribute value.
+
+### AdminTemplates: object templates
+
+Named templates the **New** wizards offer, one list for every kind of object. A template only fills in defaults: the object
+is still created as the admin, and the wizard still checks every name.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Templates` | `[]` | The templates, in the order the wizard offers them. Each one has the settings below |
+| `Templates[].Name` | `Template` | Shown in the wizard and the event log; each name once |
+| `Templates[].Kind` | `User` | What it creates: `User`, `Group`, `OrganizationalUnit`, `Contact` or `Computer` |
+| `Templates[].DefaultOu` | none | Distinguished name of the OU or container new objects go to, unless the admin picks another |
+| `Templates[].Attributes` | `[]` | `{ "Attribute": "department", "Value": "Sales" }` pairs set on every object made from it. Only plain descriptive attributes are allowed: for users and contacts `description`, `title`, `department`, `company`, `division`, `physicalDeliveryOfficeName`, `telephoneNumber`, `facsimileTelephoneNumber`, `wWWHomePage`, `info`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co` (and `employeeType` for users); for groups `description`, `info`, `wWWHomePage`; for OUs `description`, `street`, `l`, `st`, `postalCode`, `c`, `co`; for computers `description`, `location` |
+| `Templates[].Groups` | `[]` | Groups (sAMAccountName or distinguished name) new objects join. Not for OUs |
+| `Templates[].UpnSuffix` | the AD DNS domain | Users: the sign-in name suffix the wizard picks first. It must be one of the forest's |
+| `Templates[].MustChangePassword` | `true` | Users: tick "must change the password at next sign-in" |
+| `Templates[].PasswordNeverExpires` | `false` | Users: tick "password never expires" (not together with `MustChangePassword`) |
+| `Templates[].Disabled` | `false` | Users: create the account disabled |
+| `Templates[].GroupScope` | `Global` | Groups: `Global`, `DomainLocal` or `Universal` |
+| `Templates[].SecurityGroup` | `true` | Groups: security group (`true`) or distribution group (`false`) |
+
+- Templates are checked three times. Their own rules when the file is read and when Settings saves them (an attribute that
+  isn't on the list, a name used twice, groups on an OU template, a suffix on anything but a user template). Against the
+  directory, as the admin saving them, before Settings writes them: the default OU and every group must resolve to exactly
+  one object of the right kind, every value must fit its attribute's syntax and range in the schema and be an attribute
+  that kind of object has, and the suffix must be the forest's. And all of that again every time a template is offered or
+  used, since the directory can change: a template whose OU or group no longer resolves can't be used (event 7256), and
+  never falls back to anything else.
+- Its groups are always joined: the wizard shows them, but an admin can't drop them from a template's object. Its values
+  are set in the same add as the object; a description typed in the wizard wins over the template's.
+- If the section breaks its rules when the service starts, only templates are unavailable: the wizard says so, and objects
+  can still be created without one.
+
 ### People: finding colleagues
 
 Signed-in users search the directory by name, email address, job title and so on, and open a card with the person's
@@ -1158,7 +1217,15 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
-| 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor or creating objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
+| 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in, a protected member or group, or Active Directory said no) |
+| 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |
+| 7253 | Warning | The domain refused a new user's password; the user was removed again |
+| 7254 | Error | A step after creating an object failed (its password or flags, or protection); it's being removed |
+| 7255 | Critical | An object was created but couldn't be finished or removed. Delete it by hand |
+| 7256 | Warning | An object template can't be used (its OU or a group doesn't resolve, a value doesn't fit the schema, the suffix isn't the forest's), with what's wrong |
+| 7257 | Error | Creating an object got no clear answer from the directory; it may or may not exist, so it was left for the admin to check |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

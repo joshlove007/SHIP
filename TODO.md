@@ -56,7 +56,8 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 
 ADUC replacement:
 - [ ] A5 Copy user (S) · A6 Rename (S) · A7 Move, single and bulk (S) · A8 Safe delete with type-to-confirm (M)
-- [ ] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M)
+- [~] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M): New menus, wizards with
+      ADUC-style names and live uniqueness checks, AdminTemplates in Settings (computer "who may join" is a follow-up)
 - [ ] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
 - [ ] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
 - [ ] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M)
@@ -141,6 +142,10 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       recovery email with a code; pwmOtpSecret listed but never shown in All attributes; direct LDAP authenticator set-up,
       sign-in and an admin reset inside and outside AdminOus, security answers with BrokerFiles in /config/keys; Install it
       for me against a real DC, then direct LDAP refused; a half set up Authenticator section with and without SignIn Off
+- [ ] Creating objects as a delegated admin: user add disabled, unicodePwd as the admin with 0000052D, the uac swap and
+      pwdLastSet 0, delete on failure; duplicate sAMAccountName/UPN answers (EntryAlreadyExists, 000021C8) racing ADUC; group
+      add with member and managedBy; OU deny-delete ACE (ADUC and SHIP both show it protected, and ADUC's own delete refuses);
+      pre-staged computer joining; uPNSuffixes in the suffix list; templates resolving OUs and groups as the admin
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root

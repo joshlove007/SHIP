@@ -1,0 +1,33 @@
+@* The "New" menu: what the admin can create here, opening the wizard with this container already chosen. *@
+
+@if (Offered.Count > 0)
+{
+    <MudMenu Label="New" StartIcon="@Icons.Material.Outlined.Add" EndIcon="@Icons.Material.Outlined.ArrowDropDown" Variant="Variant" Color="Color.Primary"
+             AriaLabel="@($"New object{(ContainerName is null ? string.Empty : $" in {ContainerName}")}")" Class="@Class">
+        @foreach (var kind in Offered)
+        {
+            <MudMenuItem Href="@AdminCreateUi.Href(kind, Container)" Icon="@AdminCreateUi.Icon(kind)">@AdminCreateUi.Label(kind)</MudMenuItem>
+        }
+    </MudMenu>
+}
+
+@code {
+    /// <summary>The container new objects go in; null lets the admin choose in the wizard.</summary>
+    [Parameter]
+    public Guid? Container { get; set; }
+
+    [Parameter]
+    public string? ContainerName { get; set; }
+
+    /// <summary>The kinds offered; all of them by default.</summary>
+    [Parameter]
+    public IEnumerable<AdminNewObjectKind>? Kinds { get; set; }
+
+    [Parameter]
+    public Variant Variant { get; set; } = Variant.Filled;
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private List<AdminNewObjectKind> Offered => [.. Kinds ?? AdminCreateUi.Kinds];
+}
