@@ -72,13 +72,19 @@ public class MailPasswordFileTests
         using var stop = new CancellationTokenSource();
         var seen = new System.Collections.Concurrent.ConcurrentBag<MailPasswordSnapshot>();
 
+        using var started = new CountdownEvent(4);
         var readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
         {
+            seen.Add(file.Load()!);
+            started.Signal();
             while (!stop.IsCancellationRequested)
             {
                 seen.Add(file.Load()!);
             }
         })).ToList();
+
+        // On a busy machine the readers may start late; make sure they really race the saves.
+        Assert.True(started.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
         for (var i = 0; i < 100; i++)
         {
             // Every save has to get through, even while the file is being read.
