@@ -602,6 +602,21 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task Clearing_protection_that_is_inherited_from_above_says_so_instead_of_reporting_success()
+    {
+        var inner = _directory.AddOu($"OU=Inner,{Domain}", protectedFromDeletion: true);
+        _directory.InheritedProtection.Add(inner);
+        var session = await SignInAsync();
+
+        var cleared = await SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(inner)));
+
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, cleared.ErrorCode);
+        Assert.Contains("inherits", cleared.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion,
+            (await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(inner), "Inner"))).ErrorCode);
+    }
+
+    [Fact]
     public async Task An_ou_with_objects_inside_is_only_deleted_when_allowed_with_the_count_confirmed()
     {
         var ou = _directory.AddOu($"OU=Old,{Domain}");

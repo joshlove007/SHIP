@@ -159,6 +159,12 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
                     }
                 }
 
+                // Inherited entries aren't the object's own to remove: when one still protects it, nothing is written.
+                if (DeniesEveryoneDelete(descriptor))
+                {
+                    return DaclEdit.Stop(AdminChangeOutcome.Unsupported);
+                }
+
                 if (!changed)
                 {
                     return DaclEdit.Stop(AdminChangeOutcome.Done);

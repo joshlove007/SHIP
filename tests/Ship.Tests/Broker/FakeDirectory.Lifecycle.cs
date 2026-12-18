@@ -133,6 +133,9 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
     /// <summary>Objects admins can't see (reads and searches as an admin skip them); the broker still can.</summary>
     public HashSet<Guid> HiddenFromAdmins { get; } = [];
 
+    /// <summary>Objects protected from accidental deletion by an entry inherited from above, which clearing their own doesn't remove.</summary>
+    public HashSet<Guid> InheritedProtection { get; } = [];
+
     public Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
     {
         LifecycleCalls.Add($"unprotect {target} by {admin.SamAccountName}");
@@ -141,7 +144,7 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
             return Task.FromResult(AdminChangeOutcome.NotFound);
         }
 
-        found.ProtectedFromDeletion = false;
+        found.ProtectedFromDeletion = InheritedProtection.Contains(target);
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 
