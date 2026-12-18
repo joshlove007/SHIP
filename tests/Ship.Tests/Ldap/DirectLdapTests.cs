@@ -472,6 +472,12 @@ public class DirectLdapTests
             Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3207 && record.Message.Contains("reset authenticator app", StringComparison.Ordinal));
             Assert.True(inside.Success, inside.ErrorMessage);
             Assert.False(File.Exists(janeFile));
+
+            // With /config/keys lost there's nothing left to remove, and the reset (which the portal needs to let her in again) still works.
+            System.IO.Directory.Delete(broker.AuthenticatorFolder, recursive: true);
+            admin = await broker.SignInAsync();
+            var afterLoss = await broker.SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, server.IdOf(LdapBroker.Jane(server)).ToString("D")));
+            Assert.True(afterLoss.Success, afterLoss.ErrorMessage);
         }
         finally
         {

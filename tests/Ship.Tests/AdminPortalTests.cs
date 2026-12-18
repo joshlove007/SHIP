@@ -1,4 +1,12 @@
 using System.Net;
+using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
+using Ship.Channel;
+using Ship.Portal.Auth;
+using Ship.Portal.Broker;
+using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -6,6 +14,8 @@ namespace Ship.Tests;
 
 public class AdminPortalTests
 {
+    private const string AdminSession = "portal-session-0123456789";
+
     private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
 
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
@@ -150,6 +160,44 @@ public class AdminPortalTests
         Assert.DoesNotContain("JBSWY3DPEHPK3PXP", ann, StringComparison.Ordinal);
         Assert.Contains("No authenticator", bob, StringComparison.Ordinal);
         Assert.DoesNotContain("Reset authenticator app", bob, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_authenticator_the_broker_lost_shows_on_the_users_page_and_a_reset_lets_them_sign_in_again()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "true" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy, brokerServices: services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(new FakeAuthenticatorFiles());
+            services.AddSingleton<IAuthenticatorKey>(new FixedAuthenticatorKey(5));
+        });
+        var ann = FakeDirectory.Ann.Summary;
+        portal.Directory.Replace(new DirectoryAccount(ann.Sid, ann.SamAccountName, ann.UserPrincipalName, ann.DisplayName, "CN=Ann Example,CN=Users,DC=example,DC=test", true));
+        // The portal saw Ann's authenticator; the broker has nothing for her (its data folder was rebuilt).
+        var enrolled = portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>();
+        enrolled.Enrolled(ann.Sid, ann.SamAccountName, ann.UserPrincipalName);
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        var admin = portal.Factory.Services.GetRequiredService<AdminClient>();
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var page = new Uri($"/admin/users/{ann.Id:D}", UriKind.Relative);
+
+        var refused = await broker.SignInWithPasswordAsync("ann.example", FakeDirectory.Password, AdminSession, ct);
+        var lost = WebUtility.HtmlDecode(await browser.GetStringAsync(page, ct));
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var reset = await admin.ResetAuthenticatorAsync(principal, ann.Id, ct);
+        var signedIn = await broker.SignInWithPasswordAsync("ann.example", FakeDirectory.Password, AdminSession, ct);
+        var after = WebUtility.HtmlDecode(await browser.GetStringAsync(page, ct));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, refused.ErrorCode);
+        Assert.Contains("Authenticator lost: this person can't sign in until you reset it", lost, StringComparison.Ordinal);
+        Assert.Contains("Reset authenticator app", lost, StringComparison.Ordinal);
+        Assert.NotNull(reset.Value);
+        Assert.False(enrolled.Contains(ann.Sid));
+        Assert.NotEmpty(signedIn.Value!.Ticket);
+        Assert.DoesNotContain("Authenticator lost", after, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reset authenticator app", after, StringComparison.Ordinal);
     }
 
     [Fact]

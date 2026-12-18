@@ -88,6 +88,15 @@ internal sealed partial class EnrolledAuthenticators
         }
     }
 
+    /// <summary>Whether this portal saw the account with an authenticator (and saw no removal or reset since).</summary>
+    public bool Contains(string sid)
+    {
+        lock (_gate)
+        {
+            return _entries.ContainsKey(sid);
+        }
+    }
+
     /// <summary>The broker confirmed this account's authenticator was removed (by the user, or reset by an admin).</summary>
     public void Removed(string sid)
     {

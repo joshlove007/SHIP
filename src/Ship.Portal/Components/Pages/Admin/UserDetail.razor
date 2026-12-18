@@ -1,5 +1,6 @@
 @page "/admin/users/{Id:guid}"
 @inject BrokerClient Broker
+@inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 
 <ShipPageTitle Text="@($"{User?.Summary.DisplayName ?? "User"} · Directory admin")" />
 
@@ -28,7 +29,7 @@ else
                 {
                     <MudText Typo="Typo.body2" Class="mt-1">@job</MudText>
                 }
-                <div class="mt-3"><UserStatusChips Summary="user.Summary" Details="user" /></div>
+                <div class="mt-3"><UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" /></div>
             </div>
             <div class="ship-admin-actions">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
@@ -53,13 +54,25 @@ else
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
                                Disabled="@(!CanAct || _busy)" OnClick="ClearQuestionsAsync">Clear security questions</MudButton>
                 }
-                @if (user.AuthenticatorSet == true)
+                @if (user.AuthenticatorSet == true || AuthenticatorLost(user))
                 {
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PhonelinkLock"
                                Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
                 }
             </div>
         </div>
+
+        @if (AuthenticatorLost(user))
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mt-4" Icon="@Icons.Material.Outlined.PhonelinkLock">
+                <MudText Typo="Typo.subtitle1" HtmlTag="h2">Authenticator lost: this person can't sign in until you reset it</MudText>
+                <MudText Class="mt-1">
+                    This portal saw @user.Summary.DisplayName use an authenticator app, but the broker no longer has it (for example
+                    after a rebuilt server or a lost data folder). So that a password alone isn't enough, their sign-ins are refused.
+                    Check it's really them, then reset the authenticator app; they set up a new one afterwards.
+                </MudText>
+            </MudAlert>
+        }
 
         @if (user.IsCritical)
         {
@@ -353,6 +366,8 @@ else
         await RunAsync(user.Summary.Id, principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
             $"{user.Summary.DisplayName}'s security questions were cleared.");
     }
+
+    private bool AuthenticatorLost(AdminUserDetails user) => user.AuthenticatorSet == false && EnrolledAuthenticators.Contains(user.Summary.Sid);
 
     private async Task ResetAuthenticatorAsync()
     {

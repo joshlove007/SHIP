@@ -17,6 +17,10 @@
     [Parameter]
     public AdminUserDetails? Details { get; set; }
 
+    /// <summary>The portal saw an authenticator for this user that the broker no longer has, so their sign-ins are refused.</summary>
+    [Parameter]
+    public bool AuthenticatorLost { get; set; }
+
     [Inject]
     private TimeProvider Time { get; set; } = default!;
 
@@ -53,7 +57,12 @@
                     : new("Questions not set", Color.Default, Icons.Material.Outlined.Quiz, "Hasn't set up security questions.");
             }
 
-            if (Details?.AuthenticatorSet is { } authenticatorSet)
+            if (Details?.AuthenticatorSet is false && AuthenticatorLost)
+            {
+                yield return new("Authenticator lost", Color.Error, Icons.Material.Outlined.PhonelinkLock,
+                    "Had an authenticator app that the broker no longer has, so signing in is refused until it's reset.");
+            }
+            else if (Details?.AuthenticatorSet is { } authenticatorSet)
             {
                 yield return authenticatorSet
                     ? new("Authenticator set", Color.Success, Icons.Material.Outlined.PhonelinkLock, "Has an authenticator app for signing in and, if a recovery profile allows it, password recovery.")

@@ -363,6 +363,20 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task An_authenticator_reset_with_nothing_stored_succeeds_and_is_audited()
+    {
+        // After the broker lost its authenticators, the portal still needs a reset to let the user sign in again.
+        _policy["Authenticator:Enabled"] = "true";
+        var ann = FakeDirectory.Ann.Summary;
+        var admin = await SignInAsync();
+
+        var reset = await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, ann.Sid));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("reset authenticator app", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Without_authenticator_apps_the_flag_is_left_out_and_resets_are_refused()
     {
         var admin = await SignInAsync();

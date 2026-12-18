@@ -36,7 +36,12 @@ internal sealed partial class LdapAuthenticatorFiles(string folder, LdapDirector
 
         if (value is null)
         {
-            File.Delete(path);
+            // Nothing to remove (even the folder may be gone, after /config/keys was lost) is a finished reset too.
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
             return Task.FromResult(AuthenticatorWriteOutcome.Written);
         }
 

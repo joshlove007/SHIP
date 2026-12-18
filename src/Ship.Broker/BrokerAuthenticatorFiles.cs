@@ -28,7 +28,11 @@ internal sealed class BrokerAuthenticatorFiles : IAuthenticatorStore
             var path = FileFor(account);
             if (value is null)
             {
-                File.Delete(path);
+                // Nothing to remove (even the folder may be gone, after it was lost) is a finished reset too.
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
             }
             else
             {
