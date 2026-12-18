@@ -41,9 +41,12 @@ do whatever the service account can. That is exactly what the broker design avoi
   as unknown (event 3212): it counts as protected, isn't an admin, and no recovery profile or `AllowedGroups` matches it.
   OpenLDAP `uniqueMember` values may carry a unique identifier (`uid=ann,dc=example,dc=com#'0101'B`), which a search
   for the bare DN doesn't find, so SHIP reads every group's `uniqueMember` values (paged, however many groups there
-  are) and matches those on the DN part; it rereads them at most once a minute, while plain memberships are always
-  searched live. A value it can't read (not a DN, or a malformed identifier) only matters for an account it could
-  name, one whose DN it starts with: that account's membership counts as unknown the same way (event 3213).
+  are, keeping only those with a `#`) and matches those on the DN part. It rereads them at most once a minute, one
+  read at a time however many requests are waiting, while plain memberships are always searched live. A value it
+  can't read (not a DN, or a malformed identifier) only matters for an account it could name, one whose DN it starts
+  with: that account's membership counts as unknown the same way (event 3213). If a read finds more than 1,000,000
+  `uniqueMember` values in all, or takes more than 2 minutes, everyone's membership counts as unknown until a later
+  read succeeds (event 3213).
 
 If you can install the broker, prefer it.
 

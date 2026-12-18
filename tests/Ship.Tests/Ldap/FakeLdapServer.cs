@@ -59,6 +59,12 @@ internal sealed class FakeLdapServer : ILdapConnector
     /// <summary>Every successful change, as "kind dn attribute", in order. Values are never recorded.</summary>
     public List<string> Changes { get; } = [];
 
+    /// <summary>Awaited before each search with its filter, so a test can hold searches back (or make one fail).</summary>
+    public Func<string, Task>? BeforeSearch { get; set; }
+
+    /// <summary>Every search's filter, in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Searches { get; } = new();
+
     /// <summary>Who has bound with which DN, in order.</summary>
     public List<string> BoundAs { get; } = [];
 
@@ -408,20 +414,31 @@ internal sealed class FakeLdapServer : ILdapConnector
 
     private sealed class Session(FakeLdapServer server, string boundAs) : ILdapSession
     {
-        public Task<IReadOnlyList<LdapEntry>> SearchAsync(
+        public async Task<IReadOnlyList<LdapEntry>> SearchAsync(
             string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
+        {
+            server.Searches.Enqueue(filter);
+            if (server.BeforeSearch is { } hook)
+            {
+                await hook(filter);
+            }
+
+            return Search(baseDn, scope, filter, attributes, sizeLimit);
+        }
+
+        private IReadOnlyList<LdapEntry> Search(string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit)
         {
             var parsed = LdapFilterParser.Parse(filter);
             lock (server._gate)
             {
                 if (baseDn.Length == 0)
                 {
-                    return Task.FromResult<IReadOnlyList<LdapEntry>>([new LdapEntry(string.Empty, new Dictionary<string, IReadOnlyList<byte[]>>
+                    return [new LdapEntry(string.Empty, new Dictionary<string, IReadOnlyList<byte[]>>
                     {
                         ["configurationNamingContext"] = [Encoding.UTF8.GetBytes($"CN=Configuration,{BaseDn}")],
                         ["schemaNamingContext"] = [Encoding.UTF8.GetBytes($"CN=Schema,CN=Configuration,{BaseDn}")],
                         ["subschemaSubentry"] = [Encoding.UTF8.GetBytes("cn=Subschema")],
-                    })]);
+                    })];
                 }
 
                 _ = server.Find(baseDn);
@@ -435,7 +452,7 @@ internal sealed class FakeLdapServer : ILdapConnector
                     .Where(entry => server.Matches(entry, parsed))
                     .Take(sizeLimit > 0 ? sizeLimit : int.MaxValue)
                     .Select(entry => server.Project(entry, attributes))];
-                return Task.FromResult(found);
+                return found;
             }
         }
 

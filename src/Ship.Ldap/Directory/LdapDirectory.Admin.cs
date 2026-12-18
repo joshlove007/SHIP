@@ -280,7 +280,7 @@ internal sealed partial class LdapDirectory : IAdminDirectory
 
         var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["cn"], MaxGroups, cancellationToken);
         // uniqueMember values with a unique identifier (dn#'bits'B) don't match a bare DN; shown here as well (display only).
-        var withId = GroupsNaming(await UniqueMemberIndexAsync(session, cancellationToken), user.DistinguishedName) ?? [];
+        var withId = GroupsNaming(await UniqueMemberIndexAsync(cancellationToken), user.DistinguishedName) ?? [];
         return found.Concat(withId)
             .DistinctBy(group => LdapDn.Normalize(group.DistinguishedName), StringComparer.OrdinalIgnoreCase)
             .Select(group => new AdminGroupMembership(group.Text("cn") ?? DistinguishedNames.FirstValue(group.DistinguishedName), group.DistinguishedName));

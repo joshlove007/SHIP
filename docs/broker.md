@@ -1107,7 +1107,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3210 | Information | Direct LDAP mode was turned off in Settings, by which admin; setup is open again |
 | 3211 | Warning | A connection test from the setup page failed, with why |
 | 3212 | Warning | Direct LDAP: an account's groups nest deeper than 10 levels or number more than 2000, so they count as unknown: the account counts as protected, and admin, recovery-profile and sign-in group checks for it are refused |
-| 3213 | Warning | Direct LDAP (OpenLDAP): an account's groups count as unknown because a `uniqueMember` value that could name it (or a group it's in) can't be read: not a DN, or a malformed unique identifier (`dn#'bits'B`). The account counts as protected, and group checks for it are refused; other accounts aren't affected |
+| 3213 | Warning | Direct LDAP (OpenLDAP): `uniqueMember` values couldn't be used. Either a value that could name an account (or a group it's in) can't be read (not a DN, or a malformed unique identifier `dn#'bits'B`): that account's groups count as unknown, other accounts aren't affected. Or the read of all of them found more than 1,000,000 values or took over 2 minutes: everyone's groups count as unknown until a later read succeeds. Accounts whose groups are unknown count as protected, and group checks for them are refused |
 | **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
 | 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
 | 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |

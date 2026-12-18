@@ -292,6 +292,54 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task Concurrent_lookups_share_one_uniqueMember_scan_and_a_failed_one_isnt_kept()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Uniques,{LdapBroker.Other}", ("objectClass", ["top", "groupOfUniqueNames"]), ("cn", ["Uniques"]), ("uniqueMember", [$"{LdapBroker.Jane(server)}#'0101'B"]));
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Uniques" });
+        var ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        static bool IsScan(string filter) => filter.Contains("(uniqueMember=*)", StringComparison.Ordinal);
+        server.BeforeSearch = filter =>
+        {
+            if (!IsScan(filter))
+            {
+                return Task.CompletedTask;
+            }
+
+            started.TrySetResult();
+            return release.Task;
+        };
+
+        // Many lookups at once (as anonymous recovery requests could be), and one that gives up while it waits.
+        var lookups = Enumerable.Range(0, 8).Select(_ => broker.Directory.FindRecoveryAccountAsync("jane.doe", ct)).ToList();
+        using var impatient = new CancellationTokenSource();
+        var givesUp = broker.Directory.FindRecoveryAccountAsync("ann.other", impatient.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await impatient.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => givesUp);
+        release.SetResult();
+        var results = await Task.WhenAll(lookups);
+
+        Assert.All(results, jane => Assert.Equal(1, jane!.AdminCount));
+        Assert.All(results, jane => Assert.NotNull(jane!.GroupSids));
+        Assert.Equal(1, broker.Directory.UniqueMemberScans);
+        Assert.Single(server.Searches, IsScan);
+
+        // A scan that fails isn't kept: that lookup's membership is unknown, and the next one scans again.
+        ((Microsoft.Extensions.Time.Testing.FakeTimeProvider)broker.Time).Advance(Ship.Ldap.Directory.LdapDirectory.UniqueMemberIndexLifetime);
+        server.BeforeSearch = filter => IsScan(filter) ? Task.FromException(new Ship.Ldap.Client.LdapResultException(51, "busy")) : Task.CompletedTask;
+        var failed = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        server.BeforeSearch = null;
+        var again = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+
+        Assert.Null(failed!.GroupSids);
+        Assert.NotNull(again!.GroupSids);
+        Assert.Equal(3, broker.Directory.UniqueMemberScans);
+    }
+
+    [Fact]
     public async Task Many_groupOfUniqueNames_groups_dont_make_membership_unknown()
     {
         // More groups than one search returns at once: membership through one of them is still found.

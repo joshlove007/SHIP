@@ -11,6 +11,23 @@ internal interface ILdapSession : IDisposable
     Task<IReadOnlyList<LdapEntry>> SearchAsync(
         string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Like <see cref="SearchAsync"/> without a size limit, handing each entry to <paramref name="onEntry"/> as it arrives
+    /// (page by page) instead of collecting them all; stops when it returns false.
+    /// </summary>
+    async Task SearchEachAsync(
+        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(onEntry);
+        foreach (var entry in await SearchAsync(baseDn, scope, filter, attributes, 0, cancellationToken))
+        {
+            if (!onEntry(entry))
+            {
+                return;
+            }
+        }
+    }
+
     Task ModifyAsync(string distinguishedName, IReadOnlyList<LdapModification> modifications, LdapControl? control, CancellationToken cancellationToken);
 
     Task AddAsync(string distinguishedName, IReadOnlyList<LdapModification> attributes, CancellationToken cancellationToken);
