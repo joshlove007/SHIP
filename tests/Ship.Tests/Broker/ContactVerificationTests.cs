@@ -240,6 +240,53 @@ public class ContactVerificationTests
     }
 
     [Fact]
+    public async Task A_slow_send_that_fails_drops_only_its_own_code_not_one_sent_since()
+    {
+        var mailer = new FirstSendFailsLater();
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, services: services => services.AddSingleton<IBrokerMailer>(mailer), logs: _logs);
+        var session = await broker.SignInAsync(_time);
+
+        // The first send hangs at the mail server; meanwhile the user asks again (for the address they meant) and that one arrives.
+        var first = broker.SendAsync(_time, ContactVerificationOperations.SendProfileCode, new ContactCodeRequest(session, ProfileAttributes.RecoveryEmail, "typo@new.example"));
+        await mailer.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var second = await broker.SendAsync(_time, ContactVerificationOperations.SendProfileCode, new ContactCodeRequest(session, ProfileAttributes.RecoveryEmail, NewAddress));
+        mailer.ReleaseFirst.SetResult();
+        var failed = await first;
+        var confirmed = await broker.SendAsync(_time, ContactVerificationOperations.ConfirmProfile,
+            new ContactConfirmRequest(session, ProfileAttributes.RecoveryEmail, NewAddress, FakeMailer.CodeIn(Assert.Single(mailer.Sent))));
+
+        Assert.True(second.Success, second.ErrorMessage);
+        Assert.Equal(ContactVerificationErrorCodes.SendFailed, failed.ErrorCode);
+        Assert.True(confirmed.Success, confirmed.ErrorMessage);
+    }
+
+    /// <summary>The first message waits until released and then fails; later ones go through at once.</summary>
+    private sealed class FirstSendFailsLater : IBrokerMailer
+    {
+        private int _calls;
+
+        public bool IsConfigured => true;
+
+        public TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseFirst { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public System.Collections.Concurrent.ConcurrentQueue<BrokerMail> Sent { get; } = new();
+
+        public async Task SendAsync(BrokerMail mail, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                FirstStarted.SetResult();
+                await ReleaseFirst.Task;
+                throw new InvalidOperationException("451 try again later");
+            }
+
+            Sent.Enqueue(mail);
+        }
+    }
+
+    [Fact]
     public async Task Registration_needs_a_confirmed_recovery_email_and_the_proof_creates_one_account()
     {
         var settings = (await SendAsync(RegistrationOperations.GetSettings, null)).PayloadAs<RegistrationSettings>()!;

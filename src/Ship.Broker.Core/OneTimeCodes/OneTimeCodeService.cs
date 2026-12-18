@@ -30,6 +30,7 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
     private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
     private readonly Lock _gate = new();
     private readonly Dictionary<(string Purpose, string Sid), Entry> _codes = [];
+    private long _generation;
 
     /// <summary>
     /// Creates a new code, replacing any earlier one. Null while the previous code (for the same <paramref name="binding"/>)
@@ -56,8 +57,9 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
 
             var code = RandomNumberGenerator.GetInt32(CodeSpace).ToString(new string('0', CodeLength), CultureInfo.InvariantCulture);
             var expires = now + Lifetime;
-            _codes[key] = new Entry(Hash(key, binding, code), BindingHash(binding), now, expires, MaxTries);
-            return new IssuedCode(code, expires);
+            var generation = ++_generation;
+            _codes[key] = new Entry(Hash(key, binding, code), BindingHash(binding), now, expires, MaxTries, generation);
+            return new IssuedCode(code, expires, generation);
         }
     }
 
@@ -125,6 +127,23 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
         }
     }
 
+    /// <summary>
+    /// Drops <paramref name="issued"/> if it's still the active code, for example when sending it failed. A code issued since
+    /// (a later request that may well have been delivered) stays.
+    /// </summary>
+    public void Revoke(string purpose, string accountSid, IssuedCode issued)
+    {
+        ArgumentNullException.ThrowIfNull(issued);
+        var key = (purpose, accountSid.ToUpperInvariant());
+        lock (_gate)
+        {
+            if (_codes.TryGetValue(key, out var entry) && entry.Generation == issued.Generation)
+            {
+                _codes.Remove(key);
+            }
+        }
+    }
+
     /// <summary>Drops the active code, for example when the account turns out not to be eligible any more.</summary>
     public void Revoke(string purpose, string accountSid)
     {
@@ -175,5 +194,5 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
     // Only a keyed hash of the binding is kept, so the table holds no addresses.
     private byte[] BindingHash(string? binding) => HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes("binding\n" + binding));
 
-    private sealed record Entry(byte[] Hash, byte[] Binding, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, int TriesLeft);
+    private sealed record Entry(byte[] Hash, byte[] Binding, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, int TriesLeft, long Generation);
 }

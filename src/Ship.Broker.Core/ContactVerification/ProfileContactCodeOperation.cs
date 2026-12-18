@@ -76,7 +76,8 @@ public sealed partial class ProfileContactCodeOperation(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            codes.Revoke(purpose, account.Sid);
+            // Only this send's code: another request may have issued (and delivered) a newer one meanwhile.
+            codes.Revoke(purpose, account.Sid, code);
             LogSendFailed(logger, ex, account.SamAccountName);
             return BrokerResponse.Fail(request.Id, ContactVerificationErrorCodes.SendFailed,
                 "We couldn't send a code to that address. Check it and try again.");
