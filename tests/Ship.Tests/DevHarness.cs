@@ -12,7 +12,7 @@ namespace Ship.Tests.Hosting;
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
-/// chart around josh.lovelace.
+/// chart around josh.lovelace. A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// </summary>
 public class DevHarness
 {
@@ -25,6 +25,7 @@ public class DevHarness
             ["Registration:Enabled"] = "true",
             ["Registration:CreateIn"] = "OU=Registered,DC=example,DC=test",
             ["Registration:UpnSuffix"] = "example.test",
+            ["Registration:VerifyRecoveryEmail"] = "Required",
             ["Recovery:Enabled"] = "true",
             ["Recovery:AllowedOus:0"] = "OU=Staff,DC=example,DC=test",
             ["Recovery:AllowedOus:1"] = "CN=Users,DC=example,DC=test",
@@ -50,6 +51,7 @@ public class DevHarness
             ["Mail:Username"] = "ship@example.test",
             ["Profile:EditableAttributes:0"] = "otherMailbox",
             ["Profile:EditableAttributes:1"] = "mobile",
+            ["Profile:VerifyRecoveryEmail"] = "Required",
             ["People:Enabled"] = "true",
             ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
         };

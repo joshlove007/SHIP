@@ -201,6 +201,7 @@ Here is a complete example with every section. Copy the parts you need:
     "CreateIn": "OU=Registered,DC=example,DC=com",
     "UpnSuffix": "example.com",
     "RequireApproval": false,
+    "VerifyRecoveryEmail": "Required",
     "MaxPerHour": 10
   },
   "Recovery": {
@@ -233,6 +234,8 @@ Here is a complete example with every section. Copy the parts you need:
   },
   "Profile": {
     "EditableAttributes": [ "otherMailbox", "mobile" ],
+    "VerifyRecoveryEmail": "Required",
+    "NotifyPreviousRecoveryEmail": true,
     "PhotoEnabled": true,
     "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
   },
@@ -269,6 +272,7 @@ Here is a complete example with every section. Copy the parts you need:
 | `CreateIn` | none | Distinguished name of the OU new accounts are created in. Create that OU first; nothing else in the directory is touched |
 | `UpnSuffix` | none | The domain part of new logins and email addresses (`first.last@example.com`) |
 | `RequireApproval` | `false` | Leaves new accounts disabled, with the description *Pending approval (SHIP self-registration)*, until you enable them in ADUC |
+| `VerifyRecoveryEmail` | `Off` | `Required` emails a code to the recovery email people enter and creates the account only once the code is entered (see [Confirming a new recovery email](#confirming-a-new-recovery-email)). Needs [mail](#mail-sending-codes-and-notices); without it, registration refuses |
 | `MaxPerHour` | `10` | New accounts for everyone together per hour. The portal also limits attempts per visitor |
 
 - `UpnSuffix` doesn't have to be the AD domain's DNS name; if it isn't, list it as an alternative UPN suffix in *Active
@@ -487,12 +491,39 @@ turn that off. A few things worth knowing:
 | Setting | Default | Meaning |
 |---|---|---|
 | `EditableAttributes` | `[ "otherMailbox", "mobile" ]` | Details users may edit on their own account. SHIP knows how to check `otherMailbox` (password reset email) and `mobile`; other names are ignored. `[]` turns editing off |
+| `VerifyRecoveryEmail` | `Off` | `Required` emails a code to a new recovery email and saves it only once the code is entered in My profile (see [below](#confirming-a-new-recovery-email)). Removing the address needs no code. Needs mail; without it, users can't set a new one |
+| `NotifyPreviousRecoveryEmail` | `true` | Emails the old recovery address when a user changes or removes it, so its owner notices a change they didn't make. Needs mail |
 | `PhotoEnabled` | `true` | Lets users set and remove their own photo (`jpegPhoto`, plus a 96x96 `thumbnailPhoto`) |
 | `BrokerWritableAttributes` | `[ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]` | Attributes the broker may write with its own rights when AD doesn't let the user write them. `[]` means users can only change what AD already lets them change |
 
 Changes are always made as the signed-in user first, so AD's own permissions apply. Only when AD says the user may not
 write an attribute, and it's on `BrokerWritableAttributes`, does the broker write it with its own rights, and only on that
 user's own account. Events in the 5000 range record who changed which attributes (never the values).
+
+#### Confirming a new recovery email
+
+With `Profile:VerifyRecoveryEmail` or `Registration:VerifyRecoveryEmail` set to `Required`, a recovery email is only used
+once its owner proves they read it: the broker emails a code to the **new** address (with the [mail settings](#mail-sending-codes-and-notices)
+and the same one-time codes as password recovery), and the address is written, or the account created, only after the code
+comes back. Mobile phone numbers aren't confirmed: SHIP has no way to send a text message yet.
+
+- **Codes:** 8 digits, valid 15 minutes, 5 wrong tries, one active code per account, only in the broker's memory as
+  keyed hashes. A code for a different address (a corrected typo) replaces it at once; the same address can be sent a
+  new code once a minute, and asking sooner uses up nothing. A code works once, and only for the account (or, during
+  registration, the browser session) and the exact address it was sent for: a code for one address can't save another.
+- **Limits:** each account gets 5 codes per hour and each address 3 per hour, whoever asks, so SHIP can't be used to
+  flood someone's mailbox. Self-registration codes also share `Registration:MaxPerHour` x 5 per hour for everyone.
+- **My profile** writes the confirmed address the same way as any other change (as the user, then with the broker's
+  rights if `BrokerWritableAttributes` allows). Saving a new address directly is refused while confirming is required.
+- **Self-registration** asks for the code before anything is created. The answer to "send a code" is the same, after the
+  same time, whether a code went out or an hourly limit held it back (only asking again for the same address within a
+  minute, from the same browser, is told to wait), and a wrong, expired or foreign code always gets the same message. The confirmed address earns a proof that works for 30 minutes, in that browser session only, for that address
+  only, and creates one account (a rejected password doesn't use it up).
+- **The old address is told** (`Profile:NotifyPreviousRecoveryEmail`, on by default) when a recovery email is changed or
+  removed in My profile, with the new address partly hidden (`j***@example.net`). Notices have their own limits of 5 per
+  account and 3 per address per hour, so changing the address back and forth can't flood anyone's mailbox; past them the
+  change is still saved, without a notice (event 5110).
+- Events 5101 to 5116 record codes sent, refused and confirmed, and notices sent; they never contain codes or addresses.
 
 ### Admin: the directory admin console
 
@@ -668,6 +699,23 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 5004 | Warning | A profile update named an attribute that isn't editable |
 | 5005 | Warning | A photo upload was refused, with the reason |
 | 5006 | Warning | Active Directory refused a profile change, with its result code |
+| **5100s** | | **Confirming a new recovery email** |
+| 5101 | Information | A code to confirm a new recovery email was sent (My profile) |
+| 5102 | Warning | No code was sent, with the reason (not editable, invalid address, no mail, hourly limit, asked less than a minute ago) |
+| 5103 | Error | The mail server refused the code; the user was told and the code dropped |
+| 5104 | Information | A new recovery email was confirmed with its code and saved |
+| 5105 | Warning | Confirming refused, with the reason (wrong, expired or used-up code, or a code for another address) |
+| 5106 | Warning | A profile update tried to save a new recovery email directly while `Profile:VerifyRecoveryEmail` is `Required` |
+| 5107 | Information | The previous recovery email was told it was changed or removed |
+| 5108 | Error | Sending that notice failed |
+| 5109 | Warning | After a partly saved change the new recovery email couldn't be read back, so the old address was told it may have changed |
+| 5110 | Warning | The previous recovery email wasn't told about a change because of the hourly notice limits |
+| 5111 | Information | A code to confirm a registrant's recovery email was sent |
+| 5112 | Warning | No code was sent to a registrant, with the reason (hourly limit, or the same address asked again within a minute) |
+| 5113 | Error | Sending a registrant's code failed |
+| 5114 | Information | A registrant confirmed their recovery email |
+| 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
+| 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
 | 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |
@@ -748,7 +796,8 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
   trust its issuer.
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
   from the DC to the CA's CRL host (for Let's Encrypt, `*.lencr.org`). Don't pin certificates to work around it.
-- **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused).
+- **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused). For
+  codes that confirm a new recovery email, 5102 or 5112 (why none was sent) and 5103 or 5113 (the mail server refused).
 - **Users say their security answers don't work**: look for event 6102 (why they were refused), 6110 (whether they were
   shown their own questions or decoys, and why) and 6108 (answers SHIP can't read, such as PWM's bcrypt format).
 - **Sign in with Microsoft fails**: event 1104 means the DC can't reach `login.microsoftonline.com`; 1103 usually means a

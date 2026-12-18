@@ -42,7 +42,8 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
 - [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
 - [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
-- [ ] Verify a new recovery email or phone number with a code before saving it
+- [~] Verify a new recovery email with a code before saving it, in My profile and registration; notice to the old address
+      (phone numbers wait for a text-message channel, B18)
 - [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
 - [ ] "Install the broker for me" over WinRM from the setup page
 
@@ -120,6 +121,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
+- [ ] Recovery email confirmation: code mail arrives at the new address, otherMailbox written as the user (and with
+      BrokerWritableAttributes), old-address notice, registration with a confirmed address
 
 ## Follow-ups
 

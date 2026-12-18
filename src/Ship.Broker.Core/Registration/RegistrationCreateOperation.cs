@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 using Ship.Core.Naming;
@@ -10,12 +11,15 @@ namespace Ship.Broker.Core.Registration;
 /// <summary>
 /// <see cref="RegistrationOperations.Register"/>: creates a new user for an anonymous registrant. The request supplies only
 /// personal details and a password. The broker generates every name, creates the account in the configured OU only,
-/// and removes it again if any later step fails.
+/// and removes it again if any later step fails. When <see cref="RegistrationPolicy.VerifyRecoveryEmail"/> is required,
+/// it also needs a proof from <see cref="ContactVerificationOperations.ConfirmRegistration"/> for the recovery email, which
+/// is used up once the account exists.
 /// </summary>
 public sealed partial class RegistrationCreateOperation(
     IRegistrationDirectory directory,
     IOptionsMonitor<RegistrationPolicy> policy,
     RegistrationThrottle throttle,
+    RegistrationEmailProofs proofs,
     ILogger<RegistrationCreateOperation> logger) : IBrokerOperation, IDisposable
 {
     /// <summary>first.last, then first.last1 ... first.last99.</summary>
@@ -65,6 +69,42 @@ public sealed partial class RegistrationCreateOperation(
             return BrokerResponse.Fail(request.Id, RegistrationErrorCodes.InvalidFields, $"Check these fields: {fields}.");
         }
 
+        RegistrationEmailGrant? grant = null;
+        if (settings.VerifyRecoveryEmail == VerificationMode.Required &&
+            (grant = proofs.Claim(input.EmailProof, input.PortalSessionId, input.RecoveryEmail)) is null)
+        {
+            LogRefused(logger, "the recovery email wasn't confirmed with a code");
+            return BrokerResponse.Fail(request.Id, RegistrationErrorCodes.EmailNotVerified,
+                "Confirm your recovery email with the code we sent to it, then try again.");
+        }
+
+        BrokerResponse? response = null;
+        try
+        {
+            return response = await CreateAsync(request, input, settings, suffix, cancellationToken);
+        }
+        finally
+        {
+            // The proof creates one account. Anything short of that (a rejected password, say) leaves it for the next try.
+            if (grant is not null)
+            {
+                if (response?.Success == true)
+                {
+                    proofs.Spend(grant);
+                }
+                else
+                {
+                    proofs.Release(grant);
+                }
+            }
+        }
+    }
+
+    public void Dispose() => _serial.Dispose();
+
+    private async Task<BrokerResponse> CreateAsync(
+        BrokerRequest request, RegistrationRequest input, RegistrationPolicy settings, string suffix, CancellationToken cancellationToken)
+    {
         var container = settings.CreateIn!.Trim();
         var country = RegistrationForm.FindCountry(input.Country)!;
         var generator = new AccountNameGenerator(suffix);
@@ -137,8 +177,6 @@ public sealed partial class RegistrationCreateOperation(
             _serial.Release();
         }
     }
-
-    public void Dispose() => _serial.Dispose();
 
     /// <summary>
     /// Password, then enable. The account exists from here on, so these steps don't stop when the portal gives up, and any

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -27,6 +28,7 @@ public sealed class ProfileOptionsOperation(SessionResolver sessions, IOptionsMo
         var editable = current.Editable;
         return BrokerResponse.Ok(request.Id, new ProfileEditingOptions(
             [.. ProfileFields.All.Where(field => editable.Contains(field.Attribute)).Select(field => field.Attribute)],
-            current.PhotoEnabled));
+            current.PhotoEnabled,
+            current.VerifyRecoveryEmail == VerificationMode.Required && editable.Contains(ProfileAttributes.RecoveryEmail)));
     }
 }

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -7,9 +8,13 @@ using Ship.Core.Profile;
 
 namespace Ship.Broker.Core.Profile;
 
-/// <summary><see cref="ProfileOperations.Update"/>: changes allow-listed attributes on the signed-in user's own entry.</summary>
+/// <summary>
+/// <see cref="ProfileOperations.Update"/>: changes allow-listed attributes on the signed-in user's own entry. When
+/// <see cref="ProfilePolicy.VerifyRecoveryEmail"/> is required, a new recovery email goes through
+/// <see cref="ContactVerificationOperations.SendProfileCode"/> instead; removing it is still done here.
+/// </summary>
 public sealed partial class ProfileUpdateOperation(
-    SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
+    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
 {
     public string Name => ProfileOperations.Update;
 
@@ -27,7 +32,8 @@ public sealed partial class ProfileUpdateOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        var editable = policy.CurrentValue.Editable;
+        var current = policy.CurrentValue;
+        var editable = current.Editable;
         var changes = new List<AttributeChange>();
         foreach (var (attribute, value) in values)
         {
@@ -49,13 +55,29 @@ public sealed partial class ProfileUpdateOperation(
                 return BrokerResponse.Fail(request.Id, ProfileErrorCodes.InvalidValue, $"{field.Label}: {check.Error}");
             }
 
-            // When recovery email verification arrives with the mail feature, a new otherMailbox is held back here and
-            // a code is sent to it instead; it's written only once the code comes back.
+            if (field.Attribute == ProfileAttributes.RecoveryEmail && check.Value is not null && current.VerifyRecoveryEmail == VerificationMode.Required)
+            {
+                LogVerificationRequired(logger, account.SamAccountName);
+                return BrokerResponse.Fail(request.Id, ProfileErrorCodes.VerificationRequired,
+                    "A new recovery email has to be confirmed with a code we send to it.");
+            }
+
             changes.Add(new AttributeChange(field.Attribute, Text: check.Value));
         }
 
-        return ProfileResponses.From(request, await writer.WriteAsync(account, changes, cancellationToken), changes);
+        var recoveryEmail = changes.FirstOrDefault(change => change.Attribute == ProfileAttributes.RecoveryEmail);
+        var previous = recoveryEmail is null ? null : await notice.ReadPreviousAsync(account, cancellationToken);
+        var outcome = await writer.WriteAsync(account, changes, cancellationToken);
+        if (recoveryEmail is not null)
+        {
+            await notice.AfterWriteAsync(account, previous, outcome, recoveryEmail.Text);
+        }
+
+        return ProfileResponses.From(request, outcome, changes);
     }
+
+    [LoggerMessage(EventId = 5106, Level = LogLevel.Warning, Message = "Profile update refused for {Account}: a new recovery email has to be confirmed with a code (Profile:VerifyRecoveryEmail).")]
+    private static partial void LogVerificationRequired(ILogger logger, string account);
 
     [LoggerMessage(EventId = 5004, Level = LogLevel.Warning, Message = "Profile update refused for {Account}: {Attribute} is {Reason}.")]
     private static partial void LogUpdateRefused(ILogger logger, string account, string attribute, string reason);

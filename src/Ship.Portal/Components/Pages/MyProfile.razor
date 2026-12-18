@@ -59,7 +59,7 @@ else
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <div class="ship-card-header">
                     <MudText Typo="Typo.h6">Contact details</MudText>
-                    @if (EditableFields.Count > 0 && !_editing)
+                    @if (EditableFields.Count > 0 && !_editing && _pendingEmail is null)
                     {
                         <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit"
                                    OnClick="StartEditing">Edit</MudButton>
@@ -100,6 +100,13 @@ else
                             }
                         </MudButton>
                     </div>
+                }
+                else if (_pendingEmail is { } pending)
+                {
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-2">Confirm your new recovery email</MudText>
+                    <CodeConfirmation Address="@pending.Address" CodeLength="pending.CodeLength" Lifetime="pending.Lifetime" Busy="_confirming" Error="@_verifyError"
+                                      ConfirmText="Confirm and save" BusyText="Saving…" CancelText="Keep my current address"
+                                      OnConfirm="ConfirmEmailAsync" OnResend="ResendCodeAsync" OnCancel="CancelVerification" />
                 }
                 else
                 {
@@ -195,6 +202,11 @@ else
     private string? _editError;
     private MudForm? _form;
     private readonly Dictionary<string, string?> _drafts = new(StringComparer.Ordinal);
+
+    // A new recovery email waiting for its code (only when the broker wants new addresses confirmed).
+    private ContactCodeSent? _pendingEmail;
+    private bool _confirming;
+    private string? _verifyError;
 
     private bool CanEditPhoto => EditOptions?.PhotoEnabled == true;
 
@@ -308,8 +320,10 @@ else
         _ => null,
     };
 
-    private static string? HelpFor(ProfileField field) => field.Attribute switch
+    private string? HelpFor(ProfileField field) => field.Attribute switch
     {
+        ProfileAttributes.RecoveryEmail when EditOptions?.VerifiesRecoveryEmail == true =>
+            "A personal address for resetting your password if you forget it. We'll email a code to a new address to confirm it.",
         ProfileAttributes.RecoveryEmail => "A personal address for resetting your password if you forget it.",
         ProfileAttributes.Mobile => "Include the country code, for example +1.",
         _ => null,
@@ -336,12 +350,21 @@ else
 
     private async Task SaveAsync()
     {
+        if (await SaveOnceAsync())
+        {
+            await SaveOnceAsync();
+        }
+    }
+
+    /// <returns>True when the broker started asking for a code after this page loaded, so the save should run again that way.</returns>
+    private async Task<bool> SaveOnceAsync()
+    {
         if (_form is not null)
         {
             await _form.ValidateAsync();
             if (!_form.IsValid)
             {
-                return;
+                return false;
             }
         }
 
@@ -356,17 +379,105 @@ else
             }
         }
 
-        if (changes.Count == 0)
+        // A new recovery email the broker wants confirmed is saved separately, once the code we send to it comes back.
+        // Removing it needs no code.
+        string? newRecoveryEmail = null;
+        if (EditOptions?.VerifiesRecoveryEmail == true && changes.GetValueOrDefault(ProfileAttributes.RecoveryEmail) is { } email)
+        {
+            newRecoveryEmail = email;
+            changes.Remove(ProfileAttributes.RecoveryEmail);
+        }
+
+        if (changes.Count == 0 && newRecoveryEmail is null)
         {
             _editing = false;
-            return;
+            return false;
         }
 
         _saving = true;
         _editError = null;
         try
         {
-            var result = await Profiles.UpdateAsync(_user, changes, CancellationToken.None);
+            if (changes.Count > 0)
+            {
+                var result = await Profiles.UpdateAsync(_user, changes, CancellationToken.None);
+                if (result.Value is null)
+                {
+                    if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+                    {
+                        ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                    }
+
+                    if (result.ErrorCode == ProfileErrorCodes.VerificationRequired && EditOptions is not null && !EditOptions.VerifiesRecoveryEmail)
+                    {
+                        // The broker started asking for a code after this page loaded. Nothing was saved; start over that way.
+                        EditOptions = EditOptions with { VerifiesRecoveryEmail = true };
+                        return true;
+                    }
+
+                    _editError = ProfileEditingClient.Explain(result);
+                    if (result.ErrorCode == ProfileErrorCodes.PartlySaved)
+                    {
+                        // Show what's really in the directory now; the form keeps what the user typed.
+                        await LoadProfileAsync();
+                    }
+
+                    return false;
+                }
+
+                // From here the saved values are the current ones, so trying again only resends what's left.
+                await LoadProfileAsync();
+            }
+
+            if (newRecoveryEmail is not null)
+            {
+                var sent = await Profiles.SendRecoveryEmailCodeAsync(_user, newRecoveryEmail, CancellationToken.None);
+                if (sent.Value is null)
+                {
+                    if (sent.ErrorCode == BrokerErrorCodes.InvalidSession)
+                    {
+                        ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                    }
+
+                    var explained = ProfileEditingClient.Explain(sent);
+                    _editError = changes.Count > 0 ? $"Your other changes were saved. {explained}" : explained;
+                    return false;
+                }
+
+                _pendingEmail = sent.Value;
+                _verifyError = null;
+                _editing = false;
+                if (changes.Count > 0)
+                {
+                    Snackbar.Add("Your other changes were saved.", Severity.Success);
+                }
+
+                return false;
+            }
+
+            _editing = false;
+            Snackbar.Add("Your details were saved.", Severity.Success);
+        }
+        finally
+        {
+            _saving = false;
+        }
+
+        return false;
+    }
+
+    private async Task ConfirmEmailAsync(string code)
+    {
+        if (_pendingEmail is not { } pending || _confirming)
+        {
+            return;
+        }
+
+        _confirming = true;
+        _verifyError = null;
+        try
+        {
+            var result = await Profiles.ConfirmRecoveryEmailAsync(_user, pending.Address, code, CancellationToken.None);
             if (result.Value is null)
             {
                 if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
@@ -374,24 +485,56 @@ else
                     ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
                 }
 
-                _editError = ProfileEditingClient.Explain(result);
-                if (result.ErrorCode == ProfileErrorCodes.PartlySaved)
-                {
-                    // Show what's really in the directory now; the form keeps what the user typed.
-                    await LoadProfileAsync();
-                }
-
+                _verifyError = ProfileEditingClient.Explain(result);
                 return;
             }
 
-            _editing = false;
+            _pendingEmail = null;
             await LoadProfileAsync();
-            Snackbar.Add("Your details were saved.", Severity.Success);
+            Snackbar.Add("Your new recovery email was confirmed and saved.", Severity.Success);
         }
         finally
         {
-            _saving = false;
+            _confirming = false;
         }
+    }
+
+    private async Task ResendCodeAsync()
+    {
+        if (_pendingEmail is not { } pending || _confirming)
+        {
+            return;
+        }
+
+        _confirming = true;
+        _verifyError = null;
+        try
+        {
+            var sent = await Profiles.SendRecoveryEmailCodeAsync(_user, pending.Address, CancellationToken.None);
+            if (sent.Value is null)
+            {
+                if (sent.ErrorCode == BrokerErrorCodes.InvalidSession)
+                {
+                    ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                }
+
+                _verifyError = ProfileEditingClient.Explain(sent);
+                return;
+            }
+
+            _pendingEmail = sent.Value;
+            Snackbar.Add("A new code is on its way. Only the newest code works.", Severity.Info);
+        }
+        finally
+        {
+            _confirming = false;
+        }
+    }
+
+    private void CancelVerification()
+    {
+        _pendingEmail = null;
+        _verifyError = null;
     }
 
     private async Task OpenPhotoDialogAsync()

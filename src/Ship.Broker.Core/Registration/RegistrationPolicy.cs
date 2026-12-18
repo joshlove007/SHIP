@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Registration;
@@ -15,6 +16,7 @@ namespace Ship.Broker.Core.Registration;
 ///   "CreateIn": "OU=Registered,DC=example,DC=com",
 ///   "UpnSuffix": "example.com",
 ///   "RequireApproval": false,
+///   "VerifyRecoveryEmail": "Required",
 ///   "MaxPerHour": 10
 /// }
 /// </code>
@@ -51,6 +53,13 @@ public sealed partial class RegistrationPolicy : IValidatableObject
     /// <summary>Leaves new accounts disabled until an administrator enables them. Default: off.</summary>
     [Display(Name = "Approve new accounts first", Description = "New accounts stay disabled, described as Pending approval (SHIP self-registration), until you enable them.", Order = 40)]
     public bool RequireApproval { get; set; }
+
+    /// <summary>
+    /// Whether the recovery email has to be confirmed with a code emailed to it before the account is created. Needs mail.
+    /// Default: <c>Off</c>.
+    /// </summary>
+    [Display(Name = "Confirm the recovery email", Description = "Emails a code to the address people enter, and creates the account only once the code is entered. Needs mail, set up under Mail.", Order = 45)]
+    public VerificationMode VerifyRecoveryEmail { get; set; } = VerificationMode.Off;
 
     /// <summary>New accounts the broker creates per hour, across all registrants. Default: 10.</summary>
     [Display(Name = "New accounts per hour", Description = "For everyone together. The portal also limits attempts per visitor.", Order = 50)]

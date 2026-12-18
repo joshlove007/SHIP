@@ -1,0 +1,71 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core.OneTimeCodes;
+using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Sessions;
+using Ship.Channel;
+using Ship.Core.Profile;
+
+namespace Ship.Broker.Core.ContactVerification;
+
+/// <summary>
+/// <see cref="ContactVerificationOperations.ConfirmProfile"/>: checks the code sent by <see cref="ProfileContactCodeOperation"/>
+/// for this account, attribute and address, then saves the address the same way any profile change is saved.
+/// </summary>
+public sealed partial class ProfileContactConfirmOperation(
+    SessionResolver sessions,
+    IOptionsMonitor<ProfilePolicy> policy,
+    OneTimeCodeService codes,
+    ProfileWriter writer,
+    RecoveryEmailNotice notice,
+    ILogger<ProfileContactConfirmOperation> logger) : IBrokerOperation
+{
+    public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
+
+    public string Name => ContactVerificationOperations.ConfirmProfile;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<ContactConfirmRequest>(request, out var input) || input.Value is null || input.Code is null ||
+            ProfileContact.Field(input.Attribute) is not { } field)
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        if (await sessions.ResolveAsync(input.Session, cancellationToken) is not { } account)
+        {
+            return SessionResolver.InvalidSession(request);
+        }
+
+        if (ProfileContact.Check(request, policy.CurrentValue, field, input.Value) is { } refusal)
+        {
+            LogRefused(logger, account.SamAccountName, refusal.ErrorCode == ProfileErrorCodes.NotEditable ? "the attribute isn't editable" : "the address isn't valid");
+            return refusal;
+        }
+
+        var address = ProfileFields.Check(field, input.Value).Value!;
+        if (codes.Verify(ProfileContact.Purpose(field), account.Sid, input.Code, address) != CodeCheckOutcome.Accepted)
+        {
+            LogRefused(logger, account.SamAccountName, "wrong, expired or used-up code, or a code for another address");
+            return BrokerResponse.Fail(request.Id, ContactVerificationErrorCodes.InvalidCode, InvalidCodeMessage);
+        }
+
+        var previous = await notice.ReadPreviousAsync(account, cancellationToken);
+        AttributeChange[] changes = [new(field.Attribute, Text: address)];
+        var outcome = await writer.WriteAsync(account, changes, cancellationToken);
+        if (outcome == ProfileWriteOutcome.Written)
+        {
+            LogConfirmed(logger, account.SamAccountName, field.Attribute);
+        }
+
+        await notice.AfterWriteAsync(account, previous, outcome, address);
+        return ProfileResponses.From(request, outcome, changes);
+    }
+
+    [LoggerMessage(EventId = 5104, Level = LogLevel.Information, Message = "{Account} confirmed a new {Attribute} with a code, and it was saved.")]
+    private static partial void LogConfirmed(ILogger logger, string account, string attribute);
+
+    [LoggerMessage(EventId = 5105, Level = LogLevel.Warning, Message = "Confirming a new recovery email refused for {Account}: {Reason}.")]
+    private static partial void LogRefused(ILogger logger, string account, string reason);
+}

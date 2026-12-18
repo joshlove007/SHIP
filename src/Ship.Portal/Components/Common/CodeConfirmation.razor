@@ -1,0 +1,96 @@
+@* Entering a code SHIP emailed to an address, to prove the address is right before it's used (a new recovery email). *@
+<MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
+    We sent a code to <strong>@Address</strong>. Enter it here within @Minutes minutes. If it doesn't arrive, check your
+    spam folder.
+</MudAlert>
+
+@if (Error is not null)
+{
+    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@Error</MudAlert>
+}
+else if (Notice is not null)
+{
+    <MudAlert Severity="Severity.Success" Dense="true" Class="mb-4">@Notice</MudAlert>
+}
+
+<form @onsubmit="SubmitAsync">
+    <MudStack Spacing="3">
+        <MudTextField @bind-Value="_code" Label="@($"{CodeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                      Disabled="Busy" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
+        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(Busy || !Complete)">
+            @if (Busy)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                <span>@BusyText</span>
+            }
+            else
+            {
+                <span>@ConfirmText</span>
+            }
+        </MudButton>
+    </MudStack>
+</form>
+
+<div class="ship-code-actions">
+    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="Busy" OnClick="OnResend">Send a new code</MudButton>
+    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="Busy" OnClick="OnCancel">@CancelText</MudButton>
+</div>
+
+@code {
+    private string? _code;
+
+    /// <summary>Where the code went, as the broker reported it.</summary>
+    [Parameter, EditorRequired]
+    public string Address { get; set; } = default!;
+
+    [Parameter]
+    public int CodeLength { get; set; } = 8;
+
+    [Parameter]
+    public TimeSpan Lifetime { get; set; } = TimeSpan.FromMinutes(15);
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    /// <summary>Good news to show above the field, for example that a new code is on its way.</summary>
+    [Parameter]
+    public string? Notice { get; set; }
+
+    [Parameter]
+    public string ConfirmText { get; set; } = "Confirm";
+
+    [Parameter]
+    public string BusyText { get; set; } = "Checking…";
+
+    [Parameter]
+    public string CancelText { get; set; } = "Cancel";
+
+    /// <summary>Called with the code as typed; the field is cleared afterwards, so a wrong code is typed again rather than edited.</summary>
+    [Parameter, EditorRequired]
+    public EventCallback<string> OnConfirm { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback OnResend { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback OnCancel { get; set; }
+
+    private int Minutes => Math.Max(1, (int)Lifetime.TotalMinutes);
+
+    private bool Complete => (_code ?? string.Empty).Count(char.IsAsciiDigit) == CodeLength;
+
+    private async Task SubmitAsync()
+    {
+        if (Busy || !Complete)
+        {
+            return;
+        }
+
+        var code = _code!;
+        await OnConfirm.InvokeAsync(code);
+        _code = null;
+    }
+}

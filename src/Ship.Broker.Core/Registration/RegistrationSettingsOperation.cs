@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -13,7 +14,7 @@ public sealed class RegistrationSettingsOperation(IOptionsMonitor<RegistrationPo
     {
         var settings = policy.CurrentValue;
         var result = settings.IsAvailable
-            ? new RegistrationSettings(true, settings.NormalizedUpnSuffix, settings.RequireApproval)
+            ? new RegistrationSettings(true, settings.NormalizedUpnSuffix, settings.RequireApproval, settings.VerifyRecoveryEmail == VerificationMode.Required)
             : new RegistrationSettings(false, null, false);
         return Task.FromResult(BrokerResponse.Ok(request.Id, result));
     }
