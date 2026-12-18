@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.Net.Http.Headers;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Components.Common;
@@ -97,7 +98,7 @@ internal static class QueryEndpoints
         }
 
         var result = await queries.ExportAsync(context.User, spec, context.RequestAborted);
-        if (result.Value is not { } value)
+        if (result.Value is not { } page)
         {
             var status = result.ErrorCode switch
             {
@@ -112,10 +113,33 @@ internal static class QueryEndpoints
             return Results.Text(ShipText.Describe(result.ErrorCode, result.ErrorMessage), statusCode: status);
         }
 
-        // With a byte order mark, so Excel reads names with accents correctly.
-        var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(QueryCsv.Write(value))).ToArray();
+        // The broker sends the results in parts, each small enough for one channel message, and the file is written as
+        // they arrive. If a later part fails the download is cut off, so the browser reports it rather than keeping half.
         var date = timeProvider.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        return Results.File(bytes, "text/csv; charset=utf-8", $"{FileName(value.Title)}-{date}.csv");
+        context.Response.ContentType = "text/csv; charset=utf-8";
+        context.Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileName = $"{FileName(page.Title)}-{date}.csv", FileNameStar = $"{FileName(page.Title)}-{date}.csv" }.ToString();
+        var body = context.Response.Body;
+
+        // With a byte order mark, so Excel reads names with accents correctly.
+        await body.WriteAsync(Encoding.UTF8.GetPreamble(), context.RequestAborted);
+        await body.WriteAsync(Encoding.UTF8.GetBytes(QueryCsv.Header(page.Columns)), context.RequestAborted);
+        while (true)
+        {
+            await body.WriteAsync(Encoding.UTF8.GetBytes(QueryCsv.Lines(page.Columns, page.Rows)), context.RequestAborted);
+            if (page.Next is not { } next)
+            {
+                return Results.Empty;
+            }
+
+            var more = await queries.ExportNextAsync(context.User, next, context.RequestAborted);
+            if (more.Value is not { } part)
+            {
+                context.Abort();
+                return Results.Empty;
+            }
+
+            page = part;
+        }
     }
 
     /// <summary>"Locked-out users" becomes "locked-out-users".</summary>

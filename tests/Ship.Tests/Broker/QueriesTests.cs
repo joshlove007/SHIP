@@ -19,6 +19,7 @@ public class QueriesTests
     private readonly FakeLogCollector _logs = new();
     private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
     private InMemorySavedQueryStore? _store;
+    private int? _exportPartChars;
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
@@ -27,6 +28,11 @@ public class QueriesTests
             if (_store is not null)
             {
                 services.AddSingleton<ISavedQueryStore>(_store);
+            }
+
+            if (_exportPartChars is { } chars)
+            {
+                services.AddSingleton(new QueryExports(_time, chars));
             }
         });
 
@@ -285,10 +291,63 @@ public class QueriesTests
     {
         var session = await SignInAsync();
 
-        var export = await OkAsync<AdminQueryResult>(AdminQueryOperations.Export, new AdminQueryRunRequest(session, "admin-count", PageSize: 1));
+        var export = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export, new AdminQueryRunRequest(session, "admin-count", PageSize: 1));
 
         Assert.Equal(3, export.Rows.Count);
+        Assert.Null(export.Next);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7351 && record.Message.Contains("admin-count", StringComparison.Ordinal) && record.Message.Contains("3 rows", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Large_exports_come_in_parts_for_the_admin_who_started_them_and_select_all_stays_small()
+    {
+        _exportPartChars = 2_000;
+        _policy["Queries:MaxBulkObjects"] = "100";
+        _directory.AddBigGroup(150);
+        var session = await SignInAsync();
+        var members = Users(new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member"));
+        var run = new AdminQueryRunRequest(session, null, null, members);
+
+        var first = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export, run);
+        var rows = first.Rows.ToList();
+        var kim = await SignInKimAsync();
+        Assert.Equal(AdminQueryErrorCodes.ExportExpired,
+            (await SendAsync(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(kim, first.Next!.Value))).ErrorCode);
+        var parts = 1;
+        for (var next = first.Next; next is { } id; parts++)
+        {
+            var part = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(session, id));
+            rows.AddRange(part.Rows);
+            next = part.Next;
+        }
+
+        var all = await OkAsync<AdminQueryResult>(AdminQueryOperations.Run, run with { All = true });
+
+        Assert.True(parts > 2, $"{parts} parts");
+        Assert.Equal(150, first.Total);
+        Assert.Equal(150, rows.Count);
+        Assert.Equal(150, rows.Select(row => row.Item.Id).Distinct().Count());
+        Assert.Equal(AdminQueryErrorCodes.ExportExpired,
+            (await SendAsync(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(session, first.Next.Value))).ErrorCode);
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7351);
+        Assert.Equal(150, all.Total);
+        Assert.Equal(100, all.Rows.Count);
+        Assert.All(all.Rows, row => Assert.Empty(row.Cells));
+    }
+
+    [Fact]
+    public async Task The_rest_of_an_export_is_gone_after_a_few_minutes()
+    {
+        _exportPartChars = 2_000;
+        _directory.AddBigGroup(50);
+        var session = await SignInAsync();
+        var first = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export,
+            new AdminQueryRunRequest(session, null, null, Users(new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member"))));
+
+        _time.Advance(QueryExports.Lifetime);
+
+        Assert.Equal(AdminQueryErrorCodes.ExportExpired,
+            (await SendAsync(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(session, first.Next!.Value))).ErrorCode);
     }
 
     [Fact]

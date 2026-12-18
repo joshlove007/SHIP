@@ -20,12 +20,14 @@ internal static class QueryServices
         services.AddSingleton<SavedQueries>();
         services.AddSingleton<CustomQueries>();
         services.AddSingleton<QueryRunner>();
+        services.TryAddSingleton(provider => new QueryExports(provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<BulkActions>();
         services.AddSingleton<BulkPlans>();
         services.AddSingleton<QueryCatalog>();
         services.AddSingleton<IBrokerOperation, QueryCatalogOperation>();
         services.AddSingleton<IBrokerOperation, QueryRunOperation>();
         services.AddSingleton<IBrokerOperation, QueryExportOperation>();
+        services.AddSingleton<IBrokerOperation, QueryExportNextOperation>();
         services.AddSingleton<IBrokerOperation, QuerySaveOperation>();
         services.AddSingleton<IBrokerOperation, QueryDeleteOperation>();
         services.AddSingleton<IBrokerOperation, BulkPreviewOperation>();

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Ship.Channel;
 using Ship.Portal.Broker;
 using Ship.Portal.Queries;
@@ -94,6 +95,26 @@ public class QueriesPortalTests
         Assert.Contains("\"'=HYPERLINK(\"\"http://evil\"\")\",\"User\",\"svc.evil\"", csv, StringComparison.Ordinal);
         Assert.Contains("\"'+cmd/evil\"", csv, StringComparison.Ordinal);
         Assert.Contains("svc.evil", customCsv, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_large_export_is_written_from_the_brokers_parts_as_they_arrive()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,
+            brokerServices: services => services.AddSingleton(provider => new Ship.Broker.Core.Queries.QueryExports(provider.GetRequiredService<TimeProvider>(), 300)));
+        for (var i = 1; i <= 40; i++)
+        {
+            portal.Directory.AddQueryUser(i, $"Service {i:D2}", $"svc.{i:D2}", values: [("servicePrincipalName", $"http/app{i:D2}")]);
+        }
+
+        using var browser = await SignInAsync(portal);
+
+        var csv = await browser.GetStringAsync(new Uri("/admin/queries/export?query=kerberoastable", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(41, lines.Length);
+        Assert.Equal(40, lines.Count(line => line.Contains("\"svc.", StringComparison.Ordinal)));
+        Assert.Contains("\"Service 40\"", lines[^1], StringComparison.Ordinal);
     }
 
     [Theory]

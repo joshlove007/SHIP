@@ -19,12 +19,16 @@ internal sealed class QueriesClient(BrokerClient broker)
     public Task<BrokerResult<AdminQueryResult>> RunAsync(ClaimsPrincipal user, QuerySpec spec, int page, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminQueryResult>(AdminQueryOperations.Run, Request(user, spec, page, all: false), cancellationToken);
 
-    /// <summary>Every result, for selecting them all.</summary>
+    /// <summary>Every result (up to the most a bulk action changes, without the query's columns), for selecting them all.</summary>
     public Task<BrokerResult<AdminQueryResult>> RunAllAsync(ClaimsPrincipal user, QuerySpec spec, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminQueryResult>(AdminQueryOperations.Run, Request(user, spec, 0, all: true), cancellationToken, LongCall);
 
-    public Task<BrokerResult<AdminQueryResult>> ExportAsync(ClaimsPrincipal user, QuerySpec spec, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminQueryResult>(AdminQueryOperations.Export, Request(user, spec, 0, all: true), cancellationToken, LongCall);
+    /// <summary>The first part of every result, for a CSV download; <see cref="ExportNextAsync"/> fetches the rest.</summary>
+    public Task<BrokerResult<AdminQueryExportPage>> ExportAsync(ClaimsPrincipal user, QuerySpec spec, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminQueryExportPage>(AdminQueryOperations.Export, Request(user, spec, 0, all: true), cancellationToken, LongCall);
+
+    public Task<BrokerResult<AdminQueryExportPage>> ExportNextAsync(ClaimsPrincipal user, Guid export, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminQueryExportPage>(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(ShipClaims.ToSessionRequest(user), export), cancellationToken);
 
     public Task<BrokerResult<AdminSavedQuery>> SaveAsync(
         ClaimsPrincipal user, Guid? id, string name, string? description, bool shared, AdminCustomQuery definition, CancellationToken cancellationToken) =>

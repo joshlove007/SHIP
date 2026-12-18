@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.Queries;
 /// the results where LDAP can't, and pages them. Attributes the policy hides are never read.
 /// </summary>
 internal sealed partial class QueryRunner(
-    QueryAccess access, IQueryDirectory directory, AdminObjects objects, SavedQueries saved, CustomQueries custom, TimeProvider timeProvider, ILogger<QueryRunner> logger)
+    QueryAccess access, IQueryDirectory directory, AdminObjects objects, SavedQueries saved, CustomQueries custom, QueryExports exports,
+    TimeProvider timeProvider, ILogger<QueryRunner> logger)
 {
     public const string CustomTitle = "Custom query";
 
@@ -59,10 +60,18 @@ internal sealed partial class QueryRunner(
         if (export)
         {
             LogExported(logger, admin.Account.SamAccountName, name, result.Total);
+            return BrokerResponse.Ok(request.Id, exports.Start(admin.Account.Sid, result));
         }
-        else if (input.Page == 0 || all)
+
+        if (input.Page == 0 || all)
         {
             LogRan(logger, admin.Account.SamAccountName, name, result.Total, result.Truncated ? " (stopped at the most objects a query looks at)" : string.Empty);
+        }
+
+        if (all)
+        {
+            // For selecting them all: only the objects, and no more than a bulk action changes, so the answer stays small.
+            result = result with { Rows = [.. result.Rows.Take(policy.MaxBulkObjects).Select(row => row with { Cells = [] })] };
         }
 
         return BrokerResponse.Ok(request.Id, result);

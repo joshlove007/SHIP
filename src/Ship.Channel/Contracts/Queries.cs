@@ -10,11 +10,21 @@ public static class AdminQueryOperations
     /// <summary><see cref="SessionRequest"/> → <see cref="AdminQueryCatalog"/>: the built-in queries, saved queries and what the builder offers.</summary>
     public const string Catalog = "admin.queries.catalog";
 
-    /// <summary><see cref="AdminQueryRunRequest"/> → <see cref="AdminQueryResult"/>: one page of results (or all of them, with <see cref="AdminQueryRunRequest.All"/>).</summary>
+    /// <summary>
+    /// <see cref="AdminQueryRunRequest"/> → <see cref="AdminQueryResult"/>: one page of results. With
+    /// <see cref="AdminQueryRunRequest.All"/>, for selecting them all: every object (up to the most a bulk action changes)
+    /// without the query's own columns.
+    /// </summary>
     public const string Run = "admin.queries.run";
 
-    /// <summary><see cref="AdminQueryRunRequest"/> → <see cref="AdminQueryResult"/> with every result, for a CSV download.</summary>
+    /// <summary>
+    /// <see cref="AdminQueryRunRequest"/> → <see cref="AdminQueryExportPage"/>: every result, for a CSV download, in parts
+    /// small enough for one channel message each; <see cref="ExportNext"/> fetches the rest.
+    /// </summary>
     public const string Export = "admin.queries.export";
+
+    /// <summary><see cref="AdminQueryExportNextRequest"/> → <see cref="AdminQueryExportPage"/>: the next part of an export.</summary>
+    public const string ExportNext = "admin.queries.export.next";
 
     /// <summary><see cref="AdminQuerySaveRequest"/> → <see cref="AdminSavedQuery"/>.</summary>
     public const string Save = "admin.queries.save";
@@ -70,6 +80,9 @@ public static class AdminQueryErrorCodes
 
     /// <summary>The bulk action can't be used here (for example LAPS isn't available).</summary>
     public const string ActionUnavailable = "admin_bulk_action_unavailable";
+
+    /// <summary>The rest of an export is gone (finished, expired, or another admin's). Download it again.</summary>
+    public const string ExportExpired = "admin_query_export_expired";
 }
 
 /// <summary>Which objects a query looks for.</summary>
@@ -279,6 +292,22 @@ public sealed record AdminQueryResult(
     int PageSize,
     int Total,
     bool Truncated);
+
+/// <summary>
+/// Part of an export: the query's title and columns, some of its rows in order, and <paramref name="Next"/> to ask for the
+/// rest with (null on the last part).
+/// </summary>
+/// <param name="Total">How many rows the whole export has.</param>
+public sealed record AdminQueryExportPage(
+    string Title,
+    IReadOnlyList<AdminQueryColumn> Columns,
+    IReadOnlyList<AdminQueryRow> Rows,
+    int Total,
+    bool Truncated,
+    Guid? Next);
+
+/// <summary>Payload of <see cref="AdminQueryOperations.ExportNext"/>: the export's <see cref="AdminQueryExportPage.Next"/>.</summary>
+public sealed record AdminQueryExportNextRequest(SessionRequest Session, Guid Export);
 
 /// <summary>Payload of <see cref="AdminQueryOperations.Save"/>. Without <see cref="Id"/> it saves a new query.</summary>
 public sealed record AdminQuerySaveRequest(SessionRequest Session, Guid? Id, string Name, string? Description, bool Shared, AdminCustomQuery Definition)
