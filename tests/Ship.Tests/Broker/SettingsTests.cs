@@ -25,6 +25,7 @@ public class SettingsTests
     private readonly InMemoryPolicyFile _file = new("""{ "Admin": { "Group": "SHIP Admins" } }""");
     private IBrokerRequestHandler? _broker;
     private IServiceProvider? _services;
+    private Action? _whileChecking;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
         _directory,
@@ -39,6 +40,7 @@ public class SettingsTests
                 return _mailer;
             });
             services.AddMailPasswordStore(_mailPassword);
+            services.AddSingleton<ISettingsCheck>(new CallbackCheck(() => _whileChecking?.Invoke()));
         },
         policies: (services, policy) => services.AddBrokerPolicy<TestProfilesPolicy>(policy, TestProfilesPolicy.SectionName));
 
@@ -449,6 +451,38 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_hand_edit_saved_while_a_change_is_checked_is_neither_overwritten_nor_paired_with_a_new_password()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var edit = """{ "Admin": { "Group": "SHIP Admins" }, "Mail": { "Host": "edited.example.test" } }""";
+        // Written without the watcher's signal, as a save can land between a change event and the broker reading it.
+        _whileChecking = () => _file.Write(edit);
+
+        var response = await UpdateAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.example.test" },
+            secrets: [new SettingSecretChange("Password", SecretPassword)]);
+
+        Assert.Equal(SettingsErrorCodes.Conflict, response.ErrorCode);
+        Assert.Equal(edit, _file.Read());
+        Assert.False(_mailPassword.Exists);
+        Assert.Equal("edited.example.test", (await SectionAsync(session, "Mail")).Fields.Single(field => field.Key == "Host").Value!.Value.GetString());
+    }
+
+    [Fact]
+    public async Task A_broken_hand_edit_saved_while_a_reset_is_checked_stops_the_reset()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var profile = await SaveAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
+        var broken = """{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabld": true } }""";
+        _whileChecking = () => _file.Write(broken);
+
+        var response = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Profile", profile.Section!.Version));
+
+        Assert.Equal(SettingsErrorCodes.FilePending, response.ErrorCode);
+        Assert.Contains("Profile:PhotoEnabld", response.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(broken, _file.Read());
+    }
+
+    [Fact]
     public async Task Undoing_a_broken_hand_edit_lets_Settings_save_again()
     {
         var session = await Broker.SignInAsync(_time);
@@ -690,6 +724,16 @@ public class SettingsTests
         Assert.Equal("Staff", Assert.Single(groups.Entries).Value);
         Assert.Equal(@"(&(objectClass=attributeSchema)(lDAPDisplayName=*\2a\29\28cn=\2a*))", _directory.LastSettingsSearch!.LdapFilter);
         Assert.All(_directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+}
+
+/// <summary>Runs a callback while a change is being checked, to play something that happens meanwhile.</summary>
+internal sealed class CallbackCheck(Action callback) : ISettingsCheck
+{
+    public Task<IReadOnlyList<SettingFieldError>> CheckAsync(SettingsChange change, CancellationToken cancellationToken)
+    {
+        callback();
+        return Task.FromResult<IReadOnlyList<SettingFieldError>>([]);
     }
 }
 

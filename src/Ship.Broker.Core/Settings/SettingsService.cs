@@ -188,6 +188,11 @@ public sealed partial class SettingsService : IDisposable
                 text = PolicyJson.Serialize(document);
             }
 
+            if (ChangedMeanwhile(request, admin, section) is { } changedMeanwhile)
+            {
+                return changedMeanwhile;
+            }
+
             // Secrets first, saved for the new values: if the policy write below then fails, a secret tied to other settings
             // (the SMTP password to its server) just doesn't match the policy in force and is held back. The other order
             // could leave new settings paired with an old secret.
@@ -281,6 +286,11 @@ public sealed partial class SettingsService : IDisposable
             {
                 RecordRefusal(admin, section.Name, "reset to defaults not valid: " + string.Join(", ", errors.Select(error => error.Field.Length == 0 ? section.Name : error.Field).Distinct()));
                 return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(null, errors));
+            }
+
+            if (ChangedMeanwhile(request, admin, section) is { } changedMeanwhile)
+            {
+                return changedMeanwhile;
             }
 
             if (key is not null)
@@ -445,6 +455,39 @@ public sealed partial class SettingsService : IDisposable
         RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} has a change the broker couldn't read");
         return BrokerResponse.Fail(request.Id, SettingsErrorCodes.FilePending,
             $"{BrokerPolicy.FileName} has a change the broker couldn't read: {problem} Fix or undo it by hand, then try again.");
+    }
+
+    // The checks wait on the directory, and the file may be edited by hand meanwhile; writing it (or a secret bound to the
+    // new values) now would replace that edit unseen, and the watcher would then find nothing new to report. So read it
+    // again right before writing, still holding the gate, and stop if it changed.
+    private BrokerResponse? ChangedMeanwhile(BrokerRequest request, AdminSession admin, Section section)
+    {
+        string? text;
+        try
+        {
+            text = _document.File.Read();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReloadLocked();
+            return FilePending(request, admin, section) ?? throw new IOException($"{BrokerPolicy.FileName} couldn't be read before saving.", ex);
+        }
+
+        if (text == _document.Text)
+        {
+            return null;
+        }
+
+        // Pick the edit up now, the way the watcher would, so the admin sees it (or why it can't be used).
+        ReloadLocked();
+        if (FilePending(request, admin, section) is { } pending)
+        {
+            return pending;
+        }
+
+        RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} was changed while the change was being checked");
+        return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
+            $"{BrokerPolicy.FileName} was changed while your change was being checked, so nothing was saved. Reload to see the new settings, then make your change again.");
     }
 
     // A section that can't be read is never saved: the admin was shown no values, and saving would replace what's written.
