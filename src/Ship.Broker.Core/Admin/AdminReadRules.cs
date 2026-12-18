@@ -28,8 +28,8 @@ public sealed class AdminReadRules(
             // authenticators are kept there now: PWM may have left secrets in it.
             foreach (var attribute in new[]
                      {
-                         questions.CurrentOrNull()?.Attribute ?? written.Value(SecurityQuestionsPolicy.SectionName, nameof(SecurityQuestionsPolicy.Attribute)),
-                         authenticators.CurrentOrNull()?.Attribute ?? written.Value(AuthenticatorPolicy.SectionName, nameof(AuthenticatorPolicy.Attribute)),
+                         questions.CurrentOrNull()?.Attribute ?? WrittenAttribute(SecurityQuestionsPolicy.SectionName),
+                         authenticators.CurrentOrNull()?.Attribute ?? WrittenAttribute(AuthenticatorPolicy.SectionName),
                      })
             {
                 if (!string.IsNullOrWhiteSpace(attribute))
@@ -43,6 +43,16 @@ public sealed class AdminReadRules(
     }
 
     public IReadOnlySet<string> Hidden => policy.CurrentValue.Hidden;
+
+    // Missing means the default, which NeverRead already has. Written as something other than a name (null, an object or a
+    // list), there's no telling which attribute holds the secrets, so nothing is read rather than maybe showing them.
+    private string? WrittenAttribute(string section)
+    {
+        var attribute = written.Setting(section, nameof(AuthenticatorPolicy.Attribute));
+        return attribute.Malformed
+            ? throw new InvalidOperationException($"{section}:Attribute in {BrokerPolicy.FileName} isn't an attribute name, so the console can't tell which attribute to keep hidden.")
+            : attribute.Text;
+    }
 
     /// <summary><paramref name="attributes"/> without the ones never read.</summary>
     public IReadOnlyList<string> Without(IEnumerable<string> attributes)

@@ -389,6 +389,21 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task An_authenticator_attribute_written_as_something_other_than_a_name_stops_the_console_reading_attributes()
+    {
+        // The section can't be used (Attribute isn't a name), so what's written would name the attribute to hide; it names none.
+        _policy["Authenticator:Attribute:Name"] = "info";
+        var session = await SignInAsync();
+
+        // The host turns the exception into a failed request.
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => SendAsync(AdminObjectOperations.Attributes, new AdminObjectRequest(session, Id(FakeDirectory.Ann.Summary.Id))));
+
+        Assert.Contains("Authenticator:Attribute", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name is "info");
+    }
+
+    [Fact]
     public async Task Nothing_outside_the_domain_naming_context_is_read_listed_or_changed()
     {
         var (configuration, rootKey, dnsZones) = _directory.AddOtherNamingContexts();

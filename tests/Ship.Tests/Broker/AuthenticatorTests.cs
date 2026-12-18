@@ -92,6 +92,22 @@ public class AuthenticatorTests
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
     }
 
+    [Theory]
+    [InlineData("""{ "Authenticator": { "Enabled": null, "SignIn": "RequiredForEveryone" } }""")]
+    [InlineData("""{ "Authenticator": { "Enabled": { "Value": true } } }""")]
+    [InlineData("""{ "Authenticator": { "Enabled": [ true ] } }""")]
+    [InlineData("""{ "Authenticator": { "Enabled": true, "SignIn": null } }""")]
+    [InlineData("""{ "Authenticator": null }""")]
+    public async Task An_Authenticator_section_written_with_values_that_arent_values_refuses_sign_in(string json)
+    {
+        var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: new Ship.Broker.Core.Settings.InMemoryPolicyFile(json));
+
+        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1221);
+    }
+
     // RFC 6238 appendix B, SHA1 with the 20-byte ASCII secret, 8 digits.
     [Theory]
     [InlineData(59, "94287082")]

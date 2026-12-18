@@ -276,9 +276,12 @@ A few rules apply to every section:
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
   are refused while `Admin` can't be used, since nobody can be shown not to be an admin. An `Authenticator` section that
-  can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` off,
-  or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft sign-ins are
-  refused (event 1221) until it's fixed. An unknown section name makes every feature refuse. If the file can't be read at
+  can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` out
+  or `false`, or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft
+  sign-ins are refused (event 1221) until it's fixed. `Enabled` or `SignIn` written as `null`, an object or a list
+  counts as "can't tell", not as off. Likewise, while `SecurityQuestions` or `Authenticator` can't be used, an
+  `Attribute` written as something other than a name stops the admin console reading attributes, since it can't tell
+  which one to keep hidden. An unknown section name makes every feature refuse. If the file can't be read at
   all when the service starts (not valid JSON, a setting written twice, or `"[]"` / `"{}"` in quotes), the broker doesn't
   fall back to the defaults, which could be more permissive than what you wrote: every feature that reads the policy
   refuses (event 2006 on each request) and event 3006 names the problem. Signing in is refused then too, since the file
