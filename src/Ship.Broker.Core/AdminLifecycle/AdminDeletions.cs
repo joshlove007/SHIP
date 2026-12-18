@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// and, for OUs and containers, <see cref="AdminLifecyclePolicy.AllowSubtreeDelete"/> is on. What's inside is read as the
 /// broker, since Active Directory's tree delete removes it all whatever the admin can see.
 /// </summary>
-public sealed class AdminDeletions(AdminLifecycleActions actions)
+public sealed class AdminDeletions(AdminLifecycleActions actions, IAdminDirectory admins)
 {
     /// <summary>The preview, and the refusal when SHIP won't delete it (as it is now).</summary>
     public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker);
@@ -38,6 +38,13 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
         }
 
         var blockers = Blockers(admin, state, policy, protectedFromDeletion, inside, hidden);
+        if (await InOwnGroupAsync(admin, state, inside, cancellationToken) is { } own)
+        {
+            // Ahead of the protection and what's-inside reasons: clearing those wouldn't help.
+            blockers.Insert(blockers.FindIndex(item => item.Code is AdminLifecycleErrorCodes.ProtectedFromDeletion or AdminLifecycleErrorCodes.NotEmpty
+                or AdminLifecycleErrorCodes.TooMany or AdminErrorCodes.AccessDenied or AdminErrorCodes.ProtectedAccount) is var at and >= 0 ? at : blockers.Count, own);
+        }
+
         (string Code, string Message, string Reason)? blocker = blockers.Count > 0 ? blockers[0] : null;
         var preview = new AdminDeletePreview(
             summary,
@@ -153,6 +160,40 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
         }
 
         return blockers;
+    }
+
+    /// <summary>
+    /// Why not, when the object is (or holds) a group the admin is in, directly or through other groups: deleting it could
+    /// take away their own access to the console (their membership of the admin group may run through it), and unlike a
+    /// member removal it can't simply be put back. A membership that can't be checked counts as one.
+    /// </summary>
+    private async Task<(string Code, string Message, string Reason)?> InOwnGroupAsync(
+        AdminSession admin, AdminObjectState state, AdminLifecycleActions.Inside inside, CancellationToken cancellationToken)
+    {
+        var groups = state.Details.Summary.Kind == AdminObjectKind.Group ? inside.Groups.Prepend(state.Entry.DistinguishedName) : inside.Groups;
+        foreach (var group in groups)
+        {
+            bool member;
+            try
+            {
+                member = await admins.IsMemberOfGroupAsync(admin.Account, group, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                member = true;
+            }
+
+            if (member)
+            {
+                var self = AdminDirectoryText.SameDn(group, state.Entry.DistinguishedName);
+                return (AdminErrorCodes.SelfAction,
+                    (self ? "You're a member of this group" : "You're a member of a group inside it") +
+                    " (perhaps through another group), so SHIP doesn't delete it: that could take away your own access to the console. Ask another admin.",
+                    self ? "a group the admin is in" : "holds a group the admin is in");
+            }
+        }
+
+        return null;
     }
 
     private static readonly (string Code, string Message, string Reason) OwnProtection = (AdminLifecycleErrorCodes.ProtectedFromDeletion,

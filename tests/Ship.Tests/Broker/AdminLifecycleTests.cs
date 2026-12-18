@@ -574,6 +574,28 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_group_the_admin_is_in_or_an_ou_holding_one_is_not_deleted()
+    {
+        var session = await SignInAsync();
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var staff = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.GroupMembers[staff] = [FakeDirectory.Josh.Sid];
+
+        var group = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        var ou = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.GroupsOuId)));
+        var deleted = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(FakeDirectory.StaffGroupId), "Staff"));
+
+        Assert.Contains("You're a member of this group", group.Blocker, StringComparison.Ordinal);
+        Assert.Contains(ou.Blockers!, blocker => blocker.StartsWith("You're a member of a group inside it", StringComparison.Ordinal));
+        Assert.Equal(AdminErrorCodes.SelfAction, deleted.ErrorCode);
+        Assert.Equal(staff, _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+
+        _directory.GroupMembers.Remove(staff);
+        var other = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        Assert.Null(other.Blocker);
+    }
+
+    [Fact]
     public async Task Deleting_shows_what_is_lost_needs_the_typed_name_and_says_whether_it_can_be_restored()
     {
         var session = await SignInAsync();

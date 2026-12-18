@@ -1215,8 +1215,9 @@ own permissions decide; these settings and the rules below only narrow them. Non
   change which policies and delegated permissions apply to them.
 - **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside it)
   and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
-  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
-  OU holding it). An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
+  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, the admin group (or an
+  OU holding it), or a group the admin is a member of, directly or through other groups (or an OU holding one), since
+  their access to the console may run through it; a membership that can't be checked counts as one. An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
   recent sign-in and is recorded on its own (event 7201). The preview lists every reason SHIP won't delete it, and offers
   to clear the protection only when that's the only one. Protection inherited from an OU above isn't the object's own,
   so clearing refuses and says to change it on that OU instead. Active Directory's tree delete removes everything inside an
