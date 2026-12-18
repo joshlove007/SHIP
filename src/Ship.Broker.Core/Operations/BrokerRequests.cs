@@ -38,7 +38,9 @@ public static class BrokerRequests
         return value is not null;
     }
 
-    public static bool IsValidPassword(string? password) => !string.IsNullOrEmpty(password) && password.Length <= MaxPasswordLength;
+    // Windows' password APIs and LDAP unicodePwd writes stop at a NUL, so "Good-1!\0rest" would quietly become "Good-1!".
+    public static bool IsValidPassword(string? password) =>
+        !string.IsNullOrEmpty(password) && password.Length <= MaxPasswordLength && !password.Contains('\0', StringComparison.Ordinal);
 
     /// <summary>The portal's id for a browser session, which tickets and reset tokens are bound to.</summary>
     public static bool IsValidPortalSession(string? portalSessionId) => portalSessionId is { Length: >= 16 and <= 128 };

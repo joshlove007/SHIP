@@ -213,6 +213,17 @@ public class RecoveryTests
     }
 
     [Fact]
+    public async Task A_new_password_with_an_embedded_nul_is_refused_instead_of_being_cut_short()
+    {
+        var verified = await VerifiedAsync();
+
+        var response = await ResetAsync(verified.ResetToken, "Brand-New-Secret-42\0ignored");
+
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, response.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
     public async Task A_reset_token_only_works_in_the_portal_session_that_verified_the_code()
     {
         var verified = await VerifiedAsync();
