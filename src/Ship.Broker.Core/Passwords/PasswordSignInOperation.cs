@@ -21,7 +21,7 @@ public sealed partial class PasswordSignInOperation(
             LoginName.Normalize(input.Username) is not { } login ||
             !BrokerRequests.IsValidPassword(input.Password) ||
             !BrokerRequests.IsValidPortalSession(input.PortalSessionId) ||
-            !BrokerRequests.IsValidEnrolledSids(input.EnrolledSids))
+            !BrokerRequests.IsValidEnrolled(input.Enrolled))
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -38,7 +38,7 @@ public sealed partial class PasswordSignInOperation(
             case PasswordCheckOutcome.Valid:
                 gate.Succeeded(account);
                 var (response, signedIn) = await secondStep.FinishAsync(
-                    request, account, input.PortalSessionId, "password", timeProvider.GetUtcNow(), provenMfa: false, input.EnrolledSids, cancellationToken);
+                    request, account, input.PortalSessionId, "password", timeProvider.GetUtcNow(), provenMfa: false, input.Enrolled, cancellationToken);
                 if (signedIn)
                 {
                     LogSignedIn(logger, account.SamAccountName);

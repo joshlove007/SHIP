@@ -1,4 +1,3 @@
-using System.Buffers.Text;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -12,21 +11,20 @@ namespace Ship.Portal.Profile;
 /// The accounts this portal has seen with an authenticator app: added once the broker confirmed one was set up (or used),
 /// removed once it confirmed one was removed or reset. Kept in <c>authenticators.json</c> in the config folder, apart from
 /// where the broker keeps the authenticators themselves, so it survives losing those (a rebuilt DC, a data folder the
-/// broker discarded, or /config/keys in direct LDAP mode). Each sign-in names the accounts here that the typed name could
-/// be; the broker refuses an account it has no authenticator for when it's one of them, rather than letting it in with
-/// just a password. It holds no secrets, and it can only make sign-in stricter: a wrong entry means a refusal, never a way in.
+/// broker discarded, or /config/keys in direct LDAP mode). Every sign-in sends all of them (<see cref="Remembered"/>); the
+/// broker checks the account it resolved, whichever name or alias was typed, and refuses it when it has no authenticator
+/// for it but it's here, rather than letting it in with just a password. It holds no secrets, and it can only make sign-in
+/// stricter: a wrong entry means a refusal, never a way in.
 /// </summary>
 internal sealed partial class EnrolledAuthenticators
 {
     public const string FileName = "authenticators.json";
 
-    /// <summary>The most accounts one sign-in names (the broker refuses more).</summary>
-    public const int MaxCandidates = PasswordSignInRequest.MaxEnrolledSids;
-
     private readonly string _path;
     private readonly Lock _gate = new();
     private readonly ILogger<EnrolledAuthenticators> _logger;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private RememberedEnrollments? _remembered;
 
     public EnrolledAuthenticators(string dataPath, ILogger<EnrolledAuthenticators> logger)
     {
@@ -119,79 +117,23 @@ internal sealed partial class EnrolledAuthenticators
     }
 
     /// <summary>
-    /// The accounts with an authenticator that <paramref name="username"/> could be: by user principal name, by login name,
-    /// or by the login name in front of an @ or after a backslash (the broker matches more forms; any it might pick is here).
+    /// Every account here, as sent with each sign-in (<see cref="RememberedEnrollments"/>): the broker checks the account it
+    /// resolved against it, whichever name was typed. More than <see cref="RememberedEnrollments.MaxEntries"/> are sent as
+    /// "too many", which the broker refuses every account without an authenticator for.
     /// </summary>
-    public IReadOnlyList<string> CandidatesFor(string? username)
+    public RememberedEnrollments Remembered()
     {
-        var typed = username?.Trim() ?? string.Empty;
-        if (typed.Length == 0)
-        {
-            return [];
-        }
-
-        var at = typed.LastIndexOf('@');
-        var slash = typed.IndexOf('\\', StringComparison.Ordinal);
-        var login = at > 0 ? typed[..at] : slash >= 0 ? typed[(slash + 1)..] : typed;
         lock (_gate)
         {
-            return [.. _entries.Values
-                .Where(entry => string.Equals(entry.Upn, typed, StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(entry.Sam, typed, StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(entry.Sam, login, StringComparison.OrdinalIgnoreCase))
-                .Select(entry => entry.Sid)
-                .Take(MaxCandidates)];
-        }
-    }
-
-    /// <summary>
-    /// The accounts with an authenticator that a Microsoft sign-in could be: by the token's on-premises SID or its user
-    /// principal name. Read from the token without checking it (the broker does); a forged token can only add refusals.
-    /// </summary>
-    public IReadOnlyList<string> CandidatesForToken(string? idToken)
-    {
-        if (idToken?.Split('.') is not [_, var payload, _] || payload.Length > 64 * 1024)
-        {
-            return [];
-        }
-
-        string? sid = null;
-        var names = new List<string>();
-        try
-        {
-            using var claims = JsonDocument.Parse(Base64Url.DecodeFromChars(payload));
-            foreach (var name in new[] { "onprem_sid", "upn", "preferred_username", "unique_name" })
-            {
-                if (claims.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text)
-                {
-                    if (name == "onprem_sid")
-                    {
-                        sid = text;
-                    }
-                    else
-                    {
-                        names.Add(text);
-                    }
-                }
-            }
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException)
-        {
-            return [];
-        }
-
-        lock (_gate)
-        {
-            return [.. _entries.Values
-                .Where(entry => string.Equals(entry.Sid, sid, StringComparison.OrdinalIgnoreCase) ||
-                                names.Any(name => string.Equals(entry.Upn, name, StringComparison.OrdinalIgnoreCase)))
-                .Select(entry => entry.Sid)
-                .Take(MaxCandidates)];
+            return _remembered ??= _entries.Count > RememberedEnrollments.MaxEntries
+                ? new RememberedEnrollments([], TooMany: true)
+                : new RememberedEnrollments([.. _entries.Keys.Select(RememberedEnrollments.Hash)]);
         }
     }
 
     private void Save()
     {
+        _remembered = null;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);

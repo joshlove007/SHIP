@@ -7,15 +7,13 @@ public sealed record AccountSummary(string Sid, string SamAccountName, string Us
 /// Payload of <see cref="BrokerOperations.SignInWithPassword"/>. The portal session id ties the issued ticket to one
 /// browser session.
 /// </summary>
-/// <param name="EnrolledSids">
-/// Accounts the typed name could be that the portal saw with an authenticator app (at most <see cref="MaxEnrolledSids"/>).
-/// When the broker has no authenticator for the account, but it's one of these, the authenticator was lost and the sign-in
-/// is refused rather than let in with just the password. It can only make sign-in stricter.
+/// <param name="Enrolled">
+/// Every account the portal saw with an authenticator app (<see cref="RememberedEnrollments"/>). When the broker has no
+/// authenticator for the account it resolved, but it's one of these, the authenticator was lost and the sign-in is refused
+/// rather than let in with just the password. It can only make sign-in stricter.
 /// </param>
-public sealed record PasswordSignInRequest(string Username, string Password, string PortalSessionId, IReadOnlyList<string>? EnrolledSids = null)
+public sealed record PasswordSignInRequest(string Username, string Password, string PortalSessionId, RememberedEnrollments? Enrolled = null)
 {
-    public const int MaxEnrolledSids = 10;
-
     // Records print every property by default; the password must never reach a log line.
     public override string ToString() => $"{nameof(PasswordSignInRequest)} {{ Username = {Username} }}";
 }

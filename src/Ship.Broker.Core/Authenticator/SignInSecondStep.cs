@@ -24,8 +24,9 @@ public sealed partial class SignInSecondStep(
     /// <param name="method">How the first proof was given, for the ticket ("password", "entra").</param>
     /// <param name="signedInAt">When the person proved who they are (now for a password, auth_time for Entra).</param>
     /// <param name="provenMfa">The first proof already included a second factor (an Entra token whose amr says mfa).</param>
-    /// <param name="enrolledSids">
-    /// Accounts the portal saw with an authenticator app. When nothing is stored for this account but it's one of them, its
+    /// <param name="enrolled">
+    /// Accounts the portal saw with an authenticator app, checked against this (resolved) account's SID, whichever name was
+    /// typed. When nothing is stored for this account but it's one of them, its
     /// authenticator was lost (the broker's data folder or key was rebuilt or discarded), so the sign-in is refused: letting
     /// it in with just the password, or set up a new app with only the password, would undo the second factor.
     /// </param>
@@ -37,7 +38,7 @@ public sealed partial class SignInSecondStep(
         string method,
         DateTimeOffset? signedInAt,
         bool provenMfa,
-        IReadOnlyList<string>? enrolledSids,
+        RememberedEnrollments? enrolled,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -85,9 +86,11 @@ public sealed partial class SignInSecondStep(
             return (Unavailable(request), false);
         }
 
-        if (stored.Record is null && enrolledSids?.Contains(account.Sid, StringComparer.OrdinalIgnoreCase) == true)
+        if (stored.Record is null && enrolled?.Includes(account.Sid) == true)
         {
-            LogLost(logger, account.SamAccountName, "the portal saw one set up, but the broker has none (its data folder or key was lost), so the sign-in was refused");
+            LogLost(logger, account.SamAccountName, enrolled!.TooMany
+                ? $"the portal remembers more than {RememberedEnrollments.MaxEntries} accounts with one, too many to send, so every account the broker has none for is refused"
+                : "the portal saw one set up, but the broker has none (its data folder or key was lost), so the sign-in was refused");
             return (Unavailable(request), false);
         }
 

@@ -647,16 +647,18 @@ How it's protected:
   - **Nothing is stored for the account any more** (the files went with the folder): the broker can't tell that from
     someone who never set one up, so the portal remembers it. It keeps `authenticators.json` in its own config folder,
     a list of the accounts (SID and names, nothing secret) it saw the broker confirm with an authenticator: set up,
-    asked for a code at sign-in, or reported in My profile; removing one or an admin's reset takes the account off. Each
-    sign-in names the accounts on it that the typed name (or the Microsoft sign-in's SID or user principal name) could
-    be, and the broker refuses an account it has nothing for when it's one of them (event 1208), whether the policy
+    asked for a code at sign-in, or reported in My profile; removing one or an admin's reset takes the account off. Every
+    password and Microsoft sign-in carries the whole list (each SID as a short hash, up to 100,000 accounts; past that
+    the portal says "too many" and every account the broker has nothing for is refused). The broker checks the account
+    it resolved, whatever name or alias was typed, and refuses it when it has nothing for it but it's on the list
+    (event 1208), whether the policy
     requires an authenticator or not, so it can neither sign in with just the password nor set up a new app with only
     the password. The user's page in the admin console says "Authenticator lost: this person can't sign in until you
     reset it" and offers **Reset authenticator app**; the reset works with nothing stored, is audited like any other
     (event 7001), and takes the account off the list, so the next sign-in goes through and the user sets one up again.
     If the admin console can't be used (for example no other admin can sign in), stop the portal, remove the account's
     entry (its `Sid`) from `authenticators.json` by hand, and start it again. The list can only make sign-in stricter: a wrong
-    entry means a refusal, never a way in. An account the portal never saw with one (set up before this portal kept
+    entry (or a hash collision, about one in 2^64) means a refusal, never a way in. An account the portal never saw with one (set up before this portal kept
     the list, and not used since) signs in with just its password where the policy allows that, and has to set one up
     where it requires one. If the portal's config folder is lost too, or `authenticators.json` can't be read (event
     1223; it's set aside as `authenticators.json.unreadable`), nothing is remembered.

@@ -422,17 +422,21 @@ public class AuthenticatorTests
         }
 
         // Nothing is stored for Josh (the broker's data folder was rebuilt), but the portal saw his authenticator.
-        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, [FakeDirectory.Josh.Sid]));
-        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, ["S-1-5-21-100-200-300-9999"]));
-        var tooMany = await SendAsync(BrokerOperations.SignInWithPassword,
-            new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, [.. Enumerable.Repeat(FakeDirectory.Josh.Sid, PasswordSignInRequest.MaxEnrolledSids + 1)]));
+        static RememberedEnrollments Remembered(params string[] sids) => new([.. sids.Select(RememberedEnrollments.Hash)]);
+        // Signed in by another name than the one the portal saw: the broker checks the account it resolved.
+        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace@example.test", FakeDirectory.Password, PortalSession, Remembered(FakeDirectory.Josh.Sid)));
+        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, Remembered("S-1-5-21-100-200-300-9999")));
+        var tooManyFlag = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, new RememberedEnrollments([], TooMany: true)));
+        var malformed = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, new RememberedEnrollments([FakeDirectory.Josh.Sid])));
 
         // Neither a password-only sign-in nor setting up a new app with just the password.
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, lost.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1208);
         var other = notHis.PayloadAs<SignInResult>()!;
         Assert.True(signIn is null ? other.Ticket.Length > 0 : other.SecondFactor!.SetupRequired);
-        Assert.Equal(BrokerErrorCodes.InvalidRequest, tooMany.ErrorCode);
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, tooManyFlag.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, malformed.ErrorCode);
     }
 
     [Fact]

@@ -84,10 +84,12 @@ public partial class AuthenticatorPortalTests
         using var browser = portal.CreateBrowser();
         using var byName = await PostSignInAsync(browser, "josh.lovelace@example.test");
         using var byDomain = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace");
+        using var byAlias = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace@example.test");
         using var me = await browser.GetAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byName.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byDomain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byAlias.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, me.StatusCode);
     }
 
