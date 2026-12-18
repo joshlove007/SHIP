@@ -844,6 +844,42 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Two_permission_changes_to_one_object_take_turns_so_neither_undoes_the_other()
+    {
+        var owner = Sid(1, 5, 32, 544);
+        var target = Guid.NewGuid();
+        var store = Descriptor(owner);
+        var first = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 1111));
+        var second = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 2222));
+        byte[] With(byte[] descriptor, byte[] entry)
+        {
+            var (control, ownerSid, group, sacl, dacl) = ChangePasswordRights.Read(descriptor);
+            return ChangePasswordRights.Write(control, ownerSid, group, sacl, [.. dacl, ChangePasswordRights.Read(Descriptor(owner, entry)).Dacl[0]]);
+        }
+
+        using var secondDone = new ManualResetEventSlim();
+        using var firstWriting = new ManualResetEventSlim();
+        // The first change writes only once the second has finished, or after a second: without turns, the second reads the
+        // DACL before the first's write lands and the first then writes back a copy without the second's entry.
+        var one = Task.Run(() => DaclWrite.Apply(target, () => store, descriptor => DaclEdit.To(With(descriptor, first)), updated =>
+        {
+            firstWriting.Set();
+            secondDone.Wait(TimeSpan.FromSeconds(1));
+            store = updated;
+        }, AdminChangeOutcome.NotFound), TestContext.Current.CancellationToken);
+        firstWriting.Wait(TestContext.Current.CancellationToken);
+        var two = Task.Run(() =>
+        {
+            var outcome = DaclWrite.Apply(target, () => store, descriptor => DaclEdit.To(With(descriptor, second)), updated => store = updated, AdminChangeOutcome.NotFound);
+            secondDone.Set();
+            return outcome;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal([AdminChangeOutcome.Done, AdminChangeOutcome.Done], await Task.WhenAll(one, two));
+        Assert.Equal(2, ChangePasswordRights.Read(store).Dacl.Count);
+    }
+
+    [Fact]
     public async Task Changes_that_must_agree_wait_for_each_other_per_account_only()
     {
         var locks = new AdminAccountLocks();

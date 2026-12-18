@@ -6,21 +6,35 @@ namespace Ship.Broker.Core.Admin;
 /// Each attempt therefore reads the DACL right before writing, makes the edit on that fresh copy (keeping every entry it
 /// doesn't mean to change), writes only when the edit changes the object's own entries, and reads the result back. When
 /// the object's own entries aren't what was written (someone wrote over it at the same moment), it starts again from a
-/// fresh read, up to <see cref="MaxAttempts"/> times, and then reports a conflict.
+/// fresh read, up to <see cref="MaxAttempts"/> times, and then reports a conflict. Within this broker, changes to one
+/// object's permissions (cannot change password, deletion protection) take turns, so one can't write back a copy read
+/// before another's write and undo it unseen; another tool writing at the same moment still can.
 /// </summary>
 public static class DaclWrite
 {
     public const int MaxAttempts = 3;
 
+    // One lock per stripe of objects: bounded, and two objects sharing a stripe only wait for each other.
+    private static readonly Lock[] Stripes = [.. Enumerable.Range(0, 64).Select(_ => new Lock())];
+
     /// <param name="read">Reads the object's security descriptor (DACL only, self-relative); null when it can't.</param>
     /// <param name="edit">The change, made on a fresh copy.</param>
     /// <param name="write">Writes the whole DACL.</param>
     /// <param name="unreadable">What to answer when <paramref name="read"/> finds nothing.</param>
-    public static AdminChangeOutcome Apply(Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable)
+    /// <param name="target">The object whose permissions change.</param>
+    public static AdminChangeOutcome Apply(Guid target, Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable)
     {
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(edit);
         ArgumentNullException.ThrowIfNull(write);
+        lock (Stripes[(target.GetHashCode() & int.MaxValue) % Stripes.Length])
+        {
+            return ApplyLocked(read, edit, write, unreadable);
+        }
+    }
+
+    private static AdminChangeOutcome ApplyLocked(Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable)
+    {
         for (var attempt = 1; ; attempt++)
         {
             if (read() is not { } current)

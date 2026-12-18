@@ -51,6 +51,7 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
         if (Descriptors.ContainsKey(user))
         {
             return Task.FromResult(DaclWrite.Apply(
+                user,
                 () => Descriptors.GetValueOrDefault(user),
                 descriptor => ChangePasswordRights.Change(descriptor, cannotChange, UserSid(user)) is { } updated ? DaclEdit.To(updated) : DaclEdit.Stop(AdminChangeOutcome.Unsupported),
                 updated =>

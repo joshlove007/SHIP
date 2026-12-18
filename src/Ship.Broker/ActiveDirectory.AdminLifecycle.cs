@@ -133,6 +133,7 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
 
     public Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
         Task.Run(() => LifecycleChange(admin, "clear protection from accidental deletion", target, connection => DaclWrite.Apply(
+            target,
             () => ReadAnyDacl(connection, target),
             bytes =>
             {

@@ -37,6 +37,7 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
                 }
 
                 return AsUser(admin, connection => DaclWrite.Apply(
+                    user,
                     () => ReadDacl(connection, user),
                     descriptor =>
                     {
