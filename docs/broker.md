@@ -42,16 +42,19 @@ on a domain controller. Each portal image knows the broker release it was built 
 - The script downloads `ship-broker.exe` for that version over HTTPS and refuses to install it unless its SHA-256 matches
   `-Sha256` (also baked into the image). If the GitHub CLI (`gh`) is installed and signed in, it also verifies the file's
   [attestation](#checking-a-release-yourself).
-- It installs the broker to `C:\Program Files\SHIP Broker` (only SYSTEM and Administrators can change that folder),
-  always putting the freshly checked `ship-broker.exe` in place (the old one is kept as `ship-broker.exe.previous`), and
-  creates the *SHIP Broker* service (automatic with delayed start, restarted 5, 30 and 60 seconds after a failure), pairs
-  it with `-Token`, starts it and waits until it has connected (event 2001).
-- If that folder already exists but isn't SHIP's own (something in it is owned by, or can be changed by, anyone other than
-  SYSTEM, Administrators or TrustedInstaller, or it's a link), the script never reuses or repairs it: a program that
-  opened it earlier could keep changing it. It stops the service, moves the folder aside to
-  `C:\Program Files\SHIP Broker.untrusted-<date and time>` (look at it, then delete it) and creates a new, locked-down
-  folder; event 3106 records this. Nothing is lost: the settings live in `C:\ProgramData\SHIP Broker`. If the folder
-  can't be moved because something still has it open, nothing is installed: restart the server and run the command again.
+- Every install and upgrade gets a brand-new `C:\Program Files\SHIP Broker` folder: the script stops the service, moves
+  the current folder aside, creates a new one that only SYSTEM and Administrators can change (before anything is written
+  to it), downloads `ship-broker.exe` into it, checks it, then creates the *SHIP Broker* service (automatic with delayed
+  start, restarted 5, 30 and 60 seconds after a failure), pairs it with `-Token`, starts it and waits until it has
+  connected (event 2001). An existing folder is never reused, because no check of it can prove that nobody still holds a
+  handle that lets them change it later.
+- The old folder becomes `C:\Program Files\SHIP Broker.previous` (replacing an older one), for a rollback. If something
+  in it was owned by, or could be changed by, anyone other than SYSTEM, Administrators or TrustedInstaller (or it held a
+  link), it becomes `C:\Program Files\SHIP Broker.untrusted-<date and time>` instead, is never used again, and event 3106
+  records it: look at it, then delete it. Nothing is lost either way: the settings live in `C:\ProgramData\SHIP Broker`.
+- If the old folder can't be moved because something still has it open, or anything fails before the new exe is in
+  place, nothing is installed: the previous folder is put back (unless it couldn't be trusted) and the service is started
+  again if it was running. Restart the server and run the command again.
 - It never prints the token, and running it again is safe. Add `-WhatIf` to the end to see what it would do without
   changing anything.
 
@@ -122,12 +125,13 @@ release (a development or CI build), because then it doesn't know which broker b
 
 The broker reports its version to the portal. When it isn't the version the portal image was released with, the broker
 status on the setup page and the directory admin console say **Broker update available** and show the same kind of
-command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, replaces
-`ship-broker.exe` (keeping the old one as `ship-broker.exe.previous`), starts it again and waits until it has reconnected.
-The pairing, `policy.json` and the mail password stay as they are.
+command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, installs the
+new `ship-broker.exe` in a new folder (keeping the old folder as `SHIP Broker.previous`), starts it again and waits until
+it has reconnected. The pairing, `policy.json` and the mail password stay as they are.
 
 So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
-rename `ship-broker.exe.previous` to `ship-broker.exe` and start it again.
+rename `C:\Program Files\SHIP Broker` to something else, rename `SHIP Broker.previous` to `SHIP Broker` and start the
+service again.
 
 ## 4. Uninstalling
 
@@ -139,7 +143,9 @@ PowerShell opened with **Run as administrator**:
 ```
 
 It stops and deletes the service, removes the *SHIP Broker channel* certificate and its key from `LocalMachine\My`, and
-deletes `C:\Program Files\SHIP Broker`. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
+deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders earlier upgrades left behind. It leaves any
+`SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
+and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
 later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
 broker with the portal, delete `broker.json` from the portal's config folder and restart the container.
 ## 5. Policy (`policy.json`)

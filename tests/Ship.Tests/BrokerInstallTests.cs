@@ -132,6 +132,7 @@ public class BrokerInstallTests
 
         Assert.True(exitCode == 0, output);
         Assert.Contains("SHA-256 matches", output, StringComparison.Ordinal);
+        Assert.Contains("Move the current folder aside, create a new one and copy", output, StringComparison.Ordinal);
         Assert.Contains("Pair with the SHIP portal", output, StringComparison.Ordinal);
         Assert.Contains("Start the service and wait until it connects", output, StringComparison.Ordinal);
         Assert.Contains("Dry run finished. Nothing was changed.", output, StringComparison.Ordinal);

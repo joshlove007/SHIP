@@ -11,8 +11,9 @@ Installing or upgrading:
   1. downloads ship-broker.exe for -Version from the GitHub release over HTTPS (or copies -Source),
   2. refuses to go on unless its SHA-256 matches -Sha256,
   3. checks its GitHub artifact attestation when the GitHub CLI (gh) is installed and signed in,
-  4. installs it to "%ProgramFiles%\SHIP Broker", stopping and replacing an older copy (settings are kept). A folder
-     there that someone other than SYSTEM or Administrators owns or can change is moved aside, never reused,
+  4. installs it to a new "%ProgramFiles%\SHIP Broker" folder every time: the old folder is moved aside to
+     "SHIP Broker.previous" (or "SHIP Broker.untrusted-<time>" when someone other than SYSTEM or Administrators owns or
+     can change something in it), never reused (settings are kept, they're in ProgramData),
   5. creates or updates the "SHIP Broker" service (automatic, delayed start, restarts after a failure),
   6. pairs it with the portal when -Token is given, starts it and waits until it has connected.
 
@@ -259,38 +260,108 @@ function Lock-InstallDirectory {
     Set-Acl -LiteralPath $InstallDir -AclObject $security
 }
 
-# Makes sure the install folder can be trusted before anything is written to it or run from it. The service runs the exe as
-# LocalSystem. Our own earlier install (only SYSTEM, Administrators and TrustedInstaller own or can change anything) is
-# kept, with its ACL applied again. Anything else is moved aside to "SHIP Broker.untrusted-<time>" and a new, locked-down
-# folder is created: a new object that no handle opened earlier can reach. Only ship-broker.exe and its previous copy live
-# there; the settings are in ProgramData, so nothing is lost.
-function Initialize-InstallDirectory {
-    if (Test-Path -LiteralPath $InstallDir) {
-        $reason = Get-UntrustedReason $InstallDir
-        if (-not $reason) {
-            Lock-InstallDirectory
+# Renames a folder, retrying for a moment while a service that just stopped lets go of it.
+function Rename-WithRetry([string] $Path, [string] $NewPath) {
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Rename-Item -LiteralPath $Path -NewName ([IO.Path]::GetFileName($NewPath)) -ErrorAction Stop
             return
         }
-
-        $aside = "$InstallDir.untrusted-$(Get-Date -Format 'yyyyMMddHHmmss')"
-        Write-Warning "$InstallDir can't be trusted ($reason). It is moved to $aside and a new folder is created."
-        Invoke-BrokerStop
-        try {
-            Rename-Item -LiteralPath $InstallDir -NewName ([IO.Path]::GetFileName($aside)) -ErrorAction Stop
-        }
         catch {
-            Write-BrokerEvent -Id $EventUntrustedFolder -Message "$InstallDir can't be trusted ($reason) and couldn't be moved aside, so $(Get-CurrentUserName) couldn't install the SHIP broker: $($_.Exception.Message)" -Level Warning
-            throw ("$InstallDir can't be trusted ($reason), and it couldn't be moved aside because something still has it open: " +
-                "$($_.Exception.Message) Nothing was installed. Restart this server and run this command again.")
+            if ($attempt -ge 10) { throw }
+            Start-Sleep -Seconds 1
         }
+    }
+}
 
-        Write-BrokerEvent -Id $EventUntrustedFolder -Message "$InstallDir couldn't be trusted ($reason), so $(Get-CurrentUserName)'s install moved it to $aside and created a new one." -Level Warning
-        Write-Info "Moved the untrusted folder to $aside. Delete it once you've looked at it."
+# Moves the current install folder out of the way; every install gets a new folder, because no check of the old one can
+# prove nobody holds a handle that lets them change it later. SHIP's own folder becomes "SHIP Broker.previous" (an older
+# one there is deleted first; it passed the same check, so it holds no links for the delete to follow). A folder that
+# fails Get-UntrustedReason becomes "SHIP Broker.untrusted-<time>" and is kept for a look (event 3106). Returns where it
+# went and whether it can be trusted, or $null when there was no folder.
+function Move-InstallDirectoryAside {
+    if (-not (Test-Path -LiteralPath $InstallDir)) { return $null }
+
+    $stamp = Get-Date -Format 'yyyyMMddHHmmss'
+    $reason = Get-UntrustedReason $InstallDir
+    if ($reason) {
+        $aside = "$InstallDir.untrusted-$stamp"
+        Write-Warning "$InstallDir can't be trusted ($reason). It is moved to $aside and not used again."
+    }
+    else {
+        $aside = "$InstallDir.previous"
+        if (Test-Path -LiteralPath $aside) {
+            $removed = $false
+            if (-not (Get-UntrustedReason $aside)) {
+                try {
+                    Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction Stop
+                    $removed = $true
+                }
+                catch {
+                    $removed = $false
+                }
+            }
+            if (-not $removed) { $aside = "$InstallDir.previous-$stamp" }
+        }
     }
 
-    # Created where only administrators can create folders (Program Files), then locked down before anything is written.
-    New-Item -ItemType Directory -Path $InstallDir | Out-Null
-    Lock-InstallDirectory
+    try {
+        Rename-WithRetry $InstallDir $aside
+    }
+    catch {
+        if ($reason) {
+            Write-BrokerEvent -Id $EventUntrustedFolder -Message "$InstallDir can't be trusted ($reason) and couldn't be moved aside, so $(Get-CurrentUserName) couldn't install the SHIP broker: $($_.Exception.Message)" -Level Warning
+        }
+        throw ("$InstallDir couldn't be moved aside to install a new copy, because something still has it open: $($_.Exception.Message) " +
+            'Nothing was installed. Restart this server and run this command again.')
+    }
+
+    if ($reason) {
+        Write-BrokerEvent -Id $EventUntrustedFolder -Message "$InstallDir couldn't be trusted ($reason), so $(Get-CurrentUserName)'s install moved it to $aside and created a new one." -Level Warning
+        Write-Info "Moved the untrusted folder to $aside. Look at it, then delete it."
+    }
+    else {
+        Write-Info "Moved the current folder to $aside (for a manual rollback)."
+    }
+
+    return [pscustomobject]@{ Path = $aside; Trusted = -not $reason }
+}
+
+# A brand-new install folder, created where only administrators can create folders (Program Files) and locked down before
+# anything is written to it: an object no handle opened earlier can reach.
+function New-InstallDirectory {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param()
+
+    if ($PSCmdlet.ShouldProcess($InstallDir, 'Create a new, locked-down folder')) {
+        New-Item -ItemType Directory -Path $InstallDir | Out-Null
+        Lock-InstallDirectory
+    }
+}
+
+# After a failed install that published nothing: removes the new folder, puts SHIP's previous folder back (never an
+# untrusted one) and starts the service again if it was running, so a failed upgrade doesn't leave the broker down.
+function Restore-PreviousInstall($Aside, [bool] $Created, [bool] $WasRunning) {
+    try {
+        if ($Created -and (Test-Path -LiteralPath $InstallDir)) {
+            Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction Stop
+        }
+        if ($Aside -and $Aside.Trusted -and -not (Test-Path -LiteralPath $InstallDir)) {
+            Rename-WithRetry $Aside.Path $InstallDir
+            Write-Info "Put the previous folder back."
+        }
+        elseif ($Aside -and -not $Aside.Trusted) {
+            Write-Warning "The previous folder couldn't be trusted, so it wasn't put back. The broker stays stopped until an install succeeds."
+        }
+        if ($WasRunning -and (Test-Path -LiteralPath $ExePath)) {
+            Start-Service -Name $ServiceName
+            Write-Info 'Started the previous broker again.'
+        }
+    }
+    catch {
+        $where = if ($Aside) { "Rename $($Aside.Path) back to $InstallDir and start" } else { 'Start' }
+        Write-Warning "Couldn't put the previous broker back: $($_.Exception.Message). $where the SHIP Broker service."
+    }
 }
 
 function Invoke-BrokerStop {
@@ -428,80 +499,92 @@ function Install-Broker {
         Write-Step "Installing SHIP broker $Version"
     }
 
-    # 1. Get the exe into the protected install folder, then check exactly the bytes that will run.
+    # 1. Stop the broker, move the current folder aside and create a new, locked-down one; get the exe into it, then check
+    # exactly the bytes that will run. Until the new exe is in place, any failure puts the previous install back.
     $staging = [IO.Path]::Combine($InstallDir, 'ship-broker.exe.download')
     $candidate = $null
-    if ($Source) {
-        $resolved = (Resolve-Path -LiteralPath $Source).ProviderPath
-        Write-Info "Using $resolved"
-        if ($PSCmdlet.ShouldProcess($InstallDir, "Copy $resolved")) {
-            Initialize-InstallDirectory
-            # A new file, created by this (elevated) session in the trusted folder.
-            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
-            Copy-Item -LiteralPath $resolved -Destination $staging -Force
-            $candidate = $staging
+    $wasRunning = [bool]($service -and $service.Status -eq 'Running')
+    $aside = $null
+    $created = $false
+    $published = $false
+    try {
+        if ($Source) {
+            $resolved = (Resolve-Path -LiteralPath $Source).ProviderPath
+            Write-Info "Using $resolved"
+            if ($PSCmdlet.ShouldProcess($InstallDir, "Move the current folder aside, create a new one and copy $resolved into it")) {
+                Invoke-BrokerStop
+                $aside = Move-InstallDirectoryAside
+                New-InstallDirectory
+                $created = $true
+                Copy-Item -LiteralPath $resolved -Destination $staging
+                $candidate = $staging
+            }
+            else {
+                # Reading isn't a change, so a dry run still checks the file.
+                $candidate = $resolved
+            }
         }
         else {
-            # Reading isn't a change, so a dry run still checks the file.
-            $candidate = $resolved
+            $url = "https://github.com/$Repository/releases/download/v$Version/ship-broker.exe"
+            if ($PSCmdlet.ShouldProcess($InstallDir, "Move the current folder aside, create a new one and download $url into it")) {
+                Invoke-BrokerStop
+                $aside = Move-InstallDirectoryAside
+                New-InstallDirectory
+                $created = $true
+                Write-Info "Downloading $url"
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                try {
+                    Invoke-WebRequest -Uri $url -OutFile $staging -UseBasicParsing
+                }
+                catch {
+                    Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+                    throw "Couldn't download $url ($($_.Exception.Message)). Check that this server can reach github.com over HTTPS, or download ship-broker.exe elsewhere and run this again with -Source <path>."
+                }
+                $candidate = $staging
+            }
         }
-    }
-    else {
-        $url = "https://github.com/$Repository/releases/download/v$Version/ship-broker.exe"
-        if ($PSCmdlet.ShouldProcess($InstallDir, "Download $url")) {
-            Initialize-InstallDirectory
-            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
-            Write-Info "Downloading $url"
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+        # The staging file is complete and closed, in a folder only SYSTEM and Administrators can change, so the bytes checked
+        # here are the bytes that run.
+        Write-Step 'Checking ship-broker.exe'
+        if ($candidate) {
+            $actual = Get-Sha256 $candidate
+            if ($actual -ne $expected) {
+                if ($candidate -eq $staging) { Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue }
+                Write-BrokerEvent -Id $EventHashMismatch -Message "Refused to install SHIP broker $Version for $(Get-CurrentUserName): ship-broker.exe has SHA-256 $actual, expected $expected." -Level Warning
+                throw ("ship-broker.exe doesn't match the expected SHA-256, so nothing was installed." + [Environment]::NewLine +
+                    "  expected $expected" + [Environment]::NewLine +
+                    "  got      $actual" + [Environment]::NewLine +
+                    'The download may have been damaged or changed on the way, or the file and the hash belong to different releases. ' +
+                    'Try again; if it keeps happening, don''t install it, and compare with SHA256SUMS on the release page.')
+            }
+            Write-Ok "SHA-256 matches: $actual"
+            Show-Signature $candidate
             try {
-                Invoke-WebRequest -Uri $url -OutFile $staging -UseBasicParsing
+                Test-Attestation -Path $candidate -Repository $Repository -Version $Version -Skip $SkipAttestation
             }
             catch {
-                Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
-                throw "Couldn't download $url ($($_.Exception.Message)). Check that this server can reach github.com over HTTPS, or download ship-broker.exe elsewhere and run this again with -Source <path>."
+                if ($candidate -eq $staging) { Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue }
+                throw
             }
-            $candidate = $staging
         }
-    }
+        else {
+            Write-Info "Dry run: the download would be checked against SHA-256 $expected and its GitHub attestation."
+        }
 
-    # The staging file is complete and closed, in a folder only SYSTEM and Administrators can change, so the bytes checked
-    # here are the bytes that run.
-    Write-Step 'Checking ship-broker.exe'
-    if ($candidate) {
-        $actual = Get-Sha256 $candidate
-        if ($actual -ne $expected) {
-            if ($candidate -eq $staging) { Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue }
-            Write-BrokerEvent -Id $EventHashMismatch -Message "Refused to install SHIP broker $Version for $(Get-CurrentUserName): ship-broker.exe has SHA-256 $actual, expected $expected." -Level Warning
-            throw ("ship-broker.exe doesn't match the expected SHA-256, so nothing was installed." + [Environment]::NewLine +
-                "  expected $expected" + [Environment]::NewLine +
-                "  got      $actual" + [Environment]::NewLine +
-                'The download may have been damaged or changed on the way, or the file and the hash belong to different releases. ' +
-                'Try again; if it keeps happening, don''t install it, and compare with SHA256SUMS on the release page.')
-        }
-        Write-Ok "SHA-256 matches: $actual"
-        Show-Signature $candidate
-        try {
-            Test-Attestation -Path $candidate -Repository $Repository -Version $Version -Skip $SkipAttestation
-        }
-        catch {
-            if ($candidate -eq $staging) { Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue }
-            throw
+        # 2. Put the new, just-checked exe in place, in the new folder.
+        Write-Step 'Installing the service'
+        if ($PSCmdlet.ShouldProcess($ExePath, 'Install ship-broker.exe (the previous folder is kept as SHIP Broker.previous)')) {
+            Move-WithRetry $staging $ExePath
+            $published = $true
+            Write-Ok "Installed $ExePath"
         }
     }
-    else {
-        Write-Info "Dry run: the download would be checked against SHA-256 $expected and its GitHub attestation."
-    }
-
-    # 2. Stop the old broker and put the new, just-checked exe in place (always: an installed exe isn't trusted just because
-    # its hash matches, since it may have been changed since), keeping the previous one for a manual rollback.
-    Write-Step 'Installing the service'
-    Invoke-BrokerStop
-    if ($PSCmdlet.ShouldProcess($ExePath, 'Install ship-broker.exe (the old one is kept as ship-broker.exe.previous)')) {
-        if (Test-Path -LiteralPath $ExePath) {
-            Move-WithRetry $ExePath ([IO.Path]::Combine($InstallDir, 'ship-broker.exe.previous'))
+    catch {
+        if (-not $published -and -not $dryRun -and ($aside -or $created -or $wasRunning)) {
+            Restore-PreviousInstall -Aside $aside -Created $created -WasRunning $wasRunning
         }
-        Move-WithRetry $staging $ExePath
-        Write-Ok "Installed $ExePath"
+        throw
     }
 
     # 3. Create or update the service.
@@ -653,13 +736,33 @@ function Uninstall-Broker {
     }
 
     if (Test-Path -LiteralPath $InstallDir) {
-        if ($PSCmdlet.ShouldProcess($InstallDir, 'Delete the program files')) {
+        $reason = Get-UntrustedReason $InstallDir
+        if ($reason) {
+            Write-Warning "$InstallDir wasn't deleted: it can't be trusted ($reason). Look at it, then delete it yourself."
+        }
+        elseif ($PSCmdlet.ShouldProcess($InstallDir, 'Delete the program files')) {
             Remove-Item -LiteralPath $InstallDir -Recurse -Force
             Write-Ok "Deleted $InstallDir"
         }
     }
     else {
         Write-Info "$InstallDir doesn't exist."
+    }
+
+    # Earlier installs kept for a rollback go too; folders moved aside because they couldn't be trusted are left for a look.
+    $parent = [IO.Path]::GetDirectoryName($InstallDir)
+    $name = [IO.Path]::GetFileName($InstallDir)
+    foreach ($previous in @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -like "$name.previous*" })) {
+        if (Get-UntrustedReason $previous.FullName) {
+            Write-Warning "$($previous.FullName) wasn't deleted: it can't be trusted. Look at it, then delete it yourself."
+        }
+        elseif ($PSCmdlet.ShouldProcess($previous.FullName, 'Delete the previous install')) {
+            Remove-Item -LiteralPath $previous.FullName -Recurse -Force
+            Write-Ok "Deleted $($previous.FullName)"
+        }
+    }
+    foreach ($untrusted in @(Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object { $_.Name -like "$name.untrusted-*" })) {
+        Write-Info "Kept $($untrusted.FullName), which an install moved aside because it couldn't be trusted. Look at it, then delete it."
     }
 
     if (Test-Path -LiteralPath $DataDir) {
