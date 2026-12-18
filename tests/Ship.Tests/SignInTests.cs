@@ -32,10 +32,12 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
 
     /// <param name="policy">Broker policy, as for <see cref="TestBroker.Create"/>.</param>
     /// <param name="brokerServices">Broker-side registrations such as a fake mailer.</param>
+    /// <param name="factory">A pre-configured portal, for example one served by Kestrel for the dev harness.</param>
     public static async Task<PortalWithBroker> StartAsync(
-        TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null, Action<IServiceCollection>? brokerServices = null)
+        TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null, Action<IServiceCollection>? brokerServices = null,
+        PortalFactory? factory = null)
     {
-        var factory = new PortalFactory
+        factory ??= new PortalFactory
         {
             TestServices = portalTime is null ? null : services => services.AddSingleton(portalTime),
         };
