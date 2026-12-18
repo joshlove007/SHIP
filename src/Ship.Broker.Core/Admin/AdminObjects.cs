@@ -85,7 +85,8 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
             entry.Text("managedBy") is { } managedBy ? AdminObjectText.ParseLink(managedBy) : null,
             AdminObjectText.GeneralizedTime(entry.Text("whenCreated")),
             AdminObjectText.GeneralizedTime(entry.Text("whenChanged")),
-            AdminObjectText.IsCriticalObject(summary.Kind, entry.DistinguishedName, sid, summary.SamAccountName, entry.Number("userAccountControl"), entry.Flag("isCriticalSystemObject")),
+            AdminObjectText.IsCriticalObject(summary.Kind, entry.DistinguishedName, sid, summary.SamAccountName, entry.Number("userAccountControl"),
+                DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject"))),
             [.. entry.Texts("memberOf").Select(AdminObjectText.ParseLink).OrderBy(link => link.Name, StringComparer.CurrentCultureIgnoreCase)],
             entry.IsTruncated("memberOf"));
 
@@ -300,7 +301,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
                 _ => null,
             },
             kind is AdminObjectKind.User or AdminObjectKind.Computer or AdminObjectKind.ServiceAccount && flags is { } uac ? (uac & 0x2) == 0 : null,
-            entry.Text("adminCount") == "1");
+            DirectoryText.AccountAttributeText.IsProtected(entry.Text("adminCount")));
     }
 
     private static AdminObjectList Page(AdminObjectSummary? parent, List<AdminObjectSummary> sorted, int page, int pageSize, bool truncated)

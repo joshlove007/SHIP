@@ -47,6 +47,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     /// <summary>When set, the next modify returns this instead of being applied.</summary>
     public AdminChangeOutcome? NextModifyOutcome { get; set; }
 
+    /// <summary>Runs once, just before the next modify, like a change someone else makes between SHIP's read and its write.</summary>
+    public Action? BeforeNextModify { get; set; }
+
     /// <summary>The modifications of the last modify, as sent.</summary>
     public IReadOnlyList<AdminModification>? LastModifications { get; private set; }
 
@@ -147,6 +150,12 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     {
         AdminCalls.Add($"modify {target} {string.Join(",", modifications.Select(modification => modification.Name))} by {admin.SamAccountName}");
         LastModifications = modifications;
+        if (BeforeNextModify is { } meanwhile)
+        {
+            BeforeNextModify = null;
+            meanwhile();
+        }
+
         if (NextModifyOutcome is { } forced)
         {
             NextModifyOutcome = null;
@@ -430,7 +439,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 ["userAccountControl", "pwdLastSet", "lastLogonTimestamp", "accountExpires", "userPrincipalName", "servicePrincipalName",
                  "msDS-SupportedEncryptionTypes", "unicodePwd", "lockoutTime", "primaryGroupID", "msDS-User-Account-Control-Computed",
                  "msDS-AllowedToDelegateTo", "info", "pwmResponseSet", "employeeNumber", "scriptPath", "logonCount", "otherMailbox",
-                 "logonHours", "userWorkstations", "msDS-ResultantPSO", "profilePath", "homeDirectory"], []),
+                 "logonHours", "userWorkstations", "msDS-ResultantPSO", "profilePath", "homeDirectory", "msTSExpireDate", "testUtcStamp"], []),
             new ClassDefinition("securityPrincipal", "top", [], ["sIDHistory", "tokenGroups", "sAMAccountType"], ["objectSid", "sAMAccountName"]),
             new ClassDefinition("mailRecipient", "top", [], ["thumbnailPhoto"], []),
             new ClassDefinition("computer", "user", [], ["dNSHostName", "operatingSystem", "operatingSystemVersion", "location", "msLAPS-Password", "ms-Mcs-AdmPwd"], []),
@@ -488,6 +497,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new AttributeDefinition("tokenGroups", "2.5.5.17", 4, false, SystemFlags: 0x4),
             new AttributeDefinition("whenCreated", "2.5.5.11", 24, true, IsSystemOnly: true),
             new AttributeDefinition("whenChanged", "2.5.5.11", 24, true, IsSystemOnly: true),
+            new AttributeDefinition("msTSExpireDate", "2.5.5.11", 24, true),
+            new AttributeDefinition("testUtcStamp", "2.5.5.11", 23, true),
             new AttributeDefinition("isCriticalSystemObject", "2.5.5.8", 1, true),
             new AttributeDefinition("showInAdvancedViewOnly", "2.5.5.8", 1, true),
             new AttributeDefinition("userAccountControl", "2.5.5.9", 2, true),

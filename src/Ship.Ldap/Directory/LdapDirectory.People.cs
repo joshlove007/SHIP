@@ -18,7 +18,8 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
     public Task<IReadOnlyList<int>?> FindPrimaryGroupIdsAsync(DirectoryAccount user, string groupDn, CancellationToken cancellationToken) =>
         AsServiceAccount<IReadOnlyList<int>?>(async session =>
         {
-            // OpenLDAP has no primary groups that memberOf leaves out (and no primaryGroupID to filter on).
+            // OpenLDAP has no primaryGroupID; its POSIX primary groups (gidNumber) are part of the members filter itself
+            // (MembersInChainAsync), so nothing is added here.
             if (!_ad)
             {
                 return [];
@@ -212,7 +213,7 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
             }
 
             scanned++;
-            if (IsServiceAccount(entry.DistinguishedName))
+            if (IsServiceAccount(entry))
             {
                 continue;
             }

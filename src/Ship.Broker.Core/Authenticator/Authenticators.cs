@@ -131,6 +131,37 @@ public sealed partial class Authenticators(
         }
     }
 
+    /// <summary>
+    /// What's stored for the account now, as a hash of the stored value (null when nothing is), to tell later whether it
+    /// changed. A store that can't be reached throws.
+    /// </summary>
+    public async Task<string?> FingerprintAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        return Fingerprint(await Store.ReadAsync(account, cancellationToken));
+    }
+
+    /// <summary>
+    /// Stores <paramref name="record"/> only if what's stored is still what <paramref name="expected"/> says
+    /// (<see cref="FingerprintAsync"/>; null: nothing, so this only creates one). Null when something else was saved (or
+    /// removed) meanwhile, and nothing was written.
+    /// </summary>
+    public async Task<AuthenticatorWriteOutcome?> SaveIfUnchangedAsync(
+        DirectoryAccount account, AuthenticatorRecord record, DirectoryAccount actingAs, string? expected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(record);
+        using (await LockAsync(account, cancellationToken))
+        {
+            if (!string.Equals(Fingerprint(await Store.ReadAsync(account, cancellationToken)), expected, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return await WriteAsync(account, record, actingAs, cancellationToken);
+        }
+    }
+
     public async Task<AuthenticatorWriteOutcome> ClearAsync(DirectoryAccount account, DirectoryAccount actingAs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
@@ -232,6 +263,9 @@ public sealed partial class Authenticators(
             gate.Dispose();
         }
     }
+
+    private static string? Fingerprint(string? value) =>
+        string.IsNullOrEmpty(value) ? null : Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
     private Task<AuthenticatorWriteOutcome> WriteAsync(DirectoryAccount account, AuthenticatorRecord record, DirectoryAccount actingAs, CancellationToken cancellationToken)
     {

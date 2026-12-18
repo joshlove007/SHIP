@@ -276,11 +276,14 @@ A few rules apply to every section:
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
   are refused while `Admin` can't be used, since nobody can be shown not to be an admin. While `PasswordRules` can't be
-  used no new password is accepted anywhere (password changes, recovery, registration, admin resets; event 1301), since
-  accepting them without the rules you asked for would fail open; signing in still works. An `Authenticator` section that
-  can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` off,
-  or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft sign-ins are
-  refused (event 1221) until it's fixed. An unknown section name makes every feature refuse. If the file can't be read at
+  used no new password is accepted anywhere (password changes, recovery, registration, admin resets and new users; event
+  1301), since accepting them without the rules you asked for would fail open; signing in still works. An `Authenticator` section that
+  can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` out
+  or `false`, or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft
+  sign-ins are refused (event 1221) until it's fixed. `Enabled` or `SignIn` written as `null`, an object or a list
+  counts as "can't tell", not as off. Likewise, while `SecurityQuestions` or `Authenticator` can't be used, an
+  `Attribute` written as something other than a name stops the admin console reading attributes, since it can't tell
+  which one to keep hidden. An unknown section name makes every feature refuse. If the file can't be read at
   all when the service starts (not valid JSON, a setting written twice, or `"[]"` / `"{}"` in quotes), the broker doesn't
   fall back to the defaults, which could be more permissive than what you wrote: every feature that reads the policy
   refuses (event 2006 on each request) and event 3006 names the problem. Signing in is refused then too, since the file
@@ -748,16 +751,18 @@ How it's protected:
   - **Nothing is stored for the account any more** (the files went with the folder): the broker can't tell that from
     someone who never set one up, so the portal remembers it. It keeps `authenticators.json` in its own config folder,
     a list of the accounts (SID and names, nothing secret) it saw the broker confirm with an authenticator: set up,
-    asked for a code at sign-in, or reported in My profile; removing one or an admin's reset takes the account off. Each
-    sign-in names the accounts on it that the typed name (or the Microsoft sign-in's SID or user principal name) could
-    be, and the broker refuses an account it has nothing for when it's one of them (event 1208), whether the policy
+    asked for a code at sign-in, or reported in My profile; removing one or an admin's reset takes the account off. Every
+    password and Microsoft sign-in carries the whole list (each SID as a short hash, up to 100,000 accounts; past that
+    the portal says "too many" and every account the broker has nothing for is refused). The broker checks the account
+    it resolved, whatever name or alias was typed, and refuses it when it has nothing for it but it's on the list
+    (event 1208), whether the policy
     requires an authenticator or not, so it can neither sign in with just the password nor set up a new app with only
     the password. The user's page in the admin console says "Authenticator lost: this person can't sign in until you
     reset it" and offers **Reset authenticator app**; the reset works with nothing stored, is audited like any other
     (event 7001), and takes the account off the list, so the next sign-in goes through and the user sets one up again.
     If the admin console can't be used (for example no other admin can sign in), stop the portal, remove the account's
     entry (its `Sid`) from `authenticators.json` by hand, and start it again. The list can only make sign-in stricter: a wrong
-    entry means a refusal, never a way in. An account the portal never saw with one (set up before this portal kept
+    entry (or a hash collision, about one in 2^64) means a refusal, never a way in. An account the portal never saw with one (set up before this portal kept
     the list, and not used since) signs in with just its password where the policy allows that, and has to set one up
     where it requires one. If the portal's config folder is lost too, or `authenticators.json` can't be read (event
     1223; it's set aside as `authenticators.json.unreadable`), nothing is remembered.
@@ -769,6 +774,10 @@ How it's protected:
   [direct LDAP mode](ldap.md#authenticator-apps) the files and the key are in the portal's key folder (`/config/keys`)
   instead, and `DirectoryAttribute` is refused; the same applies when that folder is lost, and `authenticators.json`
   (in `/config`, outside `keys`) still remembers who had one unless the whole of `/config` is lost.
+- **A set-up replaces only what it started from.** One set up while signing in (with just the password) is only ever the
+  first: once the account has one, every other sign-in still waiting to set one up has to start over and give a code
+  from it. One set up in My profile replaces only the authenticator stored when that set-up began; if it changed
+  meanwhile (set up, replaced or removed in another browser), confirming is refused and the user starts again.
 - **Changes need a recent sign-in** (`SaveMaxSignInAge`), so a session left open on a shared computer can't add someone
   else's phone. A required authenticator can't be removed in My profile, only replaced.
 - **Admins** see an "Authenticator set", "No authenticator" or "Authenticator lost" chip on a user's page in the admin console and can reset it
@@ -798,10 +807,11 @@ authenticator itself, only on their own entry and only after SHIP checked them (
 secret, or a recovery code), and admins resetting one use their own rights. Before a sign-in that can ask for codes
 (`SignIn` isn't `Off`), the broker checks, as the user, whether Active Directory lets them write the attribute
 (`allowedAttributesEffective`); if it does, the sign-in is refused (event 1212) until you remove that permission. Password
-recovery trusts SHIP's own format without that check, since it can't be made without the broker's key; an authenticator
-still in PWM's format is only used for recovery after the same check passes. That check is a logon as the user, which
-Windows refuses for a locked-out account, so such a user can't recover with an authenticator still in PWM's format
-(event 1219) until they set it up again in SHIP. PWM's setup usually gives users (SELF) write
+recovery only uses an authenticator in the attribute after the same check passes, in either format: SHIP's own format
+can't be made without the broker's key, but someone with the password could write back an older value of it (with
+recovery codes it has since marked used, or an authenticator since replaced). That check is a logon as the user, which
+Windows refuses for a locked-out account, so with `DirectoryAttribute` storage a locked-out user can't recover with their
+authenticator (event 1219) until the lockout ends; `BrokerFiles` storage needs no such check. PWM's setup usually gives users (SELF) write
 access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
@@ -881,7 +891,7 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`) can't be hidden |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing |
 | `AllowLapsReveal` | `true` | Lets admins show a computer's LAPS password on its LAPS tab. Active Directory's permissions on the LAPS attributes still decide who can read it, and every time it's shown is recorded (event 7300). Set to `false` to remove the Show button everywhere |
 | `AllowBitLockerReveal` | `true` | Lets admins show BitLocker recovery passwords on a computer's BitLocker tab and in Find a BitLocker recovery key, the same way (event 7301). Key IDs and dates are listed either way |
 | `RevealMaxSignInAge` | `00:15:00` | Showing a LAPS password or a BitLocker recovery password needs a sign-in at most this old (1 minute to 8 hours), whatever the session's age for other actions. Older sessions are sent through sign-in first |
@@ -1388,6 +1398,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
 | 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
 | 1107 | Warning | At startup: `EntraSignIn` is turned on but its settings can't be used (for example name matching without `AllowedGroups`), so it stays off |
+| 1108 | Warning | Entra sign-in refused because the account's state can't all be read (`msDS-User-Account-Control-Computed`, `userAccountControl`, `accountExpires`, `pwdLastSet`; in direct OpenLDAP mode, no password policy SHIP can read, a `pwdChangedTime` that isn't a time, or a `pwdStartTime`/`pwdEndTime` it can't parse): lockout, expiry and password state would otherwise be guessed |
 | **1200s** | | **Authenticator apps** |
 | 1200 | Information | A password (or Microsoft) sign-in checked out and now waits for a code from the authenticator app, or for one to be set up |
 | 1201 | Information | A sign-in finished with a code from the authenticator app |
@@ -1401,7 +1412,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1209 | Information | A sign-in finished with a recovery code, with how many are left |
 | 1210 | Information | Someone who must use an authenticator signed in without one, before `EnrollmentDeadline` |
 | 1211 | Information | A user set up an authenticator app while signing in, because the policy requires one |
-| 1212 | Error | An account's authenticator wasn't trusted because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace or clear it: the sign-in was refused, or recovery didn't use one in PWM's format. Remove that permission |
+| 1212 | Error | An account's authenticator wasn't trusted because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace, clear or roll it back: the sign-in was refused, or recovery didn't use it. Remove that permission |
 | 1213 | Warning | Active Directory refused writing the authenticator attribute, with its result code |
 | 1214 | Information | A code from the authenticator app was accepted during password recovery, with the profile |
 | 1215 | Warning | A code from the authenticator app was refused during password recovery, with the reason (wrong or used code, none set up, profile without it, paused, unknown or ineligible account) |
@@ -1452,6 +1463,9 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3209 | Information | Direct LDAP mode was turned on from the setup page, from which address |
 | 3210 | Information | Direct LDAP mode was turned off in Settings, by which admin; setup is open again |
 | 3211 | Warning | A connection test from the setup page failed, with why |
+| 3212 | Warning | Direct LDAP: an account's groups nest deeper than 10 levels or number more than 2000, so they count as unknown: the account counts as protected, and admin, recovery-profile and sign-in group checks for it are refused |
+| 3213 | Warning | Direct LDAP (OpenLDAP): `uniqueMember` values couldn't be used. Either a value that could name an account (or a group it's in) can't be read (not a DN, or a malformed unique identifier `dn#'bits'B`): that account's groups count as unknown, other accounts aren't affected. Or the read of all of them found more than 1,000,000 values or took over 2 minutes: everyone's groups count as unknown until a later read succeeds. Accounts whose groups are unknown count as protected, and group checks for them are refused |
+| 3214 | Warning | Direct LDAP: an account's groups count as unknown for another reason: it has more than 20 `uid` values or a `gidNumber` that isn't a number (OpenLDAP), or, when `tokenGroups` can't be read (Active Directory, Samba), its primary group can't be told (no readable `primaryGroupID`) or found by its SID, or a group it's in (or its primary group is in) has no readable `objectSid` or a `tokenGroups` value isn't a SID; in OpenLDAP, a `posixAccount` without a readable numeric `gidNumber` or an account whose `objectClass` can't be read. The account counts as protected, and group checks for it are refused |
 | **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
 | 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
 | 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |

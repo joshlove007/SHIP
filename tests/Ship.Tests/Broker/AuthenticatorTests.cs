@@ -92,6 +92,27 @@ public class AuthenticatorTests
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
     }
 
+    [Theory]
+    [InlineData("""{ "Authenticator": { "Enabled": null, "SignIn": "RequiredForEveryone" } }""")]
+    [InlineData("""{ "Authenticator": { "Enabled": { "Value": true } } }""")]
+    [InlineData("""{ "Authenticator": { "Enabled": [ true ] } }""")]
+    [InlineData("""{ "Authenticator": { "Enabled": true, "SignIn": null } }""")]
+    [InlineData("""{ "Authenticator": null }""")]
+    [InlineData("""{ "Authenticator": [ { "Enabled": true, "SignIn": "RequiredForEveryone" } ] }""")]
+    [InlineData("""{ "Authenticator": [ ] }""")]
+    [InlineData("""{ "Authenticator": "on" }""")]
+    [InlineData("""{ "Authenticator": 1 }""")]
+    [InlineData("""{ "Authenticator": { "0": { "Enabled": true } } }""")]
+    public async Task An_Authenticator_section_written_with_values_that_arent_values_refuses_sign_in(string json)
+    {
+        var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: new Ship.Broker.Core.Settings.InMemoryPolicyFile(json));
+
+        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1221);
+    }
+
     // RFC 6238 appendix B, SHA1 with the 20-byte ASCII secret, 8 digits.
     [Theory]
     [InlineData(59, "94287082")]
@@ -388,6 +409,7 @@ public class AuthenticatorTests
 
         Assert.Equal(setup.Secret, again.Secret);
         Assert.NotEmpty(finished.Ticket);
+        Assert.True(finished.AuthenticatorConfirmed);
         Assert.Equal(10, finished.RecoveryCodes!.Count);
         Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1211);
@@ -406,17 +428,21 @@ public class AuthenticatorTests
         }
 
         // Nothing is stored for Josh (the broker's data folder was rebuilt), but the portal saw his authenticator.
-        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, [FakeDirectory.Josh.Sid]));
-        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, ["S-1-5-21-100-200-300-9999"]));
-        var tooMany = await SendAsync(BrokerOperations.SignInWithPassword,
-            new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, [.. Enumerable.Repeat(FakeDirectory.Josh.Sid, PasswordSignInRequest.MaxEnrolledSids + 1)]));
+        static RememberedEnrollments Remembered(params string[] sids) => new([.. sids.Select(RememberedEnrollments.Hash)]);
+        // Signed in by another name than the one the portal saw: the broker checks the account it resolved.
+        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace@example.test", FakeDirectory.Password, PortalSession, Remembered(FakeDirectory.Josh.Sid)));
+        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, Remembered("S-1-5-21-100-200-300-9999")));
+        var tooManyFlag = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, new RememberedEnrollments([], TooMany: true)));
+        var malformed = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, new RememberedEnrollments([FakeDirectory.Josh.Sid])));
 
         // Neither a password-only sign-in nor setting up a new app with just the password.
         Assert.Equal(AuthenticatorErrorCodes.Unavailable, lost.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1208);
         var other = notHis.PayloadAs<SignInResult>()!;
         Assert.True(signIn is null ? other.Ticket.Length > 0 : other.SecondFactor!.SetupRequired);
-        Assert.Equal(BrokerErrorCodes.InvalidRequest, tooMany.ErrorCode);
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, tooManyFlag.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, malformed.ErrorCode);
     }
 
     [Fact]
@@ -441,6 +467,84 @@ public class AuthenticatorTests
         Assert.Null(before);
         Assert.Contains("reset them in the admin console", after, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1222);
+    }
+
+    [Fact]
+    public async Task A_set_up_while_signing_in_never_replaces_one_set_up_meanwhile()
+    {
+        _policy["Authenticator:SignIn"] = "RequiredForEveryone";
+        const string OtherSession = "another-portal-session-0001";
+        async Task<(string Token, byte[] Secret)> SetupChallengeAsync(string portalSession)
+        {
+            var challenge = (await PasswordSignInAsync(portalSession: portalSession)).PayloadAs<SignInResult>()!.SecondFactor!;
+            Assert.True(challenge.SetupRequired);
+            var setup = (await SendAsync(AuthenticatorOperations.SignInSetup, new AuthenticatorChallengeRequest(challenge.Token, portalSession))).PayloadAs<AuthenticatorSetup>()!;
+            return (challenge.Token, Base32.Decode(setup.Secret)!);
+        }
+
+        // The owner and someone else with the password both get to set one up; the owner finishes first.
+        var (owner, ownerSecret) = await SetupChallengeAsync(PortalSession);
+        var (other, otherSecret) = await SetupChallengeAsync(OtherSession);
+        var (third, thirdSecret) = await SetupChallengeAsync("third-portal-session-0002");
+        Assert.True((await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(owner, PortalSession, CodeFor(ownerSecret)))).Success);
+        var stored = _files.Files[FakeDirectory.Josh.Sid];
+        _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
+
+        var otherSetup = await SendAsync(AuthenticatorOperations.SignInSetup, new AuthenticatorChallengeRequest(other, OtherSession));
+        var otherVerify = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(other, OtherSession, CodeFor(otherSecret)));
+
+        Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired, otherSetup.ErrorCode);
+        Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired, otherVerify.ErrorCode);
+        Assert.Equal(stored, _files.Files[FakeDirectory.Josh.Sid]);
+
+        // Even a setup challenge still waiting when one appears some other way (here: written straight to the store) can't replace it.
+        _files.Files.Clear();
+        var (fourth, fourthSecret) = await SetupChallengeAsync("fourth-portal-session-0003");
+        _files.Files[FakeDirectory.Josh.Sid] = stored;
+        _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
+        var fourthVerify = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(fourth, "fourth-portal-session-0003", CodeFor(fourthSecret)));
+        Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired, fourthVerify.ErrorCode);
+        Assert.Equal(stored, _files.Files[FakeDirectory.Josh.Sid]);
+        Assert.Equal(AuthenticatorErrorCodes.ChallengeExpired,
+            (await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(third, "third-portal-session-0002", CodeFor(thirdSecret)))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Confirming_a_set_up_in_my_profile_replaces_only_what_was_stored_when_it_began()
+    {
+        var first = new SessionRequest((await PasswordSignInAsync()).PayloadAs<SignInResult>()!.Ticket, PortalSession);
+        var second = new SessionRequest((await PasswordSignInAsync(portalSession: "another-portal-session-0001")).PayloadAs<SignInResult>()!.Ticket, "another-portal-session-0001");
+        var firstSecret = Base32.Decode((await SendAsync(AuthenticatorOperations.BeginSetup, first)).PayloadAs<AuthenticatorSetup>()!.Secret)!;
+        var secondSecret = Base32.Decode((await SendAsync(AuthenticatorOperations.BeginSetup, second)).PayloadAs<AuthenticatorSetup>()!.Secret)!;
+
+        Assert.True((await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(first, CodeFor(firstSecret)))).Success);
+        var stored = _files.Files[FakeDirectory.Josh.Sid];
+        _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
+        var replaced = await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(second, CodeFor(secondSecret)));
+
+        Assert.Equal(AuthenticatorErrorCodes.SetupExpired, replaced.ErrorCode);
+        Assert.Equal(stored, _files.Files[FakeDirectory.Josh.Sid]);
+        // Starting again from what's stored now replaces it, as before.
+        var again = Base32.Decode((await SendAsync(AuthenticatorOperations.BeginSetup, second)).PayloadAs<AuthenticatorSetup>()!.Secret)!;
+        Assert.True((await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(second, CodeFor(again)))).Success);
+        Assert.NotEqual(stored, _files.Files[FakeDirectory.Josh.Sid]);
+    }
+
+    [Fact]
+    public void A_set_up_being_confirmed_keeps_its_own_secret_when_it_is_started_again()
+    {
+        var setups = new PendingSetups(_time);
+        var sid = FakeDirectory.Josh.Sid;
+        var begun = setups.Begin(PortalSession, sid, replaces: null)!.Value.Secret;
+
+        var lease = setups.Find(PortalSession, sid)!;
+        var restarted = setups.Begin(PortalSession, sid, replaces: null)!.Value.Secret;
+        setups.Remove(PortalSession, sid, lease);
+
+        // Starting again wiped the old setup, but not the copy being confirmed, and confirming the old one leaves the new one.
+        Assert.Equal(begun, lease.Secret);
+        Assert.Contains(lease.Secret, value => value != 0);
+        Assert.Equal(restarted, setups.Find(PortalSession, sid)!.Secret);
     }
 
     [Fact]

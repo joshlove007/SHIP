@@ -40,7 +40,7 @@ public sealed partial class EntraSignInOperation(
             string.IsNullOrEmpty(input.IdToken) || input.IdToken.Length > EntraTokenValidator.MaxTokenLength ||
             string.IsNullOrEmpty(input.Nonce) ||
             !BrokerRequests.IsValidPortalSession(input.PortalSessionId) ||
-            !BrokerRequests.IsValidEnrolledSids(input.EnrolledSids))
+            !BrokerRequests.IsValidEnrolled(input.Enrolled))
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -131,7 +131,7 @@ public sealed partial class EntraSignInOperation(
         throttle.Reset(account.Sid);
         var provenMfa = identity.AuthenticationMethods.Contains(MfaMethod, StringComparer.OrdinalIgnoreCase);
         var (response, signedIn) = await secondStep.FinishAsync(
-            request, account, input.PortalSessionId, EntraSignIn.Method, identity.AuthenticatedAt, provenMfa, input.EnrolledSids, cancellationToken);
+            request, account, input.PortalSessionId, EntraSignIn.Method, identity.AuthenticatedAt, provenMfa, input.Enrolled, cancellationToken);
         if (signedIn)
         {
             LogSignedIn(logger, account.SamAccountName, matchedBy);

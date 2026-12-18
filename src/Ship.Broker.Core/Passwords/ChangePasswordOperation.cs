@@ -69,6 +69,11 @@ public sealed partial class ChangePasswordOperation(
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordRejected,
                     "The new password doesn't meet the domain's rules. It may be too short or too simple, match a recent password, or your password may have been changed too recently.");
 
+            case PasswordChangeOutcome.ExpiredNoChange:
+                gate.Succeeded(account);
+                LogPasswordChangeRefused(logger, account.SamAccountName, "password expired with no grace logins left, so it can't be used to change it");
+                return PasswordSignInOperation.PasswordExpiredNoChange(request);
+
             case PasswordChangeOutcome.Denied:
                 LogPasswordChangeRefused(logger, account.SamAccountName, "the directory doesn't allow this account to change its password");
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Denied, "This account isn't allowed to change its own password. Ask an administrator.");

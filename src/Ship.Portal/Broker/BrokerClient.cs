@@ -40,7 +40,7 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
 {
     public Task<BrokerResult<SignInResult>> SignInWithPasswordAsync(string username, string password, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<SignInResult>(
-            BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSessionId, enrolled.CandidatesFor(username)), cancellationToken);
+            BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSessionId, enrolled.Remembered()), cancellationToken);
 
     public Task<BrokerResult<UserProfile>> GetMyProfileAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         CallAsync<UserProfile>(BrokerOperations.GetMyProfile, ShipClaims.ToSessionRequest(user), cancellationToken);

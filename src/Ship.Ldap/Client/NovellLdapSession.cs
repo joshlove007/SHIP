@@ -4,8 +4,10 @@ using Novell.Directory.Ldap;
 namespace Ship.Ldap.Client;
 
 /// <summary>One bound Novell connection behind <see cref="ILdapSession"/>.</summary>
-internal sealed class NovellLdapSession(LdapConnection connection) : ILdapSession
+internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolicyResponse? bindPolicy = null) : ILdapSession
 {
+    public PasswordPolicyResponse? BindPolicy => bindPolicy;
+
     private const int PageSize = 250;
     private const int TimeoutMilliseconds = 30_000;
 
@@ -13,6 +15,25 @@ internal sealed class NovellLdapSession(LdapConnection connection) : ILdapSessio
         string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
     {
         var found = new List<LdapEntry>();
+        await SearchPagesAsync(baseDn, scope, filter, attributes, sizeLimit, entry =>
+        {
+            found.Add(entry);
+            return sizeLimit <= 0 || found.Count < sizeLimit;
+        }, cancellationToken);
+        return found;
+    }
+
+    public Task SearchEachAsync(
+        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken) =>
+        SearchPagesAsync(baseDn, scope, filter, attributes, 0, onEntry, cancellationToken);
+
+    // Hands each entry over as its page arrives; once onEntry says stop, the rest of that page is read and dropped and no
+    // further page is asked for.
+    private async Task SearchPagesAsync(
+        string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, Func<LdapEntry, bool> onEntry, CancellationToken cancellationToken)
+    {
+        var taken = 0;
+        var more = true;
         var cookie = Array.Empty<byte>();
         var paged = scope != LdapScope.Base;
         do
@@ -27,7 +48,7 @@ internal sealed class NovellLdapSession(LdapConnection connection) : ILdapSessio
             };
             if (paged)
             {
-                var size = sizeLimit > 0 ? Math.Clamp(sizeLimit - found.Count, 1, PageSize) : PageSize;
+                var size = sizeLimit > 0 ? Math.Clamp(sizeLimit - taken, 1, PageSize) : PageSize;
                 constraints.SetControls(new Novell.Directory.Ldap.LdapControl(LdapAsn.PagedResultsOid, false, LdapAsn.PagedResults(size, cookie)));
             }
 
@@ -47,9 +68,10 @@ internal sealed class NovellLdapSession(LdapConnection connection) : ILdapSessio
                         continue;
                     }
 
-                    if (sizeLimit <= 0 || found.Count < sizeLimit)
+                    if (more)
                     {
-                        found.Add(ToEntry(entry));
+                        taken++;
+                        more = onEntry(ToEntry(entry));
                     }
                 }
 
@@ -62,9 +84,7 @@ internal sealed class NovellLdapSession(LdapConnection connection) : ILdapSessio
                 throw Map(ex);
             }
         }
-        while (cookie.Length > 0 && (sizeLimit <= 0 || found.Count < sizeLimit));
-
-        return found;
+        while (cookie.Length > 0 && more);
     }
 
     public async Task ModifyAsync(string distinguishedName, IReadOnlyList<LdapModification> modifications, LdapControl? control, CancellationToken cancellationToken)

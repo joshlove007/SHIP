@@ -84,13 +84,42 @@ public sealed class SignInChallenges(TimeProvider timeProvider)
         }
     }
 
-    /// <summary>The secret being set up for a sign-in that must set one up; the same one every time it's asked for.</summary>
+    /// <summary>
+    /// A copy of the secret being set up for a sign-in that must set one up; the same one every time it's asked for. The
+    /// caller wipes its copy; ending the sign-in meanwhile can't change it.
+    /// </summary>
     public byte[] SetupSecretFor(Pending pending)
     {
         ArgumentNullException.ThrowIfNull(pending);
         lock (_gate)
         {
-            return pending.SetupSecret ??= Authenticators.NewSecret();
+            return [.. pending.SetupSecret ??= Authenticators.NewSecret()];
+        }
+    }
+
+    /// <summary>A copy of the secret being set up, or null when the set-up hasn't started (or the sign-in ended).</summary>
+    public byte[]? SetupSecretCopy(string token, Pending pending)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        lock (_gate)
+        {
+            return _pending.TryGetValue(Key(token), out var current) && ReferenceEquals(current, pending) && pending.SetupSecret is { } secret ? [.. secret] : null;
+        }
+    }
+
+    /// <summary>Ends every sign-in waiting to set one up for the account: it has one now, so they'd replace it.</summary>
+    public void ForgetSetupsFor(string sid)
+    {
+        lock (_gate)
+        {
+            foreach (var (key, pending) in _pending.Where(pair => pair.Value.Setup && string.Equals(pair.Value.Sid, sid, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                _pending.Remove(key);
+                if (pending.SetupSecret is { } secret)
+                {
+                    CryptographicOperations.ZeroMemory(secret);
+                }
+            }
         }
     }
 

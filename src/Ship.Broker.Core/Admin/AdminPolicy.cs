@@ -103,6 +103,14 @@ public sealed class AdminPolicy : IValidatableObject
         "allowedAttributes", "allowedAttributesEffective", "showInAdvancedViewOnly",
     };
 
+    /// <summary>
+    /// Attributes that can't be named as where secrets are kept (SecurityQuestions or Authenticator <c>Attribute</c>): the
+    /// console never reads those, so a decision attribute (or group membership) named there would make protected and
+    /// critical objects look ordinary.
+    /// </summary>
+    public static IReadOnlySet<string> NotForSecrets { get; } =
+        new HashSet<string>(DecisionAttributes.Concat(["memberOf", "member", "primaryGroupID", "distinguishedName", "nTSecurityDescriptor"]), StringComparer.OrdinalIgnoreCase);
+
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
 
     public IReadOnlySet<string> ReadOnly => ToSet(ReadOnlyAttributes);

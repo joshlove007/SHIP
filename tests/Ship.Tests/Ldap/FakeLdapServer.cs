@@ -23,12 +23,19 @@ internal sealed class FakeLdapServer : ILdapConnector
     private readonly Dictionary<string, FakeEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _gate = new();
 
-    public FakeLdapServer(DirectoryFlavor flavor)
+    /// <param name="serviceDn">The service account's DN as the server writes it (and returns it in results).</param>
+    public FakeLdapServer(DirectoryFlavor flavor, string? serviceDn = null)
     {
         Flavor = flavor;
-        ServiceDn = IsAd ? $"CN=svc-ship,OU=Service,{BaseDn}" : $"uid=svc-ship,ou=service,{BaseDn}";
+        ServiceDn = serviceDn ?? (IsAd ? $"CN=svc-ship,OU=Service,{BaseDn}" : $"uid=svc-ship,ou=service,{BaseDn}");
         Add(BaseDn, ("objectClass", ["top", "domain"]), ("minPwdLength", ["8"]), ("pwdProperties", ["1"]), ("pwdHistoryLength", ["24"]),
             ("minPwdAge", ["-864000000000"]), ("maxPwdAge", ["-36288000000000"]));
+        if (IsAd)
+        {
+            // Every account's primary group unless a test says otherwise, as in a real domain.
+            AddGroup("Domain Users", $"CN=Domain Users,CN=Users,{BaseDn}", 513);
+        }
+
         AddUser("svc-ship", "Service Account", ServiceDn, ServicePassword, rid: 1100);
     }
 
@@ -43,8 +50,21 @@ internal sealed class FakeLdapServer : ILdapConnector
         Flavor = Flavor,
         Server = "dc1.example.test",
         BaseDn = BaseDn,
-        BindDn = ServiceDn,
+        BindDn = BindDnAsTyped ?? ServiceDn,
+        PasswordPolicyDn = PasswordPolicyDn,
     };
+
+    /// <summary>The default ppolicy entry named in SHIP's settings (OpenLDAP), if any.</summary>
+    public string? PasswordPolicyDn { get; set; }
+
+    /// <summary>
+    /// OpenLDAP's ppolicy answer to a user's bind, by DN: sent back with a successful bind, or with
+    /// <see cref="PasswordPolicyResponse.PasswordExpired"/> the bind is refused (no grace logins left).
+    /// </summary>
+    public Dictionary<string, PasswordPolicyResponse> BindPolicies { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The service account's DN as written in SHIP's settings, when it's written differently from <see cref="ServiceDn"/>.</summary>
+    public string? BindDnAsTyped { get; set; }
 
     /// <summary>Whether the service account may read tokenGroups (Active Directory: the Windows Authorization Access Group).</summary>
     public bool TokenGroupsReadable { get; set; } = true;
@@ -54,6 +74,12 @@ internal sealed class FakeLdapServer : ILdapConnector
 
     /// <summary>Every successful change, as "kind dn attribute", in order. Values are never recorded.</summary>
     public List<string> Changes { get; } = [];
+
+    /// <summary>Awaited before each search with its filter, so a test can hold searches back (or make one fail).</summary>
+    public Func<string, Task>? BeforeSearch { get; set; }
+
+    /// <summary>Every search's filter, in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Searches { get; } = new();
 
     /// <summary>Who has bound with which DN, in order.</summary>
     public List<string> BoundAs { get; } = [];
@@ -106,6 +132,7 @@ internal sealed class FakeLdapServer : ILdapConnector
         if (IsAd)
         {
             entry.SetBytes("objectSid", SidText.ToBytes($"{DomainSid}-{rid}")!);
+            entry.Set("primaryGroupID", "513");
         }
         else if (disabled)
         {
@@ -176,7 +203,13 @@ internal sealed class FakeLdapServer : ILdapConnector
                 throw new LdapResultException(LdapResultCodes.InvalidCredentials, string.Empty);
             }
 
-            return new Session(this, dn);
+            var policy = LdapDn.AreEqual(dn, ServiceDn) ? null : BindPolicies.FirstOrDefault(pair => LdapDn.AreEqual(pair.Key, dn)).Value;
+            if (policy is { Error: PasswordPolicyResponse.PasswordExpired })
+            {
+                throw new LdapResultException(LdapResultCodes.InvalidCredentials, string.Empty) { BindPolicy = policy };
+            }
+
+            return new Session(this, dn) { BindPolicy = policy };
         }
     }
 
@@ -307,7 +340,20 @@ internal sealed class FakeLdapServer : ILdapConnector
     {
         if (string.Equals(name, "tokenGroups", StringComparison.OrdinalIgnoreCase))
         {
-            return IsAd && TokenGroupsReadable ? [.. GroupsOf(entry.Dn).Select(group => group.Bytes("objectSid")[0])] : [];
+            // Like Active Directory: the groups the account is in, its primary group and every group that one is in.
+            if (!IsAd || !TokenGroupsReadable)
+            {
+                return [];
+            }
+
+            var groups = GroupsOf(entry.Dn);
+            if (entry.Text("primaryGroupID") is { } primary &&
+                _entries.Values.FirstOrDefault(group => group.Bytes("objectSid") is [var sid, ..] && SidText.FromBytes(sid) == $"{DomainSid}-{primary}") is { } primaryGroup)
+            {
+                groups.AddRange(new[] { primaryGroup }.Concat(GroupsOf(primaryGroup.Dn)).Where(group => !groups.Contains(group)));
+            }
+
+            return [.. groups.Distinct().Select(group => group.Bytes("objectSid")[0])];
         }
 
         if (string.Equals(name, "entryDN", StringComparison.OrdinalIgnoreCase) || (IsAd && string.Equals(name, "distinguishedName", StringComparison.OrdinalIgnoreCase)))
@@ -404,20 +450,33 @@ internal sealed class FakeLdapServer : ILdapConnector
 
     private sealed class Session(FakeLdapServer server, string boundAs) : ILdapSession
     {
-        public Task<IReadOnlyList<LdapEntry>> SearchAsync(
+        public PasswordPolicyResponse? BindPolicy { get; init; }
+
+        public async Task<IReadOnlyList<LdapEntry>> SearchAsync(
             string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
+        {
+            server.Searches.Enqueue(filter);
+            if (server.BeforeSearch is { } hook)
+            {
+                await hook(filter);
+            }
+
+            return Search(baseDn, scope, filter, attributes, sizeLimit);
+        }
+
+        private IReadOnlyList<LdapEntry> Search(string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit)
         {
             var parsed = LdapFilterParser.Parse(filter);
             lock (server._gate)
             {
                 if (baseDn.Length == 0)
                 {
-                    return Task.FromResult<IReadOnlyList<LdapEntry>>([new LdapEntry(string.Empty, new Dictionary<string, IReadOnlyList<byte[]>>
+                    return [new LdapEntry(string.Empty, new Dictionary<string, IReadOnlyList<byte[]>>
                     {
                         ["configurationNamingContext"] = [Encoding.UTF8.GetBytes($"CN=Configuration,{BaseDn}")],
                         ["schemaNamingContext"] = [Encoding.UTF8.GetBytes($"CN=Schema,CN=Configuration,{BaseDn}")],
                         ["subschemaSubentry"] = [Encoding.UTF8.GetBytes("cn=Subschema")],
-                    })]);
+                    })];
                 }
 
                 _ = server.Find(baseDn);
@@ -431,7 +490,7 @@ internal sealed class FakeLdapServer : ILdapConnector
                     .Where(entry => server.Matches(entry, parsed))
                     .Take(sizeLimit > 0 ? sizeLimit : int.MaxValue)
                     .Select(entry => server.Project(entry, attributes))];
-                return Task.FromResult(found);
+                return found;
             }
         }
 

@@ -311,6 +311,20 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_computer_that_became_a_domain_controller_meanwhile_is_refused_on_the_retry()
+    {
+        var session = await SignInAsync();
+        // Promoted between SHIP's read (4096) and its write: the swap conflicts, and the reread shows a domain controller.
+        _directory.BeforeNextModify = () => _directory.Object(FakeDirectory.WorkstationId).Values["userAccountControl"] = ["8192"];
+
+        var refused = await SendAsync(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(session, Id(FakeDirectory.WorkstationId), false));
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, refused.ErrorCode);
+        Assert.Equal(["8192"], Values(_directory.Object(FakeDirectory.WorkstationId), "userAccountControl"));
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
     public async Task The_attribute_sheet_lists_every_allowed_attribute_decoded_by_syntax()
     {
         var session = await SignInAsync();
@@ -387,6 +401,105 @@ public class AdminObjectTests
         Assert.Equal(AdminErrorCodes.NotEditable, edit.ErrorCode);
         Assert.Empty(Modifies());
     }
+
+    [Fact]
+    public async Task An_authenticator_attribute_written_as_something_other_than_a_name_stops_the_console_reading_attributes()
+    {
+        // The section can't be used (Attribute isn't a name), so what's written would name the attribute to hide; it names none.
+        _policy["Authenticator:Attribute:Name"] = "info";
+        var session = await SignInAsync();
+
+        // The host turns the exception into a failed request.
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => SendAsync(AdminObjectOperations.Attributes, new AdminObjectRequest(session, Id(FakeDirectory.Ann.Summary.Id))));
+
+        Assert.Contains("Authenticator:Attribute", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name is "info");
+    }
+
+    [Theory]
+    [InlineData("testUtcStamp", "261218120000Z", "261218120000Z")]
+    [InlineData("testUtcStamp", "2612181200Z", "261218120000Z")]
+    [InlineData("testUtcStamp", "491231235959Z", "491231235959Z")]
+    [InlineData("testUtcStamp", "500101000000Z", "500101000000Z")]
+    [InlineData("testUtcStamp", "2026-12-18 12:00", "261218120000Z")]
+    [InlineData("msTSExpireDate", "20261218120000Z", "20261218120000.0Z")]
+    [InlineData("msTSExpireDate", "20261218120000.0Z", "20261218120000.0Z")]
+    [InlineData("msTSExpireDate", "20261218120000.1234567Z", "20261218120000.0Z")]
+    [InlineData("msTSExpireDate", "2026-12-18 12:00", "20261218120000.0Z")]
+    public async Task Times_are_read_in_the_attributes_own_syntax(string attribute, string typed, string stored)
+    {
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit(attribute, [], [typed]));
+
+        Assert.True(edit.Success, edit.ErrorMessage);
+        var modification = Assert.Single(_directory.LastModifications!);
+        Assert.Equal(stored, Encoding.UTF8.GetString(Assert.Single(modification.Add)));
+    }
+
+    [Theory]
+    [InlineData("testUtcStamp", "261318120000Z")]
+    [InlineData("testUtcStamp", "20261218120000.0Z")]
+    [InlineData("testUtcStamp", "2050-01-01 00:00")]
+    [InlineData("msTSExpireDate", "261218120000Z")]
+    [InlineData("msTSExpireDate", "20261332120000Z")]
+    public async Task Times_that_dont_fit_the_attributes_syntax_are_refused(string attribute, string typed)
+    {
+        var session = await SignInAsync();
+
+        var edit = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit(attribute, [], [typed]));
+
+        Assert.Equal(AdminErrorCodes.InvalidValue, edit.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Theory]
+    [InlineData("Authenticator", "adminCount")]
+    [InlineData("Authenticator", "userAccountControl")]
+    [InlineData("SecurityQuestions", "isCriticalSystemObject")]
+    [InlineData("SecurityQuestions", "memberOf")]
+    public async Task A_secret_attribute_named_like_one_SHIP_decides_on_is_refused_not_hidden(string section, string attribute)
+    {
+        // Refused by the section's own rules, whether the feature is on or not...
+        object policy = section == "Authenticator"
+            ? new Ship.Broker.Core.Authenticator.AuthenticatorPolicy { Attribute = attribute }
+            : new Ship.Broker.Core.Questions.SecurityQuestionsPolicy { Attribute = attribute };
+        var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+        Assert.False(System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), results, validateAllProperties: true));
+        Assert.Contains(results, result => result.MemberNames.Contains("Attribute"));
+
+        // ...and when policy.json says so anyway (the section then can't be used), the console reads nothing rather than
+        // leave the attribute out and show a protected object as an ordinary one.
+        _policy[$"{section}:Attribute"] = attribute;
+        var session = await SignInAsync();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => SendAsync(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.DomainAdminsGroupId))));
+
+        Assert.Contains(attribute, refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(AdminObjectKind.Computer, null, null, true)]
+    [InlineData(AdminObjectKind.Computer, 4096L, null, false)]
+    [InlineData(AdminObjectKind.Computer, 8192L, null, true)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, "TRUE", true)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, "garbled", true)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, "FALSE", false)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, null, false)]
+    public void Critical_markers_that_cant_be_read_count_as_critical(AdminObjectKind kind, long? userAccountControl, string? isCritical, bool critical) =>
+        Assert.Equal(critical, AdminObjectText.IsCriticalObject(
+            kind, "CN=Thing,DC=example,DC=test", null, null, userAccountControl, Ship.Broker.Core.DirectoryText.AccountAttributeText.IsCriticalSystemObject(isCritical)));
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("1", true)]
+    [InlineData("2", true)]
+    [InlineData("yes", true)]
+    public void AdminCount_that_cant_be_read_counts_as_protected(string? adminCount, bool isProtected) =>
+        Assert.Equal(isProtected, Ship.Broker.Core.DirectoryText.AccountAttributeText.IsProtected(adminCount));
 
     [Fact]
     public async Task Nothing_outside_the_domain_naming_context_is_read_listed_or_changed()

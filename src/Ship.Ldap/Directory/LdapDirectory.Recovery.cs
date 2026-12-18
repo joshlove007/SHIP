@@ -28,7 +28,7 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
 
     public async Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)
     {
-        if (IsServiceAccount(account.DistinguishedName))
+        if (IsServiceAccount(account))
         {
             throw new InvalidOperationException("The service account is never reset through SHIP.");
         }
@@ -109,7 +109,7 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
         // Every group the account is in, nested ones included. Without them the account counts as protected; a failed
         // read is treated the same way, so it follows the normal refusal path instead of surfacing as an error.
         var groups = await GroupsOfAsync(session, entry, cancellationToken);
-        var adminCount = _ad && int.TryParse(entry.Text("adminCount"), CultureInfo.InvariantCulture, out var count) ? count : 0;
+        var adminCount = _ad ? Ship.Broker.Core.DirectoryText.AccountAttributeText.AdminCount(entry.Text("adminCount")) : 0;
         if (adminCount == 0 && await IsProtectedByPolicyAsync(session, groups, cancellationToken))
         {
             adminCount = 1;

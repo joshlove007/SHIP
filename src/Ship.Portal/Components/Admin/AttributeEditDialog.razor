@@ -208,7 +208,7 @@
         _single = Attribute.Format == AdminAttributeFormat.FileTime
             ? utc.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture)
             : Attribute.Syntax == AdminAttributeSyntax.UtcTime
-                ? utc.ToString("yyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
+                ? Ship.Broker.Core.Admin.AdminObjectText.ToUtcTime(new DateTimeOffset(utc)) ?? string.Empty
                 : utc.ToString("yyyyMMddHHmmss'.0Z'", CultureInfo.InvariantCulture);
     }
 

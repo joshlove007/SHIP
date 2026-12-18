@@ -25,11 +25,20 @@ public sealed class AuthenticatorBeginSetupOperation(AuthenticatorGate gate, Aut
             return refusal!;
         }
 
-        if (setups.Begin(input.PortalSessionId, session.Account.Sid) is not { } setup)
+        // Confirming replaces only what's stored now, never one saved meanwhile from another browser.
+        var replaces = await authenticators.FingerprintAsync(session.Account, cancellationToken);
+        if (setups.Begin(input.PortalSessionId, session.Account.Sid, replaces) is not { } setup)
         {
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "Too many people are setting up an authenticator right now. Try again in a moment.");
         }
 
-        return BrokerResponse.Ok(request.Id, OtpAuthUri.Setup(setup.Secret, session.Account, authenticators.Policy.Issuer.Trim(), setup.ExpiresAt));
+        try
+        {
+            return BrokerResponse.Ok(request.Id, OtpAuthUri.Setup(setup.Secret, session.Account, authenticators.Policy.Issuer.Trim(), setup.ExpiresAt));
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(setup.Secret);
+        }
     }
 }

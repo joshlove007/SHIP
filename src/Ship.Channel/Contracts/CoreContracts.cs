@@ -7,15 +7,13 @@ public sealed record AccountSummary(string Sid, string SamAccountName, string Us
 /// Payload of <see cref="BrokerOperations.SignInWithPassword"/>. The portal session id ties the issued ticket to one
 /// browser session.
 /// </summary>
-/// <param name="EnrolledSids">
-/// Accounts the typed name could be that the portal saw with an authenticator app (at most <see cref="MaxEnrolledSids"/>).
-/// When the broker has no authenticator for the account, but it's one of these, the authenticator was lost and the sign-in
-/// is refused rather than let in with just the password. It can only make sign-in stricter.
+/// <param name="Enrolled">
+/// Every account the portal saw with an authenticator app (<see cref="RememberedEnrollments"/>). When the broker has no
+/// authenticator for the account it resolved, but it's one of these, the authenticator was lost and the sign-in is refused
+/// rather than let in with just the password. It can only make sign-in stricter.
 /// </param>
-public sealed record PasswordSignInRequest(string Username, string Password, string PortalSessionId, IReadOnlyList<string>? EnrolledSids = null)
+public sealed record PasswordSignInRequest(string Username, string Password, string PortalSessionId, RememberedEnrollments? Enrolled = null)
 {
-    public const int MaxEnrolledSids = 10;
-
     // Records print every property by default; the password must never reach a log line.
     public override string ToString() => $"{nameof(PasswordSignInRequest)} {{ Username = {Username} }}";
 }
@@ -25,11 +23,21 @@ public sealed record PasswordSignInRequest(string Username, string Password, str
 /// <param name="ExpiresAt">When the ticket expires, or the second step when <paramref name="SecondFactor"/> is set.</param>
 /// <param name="SecondFactor">Set when the sign-in isn't finished: the portal asks for a code (or a setup) and sends it with this challenge.</param>
 /// <param name="RecoveryCodes">After an authenticator was set up while signing in: its recovery codes, to show once.</param>
+/// <param name="AuthenticatorConfirmed">
+/// The ticket was issued because a code from the account's stored authenticator (or one just set up) checked out, so the
+/// account has one. False for every other ticket, including one issued without a code because authenticator apps were
+/// turned off while the sign-in waited.
+/// </param>
 public sealed record SignInResult(
-    string Ticket, DateTimeOffset ExpiresAt, AccountSummary Account, AuthenticatorChallenge? SecondFactor = null, IReadOnlyList<string>? RecoveryCodes = null)
+    string Ticket,
+    DateTimeOffset ExpiresAt,
+    AccountSummary Account,
+    AuthenticatorChallenge? SecondFactor = null,
+    IReadOnlyList<string>? RecoveryCodes = null,
+    bool AuthenticatorConfirmed = false)
 {
     public override string ToString() =>
-        $"{nameof(SignInResult)} {{ Account = {Account.SamAccountName}, ExpiresAt = {ExpiresAt:O}, SecondFactor = {SecondFactor is not null}, RecoveryCodes = {RecoveryCodes?.Count} }}";
+        $"{nameof(SignInResult)} {{ Account = {Account.SamAccountName}, ExpiresAt = {ExpiresAt:O}, SecondFactor = {SecondFactor is not null}, RecoveryCodes = {RecoveryCodes?.Count}, AuthenticatorConfirmed = {AuthenticatorConfirmed} }}";
 }
 
 /// <summary>Proof of a signed-in user: the broker-issued ticket and the portal session it was issued for.</summary>

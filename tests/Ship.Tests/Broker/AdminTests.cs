@@ -229,6 +229,27 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task After_a_conflict_the_user_is_read_and_checked_again_before_retrying()
+    {
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        var session = await SignInAsync();
+
+        // Changed meanwhile, but still an ordinary account: read again and done.
+        _directory.NextChangeOutcome = AdminChangeOutcome.Conflict;
+        var retried = await SetEnabledAsync(session, FakeDirectory.Ann, false);
+
+        // Changed meanwhile into a protected account: the retry is refused.
+        _directory.NextChangeOutcome = AdminChangeOutcome.Conflict;
+        _directory.OnForcedChange = () => _directory.UpdateAdminUser(FakeDirectory.LockedBob.Summary.Id, bob => bob with { Summary = bob.Summary with { IsProtected = true } });
+        var refused = await SetEnabledAsync(session, FakeDirectory.LockedBob, false);
+
+        Assert.True(retried.Success, retried.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, refused.ErrorCode);
+        Assert.Equal(3, Changes().Count);
+        Assert.True(_directory.AdminUser(FakeDirectory.LockedBob.Summary.Id).Summary.Enabled);
+    }
+
+    [Fact]
     public async Task Krbtgt_is_never_changed_however_it_is_named()
     {
         var session = await SignInAsync();

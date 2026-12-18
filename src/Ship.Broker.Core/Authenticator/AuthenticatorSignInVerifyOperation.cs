@@ -15,6 +15,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
     Authenticators authenticators,
     AuthenticatorThrottle throttle,
     SignInSecondStep secondStep,
+    PendingSetups setups,
     IAccountDirectory directory,
     ILogger<AuthenticatorSignInVerifyOperation> logger) : IBrokerOperation
 {
@@ -104,7 +105,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
                     LogSignedIn(logger, account.SamAccountName);
                 }
 
-                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt);
+                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, authenticatorConfirmed: true);
             case AuthenticatorCheck.NotSaved:
                 // A right code that couldn't be used isn't a wrong one.
                 throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
@@ -119,21 +120,39 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         BrokerRequest request, AuthenticatorSignInRequest input, SignInChallenges.Pending pending, DirectoryAccount account, AuthenticatorPolicy policy,
         long reservation, CancellationToken cancellationToken)
     {
-        if (pending.SetupSecret is not { } secret)
+        if (challenges.SetupSecretCopy(input.Challenge, pending) is not { } secret)
         {
             LogRefused(logger, account.SamAccountName, "a code was sent before the set-up started");
             return Wrong(request, input, pending, account, policy, "no set-up started");
         }
 
-        var check = authenticators.CheckCode(account, secret, input.Code);
-        if (check != AuthenticatorCheck.Code)
+        AuthenticatorRecord record;
+        IReadOnlyList<string> codes;
+        try
         {
-            return Wrong(request, input, pending, account, policy, "the code doesn't match the new secret");
+            if (authenticators.CheckCode(account, secret, input.Code) != AuthenticatorCheck.Code)
+            {
+                return Wrong(request, input, pending, account, policy, "the code doesn't match the new secret");
+            }
+
+            (record, codes) = authenticators.Create(account, secret);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
         }
 
-        var (record, codes) = authenticators.Create(account, secret);
-        var outcome = await authenticators.SaveAsync(account, record, account, cancellationToken);
+        // Only ever the first one: with just a password, this sign-in may not replace one set up meanwhile from another browser.
+        var outcome = await authenticators.SaveIfUnchangedAsync(account, record, account, expected: null, cancellationToken);
         record.Wipe();
+        if (outcome is null)
+        {
+            throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
+            challenges.Complete(input.Challenge, pending);
+            LogRefused(logger, account.SamAccountName, "an authenticator was set up meanwhile, so this set-up can't replace it");
+            return Expired(request);
+        }
+
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
             throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
@@ -143,8 +162,10 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
 
         throttle.Reset(AuthenticatorUse.SignIn, account.Sid);
         challenges.Complete(input.Challenge, pending);
+        challenges.ForgetSetupsFor(account.Sid);
+        setups.RemoveAll(account.Sid);
         LogSetUpAtSignIn(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
-        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, codes);
+        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, codes, authenticatorConfirmed: true);
     }
 
     private BrokerResponse Wrong(

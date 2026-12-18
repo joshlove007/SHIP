@@ -79,7 +79,8 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             all,
             required,
             new HashSet<string>(head.Texts("allowedAttributesEffective"), StringComparer.OrdinalIgnoreCase),
-            AdminObjectText.IsCriticalObject(summary.Kind, head.DistinguishedName, sid, summary.SamAccountName, head.Number("userAccountControl"), head.Flag("isCriticalSystemObject")));
+            AdminObjectText.IsCriticalObject(summary.Kind, head.DistinguishedName, sid, summary.SamAccountName, head.Number("userAccountControl"),
+                DirectoryText.AccountAttributeText.IsCriticalSystemObject(head.Text("isCriticalSystemObject"))));
     }
 
     /// <summary>
@@ -292,6 +293,14 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             AdminEditPlan.Refused(AdminErrorCodes.InvalidValue, $"{name}: {message}", $"a value for {name} doesn't fit: {message}");
     }
 
+    // A date and time written out (2026-12-18 12:00), taken as UTC unless it says otherwise. Never the attributes' own
+    // compact forms, which only their exact parsers read.
+    private static DateTimeOffset? FreeFormTime(string text) =>
+        !text.Trim().All(c => char.IsAsciiDigit(c) || c is 'Z' or '.') &&
+        DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
+            ? parsed
+            : null;
+
     /// <summary>
     /// A value for an attribute that isn't on a sheet yet (a new object), checked the way the editor checks it: the encoded
     /// value, or null with the reason it doesn't fit.
@@ -345,14 +354,16 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             case AdminAttributeSyntax.Boolean:
                 return text.Trim().ToUpperInvariant() is "TRUE" or "FALSE" ? Valid(text.Trim().ToUpperInvariant()) : Fail("It takes TRUE or FALSE.");
 
-            case AdminAttributeSyntax.GeneralizedTime or AdminAttributeSyntax.UtcTime:
-                var time = AdminObjectText.GeneralizedTime(text.Trim()) ??
-                           (DateTimeOffset.TryParse(text.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) ? parsed : null);
-                return time is not { } utc
+            case AdminAttributeSyntax.UtcTime:
+                // The attribute's own form (yyMMddHHmm[ss]Z, as the date picker writes it), or a date and time written out.
+                return (AdminObjectText.UtcTime(text.Trim()) ?? FreeFormTime(text)) is not { } utcTime
                     ? Fail("It takes a date and time.")
-                    : Valid(syntax == AdminAttributeSyntax.UtcTime
-                        ? utc.UtcDateTime.ToString("yyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
-                        : utc.UtcDateTime.ToString("yyyyMMddHHmmss'.0Z'", CultureInfo.InvariantCulture));
+                    : AdminObjectText.ToUtcTime(utcTime) is { } utcText ? Valid(utcText) : Fail("It takes a date from 1950 to 2049.");
+
+            case AdminAttributeSyntax.GeneralizedTime:
+                return (AdminObjectText.GeneralizedTime(text.Trim()) ?? FreeFormTime(text)) is not { } generalized
+                    ? Fail("It takes a date and time.")
+                    : Valid(generalized.UtcDateTime.ToString("yyyyMMddHHmmss'.0Z'", CultureInfo.InvariantCulture));
 
             case AdminAttributeSyntax.ObjectIdentifier:
                 return ObjectIdentifier().IsMatch(text.Trim()) ? Valid(text.Trim()) : Fail("It takes an OID (like 1.2.840.113556.1.4.803) or an LDAP name.");

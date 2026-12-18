@@ -1019,13 +1019,15 @@ public class RecoveryProfileTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task An_authenticator_in_pwms_format_the_user_could_have_written_themselves_is_never_used_for_recovery(bool userCanWrite, bool shipFormat)
+    [InlineData(false, true)]
+    public async Task An_authenticator_the_user_could_have_written_themselves_is_never_used_for_recovery_in_either_format(bool userCanWrite, bool shipFormat)
     {
         AuthenticatorOnly();
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
         var secret = Base32.Decode("JBSWY3DPEHPK3PXP")!;
         // A bare PWM secret is what someone with the password could put there over LDAP if AD let the account write it; SHIP's
-        // own format can't be made without the broker's key.
+        // own format can't be made without the broker's key, but an older value of it (recovery codes not yet used, a replaced
+        // secret) could be written back just the same.
         _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] = shipFormat
             ? ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), FakeDirectory.Josh.Sid, _authenticatorKey.Value.Span)
             : "JBSWY3DPEHPK3PXP";
@@ -1036,7 +1038,7 @@ public class RecoveryProfileTests
 
         var answer = await AuthenticatorAsync("josh.lovelace", CodeFor(Base32.Decode("JBSWY3DPEHPK3PXP")!));
 
-        var trusted = !userCanWrite || shipFormat;
+        var trusted = !userCanWrite;
         Assert.Equal(trusted ? null : RecoveryErrorCodes.InvalidAuthenticatorCode, answer.ErrorCode);
         Assert.Equal(!trusted, _logs.GetSnapshot().Any(record => record.Id.Id == 1212));
     }

@@ -20,6 +20,9 @@ public sealed partial class AdminActions(
 
     public delegate Task<AdminChangeOutcome> Change(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken);
 
+    /// <summary>How many times a change that met a conflict (<see cref="AdminChangeOutcome.Conflict"/>) is read and tried again.</summary>
+    private const int MaxAttempts = 3;
+
     public Task<BrokerResponse> RunAsync(
         BrokerRequest request, SessionRequest? session, string? targetText, string action, bool alwaysNeedsRecentSignIn, Check? check, Change change,
         CancellationToken cancellationToken) =>
@@ -56,29 +59,37 @@ public sealed partial class AdminActions(
             return BrokerResponse.Fail(request.Id, code, message);
         }
 
-        if (user.IsCritical)
+        // The shared rules, on the user as read now: before the change, and again before each retry after a conflict, so
+        // an account that became critical or protected meanwhile is never changed.
+        BrokerResponse? Checked(AdminUserDetails current)
         {
-            return Refuse(AdminErrorCodes.ProtectedAccount, "SHIP never changes the krbtgt account.", "krbtgt is never changed");
+            if (current.IsCritical)
+            {
+                return Refuse(AdminErrorCodes.ProtectedAccount, "SHIP never changes the krbtgt account.", "krbtgt is never changed");
+            }
+
+            if (current.Summary.IsProtected && !gate.Policy.AllowProtectedAccounts)
+            {
+                return Refuse(AdminErrorCodes.ProtectedAccount,
+                    "Changes to protected accounts (members of groups like Domain Admins) are turned off on this broker.",
+                    "protected account (adminCount=1) and the policy doesn't allow it");
+            }
+
+            if ((alwaysNeedsRecentSignIn || current.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
+            {
+                return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
+                    admin.Ticket.SignedInAt is { } signedIn
+                        ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
+                        : "the session's sign-in time is unknown (Entra didn't send auth_time), so it doesn't count as recent");
+            }
+
+            return check?.Invoke(admin, current) is { } failed ? Refuse(failed.Code, failed.Message, failed.Reason) : null;
         }
 
-        if (user.Summary.IsProtected && !gate.Policy.AllowProtectedAccounts)
+        // The shared rules first, so a screen (the password rules) says nothing about an account SHIP won't change anyway.
+        if (Checked(user) is { } early)
         {
-            return Refuse(AdminErrorCodes.ProtectedAccount,
-                "Changes to protected accounts (members of groups like Domain Admins) are turned off on this broker.",
-                "protected account (adminCount=1) and the policy doesn't allow it");
-        }
-
-        if ((alwaysNeedsRecentSignIn || user.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
-        {
-            return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
-                admin.Ticket.SignedInAt is { } signedIn
-                    ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
-                    : "the session's sign-in time is unknown (Entra didn't send auth_time), so it doesn't count as recent");
-        }
-
-        if (check?.Invoke(admin, user) is { } failed)
-        {
-            return Refuse(failed.Code, failed.Message, failed.Reason);
+            return early;
         }
 
         if (screen is not null && await screen(admin, user, cancellationToken) is { } screened)
@@ -88,14 +99,30 @@ public sealed partial class AdminActions(
         }
 
         AdminChangeOutcome outcome;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            outcome = await change(admin, user, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogRefused(logger, name, action, label, "the directory call failed: " + ex.GetType().Name);
-            throw;
+            if (Checked(user) is { } refused)
+            {
+                return refused;
+            }
+
+            try
+            {
+                outcome = await change(admin, user, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogRefused(logger, name, action, label, "the directory call failed: " + ex.GetType().Name);
+                throw;
+            }
+
+            // Changed by someone else between the read and the write: read it again and start over, checks included.
+            if (outcome != AdminChangeOutcome.Conflict || attempt >= MaxAttempts || await ReadUserAsync(admin, target, cancellationToken) is not { } reread)
+            {
+                break;
+            }
+
+            user = reread;
         }
 
         switch (outcome)
@@ -115,6 +142,8 @@ public sealed partial class AdminActions(
                 return Refuse(AdminErrorCodes.MustChangeNotPossible,
                     "This account's password is set never to expire, so it can't be made to change it at next sign-in. Untick that option, or turn off \"Password never expires\" in Active Directory first.",
                     "the password never expires, so must change at next sign-in can't apply");
+            case AdminChangeOutcome.Conflict:
+                return Refuse(AdminErrorCodes.ChangedMeanwhile, "It changed since you opened it. Reload and try again.", "the user changed meanwhile");
             case AdminChangeOutcome.PartiallyApplied:
                 LogPartial(logger, name, action, label);
                 return BrokerResponse.Fail(request.Id, AdminErrorCodes.PartiallyApplied,

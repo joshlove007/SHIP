@@ -246,7 +246,8 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
             Text(entry, "userPrincipalName") ?? $"{sam}@{_dnsDomain}",
             Text(entry, "displayName") ?? sam,
             entry.DistinguishedName,
-            (UserAccountControl(entry) & AccountDisabled) == 0);
+            // Every account has userAccountControl: one that can't be read counts as disabled.
+            UserAccountControl(entry) is { } flags && (flags & AccountDisabled) == 0);
     }
 
     /// <summary>
@@ -256,15 +257,17 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     private static (bool MustChange, bool NeverExpires) PasswordState(SearchResultEntry entry)
     {
         // Windows ignores pwdLastSet = 0 while "password never expires" is set, so that flag wins over "must change".
-        var neverExpiresFlag = (UserAccountControl(entry) & DontExpirePassword) != 0;
-        var mustChange = PasswordFlags.MustChange(Text(entry, "pwdLastSet"), UserAccountControl(entry));
+        // A userAccountControl that can't be read is taken as no flags: the stricter reading.
+        var flags = UserAccountControl(entry) ?? 0;
+        var neverExpiresFlag = (flags & DontExpirePassword) != 0;
+        var mustChange = PasswordFlags.MustChange(Text(entry, "pwdLastSet"), flags);
         var neverExpires = !mustChange && (neverExpiresFlag ||
             Text(entry, "msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
         return (mustChange, neverExpires);
     }
 
-    private static int UserAccountControl(SearchResultEntry entry) =>
-        int.TryParse(Text(entry, "userAccountControl"), CultureInfo.InvariantCulture, out var flags) ? flags : 0;
+    /// <summary>userAccountControl, or null when it's missing or can't be read.</summary>
+    private static int? UserAccountControl(SearchResultEntry entry) => AccountAttributeText.UserAccountControl(Text(entry, "userAccountControl"));
 
     /// <summary>
     /// A new password as unicodePwd takes it: in quotes, as UTF-16LE. AD only accepts it over an encrypted connection

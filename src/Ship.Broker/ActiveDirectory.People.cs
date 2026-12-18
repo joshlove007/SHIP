@@ -259,7 +259,7 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
         return new PersonEntry(
             new Guid(Bytes(entry, "objectGUID") ?? throw new InvalidOperationException("Person has no objectGUID.")),
             entry.DistinguishedName,
-            (UserAccountControl(entry) & AccountDisabled) == 0,
+            UserAccountControl(entry) is { } flags && (flags & AccountDisabled) == 0,
             values);
     }
 

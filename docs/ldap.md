@@ -16,7 +16,10 @@ the same way ([what works differently](#what-works-differently)); what changes i
 do whatever the service account can. That is exactly what the broker design avoids, so:
 
 - Give the service account **only the rights SHIP needs**, delegated on the OUs you actually use (the tables below). Never
-  make it a Domain Admin or an OpenLDAP `rootdn`.
+  make it a Domain Admin or an OpenLDAP `rootdn`. SHIP never treats the service account as one of its users (no sign-in,
+  recovery, profile, people or admin entry): it recognizes it by its DN in canonical form, however it's escaped or
+  spaced (`CN=svc\2Cship` and `cn=svc\,ship` are the same), and by the objectGUID (entryUUID) and SID it reads from
+  the account's own entry after binding.
 - **Nothing runs as the signed-in person.** The broker uses Windows S4U to act as each user, so Active Directory's own
   permissions decide what they can do. LDAP has no such thing, so here every read and write uses the service account,
   and SHIP's policy is what limits it:
@@ -27,12 +30,37 @@ do whatever the service account can. That is exactly what the broker design avoi
   - People search and the console's lists show what the service account can read, narrowed by the People policy (search
     bases, excluded groups and OUs, the fields shown), not by each person's own read rights.
 - **Sign-in binds as the user** with the password they typed, so lockout, disabled accounts and password expiry are the
-  directory's own. There is no Kerberos, no S4U and no gMSA, and SHIP's events go to the container log instead of the
+  directory's own. Sign in with Microsoft and existing sessions don't bind as the user, so SHIP reads those attributes
+  with the service account and treats one it can't read as the strict value: an Active Directory or Samba account whose
+  `userAccountControl` can't be read counts as disabled, Sign in with Microsoft is refused (event 1108) unless
+  `msDS-User-Account-Control-Computed`, `userAccountControl`, `accountExpires` and `pwdLastSet` can all be read, and an
+  `adminCount` that isn't 0 or missing counts as protected. (OpenLDAP's ppolicy `pwdAccountLockedTime` can't be told
+  apart from "not locked" when the service account may not read it, so let it.) There is no Kerberos, no S4U and no gMSA, and SHIP's events go to the container log instead of the
   Windows event log.
 - **Protected accounts:** besides Active Directory's `adminCount` and built-in admin groups, members of the admin group and
   of `DirectLdap:ProtectedGroups` count as protected: forgotten-password recovery leaves them out unless a recovery profile
   names them and allows it, and admin changes to them need a recent sign-in. OpenLDAP has no `adminCount`, so name your
   administrators' group there. If a group named there can't be found, every account counts as protected until it can.
+  The same goes for one account whose groups can't all be read: in OpenLDAP SHIP follows nesting up to 10 levels and
+  2000 groups, and past that (or past 2000 groups from Active Directory's in-chain search) the account's membership counts
+  as unknown (event 3212): it counts as protected, isn't an admin, and no recovery profile or `AllowedGroups` matches it.
+  OpenLDAP `uniqueMember` values may carry a unique identifier (`uid=ann,dc=example,dc=com#'0101'B`), which a search
+  for the bare DN doesn't find, so SHIP reads every group's `uniqueMember` values (paged, however many groups there
+  are, keeping only those with a `#`) and matches those on the DN part. It rereads them at most once a minute, one
+  read at a time however many requests are waiting, while plain memberships are always searched live. A value it
+  can't read (not a DN, or a malformed identifier) only matters for an account it could name, one whose DN it starts
+  with: that account's membership counts as unknown the same way (event 3213). If a read finds more than 1,000,000
+  `uniqueMember` values in all, or takes more than 2 minutes, everyone's membership counts as unknown until a later
+  read succeeds (event 3213). An account is also in the posixGroup whose `gidNumber` is its own (its POSIX primary
+  group, which no `memberUid` names), and in every group that one is nested in, for protected groups, recovery profiles,
+  `AllowedGroups` and `People:ExcludeGroups` alike; a `gidNumber` that isn't a number, a `posixAccount` without a
+  readable `gidNumber`, an account whose `objectClass` can't be read, or (without `tokenGroups`) a group whose
+  `objectSid` can't be read makes the account's membership unknown (event 3214), and an excluded posixGroup without a single numeric `gidNumber` refuses people search. A
+  posixGroup's `memberUid` may name any of an account's `uid` values, so all of them
+  count (up to 20; an account with more has unknown membership, event 3214). Without `tokenGroups`, Active Directory's
+  in-chain search doesn't include the primary group, so SHIP finds it by its SID and adds it and every group it's
+  nested in; if it can't be found, or the account's `primaryGroupID` can't be read (every account has one), the account's
+  membership is unknown (event 3214).
 
 If you can install the broker, prefer it.
 
@@ -106,7 +134,7 @@ set it in the environment, which takes precedence and can't be changed from the 
 | `Ship__Ldap__BaseDn` | none | Where users, groups and OUs are, for example `DC=example,DC=com` |
 | `Ship__Ldap__BindDn` | none | The service account's distinguished name |
 | `Ship__Ldap__CaCertificateFile` | none | A PEM file with the CA that issued the server's certificate. When set, only that CA is trusted |
-| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy, for the change-password checklist |
+| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy (the overlay's default can't be read over LDAP). It drives the change-password checklist and expiry: SHIP uses a user's own `pwdPolicySubentry` first, then this. If neither can be read (or its `pwdMaxAge` isn't a number, or a user's `pwdChangedTime` is there but isn't a time), password expiry is unknown, and Sign in with Microsoft is refused (event 1108) since no password is checked there; so is an account outside ppolicy's `pwdStartTime`/`pwdEndTime`, or with one that can't be read; for a server whose passwords don't expire, name a `pwdPolicy` entry without `pwdMaxAge` |
 
 Settings are read strictly: an unknown name (a password above all), a choice written as a number, or anything that isn't a
 host name or a DN stops direct LDAP from starting (event 3202) rather than being guessed at. Setup stays closed while
@@ -155,12 +183,18 @@ Users are `inetOrgPerson` entries, the login name is `uid` and the sign-in name 
 `groupOfUniqueNames` or `posixGroup`. Some features need overlays:
 
 - **ppolicy** for lockout, disabling accounts (SHIP uses ppolicy's permanent lock, `pwdAccountLockedTime: 000001010000Z`),
-  "must change at next sign-in" (`pwdReset`) and self-registration (new accounts start locked).
+  "must change at next sign-in" (`pwdReset`), password expiry and self-registration (new accounts start locked). SHIP
+  sends the password policy control with every user's bind: a bind that only worked on a grace login after the
+  password expired (`pwdGraceAuthNLimit`, `pwdGraceExpiry`), or that must change the password first, goes to the change
+  page instead of signing in, as does a password older than its policy's `pwdMaxAge` (from `pwdChangedTime`). Checking
+  the password and then changing it each bind once, so allow at least two grace logins. When the sign-in took the last
+  one, or none were left, the password can't be used to change it any more: the sign-in page says so and points to
+  "Forgot password" (or an administrator), with no session, and the right password doesn't count as a failed attempt.
 - **memberOf** for people search's "hide members of these groups".
 
 | For | Rights (slapd ACLs) |
 |---|---|
-| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID` |
+| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID`, and on the ppolicy entries and users' `pwdChangedTime` (a password without one never expires, as in ppolicy, and LDAP can't tell a missing value from one the service account may not read, so this right matters), `pwdReset`, `pwdPolicySubentry`, `pwdStartTime`, `pwdEndTime`, `gidNumber` and `objectClass` |
 | Forgotten passwords and admin resets | `write` on `userPassword` (the Password Modify operation) for the accounts concerned |
 | Admin unlock, enable, disable, must change | `manage` on `pwdAccountLockedTime` and `pwdReset` |
 | Profile editing, security questions | `write` on those attributes |

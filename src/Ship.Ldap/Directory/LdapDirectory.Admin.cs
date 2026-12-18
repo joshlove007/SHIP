@@ -46,7 +46,7 @@ internal sealed partial class LdapDirectory : IAdminDirectory
         {
             var filter = await FilterAsync(session, search.LdapFilter, cancellationToken);
             var found = (await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, AdminSummaryAttributes, AdminSearchUsersOperation.MaxScannedResults, cancellationToken))
-                .Where(entry => !IsServiceAccount(entry.DistinguishedName))
+                .Where(entry => !IsServiceAccount(entry))
                 .Select(ToAdminSummary)
                 .OrderBy(user => user.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(user => user.SamAccountName, StringComparer.OrdinalIgnoreCase)
@@ -69,7 +69,8 @@ internal sealed partial class LdapDirectory : IAdminDirectory
         ChangeAsync(admin, user, "reset password", isPasswordChange: true, async (session, entry) =>
         {
             // Windows ignores pwdLastSet = 0 when the password is set never to expire, so refuse rather than claim it worked.
-            if (_ad && mustChangeAtNextSignIn && (UserAccountControl(entry) & DontExpirePassword) != 0)
+            // A userAccountControl that can't be read counts as "never expires": refused rather than claimed to work.
+            if (_ad && mustChangeAtNextSignIn && ((UserAccountControl(entry) ?? DontExpirePassword) & DontExpirePassword) != 0)
             {
                 return AdminChangeOutcome.MustChangeNotPossible;
             }
@@ -126,33 +127,31 @@ internal sealed partial class LdapDirectory : IAdminDirectory
 
             // Flip one bit without undoing a change someone else made meanwhile: delete the exact value read and add the new
             // one in a single modify, which the directory applies atomically and refuses (noSuchAttribute) if it has changed.
-            for (var attempt = 1; ; attempt++)
+            // Then it's a conflict: the caller reads the user again and checks it (protected, scope) before trying again.
+            var current = await ReadAsync(session, entry.DistinguishedName, UsersFilter, ["userAccountControl"], cancellationToken);
+            if (current is null || !int.TryParse(current.Text("userAccountControl"), CultureInfo.InvariantCulture, out var flags))
             {
-                var current = await ReadAsync(session, entry.DistinguishedName, UsersFilter, ["userAccountControl"], cancellationToken);
-                if (current is null || !int.TryParse(current.Text("userAccountControl"), CultureInfo.InvariantCulture, out var flags))
-                {
-                    return AdminChangeOutcome.NotFound;
-                }
+                return AdminChangeOutcome.NotFound;
+            }
 
-                var updated = enabled ? flags & ~AccountDisabled : flags | AccountDisabled;
-                if (updated == flags)
-                {
-                    return AdminChangeOutcome.Done;
-                }
+            var updated = enabled ? flags & ~AccountDisabled : flags | AccountDisabled;
+            if (updated == flags)
+            {
+                return AdminChangeOutcome.Done;
+            }
 
-                try
-                {
-                    await session.ModifyAsync(entry.DistinguishedName,
-                    [
-                        LdapModification.Delete("userAccountControl", flags.ToString(CultureInfo.InvariantCulture)),
-                        LdapModification.Add("userAccountControl", updated.ToString(CultureInfo.InvariantCulture)),
-                    ], null, cancellationToken);
-                    return AdminChangeOutcome.Done;
-                }
-                catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.NoSuchAttribute && attempt < 3)
-                {
-                    // Changed between the read and the write; read it again.
-                }
+            try
+            {
+                await session.ModifyAsync(entry.DistinguishedName,
+                [
+                    LdapModification.Delete("userAccountControl", flags.ToString(CultureInfo.InvariantCulture)),
+                    LdapModification.Add("userAccountControl", updated.ToString(CultureInfo.InvariantCulture)),
+                ], null, cancellationToken);
+                return AdminChangeOutcome.Done;
+            }
+            catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.NoSuchAttribute)
+            {
+                return AdminChangeOutcome.Conflict;
             }
         }, cancellationToken);
 
@@ -227,7 +226,7 @@ internal sealed partial class LdapDirectory : IAdminDirectory
             AdminDirectoryText.ContainerPath(entry.DistinguishedName),
             account.IsEnabled,
             IsLockedOut(entry),
-            _ad && entry.Text("adminCount") == "1");
+            _ad && AccountAttributeText.IsProtected(entry.Text("adminCount")));
     }
 
     private async Task<AdminUserDetails> ToAdminDetailsAsync(ILdapSession session, LdapEntry entry, CancellationToken cancellationToken)
@@ -272,13 +271,15 @@ internal sealed partial class LdapDirectory : IAdminDirectory
     private async Task<IEnumerable<AdminGroupMembership>> DirectGroupsAsync(ILdapSession session, LdapEntry user, CancellationToken cancellationToken)
     {
         var dn = LdapFilter.Escape(user.DistinguishedName);
-        var terms = $"(member={dn})(uniqueMember={dn})";
-        if (user.Text("uid") is { } uid)
-        {
-            terms += $"(memberUid={LdapFilter.Escape(uid)})";
-        }
+        // For display: an account with more uid values than membership is looked up by shows the groups of the first ones.
+        var uids = MemberUidTerms(user) ?? string.Concat(user.Texts("uid").Take(MaxUidValues).Select(uid => $"(memberUid={LdapFilter.Escape(uid)})"));
+        var terms = $"(member={dn})(uniqueMember={dn}){uids}{await PosixPrimaryGroupTermsAsync(session, user, cancellationToken)}";
 
-        return (await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["cn"], MaxGroups, cancellationToken))
+        var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["cn"], MaxGroups, cancellationToken);
+        // uniqueMember values with a unique identifier (dn#'bits'B) don't match a bare DN; shown here as well (display only).
+        var withId = GroupsNaming(await UniqueMemberIndexAsync(cancellationToken), user.DistinguishedName) ?? [];
+        return found.Concat(withId)
+            .DistinctBy(group => LdapDn.Normalize(group.DistinguishedName), StringComparer.OrdinalIgnoreCase)
             .Select(group => new AdminGroupMembership(group.Text("cn") ?? DistinguishedNames.FirstValue(group.DistinguishedName), group.DistinguishedName));
     }
 

@@ -50,6 +50,37 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task The_service_account_is_recognized_however_its_DN_is_escaped()
+    {
+        // The server writes the comma as \2C; the settings have it as \, with other spacing and case.
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory, serviceDn: $@"CN=svc\2Cship,OU=Service,{FakeLdapServer.BaseDn}");
+        server.BindDnAsTyped = @"cn = svc\,ship , ou=service, dc=EXAMPLE, dc=test";
+        var broker = LdapBroker.Create(server);
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("svc-ship", FakeLdapServer.ServicePassword, TestBroker.PortalSession));
+        var found = await broker.Directory.FindByLoginAsync("svc-ship", TestContext.Current.CancellationToken);
+
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, signIn.ErrorCode);
+        Assert.Null(found);
+    }
+
+    [Theory]
+    [InlineData(@"CN=svc\2Cship,OU=Service,DC=example,DC=test", @"cn = svc\,ship , ou=service,dc=EXAMPLE,dc=test", true)]
+    [InlineData(@"2.5.4.3=svc\2cship,OU=Service,0.9.2342.19200300.100.1.25=example,DC=test", @"CN=svc\,ship,OU=Service,DC=example,DC=test", true)]
+    [InlineData(@"CN=Ann  ,DC=test", @"CN=Ann,DC=test", true)]
+    [InlineData(@"CN=\41nn,DC=test", @"CN=Ann,DC=test", true)]
+    [InlineData(@"CN=Caf\C3\A9,DC=test", "CN=Caf\u00e9,DC=test", true)]
+    [InlineData(@"CN=a+UID=b,DC=test", @"uid=b+cn=a,DC=test", true)]
+    [InlineData(@"CN=Ann\ ,DC=test", @"CN=Ann,DC=test", false)]
+    [InlineData(@"CN=svc\,ship,DC=test", @"CN=svc ship,DC=test", false)]
+    [InlineData(@"CN=svc\,ship,DC=test", @"CN=svc,CN=ship,DC=test", false)]
+    public void Distinguished_names_compare_after_escapes_and_spacing_are_made_canonical(string left, string right, bool equal)
+    {
+        Assert.Equal(equal, LdapDn.AreEqual(left, right));
+        Assert.Equal(equal, LdapDn.IsWithin(left, right) && LdapDn.IsWithin(right, left));
+    }
+
+    [Fact]
     public async Task An_empty_password_never_reaches_the_server()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
@@ -201,6 +232,447 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task Groups_nested_past_the_limit_make_membership_unknown_rather_than_shorter()
+    {
+        // Jane is in Level 0, which is in Level 1, ... up to Level 11, the protected group: twelve levels above her.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var below = LdapBroker.Jane(server);
+        for (var level = 0; level <= 11; level++)
+        {
+            var dn = $"cn=Level {level},{LdapBroker.Other}";
+            server.AddGroup($"Level {level}", dn, 1500 + level, below);
+            below = dn;
+        }
+
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Level 11" }, logs);
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var account = await broker.Directory.FindByLoginAsync("jane.doe", ct);
+        var inTop = await ((Ship.Broker.Core.Admin.IAdminDirectory)broker.Directory).IsMemberOfGroupAsync(account!, "Level 11", ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Null(jane.GroupSids);
+        Assert.False(inTop);
+        Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3212);
+        Assert.Equal(0, ann!.AdminCount);
+        Assert.NotNull(ann.GroupSids);
+    }
+
+    [Fact]
+    public async Task UniqueMember_values_with_a_unique_identifier_still_count_as_membership()
+    {
+        // Jane is in Uniques as "her DN#'0101'B", which an equality search for her bare DN doesn't match; Uniques is in Outer.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Uniques,{LdapBroker.Other}", ("objectClass", ["top", "groupOfUniqueNames"]), ("cn", ["Uniques"]), ("uniqueMember", [$"{LdapBroker.Jane(server)}#'0101'B"]));
+        server.AddGroup("Outer", $"cn=Outer,{LdapBroker.Other}", 1600, $"cn=Uniques,{LdapBroker.Other}");
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Outer" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Uniques,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains(server.SidOf($"cn=Outer,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Equal(0, ann!.AdminCount);
+
+        // A value that can't be read only matters for the account it could name: Ann is unaffected by one that isn't a DN at
+        // all, while one naming Jane with a malformed identifier makes Jane's membership unknown (once the index is read again).
+        server[$"cn=Uniques,{LdapBroker.Other}"].Set("uniqueMember", "not a dn#'1'B", $"{LdapBroker.Jane(server)}#'01x'B");
+        ((Microsoft.Extensions.Time.Testing.FakeTimeProvider)broker.Time).Advance(Ship.Ldap.Directory.LdapDirectory.UniqueMemberIndexLifetime);
+        var annAgain = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        var unknown = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        Assert.Equal(0, annAgain!.AdminCount);
+        Assert.NotNull(annAgain.GroupSids);
+        Assert.Equal(1, unknown!.AdminCount);
+        Assert.Null(unknown.GroupSids);
+    }
+
+    [Fact]
+    public async Task Concurrent_lookups_share_one_uniqueMember_scan_and_a_failed_one_isnt_kept()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Uniques,{LdapBroker.Other}", ("objectClass", ["top", "groupOfUniqueNames"]), ("cn", ["Uniques"]), ("uniqueMember", [$"{LdapBroker.Jane(server)}#'0101'B"]));
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Uniques" });
+        var ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        static bool IsScan(string filter) => filter.Contains("(uniqueMember=*)", StringComparison.Ordinal);
+        server.BeforeSearch = filter =>
+        {
+            if (!IsScan(filter))
+            {
+                return Task.CompletedTask;
+            }
+
+            started.TrySetResult();
+            return release.Task;
+        };
+
+        // Many lookups at once (as anonymous recovery requests could be), and one that gives up while it waits.
+        var lookups = Enumerable.Range(0, 8).Select(_ => broker.Directory.FindRecoveryAccountAsync("jane.doe", ct)).ToList();
+        using var impatient = new CancellationTokenSource();
+        var givesUp = broker.Directory.FindRecoveryAccountAsync("ann.other", impatient.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await impatient.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => givesUp);
+        release.SetResult();
+        var results = await Task.WhenAll(lookups);
+
+        Assert.All(results, jane => Assert.Equal(1, jane!.AdminCount));
+        Assert.All(results, jane => Assert.NotNull(jane!.GroupSids));
+        Assert.Equal(1, broker.Directory.UniqueMemberScans);
+        Assert.Single(server.Searches, IsScan);
+
+        // A scan that fails isn't kept: that lookup's membership is unknown, and the next one scans again.
+        ((Microsoft.Extensions.Time.Testing.FakeTimeProvider)broker.Time).Advance(Ship.Ldap.Directory.LdapDirectory.UniqueMemberIndexLifetime);
+        server.BeforeSearch = filter => IsScan(filter) ? Task.FromException(new Ship.Ldap.Client.LdapResultException(51, "busy")) : Task.CompletedTask;
+        var failed = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        server.BeforeSearch = null;
+        var again = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+
+        Assert.Null(failed!.GroupSids);
+        Assert.NotNull(again!.GroupSids);
+        Assert.Equal(3, broker.Directory.UniqueMemberScans);
+    }
+
+    [Fact]
+    public async Task Many_groupOfUniqueNames_groups_dont_make_membership_unknown()
+    {
+        // More groups than one search returns at once: membership through one of them is still found.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        for (var i = 0; i <= 2000; i++)
+        {
+            server.Add($"cn=Team {i},{LdapBroker.Other}", ("objectClass", ["top", "groupOfUniqueNames"]), ("cn", [$"Team {i}"]),
+                ("uniqueMember", [i == 1999 ? $"{LdapBroker.Jane(server)}#'1'B" : LdapBroker.Ann(server)]));
+        }
+
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Team 1999" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Team 1999,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.NotNull(josh!.GroupSids);
+    }
+
+    [Fact]
+    public async Task Without_tokenGroups_the_groups_a_primary_group_is_nested_in_count_too()
+    {
+        // Jane's primary group is Staff Users, which is in Strong Recovery (protected), only by that nesting.
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        server.TokenGroupsReadable = false;
+        server.AddGroup("Staff Users", $"CN=Staff Users,{LdapBroker.Other}", 1310);
+        server.AddGroup("Strong Recovery", $"CN=Strong Recovery,{LdapBroker.Other}", 1311, $"CN=Staff Users,{LdapBroker.Other}");
+        server[LdapBroker.Jane(server)].Set("primaryGroupID", "1310");
+        server[LdapBroker.Ann(server)].Set("primaryGroupID", "1399");
+        server[LdapBroker.Josh(server)].Set("primaryGroupID");
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Strong Recovery" }, logs);
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        // Josh has no primaryGroupID at all (or it can't be read): as unknown as a missing group.
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        Assert.Null(josh!.GroupSids);
+        Assert.Equal(1, josh.AdminCount);
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"CN=Staff Users,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains(server.SidOf($"CN=Strong Recovery,{LdapBroker.Other}"), jane.GroupSids!);
+        // A primary group that can't be found makes the groups unknown rather than leaving its parents out.
+        Assert.Equal(1, ann!.AdminCount);
+        Assert.Null(ann.GroupSids);
+        Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3214);
+    }
+
+    [Fact]
+    public async Task Every_uid_value_counts_for_posixGroup_membership()
+    {
+        // Jane has two uid values; the posixGroup names the second one.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server[LdapBroker.Jane(server)].Set("uid", "jane.doe", "jdoe");
+        server.Add($"cn=Wardens,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Wardens"]), ("memberUid", ["jdoe"]));
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Wardens" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var account = await broker.Directory.FindByLoginAsync("jane.doe", ct);
+        var profile = await broker.Directory.ReadProfileAsUserAsync(account!, ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Wardens,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains("Wardens", profile.Groups);
+
+        // More uid values than membership is looked up by: unknown, not a shorter list.
+        server[LdapBroker.Jane(server)].Set("uid", [.. Enumerable.Range(0, 21).Select(i => i == 0 ? "jane.doe" : $"jane{i}")]);
+        var many = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        Assert.Equal(1, many!.AdminCount);
+        Assert.Null(many.GroupSids);
+    }
+
+    [Fact]
+    public async Task A_POSIX_primary_group_counts_as_membership_with_the_groups_it_is_in()
+    {
+        // Jane's gidNumber is Wardens' (her primary group, not named in memberUid), and Wardens is in Vault, which is protected.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server[LdapBroker.Jane(server)].Set("gidNumber", "5000");
+        server.Add($"cn=Wardens,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Wardens"]), ("gidNumber", ["5000"]));
+        server.AddGroup("Vault", $"cn=Vault,{LdapBroker.Other}", 1700, $"cn=Wardens,{LdapBroker.Other}");
+        server[LdapBroker.Ann(server)].Set("gidNumber", "not a number");
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Vault" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var profile = await broker.Directory.ReadProfileAsUserAsync((await broker.Directory.FindByLoginAsync("jane.doe", ct))!, ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Contains(server.SidOf($"cn=Wardens,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains(server.SidOf($"cn=Vault,{LdapBroker.Other}"), jane.GroupSids!);
+        Assert.Contains("Wardens", profile.Groups);
+        // A gidNumber that can't be read makes the groups unknown; no gidNumber at all is just no POSIX primary group.
+        Assert.Null(ann!.GroupSids);
+        Assert.NotNull(josh!.GroupSids);
+    }
+
+    [Fact]
+    public async Task Account_state_that_cant_be_read_never_reads_as_the_harmless_value()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var jane = server[LdapBroker.Jane(server)];
+        jane.Set("msDS-User-Account-Control-Computed", "0");
+        jane.Set("accountExpires", "9223372036854775807");
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+
+        var readable = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("msDS-User-Account-Control-Computed", "16");
+        var locked = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("msDS-User-Account-Control-Computed");
+        var noComputed = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("msDS-User-Account-Control-Computed", "0");
+        jane.Set("accountExpires", "soon");
+        var badExpiry = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("accountExpires", "0");
+        jane.Set("pwdLastSet");
+        var noPwdLastSet = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("pwdLastSet", "0");
+        jane.Set("userAccountControl");
+        var noFlags = await broker.Directory.GetAccountStateAsync(account, ct);
+        // Session resolution and Entra sign-in don't bind as the user: an account whose userAccountControl can't be read is disabled.
+        var disabled = await broker.Directory.FindBySidAsync(account.Sid, ct);
+        jane.Set("userAccountControl", "512");
+        jane.Set("adminCount", "yes");
+        var protectedJane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+
+        Assert.NotNull(readable);
+        Assert.False(readable.LockedOut);
+        Assert.Null(readable.AccountExpires);
+        Assert.True(locked!.LockedOut);
+        Assert.Null(noComputed);
+        Assert.Null(badExpiry);
+        Assert.Null(noPwdLastSet);
+        Assert.Null(noFlags);
+        Assert.False(disabled!.IsEnabled);
+        Assert.Equal(1, protectedJane!.AdminCount);
+    }
+
+    [Theory]
+    [InlineData(2, null)]
+    [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.ChangeAfterReset)]
+    public async Task OpenLDAP_grace_logins_and_must_change_answers_lead_to_the_change_page(int? graceLeft, int? error)
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.BindPolicies[LdapBroker.Jane(server)] = new Ship.Ldap.Client.PasswordPolicyResponse(null, graceLeft, error);
+        var broker = LdapBroker.Create(server);
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+        // The change binds on a grace login (or after the reset) too, and goes through.
+        var changed = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword));
+
+        // Never a session on a grace login (or a password that must be changed): the change page instead.
+        Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, signIn.ErrorCode);
+        Assert.True(changed.Success, changed.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.PasswordExpired)]
+    public async Task An_OpenLDAP_password_expired_past_its_grace_logins_is_sent_to_a_reset_not_counted_as_wrong(int? graceLeft, int? error)
+    {
+        // The sign-in took the last grace login, or none were left: a change would have to bind with it and be refused too.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.BindPolicies[LdapBroker.Jane(server)] = new Ship.Ldap.Client.PasswordPolicyResponse(null, graceLeft, error);
+        var broker = LdapBroker.Create(server);
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+        server.BindPolicies[LdapBroker.Jane(server)] = new Ship.Ldap.Client.PasswordPolicyResponse(null, null, Ship.Ldap.Client.PasswordPolicyResponse.PasswordExpired);
+        // More tries than the sign-in throttle allows: the password is right each time, so none count against her.
+        var changes = new List<BrokerResponse>();
+        for (var i = 0; i <= Ship.Broker.Core.Passwords.SignInThrottle.MaxAttempts; i++)
+        {
+            changes.Add(await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword)));
+        }
+
+        var wrong = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", "not-her-password", NewPassword));
+
+        Assert.Equal(BrokerErrorCodes.PasswordExpiredNoChange, signIn.ErrorCode);
+        Assert.All(changes, change => Assert.Equal(BrokerErrorCodes.PasswordExpiredNoChange, change.ErrorCode));
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
+    }
+
+    [Fact]
+    public async Task OpenLDAP_expiry_comes_from_the_users_policy_and_unknown_expiry_refuses_Microsoft_sign_in()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["86400"]));
+        server.Add($"cn=Default,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Default"]));
+        var jane = server[LdapBroker.Jane(server)];
+        jane.Set("pwdChangedTime", "20261201000000Z");
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+
+        // No policy SHIP can read: whether the password expired can't be told, so Microsoft sign-in is refused.
+        var unknown = await broker.Directory.GetAccountStateAsync(account, ct);
+        var passwordSignIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        // Her own policy (pwdPolicySubentry) says passwords last a day: hers expired, though the server sent no control.
+        jane.Set("pwdPolicySubentry", $"cn=Strict,{LdapBroker.Other}");
+        var expired = await broker.Directory.GetAccountStateAsync(account, ct);
+        var expiredSignIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        // Without one of her own, the default named in the settings applies (here: passwords don't expire).
+        jane.Set("pwdPolicySubentry");
+        server.PasswordPolicyDn = $"cn=Default,{LdapBroker.Other}";
+        var byDefault = await LdapBroker.Create(server).Directory.GetAccountStateAsync(account, ct);
+
+        Assert.Null(unknown);
+        Assert.True(passwordSignIn.Success, passwordSignIn.ErrorMessage);
+        Assert.True(expired!.PasswordExpired);
+        Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, expiredSignIn.ErrorCode);
+        Assert.False(byDefault!.PasswordExpired);
+    }
+
+    [Fact]
+    public async Task OpenLDAP_expiry_and_validity_that_cant_be_read_refuse_Microsoft_sign_in()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["86400"]));
+        var jane = server[LdapBroker.Jane(server)];
+        jane.Set("pwdPolicySubentry", $"cn=Strict,{LdapBroker.Other}");
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+        async Task<Ship.Broker.Core.Entra.EntraAccountState?> StateAsync() => await broker.Directory.GetAccountStateAsync(account, ct);
+
+        // Passwords expire under her policy, but hers has no pwdChangedTime: like ppolicy, that never expires. One that
+        // isn't a time can't be read.
+        var noChangeTime = await StateAsync();
+        jane.Set("pwdChangedTime", "yesterday");
+        var badChangeTime = await StateAsync();
+        jane.Set("pwdChangedTime", "20261217000000Z");
+        var known = await StateAsync();
+        // A maximum age that isn't a number is no policy at all, not "never expires".
+        server[$"cn=Strict,{LdapBroker.Other}"].Set("pwdMaxAge", "forever");
+        var badMaxAge = await StateAsync();
+        server[$"cn=Strict,{LdapBroker.Other}"].Set("pwdMaxAge", "86400");
+        // ppolicy's account validity: ended, not started yet, or unreadable.
+        jane.Set("pwdEndTime", "20261201000000Z");
+        var ended = await StateAsync();
+        jane.Set("pwdEndTime");
+        jane.Set("pwdStartTime", "20270101000000Z");
+        var notStarted = await StateAsync();
+        jane.Set("pwdStartTime", "soon");
+        var badStart = await StateAsync();
+
+        Assert.False(noChangeTime!.PasswordExpired);
+        Assert.Null(badChangeTime);
+        Assert.NotNull(known);
+        Assert.False(known.PasswordExpired);
+        Assert.Null(known.AccountExpires);
+        Assert.Null(badMaxAge);
+        Assert.True(ended!.AccountExpires <= broker.Time.GetUtcNow());
+        Assert.True(notStarted!.AccountExpires <= broker.Time.GetUtcNow());
+        Assert.Null(badStart);
+    }
+
+    [Fact]
+    public async Task Group_and_POSIX_attributes_that_cant_be_read_make_membership_unknown()
+    {
+        // OpenLDAP: a posixAccount whose gidNumber can't be read (missing or not a number) has an unknown primary group.
+        var openLdap = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        openLdap[LdapBroker.Jane(openLdap)].Set("objectClass", "top", "person", "organizationalPerson", "inetOrgPerson", "posixAccount");
+        openLdap[LdapBroker.Ann(openLdap)].Set("objectClass", "top", "person", "organizationalPerson", "inetOrgPerson", "posixAccount");
+        openLdap[LdapBroker.Ann(openLdap)].Set("gidNumber", "staff");
+        var ldapBroker = LdapBroker.Create(openLdap);
+        var ct = TestContext.Current.CancellationToken;
+
+        var noGid = await ldapBroker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var badGid = await ldapBroker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        var notPosix = await ldapBroker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        // Active Directory without tokenGroups: a group in the chain whose objectSid can't be read isn't left out quietly.
+        var ad = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        ad.TokenGroupsReadable = false;
+        ad.AddGroup("Hidden", $"CN=Hidden,{LdapBroker.Other}", 1800, LdapBroker.Jane(ad)).Set("objectSid");
+        var adJane = await LdapBroker.Create(ad).Directory.FindRecoveryAccountAsync("jane.doe", ct);
+
+        Assert.Null(noGid!.GroupSids);
+        Assert.Equal(1, noGid.AdminCount);
+        Assert.Null(badGid!.GroupSids);
+        Assert.NotNull(notPosix!.GroupSids);
+        Assert.Null(adJane!.GroupSids);
+    }
+
+    [Fact]
+    public async Task An_OpenLDAP_account_without_pwdChangedTime_signs_in_with_Microsoft()
+    {
+        // Added before passwords expired (or with slapadd): no pwdChangedTime, which ppolicy treats as never expiring.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["86400"]));
+        server.PasswordPolicyDn = $"cn=Strict,{LdapBroker.Other}";
+        server.AddGroup("Entra Users", $"cn=Entra Users,{LdapBroker.Other}", 1900, LdapBroker.Jane(server));
+        var entra = new FakeEntra();
+        var time = TestBroker.Clock();
+        var policy = FakeEntra.Policy();
+        policy["EntraSignIn:AccountMatching"] = "UserPrincipalName";
+        policy["EntraSignIn:AllowedGroups:0"] = "Entra Users";
+        var broker = LdapBroker.Create(server, policy, services: services =>
+            services.AddSingleton<Ship.Broker.Core.Entra.IEntraMetadata>(new Ship.Broker.Core.Entra.EntraMetadata(entra, time, Microsoft.Extensions.Logging.Abstractions.NullLogger<Ship.Broker.Core.Entra.EntraMetadata>.Instance)));
+        var claims = FakeEntra.Claims(broker.Time.GetUtcNow());
+        claims.Remove("onprem_sid");
+        claims["upn"] = claims["preferred_username"] = "jane@example.test";
+
+        var signIn = await broker.SendAsync(EntraOperations.SignIn, new EntraSignInRequest(entra.IdToken(claims), EntraSignIn.NonceFor(TestBroker.PortalSession), TestBroker.PortalSession));
+
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        Assert.Equal("jane.doe", signIn.PayloadAs<SignInResult>()!.Account.SamAccountName);
+    }
+
+    [Fact]
+    public void The_password_policy_response_control_is_read_like_ppolicy_writes_it()
+    {
+        Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(null, 3, null), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(3, null, null)));
+        Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(600, null, null), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(null, 600, null)));
+        Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(null, null, 2), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(null, null, 2)));
+        // What OpenLDAP sends for "change after reset": SEQUENCE { [1] 2 }.
+        Assert.Equal(2, Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x30, 0x03, 0x81, 0x01, 0x02])!.Error);
+        Assert.True(Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x30, 0x05, 0xA0, 0x03, 0x85, 0x01, 0x02])!.MustChange);
+        Assert.True(Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x04, 0x01])!.MustChange);
+        Assert.False(Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x30, 0x00])!.MustChange);
+    }
+
+    [Fact]
     public async Task A_protected_group_that_isnt_found_protects_everyone()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
@@ -256,7 +728,9 @@ public class DirectLdapTests
         server.AddGroup("Service Accounts", $"cn=Service Accounts,{LdapBroker.Other}", 1303);
         server.AddGroup("Robots", $"cn=Robots,{LdapBroker.Other}", 1304, $"uid=svc-backup,{LdapBroker.Staff}");
         server.AddUser("svc-daemon", "Daemon Service", $"uid=svc-daemon,{LdapBroker.Staff}", LdapBroker.Password, 1206, "daemon@example.test");
-        server.Add($"cn=Daemons,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Daemons"]), ("memberUid", ["svc-daemon"]));
+        server.Add($"cn=Daemons,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Daemons"]), ("gidNumber", ["7000"]), ("memberUid", ["svc-daemon"]));
+        // In Daemons only as its POSIX primary group (gidNumber), which no memberUid names.
+        server.AddUser("svc-cron", "Cron Service", $"uid=svc-cron,{LdapBroker.Staff}", LdapBroker.Password, 1207, "cron@example.test").Set("gidNumber", "7000");
         // Nested two ways the memberOf overlay can't follow: a posixGroup by memberUid, and a groupOfNames inside.
         server[$"cn=Service Accounts,{LdapBroker.Other}"].Set("member", $"cn=Robots,{LdapBroker.Other}", $"cn=Daemons,{LdapBroker.Other}");
         var broker = LdapBroker.Create(server, new Dictionary<string, string?>

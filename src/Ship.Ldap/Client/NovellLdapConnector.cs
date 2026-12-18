@@ -27,10 +27,12 @@ internal sealed partial class NovellLdapConnector(LdapConnectionSettings setting
         // An empty password is an unauthenticated bind (RFC 4513), which most servers accept: never a valid sign-in.
         return string.IsNullOrEmpty(password)
             ? throw new LdapResultException(LdapResultCodes.InvalidCredentials, "An empty password is never accepted.")
-            : ConnectAsync(distinguishedName, password, cancellationToken);
+            : ConnectAsync(distinguishedName, password, cancellationToken, askPasswordPolicy: true);
     }
 
-    private async Task<ILdapSession> ConnectAsync(string bindDn, string password, CancellationToken cancellationToken)
+    // A user's bind asks for the password policy control, so a grace login or a password that must be changed first can be
+    // told apart from a plain success (OpenLDAP's ppolicy lets both bind).
+    private async Task<ILdapSession> ConnectAsync(string bindDn, string password, CancellationToken cancellationToken, bool askPasswordPolicy = false)
     {
         var certificate = _certificate.Value;
         string? refusal = null;
@@ -62,8 +64,25 @@ internal sealed partial class NovellLdapConnector(LdapConnectionSettings setting
                 throw new LdapResultException(LdapResultCodes.ConfidentialityRequired, "The connection isn't encrypted, so nothing was sent.");
             }
 
-            await connection.BindAsync(bindDn, password, cancellationToken);
-            return new NovellLdapSession(connection);
+            if (!askPasswordPolicy)
+            {
+                await connection.BindAsync(bindDn, password, cancellationToken);
+                return new NovellLdapSession(connection);
+            }
+
+            var constraints = new LdapConstraints { TimeLimit = TimeoutMilliseconds, ReferralFollowing = false };
+            constraints.SetControls(new Novell.Directory.Ldap.LdapControl(LdapAsn.PasswordPolicyOid, false, null));
+            try
+            {
+                await connection.BindAsync(LdapConnection.LdapV3, bindDn, password, constraints, cancellationToken);
+            }
+            catch (LdapException ex) when (refusal is null && PasswordPolicyOf(connection) is { } refused)
+            {
+                connection.Dispose();
+                throw new LdapResultException(ex.ResultCode, ex.LdapErrorMessage ?? ex.Message, ex) { BindPolicy = refused };
+            }
+
+            return new NovellLdapSession(connection, PasswordPolicyOf(connection));
         }
         catch (LdapException ex)
         {
@@ -91,6 +110,11 @@ internal sealed partial class NovellLdapConnector(LdapConnectionSettings setting
             throw;
         }
     }
+
+    private static PasswordPolicyResponse? PasswordPolicyOf(LdapConnection connection) =>
+        connection.ResponseControls?.FirstOrDefault(control => control.Id == LdapAsn.PasswordPolicyOid) is { } control
+            ? LdapAsn.PasswordPolicy(control.GetValue()) ?? new PasswordPolicyResponse(null, null, null)
+            : null;
 
     [LoggerMessage(EventId = 3203, Level = LogLevel.Warning, Message = "Refused the certificate of the directory server {Server}: {Reason}.")]
     private static partial void LogCertificateRefused(ILogger logger, string server, string reason);

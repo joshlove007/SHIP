@@ -53,10 +53,11 @@ public sealed partial class RecoveryFlow(
 
     /// <summary>
     /// The account's authenticator when <paramref name="profile"/> takes one and it can be used; otherwise null. A store or
-    /// key that can't be read counts as none, so the failure looks like any other account. One in PWM's format in an
-    /// attribute the account could have written itself counts as none too (<see cref="Authenticators.UserCanChangeItAsync"/>):
-    /// anyone who once had the password could have put it there. SHIP's own format can't be forged without the broker's key,
-    /// so it needs no such check, which would need a logon as the user (and fails for a locked-out account).
+    /// key that can't be read counts as none, so the failure looks like any other account. One in an attribute the account
+    /// could have written itself counts as none too (<see cref="Authenticators.UserCanChangeItAsync"/>), in either format:
+    /// anyone with the password could have put a PWM value there, and while SHIP's own format can't be forged without the
+    /// broker's key, an older value of it (with recovery codes not yet marked used, or an authenticator since replaced) can
+    /// be written back. The check is a logon as the user, which fails for a locked-out account: then it counts as none.
     /// </summary>
     public async Task<AuthenticatorRecord?> AuthenticatorAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
     {
@@ -73,7 +74,7 @@ public sealed partial class RecoveryFlow(
         try
         {
             record = (await authenticators.ReadAsync(candidate.Account, cancellationToken)).Record;
-            if (record is { Format: OtpFormat.Pwm } && await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken))
+            if (record is not null && await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken))
             {
                 record.Wipe();
                 return null;

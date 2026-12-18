@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Authenticator;
 using Ship.Channel;
+using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -84,11 +85,34 @@ public partial class AuthenticatorPortalTests
         using var browser = portal.CreateBrowser();
         using var byName = await PostSignInAsync(browser, "josh.lovelace@example.test");
         using var byDomain = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace");
+        using var byAlias = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace@example.test");
         using var me = await browser.GetAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byName.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byDomain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byAlias.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, me.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_sign_in_finished_without_a_code_isnt_remembered_as_an_authenticator()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Authenticator": { "Enabled": true, "SignIn": "RequiredForEveryone" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file, brokerServices: services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(_files);
+            services.AddSingleton<IAuthenticatorKey>(_key);
+        });
+        using var browser = portal.CreateBrowser();
+        using var signIn = await PostSignInAsync(browser, "josh.lovelace");
+        Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
+
+        // Authenticator apps are turned off while Josh is on the set-up page: the broker lets him in without a code.
+        file.Edit("""{ "Authenticator": { "Enabled": false } }""");
+        using var finished = await PostCodeAsync(browser, "/signin/setup", "123456");
+
+        Assert.Equal("/me", finished.Headers.Location?.OriginalString);
+        Assert.False(portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>().Contains(FakeDirectory.Josh.Sid));
     }
 
     private static Task<HttpResponseMessage> PostSignInAsync(HttpClient browser, string username) =>
