@@ -72,14 +72,14 @@ public sealed partial class SecurityQuestions(
     /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
     /// from the admin's list the same way every time, so they look like a real account's. They're seeded with the name the
     /// way the directory resolves it (<see cref="DirectoryText.LoginName.LookupKey"/>): spellings the directory treats as
-    /// one account (jdoe, jdoe@&lt;AD domain&gt;) get the same decoys, and spellings it treats as different names
-    /// (jdoe@other.example) get different ones, exactly as they would for a real account.
+    /// the same name (jdoe, jdoe@&lt;AD domain or UPN suffix&gt;) get the same decoys, and spellings it treats as different
+    /// names (jdoe@other.example) get different ones, as they would for a real account.
     /// </summary>
-    /// <param name="directoryDomain">The AD DNS domain, whose suffix the directory strips when looking names up.</param>
-    public IReadOnlyList<string> Decoys(string login, string? directoryDomain)
+    /// <param name="knownSuffixes">The suffixes the directory drops when looking names up (<see cref="Recovery.IRecoveryDirectory.GetUpnSuffixesAsync"/>).</param>
+    public IReadOnlyList<string> Decoys(string login, IEnumerable<string> knownSuffixes)
     {
         ArgumentNullException.ThrowIfNull(login);
-        var seed = "decoy\n" + DirectoryText.LoginName.LookupKey(login, directoryDomain).ToUpperInvariant();
+        var seed = "decoy\n" + DirectoryText.LoginName.LookupKey(login, knownSuffixes).ToUpperInvariant();
         var pool = Policy.Pool.Count >= Policy.EffectiveQuestionsToAsk ? Policy.Pool : new SecurityQuestionsPolicy().Pool;
         try
         {

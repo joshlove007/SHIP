@@ -1,4 +1,5 @@
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -38,10 +39,17 @@ internal sealed partial class FakeDirectory : IAccountDirectory
         _accounts.Add(account);
     }
 
+    /// <summary>Like a DC: the AD DNS domain differs from the UPN suffix the accounts use, which is an alternate UPN suffix.</summary>
+    public const string DnsDomain = "corp.example.test";
+
+    public static readonly IReadOnlyList<string> UpnSuffixes = [DnsDomain, "example.test"];
+
+    // As in ActiveDirectory.LoginFilter: the sAMAccountName, the UPN, or the name before a suffix the directory knows.
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
         Task.FromResult(_accounts.SingleOrDefault(account =>
             string.Equals(account.SamAccountName, login, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase)));
+            string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(account.SamAccountName, LoginName.LookupKey(login, UpnSuffixes), StringComparison.OrdinalIgnoreCase)));
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));

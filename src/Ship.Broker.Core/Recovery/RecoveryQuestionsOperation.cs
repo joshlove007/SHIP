@@ -41,7 +41,7 @@ public sealed partial class RecoveryQuestionsOperation(
         var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
         var match = lookupFailure is null ? await profiles.MatchAsync(candidate, cancellationToken) : RecoveryMatch.Refused(lookupFailure);
         var (asked, reason) = await AskedAsync(candidate, match, input.PortalSessionId, cancellationToken);
-        var shown = asked?.Select(response => response.Question).ToList() ?? questions.Decoys(login, directory.DomainName);
+        var shown = asked?.Select(response => response.Question).ToList() ?? questions.Decoys(login, await directory.GetUpnSuffixesAsync(cancellationToken));
         LogQuestionsShown(logger, candidate?.Account.SamAccountName ?? login, reason ?? "the account's own questions");
         await recovery.HoldUntilFloorAsync(started, cancellationToken);
         return BrokerResponse.Ok(request.Id, new RecoveryQuestionsResult([.. shown.Select(text => new RecoveryQuestion(text))]));

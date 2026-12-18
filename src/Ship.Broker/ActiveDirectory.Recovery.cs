@@ -18,7 +18,8 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
     // Built on first use: static initializers in different partial files run in no guaranteed order.
     private static string[] RecoveryAttributes => field ??= [.. AccountAttributes, "otherMailbox", "adminCount"];
 
-    public string? DomainName => _dnsDomain;
+    public Task<IReadOnlyList<string>> GetUpnSuffixesAsync(CancellationToken cancellationToken) =>
+        Task.Run(() => (IReadOnlyList<string>)UpnSuffixes(connection: null), cancellationToken);
 
     public Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>

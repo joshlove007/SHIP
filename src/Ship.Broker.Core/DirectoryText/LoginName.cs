@@ -24,16 +24,22 @@ public static class LoginName
     }
 
     /// <summary>
-    /// The name the directory also looks <paramref name="login"/> up as: <c>name@&lt;AD DNS domain&gt;</c> is the implicit UPN
-    /// of the account named <c>name</c>, so that suffix is dropped; any other suffix is part of the name. Active Directory's
+    /// The name the directory also looks <paramref name="login"/> up as. <c>name@suffix</c>, for any suffix the directory
+    /// knows as its own (the AD DNS domain, the forest's UPN suffixes, the registration suffix), is also tried as the
+    /// sAMAccountName <c>name</c>, so that suffix is dropped; any other suffix is part of the name. Active Directory's
     /// lookup and anything that has to treat names the same way (decoy questions) use this one rule.
     /// </summary>
-    public static string LookupKey(string login, string? directoryDomain)
+    public static string LookupKey(string login, IEnumerable<string> knownSuffixes)
     {
         ArgumentNullException.ThrowIfNull(login);
+        ArgumentNullException.ThrowIfNull(knownSuffixes);
         var at = login.LastIndexOf('@');
-        return at > 0 && !string.IsNullOrEmpty(directoryDomain) && string.Equals(login[(at + 1)..], directoryDomain, StringComparison.OrdinalIgnoreCase)
-            ? login[..at]
-            : login;
+        if (at <= 0)
+        {
+            return login;
+        }
+
+        var suffix = login[(at + 1)..];
+        return knownSuffixes.Any(known => string.Equals(known?.Trim().TrimStart('@'), suffix, StringComparison.OrdinalIgnoreCase)) ? login[..at] : login;
     }
 }

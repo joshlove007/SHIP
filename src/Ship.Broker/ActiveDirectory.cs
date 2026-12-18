@@ -3,8 +3,10 @@ using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Registration;
 
 namespace Ship.Broker;
 
@@ -26,13 +28,21 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     private static readonly string[] AccountAttributes =
         ["objectSid", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl"];
 
+    private static readonly TimeSpan UpnSuffixRefresh = TimeSpan.FromHours(1);
+    private static readonly TimeSpan UpnSuffixRetry = TimeSpan.FromMinutes(5);
+
     private readonly ILogger<ActiveDirectory> _logger;
+    private readonly IOptionsMonitor<RegistrationPolicy> _registration;
     private readonly string _dnsDomain = IPGlobalProperties.GetIPGlobalProperties().DomainName;
     private readonly Lazy<string> _baseDn;
+    private readonly Lock _suffixGate = new();
+    private (string[] Suffixes, DateTimeOffset NextRead) _forestSuffixes = ([], DateTimeOffset.MinValue);
+    private bool _suffixReadFailed;
 
-    public ActiveDirectory(ILogger<ActiveDirectory> logger)
+    public ActiveDirectory(ILogger<ActiveDirectory> logger, IOptionsMonitor<RegistrationPolicy> registration)
     {
         _logger = logger;
+        _registration = registration;
         // PublicationOnly: a failed first lookup (DC still starting) is retried instead of cached forever.
         _baseDn = new Lazy<string>(ReadDefaultNamingContext, LazyThreadSafetyMode.PublicationOnly);
     }
@@ -88,7 +98,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     /// <summary>The one user whose sAMAccountName or userPrincipalName is <paramref name="login"/>, or null.</summary>
     private SearchResultEntry? FindUserByLogin(LdapConnection connection, string login, string[] attributes)
     {
-        var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(login), SearchScope.Subtree, attributes));
+        var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(connection, login), SearchScope.Subtree, attributes));
         return response.Entries.Count == 1 ? response.Entries[0] : null;
     }
 
@@ -119,19 +129,84 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         }
     }
 
-    /// <summary>Users whose sAMAccountName or userPrincipalName is <paramref name="login"/>.</summary>
-    private string LoginFilter(string login)
+    /// <summary>
+    /// Users whose sAMAccountName or userPrincipalName is <paramref name="login"/>, or whose sAMAccountName is the name
+    /// before a suffix the directory knows as its own (<see cref="UpnSuffixes"/>).
+    /// </summary>
+    private string LoginFilter(LdapConnection connection, string login)
     {
         var escaped = LdapFilter.Escape(login);
         var terms = $"(sAMAccountName={escaped})(userPrincipalName={escaped})";
-        // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix.
-        if (LoginName.LookupKey(login, _dnsDomain) is var name && name.Length != login.Length)
+        // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix; name@<UPN suffix> is
+        // what people type when that's their email domain. Decoy questions follow the same rule (LoginName.LookupKey).
+        if (login.Contains('@', StringComparison.Ordinal) && LoginName.LookupKey(login, UpnSuffixes(connection)) is var name && name.Length != login.Length)
         {
             terms += $"(sAMAccountName={LdapFilter.Escape(name)})";
         }
 
         return $"(&(objectCategory=person)(objectClass=user)(|{terms}))";
     }
+
+    /// <summary>
+    /// The AD DNS domain, the forest's alternate UPN suffixes (uPNSuffixes on CN=Partitions, read as the broker and kept for
+    /// an hour) and the registration suffix. If the forest's list can't be read, the rest is used and the read is retried
+    /// a few minutes later; the failure is logged once until a read works again.
+    /// </summary>
+    private string[] UpnSuffixes(LdapConnection? connection)
+    {
+        var now = DateTimeOffset.UtcNow;
+        string[] forest;
+        lock (_suffixGate)
+        {
+            forest = _forestSuffixes.Suffixes;
+            if (now < _forestSuffixes.NextRead)
+            {
+                return Combine(forest);
+            }
+        }
+
+        try
+        {
+            forest = connection is null ? AsBroker(ReadForestUpnSuffixes) : ReadForestUpnSuffixes(connection);
+            lock (_suffixGate)
+            {
+                _forestSuffixes = (forest, now + UpnSuffixRefresh);
+                _suffixReadFailed = false;
+            }
+        }
+        catch (Exception ex) when (ex is DirectoryOperationException or LdapException or InvalidOperationException)
+        {
+            bool first;
+            lock (_suffixGate)
+            {
+                _forestSuffixes = (_forestSuffixes.Suffixes, now + UpnSuffixRetry);
+                first = !_suffixReadFailed;
+                _suffixReadFailed = true;
+            }
+
+            if (first)
+            {
+                LogUpnSuffixesUnreadable(_logger, ex);
+            }
+        }
+
+        return Combine(forest);
+
+        string[] Combine(string[] fromForest) =>
+            [.. new[] { _dnsDomain, _registration.CurrentValue.NormalizedUpnSuffix }.Concat(fromForest)
+                .Where(suffix => !string.IsNullOrWhiteSpace(suffix)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static string[] ReadForestUpnSuffixes(LdapConnection connection)
+    {
+        var root = (SearchResponse)connection.SendRequest(new SearchRequest(null, "(objectClass=*)", SearchScope.Base, "configurationNamingContext"));
+        var configuration = Text(root.Entries[0], "configurationNamingContext") ?? throw new InvalidOperationException("The DC didn't report its configuration naming context.");
+        var partitions = (SearchResponse)connection.SendRequest(new SearchRequest($"CN=Partitions,{configuration}", "(objectClass=*)", SearchScope.Base, "uPNSuffixes"));
+        return partitions.Entries.Count == 1 ? Texts(partitions.Entries[0], "uPNSuffixes") : [];
+    }
+
+    [LoggerMessage(EventId = 6118, Level = LogLevel.Warning, Message = "The forest's UPN suffixes couldn't be read, so names are matched with the AD DNS domain and the registration suffix only until they can.")]
+    private static partial void LogUpnSuffixesUnreadable(ILogger logger, Exception exception);
 
     private DirectoryAccount ToAccount(SearchResultEntry entry)
     {

@@ -238,13 +238,16 @@ How it's protected:
   `Required`), asking for the questions always returns `SecurityQuestions:QuestionsToAsk` questions after the same time:
   the account's own when it can use them, otherwise decoys from the admin's list, picked with a key only the broker has
   from the name the way the directory resolves it, so the same name always gets the same ones whether or not the account
-  exists. Spellings the directory treats as one account (`jdoe`, `jdoe@<AD DNS domain>`) get the same questions and
-  other spellings (`jdoe@other.example`) different ones, for real accounts and unknown names alike.
+  exists. Lookups and decoys share one list of the directory's own suffixes (the AD DNS domain, the forest's alternate
+  UPN suffixes and `Registration:UpnSuffix`): `jdoe`, `jdoe@<AD DNS domain>` and `jdoe@<UPN suffix>` count as the same
+  name and get the same questions, and other spellings (`jdoe@other.example`) different ones, for real accounts and
+  unknown names alike. The forest's suffixes are read once an hour; if they can't be read, the rest of the list is used
+  (event 6118).
   Answers to decoys fail with the same message as wrong answers. When a profile requires the code, the account's
   questions only come back after a correct code, so its questions are never shown to someone who hasn't read its
   mailbox. The questions asked are also picked once per set of answers, so asking again can't be used to wait for easier
   ones. Two limits remain, and they're why admin profiles should require the code: an account whose UPN prefix differs
-  from its username (UPN `jane@<AD DNS domain>` for `jane.doe`) answers `jane@<AD DNS domain>` with its own questions while
+  from its username (UPN `jane@example.com` for `jane.doe`) answers `jane@example.com` with its own questions while
   `jane` gets decoys, and questions that aren't in the admin's list (users' own, or ones imported from PWM) can't be
   decoys. Put the questions you used in PWM in `SecurityQuestions:Questions`. If the answer key can't be read, every
   account gets questions picked without it (event 6117) until it can.
@@ -490,6 +493,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6115 | Error | Looking up the groups the recovery profiles name failed; recovery was refused like any other |
 | 6116 | Error | Reading or using an account's security answers during recovery failed (the store or the answer key); they were treated as not set up |
 | 6117 | Error | The answer key couldn't be read, so recovery showed questions picked without it, for every account alike |
+| 6118 | Warning | The forest's UPN suffixes couldn't be read, so names are matched with the AD DNS domain and the registration suffix only for now |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |

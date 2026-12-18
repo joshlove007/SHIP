@@ -4,10 +4,12 @@ namespace Ship.Broker.Core.Recovery;
 public interface IRecoveryDirectory
 {
     /// <summary>
-    /// The AD DNS domain, whose suffix the lookups below drop (<see cref="DirectoryText.LoginName.LookupKey"/>), so decoy
-    /// questions treat spellings of a name exactly as the lookup does.
+    /// The UPN suffixes the lookups below treat as the directory's own (<see cref="DirectoryText.LoginName.LookupKey"/>):
+    /// the AD DNS domain, the forest's alternate UPN suffixes and the registration suffix. Decoy questions use the same
+    /// set, so they treat spellings of a name exactly as the lookup does. Never fails: if the forest's list can't be read,
+    /// the rest is returned.
     /// </summary>
-    string? DomainName { get; }
+    Task<IReadOnlyList<string>> GetUpnSuffixesAsync(CancellationToken cancellationToken);
 
     /// <summary>Finds a user by sAMAccountName or userPrincipalName, like <see cref="IAccountDirectory.FindByLoginAsync"/>.</summary>
     Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken);

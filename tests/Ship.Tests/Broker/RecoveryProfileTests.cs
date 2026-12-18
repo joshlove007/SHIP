@@ -160,21 +160,23 @@ public class RecoveryProfileTests
     }
 
     [Theory]
-    [InlineData("example.test", true)]
-    [InlineData("bogus.invalid", false)]
-    public async Task Comparing_spellings_of_a_name_says_nothing_about_the_account(string suffix, bool sameAccount)
+    [InlineData(FakeDirectory.DnsDomain, true)] // the AD DNS domain
+    [InlineData("example.test", true)] // an alternate UPN suffix, which is also what the accounts' UPNs use
+    [InlineData("bogus.invalid", false)] // a suffix the directory doesn't know
+    public async Task Comparing_spellings_of_a_name_says_nothing_about_the_account(string suffix, bool sameName)
     {
         QuestionsOnly();
 
-        // Each pair is the same name with and without a suffix: one account with its own questions, one with no answers,
-        // one that doesn't exist. The directory only treats name@<AD domain> as the same account, and the questions follow it.
+        // Each pair is the same name with and without a suffix: an account with its own questions, one with no answers, and
+        // one that doesn't exist. Lookups and decoys share one rule for which suffixes the directory drops, so for every
+        // kind of name the pair comes out alike (known suffix) or different (unknown suffix).
         var pairs = new List<bool>();
         foreach (var name in new[] { "josh.lovelace", "no.answers", "nobody.here" })
         {
             pairs.Add((await QuestionsAsync(name)).SequenceEqual(await QuestionsAsync($"{name}@{suffix}")));
         }
 
-        Assert.All(pairs, same => Assert.Equal(sameAccount, same));
+        Assert.All(pairs, same => Assert.Equal(sameName, same));
         Assert.Equal(await QuestionsAsync("nobody.here"), await QuestionsAsync(@"EXAMPLE\Nobody.Here"));
     }
 
