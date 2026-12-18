@@ -59,6 +59,32 @@ What pairing does:
   code, after which the portal pins the broker's certificate;
 - saves the portal address and fingerprint (nothing secret) to `C:\ProgramData\SHIP Broker\broker.json`.
 
+## Policy
+
+What the broker lets people do is set on the DC in `C:\ProgramData\SHIP Broker\policy.json` (same locked-down folder as
+`broker.json`). The file is optional; anything left out uses the defaults. Restart the service after changing it.
+
+### Profile editing
+
+```json
+{
+  "Profile": {
+    "EditableAttributes": [ "otherMailbox", "mobile" ],
+    "PhotoEnabled": true,
+    "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
+  }
+}
+```
+
+- `EditableAttributes`: which details users may edit on their own account. SHIP knows how to check `otherMailbox` (password
+  reset email) and `mobile`; other names are ignored. `[]` turns editing off.
+- `PhotoEnabled`: whether users may set and remove their own photo (`jpegPhoto`, plus a 96x96 `thumbnailPhoto`).
+- `BrokerWritableAttributes`: changes are always made as the signed-in user first, so AD's own permissions apply. Only when
+  AD says the user may not write an attribute, and it's on this list, does the broker write it with its own rights, and
+  only on that user's own account. `[]` means users can only change what AD already lets them change.
+
+The event log records who changed which attributes (never the values), with event IDs in the 5000 range.
+
 ## Troubleshooting
 
 - **Pairing failed: ... 403**: the command was already used, is older than 30 minutes, or a newer one was created. Create
