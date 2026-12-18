@@ -24,8 +24,25 @@ public sealed record PasswordCheck(
 
     public bool AsksTwice { get; init; } = true;
 
-    /// <summary>The broker's answer to a password it didn't accept. Counts only while <see cref="Password"/> is still that password.</summary>
+    /// <summary>
+    /// The broker's answer to a password it didn't accept. Counts only while <see cref="Password"/> is still that password,
+    /// and what depended on the names (see <see cref="Names"/>) only while they're still the same.
+    /// </summary>
     public PasswordRefusal? Refusal { get; init; }
+
+    /// <summary>
+    /// Every name the broker checks the password against, as the page knows them; by default the account name and display
+    /// name. Pages that also know a first name and surname add them, so changing any of them retries the password.
+    /// </summary>
+    public string? Names { get; init; }
+
+    private string CurrentNames => Names ?? $"{AccountName}\n{DisplayName}";
+
+    /// <summary>The broker refused <paramref name="password"/>, chosen for the names this check has now.</summary>
+    public PasswordRefusal Refuse(string password, IReadOnlyList<PasswordProblem> problems) => new(password, problems) { Names = CurrentNames };
+
+    /// <summary>The rules whose verdict depends on the names: a password can contain one, and names make it easier to guess.</summary>
+    private static bool DependsOnNames(string code) => code is PasswordProblemCodes.AccountName or PasswordProblemCodes.TooWeak;
 
     /// <summary>SHIP's rules as they apply here: not at all for an admin reset when the policy leaves those alone.</summary>
     private PasswordQualityRules? Quality =>
@@ -75,7 +92,8 @@ public sealed record PasswordCheck(
             }
 
             var unmet = Rules.Where(rule => !rule.IsMet && rule.Code is not null).Select(rule => rule.Code).ToHashSet(StringComparer.Ordinal);
-            return [.. refusal.Problems.Where(problem => !unmet.Contains(problem.Code))];
+            var sameNames = refusal.Names is null || string.Equals(refusal.Names, CurrentNames, StringComparison.Ordinal);
+            return [.. refusal.Problems.Where(problem => !unmet.Contains(problem.Code) && (sameNames || !DependsOnNames(problem.Code)))];
         }
     }
 
@@ -134,5 +152,8 @@ public sealed record PasswordCheck(
 /// <summary>A password the broker didn't accept, and why. Kept by the page so the checklist can say so until the password changes.</summary>
 public sealed record PasswordRefusal(string Password, IReadOnlyList<PasswordProblem> Problems)
 {
+    /// <summary>The names the password was refused for (<see cref="PasswordCheck.Names"/>); null when not known.</summary>
+    public string? Names { get; init; }
+
     public override string ToString() => $"{nameof(PasswordRefusal)} {{ Problems = {string.Join(", ", Problems.Select(problem => problem.Code))} }}";
 }

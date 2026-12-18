@@ -76,6 +76,25 @@ public class PasswordQualityPortalTests
         Assert.Single(notChecked.Refused);
     }
 
+    [Fact]
+    public void A_refusal_for_the_names_lasts_only_while_the_names_are_the_same()
+    {
+        // Signed out, the page doesn't know the account, so only the broker can say a name is in the password.
+        var check = new PasswordCheck(Policy, "Montgomery-Quiet-Glow-7", Confirm: "Montgomery-Quiet-Glow-7") { Names = "montgomery.smith" };
+        var refusal = check.Refuse("Montgomery-Quiet-Glow-7",
+            [new PasswordProblem(PasswordProblemCodes.AccountName, "Leave out the username and names."), new PasswordProblem(PasswordProblemCodes.BannedWord, "Not that word.")]);
+        var refused = check with { Refusal = refusal };
+        var otherUser = refused with { Names = "ann.example" };
+
+        Assert.Equal([PasswordProblemCodes.AccountName, PasswordProblemCodes.BannedWord], refused.Refused.Select(problem => problem.Code));
+        Assert.False(refused.AllMet);
+        Assert.Equal([PasswordProblemCodes.BannedWord], otherUser.Refused.Select(problem => problem.Code));
+
+        var nameOnly = otherUser with { Refusal = refusal with { Problems = [refusal.Problems[0]] } };
+        Assert.Empty(nameOnly.Refused);
+        Assert.True(nameOnly.AllMet);
+    }
+
     [Theory]
     [InlineData(PasswordRuleMode.Warn, true)]
     [InlineData(PasswordRuleMode.Enforce, false)]

@@ -397,7 +397,7 @@
 
             if (result.ErrorCode == PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
             {
-                _refusal = new PasswordRefusal(attempted, problems);
+                _refusal = Check.Refuse(attempted, problems);
                 _error = ShipText.PasswordRefusedMessage(problems);
                 return;
             }

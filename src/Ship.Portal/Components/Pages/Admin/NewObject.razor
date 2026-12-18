@@ -268,7 +268,12 @@ else
 
     private string? Upn => string.IsNullOrWhiteSpace(_upnPrefix) || string.IsNullOrEmpty(_upnSuffix) ? null : $"{_upnPrefix.Trim()}@{_upnSuffix}";
 
-    private PasswordCheck PasswordRules => new(Policy, _password, Clean(_sam), Clean(_name), ForSomeoneElse: true) { AsksTwice = false, Refusal = _passwordRefusal };
+    private PasswordCheck PasswordRules => new(Policy, _password, Clean(_sam), Clean(_name), ForSomeoneElse: true)
+    {
+        AsksTwice = false,
+        Refusal = _passwordRefusal,
+        Names = string.Join("\n", Clean(_sam), Clean(_name), Clean(_displayName), Clean(_given), Clean(_surname)),
+    };
 
     // The broker warned about this very password: creating again uses it anyway.
     private bool PasswordWarned => _passwordWarnsOnly && _passwordRefusal is { } refusal && string.Equals(refusal.Password, _password, StringComparison.Ordinal);
@@ -1107,7 +1112,7 @@ else
             if (result.ErrorCode is PasswordQualityErrorCodes.Warning or PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
             {
                 // Back to the password, with what the broker found; after a warning the admin can go on with it anyway.
-                _passwordRefusal = new PasswordRefusal(request.User!.Password, problems);
+                _passwordRefusal = PasswordRules.Refuse(request.User!.Password, problems);
                 _passwordWarnsOnly = result.ErrorCode == PasswordQualityErrorCodes.Warning;
                 _error = _passwordWarnsOnly ? null : ShipText.PasswordRefusedMessage(problems);
                 _step = Steps.IndexOf(Step.Password);
