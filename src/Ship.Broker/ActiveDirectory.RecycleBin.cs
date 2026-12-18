@@ -44,6 +44,9 @@ internal sealed partial class ActiveDirectory : IRecycleBinDirectory
             var request = new SearchRequest($"<WKGUID={DeletedObjectsWellKnownGuid},{_baseDn.Value}>", ldapFilter, SearchScope.OneLevel, Requested(attributes));
             AddShowDeleted(request);
             request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
+            // Newest deletions first, so a search that stops at maxEntries keeps the recent ones. Not critical: a DC that
+            // can't sort (too many to sort in memory) returns them unsorted, and the core still sorts what it gets.
+            request.Controls.Add(new SortRequestControl(new System.DirectoryServices.Protocols.SortKey("whenChanged", null, reverseOrder: true)) { IsCritical = false });
             var paging = new PageResultRequestControl(Math.Min(SearchPageSize, maxEntries + 1));
             request.Controls.Add(paging);
             var found = new List<AdminEntry>();

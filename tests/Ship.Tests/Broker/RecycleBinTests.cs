@@ -158,6 +158,23 @@ public class RecycleBinTests
     }
 
     [Fact]
+    public async Task Every_page_up_to_the_scan_limit_can_be_opened()
+    {
+        _policy["RecycleBin:MaxScanned"] = "100";
+        for (var i = 0; i < 105; i++)
+        {
+            Delete(_directory.AddObjectUser($"CN=Leaver {i:D3},OU=Staff,{Domain}", $"leaver{i:D3}"));
+        }
+
+        var session = await SignInAsync();
+        var last = await OkAsync<AdminDeletedObjectList>(RecycleBinOperations.Search, new AdminDeletedSearchRequest(session, null, AdminDeletedFilter.Any, Page: 3, PageSize: 30));
+        var past = await SendAsync(RecycleBinOperations.Search, new AdminDeletedSearchRequest(session, null, AdminDeletedFilter.Any, Page: 4, PageSize: 25));
+
+        Assert.Equal((10, false, true, (int?)null), (last.Items.Count, last.HasMore, last.Truncated, last.Total));
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, past.ErrorCode);
+    }
+
+    [Fact]
     public async Task Admins_who_cannot_list_deleted_objects_are_told_so()
     {
         _directory.DeletedObjectsVisible = false;

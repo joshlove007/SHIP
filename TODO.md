@@ -178,7 +178,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
 - [ ] AD Recycle Bin: msDS-EnabledFeature on CN=Partitions and msDS-EnabledFeatureBL read as a delegated admin, the
       lifetimes on CN=Directory Service (set, and unset in an old forest), the Deleted Objects search through the WKGUID base
-      with Show Deleted plus Show Recycled as a Domain Admin and as a delegated admin without List Contents (event 7451), the
+      with Show Deleted plus Show Recycled and the server-side sort on whenChanged (newest first across pages, and what a DC does with more deleted objects than it sorts) as a Domain Admin and as a delegated admin without List Contents (event 7451), the
       extended DN of lastKnownParent for live and deleted parents, a restore (isDeleted removed, distinguishedName replaced) of
       a user that comes back with its groups, password and enabled state, of an OU and then a user in it, into another OU,
       with a new name after EntryAlreadyExists, a duplicate sAMAccountName or UPN, a restore without Reanimate Tombstones

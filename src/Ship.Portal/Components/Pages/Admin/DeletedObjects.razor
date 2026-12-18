@@ -182,7 +182,7 @@ else
                 <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
                     @if (results.Truncated)
                     {
-                        <MudText Typo="Typo.body2" Class="mud-text-secondary mr-auto">More deleted objects match than SHIP looks at. Narrow the search to find older ones.</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mr-auto">More deleted objects match than SHIP looks at, so some may be missing. Search by name or pick a type to narrow it down.</MudText>
                     }
                     <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">Page @(results.Page + 1)</MudText>
                     <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(results.Page == 0 || _loading)"

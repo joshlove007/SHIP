@@ -18,7 +18,8 @@ public interface IRecycleBinDirectory
     /// <summary>
     /// Up to <paramref name="maxEntries"/> entries directly in the domain's Deleted Objects container matching
     /// <paramref name="ldapFilter"/> (built by the core), deleted and recycled ones alike (the Show Deleted and Show Recycled
-    /// controls), with DN values in extended form. Null when the admin can't list the container.
+    /// controls), with DN values in extended form, newest deletions first where the directory can sort them. Null when the
+    /// admin can't list the container.
     /// </summary>
     Task<AdminEntryPage?> SearchDeletedAsync(DirectoryAccount admin, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken);
 

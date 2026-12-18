@@ -110,7 +110,7 @@ public sealed record AdminDeletedObject(
     bool IsCritical);
 
 /// <summary>A page of deleted objects.</summary>
-/// <param name="Truncated">More deleted objects match than the broker looks at; narrow the search.</param>
+/// <param name="Truncated">More deleted objects match than the broker looks at, so some may be left out; narrow the search.</param>
 /// <param name="Total">How many matched, when the broker counted them all.</param>
 public sealed record AdminDeletedObjectList(
     IReadOnlyList<AdminDeletedObject> Items,

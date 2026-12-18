@@ -31,7 +31,7 @@ public sealed class DeletedObjectSearchOperation(RecycleBinActions actions) : IB
         }
 
         var maxScanned = actions.Policy.MaxScanned;
-        if (((long)input.Page + 1) * pageSize > maxScanned)
+        if ((long)input.Page * pageSize >= maxScanned)
         {
             return BrokerRequests.InvalidRequest(request);
         }

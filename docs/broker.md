@@ -1221,8 +1221,8 @@ right on the domain plus permission to create the object where it goes. None of 
   recycled: it's still listed (read-only, marked recycled) until Active Directory removes it, but can't be restored.
 - **The list** shows each deleted user, group, computer, contact and OU with the name it had (`msDS-LastKnownRDN`), its type,
   when it was deleted (`whenChanged`), where it was (`lastKnownParent`: a link when that OU still exists, "deleted" when it
-  was deleted too) and whether it can still be restored. Newest deletions come first; it can be filtered by type and by name,
-  username or display name.
+  was deleted too) and whether it can still be restored. Newest deletions come first (the DC sorts them, so a search that stops at `MaxScanned` keeps the
+  recent ones); it can be filtered by type and by name, username or display name.
 - **Restore** puts the object back where it was by default, with Active Directory's own restore (one modify of the deleted
   object that removes `isDeleted` and sets its new DN, with the Show Deleted control), so it comes back with its attributes,
   group memberships, SID and password as they were, enabled or disabled as it was; the page then shows its state and links to
