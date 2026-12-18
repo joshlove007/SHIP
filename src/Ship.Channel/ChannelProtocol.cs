@@ -80,4 +80,5 @@ public static class BrokerErrorCodes
     public const string Rejected = "rejected";
     public const string UnknownOperation = "unknown_operation";
     public const string BrokerError = "broker_error";
+    public const string Busy = "busy";
 }

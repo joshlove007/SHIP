@@ -21,8 +21,10 @@ The portal answers only `/broker/channel` on this port, and only to clients pres
 
 ## 2. Get the broker
 
-Download `ship-broker-win-x64` from the latest successful [CI run](https://github.com/joshlove007/SHIP/actions/workflows/ci.yml)
-(artifacts section) and unzip it. It's a single self-contained `ship-broker.exe`; no .NET install is needed on the DC.
+Open the [CI runs for pushes to `main`](https://github.com/joshlove007/SHIP/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush),
+pick the latest successful one, and download the `ship-broker-win-x64` artifact. Only `main` pushes publish it, so it's always
+reviewed, merged code. Never install a broker built from a pull request or a fork: it runs as `LocalSystem` on your domain
+controller. Signed releases will replace this step.
 
 ## 3. Install the service (elevated PowerShell on the DC)
 

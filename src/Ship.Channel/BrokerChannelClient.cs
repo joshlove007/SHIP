@@ -75,8 +75,15 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
                     continue;
                 }
 
-                await concurrency.WaitAsync(session.Token);
                 inFlight.RemoveAll(task => task.IsCompleted);
+                // Never wait for a free slot here: this loop is what notices a disconnect and cancels stuck work.
+                if (!concurrency.Wait(0, CancellationToken.None))
+                {
+                    LogBusy(logger, request.Operation, request.Id);
+                    inFlight.Add(ReplyAsync(connection, BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "The broker is busy. Try again in a moment."), session.Token));
+                    continue;
+                }
+
                 inFlight.Add(HandleAndReplyAsync(connection, request, concurrency, session.Token));
             }
         }
@@ -84,6 +91,18 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
         {
             await session.CancelAsync();
             await Task.WhenAll(inFlight);
+        }
+    }
+
+    private static async Task ReplyAsync(ChannelConnection connection, BrokerResponse response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Response, Response = response }, cancellationToken);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException)
+        {
+            // The connection went away; the portal times the request out on its side.
         }
     }
 
@@ -121,6 +140,9 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
             concurrency.Release();
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Too many requests in progress; refused {Operation} request {RequestId}.")]
+    private static partial void LogBusy(ILogger logger, string operation, Guid requestId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Connected to the SHIP portal.")]
     private static partial void LogConnected(ILogger logger);

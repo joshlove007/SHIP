@@ -64,6 +64,28 @@ public class BrokerHubTests
     }
 
     [Fact]
+    public async Task A_saturated_broker_refuses_extra_requests_and_still_notices_a_disconnect()
+    {
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var hubTask = _hub.RunConnectionAsync(server, ct);
+        var brokerTask = Broker(new NeverAnswers()).RunSessionAsync(client, Hello, ct);
+        await WaitUntilAsync(() => _hub.Status.IsConnected);
+
+        var stuck = Enumerable.Range(0, 16).Select(_ => _hub.SendAsync(BrokerOperations.Ping, null, ct)).ToList();
+        await Task.Delay(200, ct);
+        var refused = await _hub.SendAsync(BrokerOperations.Ping, null, ct);
+
+        Assert.False(refused.Success);
+        Assert.Equal(BrokerErrorCodes.Busy, refused.ErrorCode);
+
+        client.Abort();
+        await hubTask;
+        await Task.WhenAll(stuck.Select(task => task.ContinueWith(_ => { }, TaskScheduler.Default)));
+        await brokerTask.ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
     public async Task A_broker_speaking_another_protocol_version_is_turned_away()
     {
         var (server, client) = WebSocketPair.Create();
