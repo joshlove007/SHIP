@@ -298,6 +298,7 @@ h1:focus {
   padding: .25rem;
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: none;
   border-radius: 12px;
   border: 1px solid var(--mud-palette-lines-default);
   background: var(--mud-palette-background);
