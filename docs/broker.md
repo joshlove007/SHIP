@@ -87,7 +87,8 @@ A few rules apply to every section:
   doesn't fall back to the defaults, which could be more permissive than what you wrote. Every feature that reads the
   policy refuses (event 2006 on each request) and event 3006 names the problem. Fix the file and restart the service.
 - A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations need all three
-  parts, hours:minutes:seconds: `"15:00"` is refused, since it would otherwise mean 15 hours.
+  parts, hours:minutes:seconds with hours 0 to 23 (`"00:15:00"`), and days as `"1.00:00:00"`: `"15:00"` and
+  `"24:00:00"` are refused, since .NET would read them as 15 hours and 24 days.
 
 Here is a complete example with every section. Copy the parts you need:
 

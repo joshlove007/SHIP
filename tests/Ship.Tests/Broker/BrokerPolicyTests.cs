@@ -139,6 +139,8 @@ public class BrokerPolicyTests
     {
         // "15:00" would otherwise be 15 hours.
         Assert.Throws<InvalidOperationException>(() => Bind<ChoicePolicy>("""{ "Choices": { "Age": "15:00" } }""", "Choices"));
+        // .NET reads "24:00:00" as 24 days; one day is written "1.00:00:00".
+        Assert.Throws<InvalidOperationException>(() => Bind<ChoicePolicy>("""{ "Choices": { "Age": "24:00:00" } }""", "Choices"));
         Assert.Equal(TimeSpan.FromDays(1.5), Bind<ChoicePolicy>("""{ "Choices": { "Age": "1.12:00:00" } }""", "Choices").Age);
     }
 
