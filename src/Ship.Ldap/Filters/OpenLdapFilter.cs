@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Ship.Ldap.Filters;
 
 /// <summary>
@@ -18,7 +16,8 @@ internal static class OpenLdapFilter
     /// <summary>ppolicy's pwdAccountLockedTime value for "locked until an administrator unlocks it", SHIP's "disabled".</summary>
     public const string PermanentLock = "000001010000Z";
 
-    public static LdapFilterNode Users { get; } = LdapFilterNode.Equal("objectClass", "inetOrgPerson");
+    /// <summary>People SHIP can sign in: inetOrgPerson entries with a login name (address-book entries often have none).</summary>
+    public static LdapFilterNode Users { get; } = new AndFilter([LdapFilterNode.Equal("objectClass", "inetOrgPerson"), new PresentFilter("uid")]);
 
     public static LdapFilterNode Groups { get; } = new OrFilter(
     [
@@ -62,22 +61,22 @@ internal static class OpenLdapFilter
     }
 
     /// <param name="map">The OpenLDAP name for an attribute SHIP knows by its Active Directory name; null when there is none.</param>
-    /// <param name="nestedGroups">For each in-chain group (<see cref="InChainGroups"/>), the group and every group nested in it.</param>
+    /// <param name="members">For each in-chain group (<see cref="InChainGroups"/>), a filter matching exactly its members, nested ones included.</param>
     /// <exception cref="NotSupportedException">The filter uses an Active Directory matching rule SHIP can't express here.</exception>
-    public static LdapFilterNode Translate(LdapFilterNode filter, Func<string, string?> map, IReadOnlyDictionary<string, IReadOnlyList<string>> nestedGroups)
+    public static LdapFilterNode Translate(LdapFilterNode filter, Func<string, string?> map, IReadOnlyDictionary<string, LdapFilterNode> members)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(map);
-        ArgumentNullException.ThrowIfNull(nestedGroups);
+        ArgumentNullException.ThrowIfNull(members);
         return filter switch
         {
-            AndFilter and => new AndFilter([.. and.Children.Select(child => Translate(child, map, nestedGroups))]),
-            OrFilter or => new OrFilter([.. or.Children.Select(child => Translate(child, map, nestedGroups))]),
-            NotFilter not => new NotFilter(Translate(not.Child, map, nestedGroups)),
+            AndFilter and => new AndFilter([.. and.Children.Select(child => Translate(child, map, members))]),
+            OrFilter or => new OrFilter([.. or.Children.Select(child => Translate(child, map, members))]),
+            NotFilter not => new NotFilter(Translate(not.Child, map, members)),
             PresentFilter present => Attribute(present.Attribute, map) is { } name ? present with { Attribute = name } : LdapFilterNode.False,
             CompareFilter compare => TranslateCompare(compare, map),
             SubstringFilter substring => Attribute(substring.Attribute, map) is { } name ? substring with { Attribute = name } : LdapFilterNode.False,
-            ExtensibleFilter extensible => TranslateExtensible(extensible, nestedGroups),
+            ExtensibleFilter extensible => TranslateExtensible(extensible, members),
             _ => throw new NotSupportedException($"Unknown filter {filter.GetType().Name}."),
         };
     }
@@ -108,7 +107,7 @@ internal static class OpenLdapFilter
         return Attribute(compare.Attribute, map) is { } name ? compare with { Attribute = name } : LdapFilterNode.False;
     }
 
-    private static LdapFilterNode TranslateExtensible(ExtensibleFilter extensible, IReadOnlyDictionary<string, IReadOnlyList<string>> nestedGroups)
+    private static LdapFilterNode TranslateExtensible(ExtensibleFilter extensible, IReadOnlyDictionary<string, LdapFilterNode> members)
     {
         if (extensible is { MatchingRule: BitAndRule, DnAttributes: false } &&
             string.Equals(extensible.Attribute, "userAccountControl", StringComparison.OrdinalIgnoreCase) && extensible.Text == "2")
@@ -120,13 +119,12 @@ internal static class OpenLdapFilter
         if (extensible is { MatchingRule: InChainRule, DnAttributes: false } &&
             string.Equals(extensible.Attribute, "memberOf", StringComparison.OrdinalIgnoreCase))
         {
-            // Needs the memberOf overlay. Without it the test can't be evaluated and the entry doesn't match, so a
-            // "not a member of" test hides everyone rather than show members.
-            return nestedGroups.TryGetValue(extensible.Text, out var groups) && groups.Count > 0
-                ? new OrFilter([.. groups.Select(group => new CompareFilter("memberOf", FilterOperator.Equal, Encoding.UTF8.GetBytes(group)))])
+            // Resolved by the caller from member, uniqueMember and memberUid, so it doesn't depend on the memberOf overlay
+            // (which can't follow posixGroup or groupOfUniqueNames, and when it isn't running would hide nobody).
+            return members.TryGetValue(extensible.Text, out var resolved)
+                ? resolved
                 : throw new NotSupportedException("The in-chain group wasn't resolved.");
         }
-
         throw new NotSupportedException($"The matching rule {extensible.MatchingRule} has no OpenLDAP counterpart.");
     }
 

@@ -41,24 +41,26 @@ public class LdapBuildingBlockTests
     {
         var visibility = PeopleDirectoryText.VisibilityFilter(excludeDisabled: true, ["cn=Robots,dc=example,dc=test"]);
         var filter = PeopleDirectoryText.SearchFilter(visibility, ["ann"], ["displayName", "sAMAccountName", "department"]);
-        var nested = new Dictionary<string, IReadOnlyList<string>> { ["cn=Robots,dc=example,dc=test"] = ["cn=Robots,dc=example,dc=test", "cn=Arms,dc=example,dc=test"] };
+        var members = new Dictionary<string, LdapFilterNode>
+        {
+            ["cn=Robots,dc=example,dc=test"] = new OrFilter([LdapFilterNode.Equal("entryDN", "uid=r2,dc=example,dc=test"), LdapFilterNode.Equal("uid", "c3po")]),
+        };
 
         var translated = OpenLdapFilter.Translate(LdapFilterParser.Parse(filter), name => name switch
         {
             "sAMAccountName" => "uid",
             "department" => "departmentNumber",
             _ => name,
-        }, nested).ToString();
+        }, members).ToString();
 
         Assert.Equal(
-            "(&(&(objectClass=person)(objectClass=inetOrgPerson)(!(|))(!(pwdAccountLockedTime=000001010000Z))" +
-            "(!(|(memberOf=cn=Robots,dc=example,dc=test)(memberOf=cn=Arms,dc=example,dc=test))))" +
+            "(&(&(objectClass=person)(&(objectClass=inetOrgPerson)(uid=*))(!(|))(!(pwdAccountLockedTime=000001010000Z))" +
+            "(!(|(entryDN=uid=r2,dc=example,dc=test)(uid=c3po))))" +
             "(|(displayName=*ann*)(uid=*ann*)(departmentNumber=*ann*)))",
             translated);
-        Assert.Throws<NotSupportedException>(() => OpenLdapFilter.Translate(LdapFilterParser.Parse("(userAccountControl:1.2.840.113556.1.4.803:=16)"), name => name, nested));
-        Assert.Throws<NotSupportedException>(() => OpenLdapFilter.Translate(LdapFilterParser.Parse("(memberOf:1.2.840.113556.1.4.1941:=cn=Unknown)"), name => name, nested));
+        Assert.Throws<NotSupportedException>(() => OpenLdapFilter.Translate(LdapFilterParser.Parse("(userAccountControl:1.2.840.113556.1.4.803:=16)"), name => name, members));
+        Assert.Throws<NotSupportedException>(() => OpenLdapFilter.Translate(LdapFilterParser.Parse("(memberOf:1.2.840.113556.1.4.1941:=cn=Unknown)"), name => name, members));
     }
-
     [Fact]
     public void SIDs_round_trip_and_OpenLDAP_stand_ins_never_look_like_built_in_accounts()
     {

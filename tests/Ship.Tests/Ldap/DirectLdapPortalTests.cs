@@ -70,6 +70,11 @@ public sealed class DirectLdapPortalTests : IDisposable
         var signIn = await hub.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", LdapBroker.Password, Broker.TestBroker.PortalSession), ct);
         var capabilities = await hub.SendAsync(AdminOperations.Capabilities, new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, Broker.TestBroker.PortalSession), ct);
         Assert.True(capabilities.PayloadAs<AdminCapabilities>()!.IsAdmin);
+
+        setup.Stop("josh.lovelace");
+        Assert.True(factory.Services.GetRequiredService<SetupCodeService>().IsSetupOpen);
+        Assert.False(factory.Services.GetRequiredService<BrokerHub>().Status.IsConnected);
+        Assert.False(File.Exists(Path.Combine(options.DataPath, LdapModeStore.FileName)));
     }
 
     [Fact]

@@ -163,7 +163,8 @@ readable only by the container's user.
 ## Turning it off
 
 In Settings, **Directory connection**, an admin with a recent sign-in can stop using direct LDAP: `ldap.json` is removed
-and setup opens again with a new setup code, so you can pair a broker instead. `policy.json` and the key files stay. If
+and setup opens again, so you can pair a broker instead. The new setup code only goes to the container log, never to the
+website: the password file is still mounted, and setup could send it to whatever server is entered there. `policy.json` and the key files stay. If
 the settings come from the environment, remove the `Ship__Ldap__…` variables and restart.
 
 If a broker is paired (`/config/broker.json`) and direct LDAP settings are present too, SHIP keeps using the broker and

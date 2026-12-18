@@ -66,14 +66,16 @@ internal sealed partial class DirectLdapSetupService(
 
     /// <summary>
     /// Stops using direct LDAP after the caller confirmed with the in-process broker that an admin with a recent sign-in
-    /// asked. Returns a fresh setup code, since nobody can sign in until setup is done again.
+    /// asked, and opens setup again. The new setup code only goes to the container log: the service account's password
+    /// file is still there, and whoever holds the code could point setup at a server of their own and receive it, so the
+    /// code has to stay with whoever runs the container rather than go to an admin of the website.
     /// </summary>
-    public string Stop(string admin)
+    public void Stop(string admin)
     {
         store.Forget();
         host.Deactivate();
         LogTurnedOff(logger, admin);
-        return setup.Reopen();
+        _ = setup.Reopen();
     }
 
     private static string? Clean(string? group) => string.IsNullOrWhiteSpace(group) ? null : group.Trim();

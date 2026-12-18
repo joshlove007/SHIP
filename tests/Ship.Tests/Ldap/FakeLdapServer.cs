@@ -18,7 +18,7 @@ internal sealed class FakeLdapServer : ILdapConnector
     public const string BaseDn = "DC=example,DC=test";
     public const string DomainSid = "S-1-5-21-1000-2000-3000";
 
-    private static readonly HashSet<string> DnAttributes = new(StringComparer.OrdinalIgnoreCase) { "member", "memberOf", "manager", "uniqueMember" };
+    private static readonly HashSet<string> DnAttributes = new(StringComparer.OrdinalIgnoreCase) { "member", "memberOf", "manager", "uniqueMember", "entryDN" };
 
     private readonly Dictionary<string, FakeEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _gate = new();
@@ -308,6 +308,11 @@ internal sealed class FakeLdapServer : ILdapConnector
         if (string.Equals(name, "tokenGroups", StringComparison.OrdinalIgnoreCase))
         {
             return IsAd && TokenGroupsReadable ? [.. GroupsOf(entry.Dn).Select(group => group.Bytes("objectSid")[0])] : [];
+        }
+
+        if (string.Equals(name, "entryDN", StringComparison.OrdinalIgnoreCase))
+        {
+            return [Encoding.UTF8.GetBytes(entry.Dn)];
         }
 
         if (string.Equals(name, "memberOf", StringComparison.OrdinalIgnoreCase))

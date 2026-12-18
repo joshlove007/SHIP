@@ -257,36 +257,71 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         }
 
         var parsed = LdapFilterParser.Parse(filter);
-        var nested = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        var members = new Dictionary<string, LdapFilterNode>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in OpenLdapFilter.InChainGroups(parsed).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            nested[group] = await GroupsNestedInAsync(session, group, cancellationToken);
+            members[group] = await MembersInChainAsync(session, group, cancellationToken);
         }
 
-        return OpenLdapFilter.Translate(parsed, Map, nested).ToString();
+        return OpenLdapFilter.Translate(parsed, Map, members).ToString();
     }
 
     /// <summary>
-    /// OpenLDAP: <paramref name="groupDn"/> and every group nested in it, through the memberOf overlay (which in-chain
-    /// filters need anyway).
+    /// OpenLDAP: a filter matching exactly the members of <paramref name="groupDn"/>, members of nested groups included:
+    /// <c>entryDN</c> for those named by DN (member, uniqueMember) and <c>uid</c> for posixGroup's memberUid. Found by
+    /// following the groups themselves, so it works for every group class and without the memberOf overlay. Refused (an
+    /// exception) when the group isn't there or has more members than a filter should carry.
     /// </summary>
-    private async Task<IReadOnlyList<string>> GroupsNestedInAsync(ILdapSession session, string groupDn, CancellationToken cancellationToken)
+    private async Task<LdapFilterNode> MembersInChainAsync(ILdapSession session, string groupDn, CancellationToken cancellationToken)
     {
-        var found = new List<string> { groupDn };
+        const int maxMembers = 2000;
+        var people = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var uids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { LdapDn.Normalize(groupDn) };
         var level = new List<string> { groupDn };
-        for (var depth = 0; depth < MaxGroupDepth && level.Count > 0 && found.Count < MaxGroups; depth++)
+        for (var depth = 0; level.Count > 0; depth++)
         {
-            var filter = $"(&{GroupsFilter}(|{string.Concat(level.Select(dn => $"(memberOf={LdapFilter.Escape(dn)})"))}))";
-            level = [.. (await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, ["cn"], MaxGroups, cancellationToken))
-                .Select(entry => entry.DistinguishedName)
-                .Where(dn => seen.Add(LdapDn.Normalize(dn)))];
-            found.AddRange(level);
+            if (depth >= MaxGroupDepth)
+            {
+                throw new NotSupportedException($"The groups nested in {groupDn} go deeper than {MaxGroupDepth} levels.");
+            }
+
+            var groups = await GroupsNamedAsync(session, level, ["member", "uniqueMember", "memberUid"], cancellationToken);
+            if (depth == 0 && groups.Count == 0)
+            {
+                throw new NotSupportedException($"The group {groupDn} wasn't found.");
+            }
+
+            uids.UnionWith(groups.SelectMany(group => group.Texts("memberUid")));
+            // uniqueMember may carry a "#'0101'B" unique identifier after the DN.
+            var named = groups.SelectMany(group => group.Texts("member").Concat(group.Texts("uniqueMember").Select(dn => dn.Split('#')[0])))
+                .Where(LdapConnectionSettings.IsDistinguishedName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var nested = (await GroupsNamedAsync(session, named, ["cn"], cancellationToken)).Select(group => LdapDn.Normalize(group.DistinguishedName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            level = [.. named.Where(dn => nested.Contains(LdapDn.Normalize(dn)) && seen.Add(LdapDn.Normalize(dn)))];
+            people.UnionWith(named.Where(dn => !nested.Contains(LdapDn.Normalize(dn))));
+            if (people.Count + uids.Count > maxMembers)
+            {
+                throw new NotSupportedException($"The group {groupDn} has more than {maxMembers} members.");
+            }
+        }
+
+        return new OrFilter([.. people.Select(dn => LdapFilterNode.Equal("entryDN", dn)), .. uids.Select(uid => LdapFilterNode.Equal("uid", uid))]);
+    }
+
+    /// <summary>OpenLDAP: the groups among <paramref name="distinguishedNames"/>, asked for in batches.</summary>
+    private async Task<List<LdapEntry>> GroupsNamedAsync(ILdapSession session, IReadOnlyList<string> distinguishedNames, string[] attributes, CancellationToken cancellationToken)
+    {
+        var found = new List<LdapEntry>();
+        foreach (var batch in distinguishedNames.Chunk(200))
+        {
+            var names = string.Concat(batch.Select(dn => LdapFilterNode.Equal("entryDN", dn).ToString()));
+            found.AddRange(await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{names}))", attributes, batch.Length, cancellationToken));
         }
 
         return found;
     }
-
     /// <summary>A group named by sAMAccountName (cn in OpenLDAP) or distinguished name, read with <paramref name="attributes"/>; null when there's no such group.</summary>
     private async Task<LdapEntry?> FindGroupAsync(ILdapSession session, string group, string[] attributes, CancellationToken cancellationToken)
     {

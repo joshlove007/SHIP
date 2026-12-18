@@ -253,7 +253,10 @@ public class DirectLdapTests
         server.AddUser("svc-backup", "Backup Service", $"uid=svc-backup,{LdapBroker.Staff}", LdapBroker.Password, 1205, "backup@example.test");
         server.AddGroup("Service Accounts", $"cn=Service Accounts,{LdapBroker.Other}", 1303);
         server.AddGroup("Robots", $"cn=Robots,{LdapBroker.Other}", 1304, $"uid=svc-backup,{LdapBroker.Staff}");
-        server[$"cn=Service Accounts,{LdapBroker.Other}"].Set("member", $"cn=Robots,{LdapBroker.Other}");
+        server.AddUser("svc-daemon", "Daemon Service", $"uid=svc-daemon,{LdapBroker.Staff}", LdapBroker.Password, 1206, "daemon@example.test");
+        server.Add($"cn=Daemons,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Daemons"]), ("memberUid", ["svc-daemon"]));
+        // Nested two ways the memberOf overlay can't follow: a posixGroup by memberUid, and a groupOfNames inside.
+        server[$"cn=Service Accounts,{LdapBroker.Other}"].Set("member", $"cn=Robots,{LdapBroker.Other}", $"cn=Daemons,{LdapBroker.Other}");
         var broker = LdapBroker.Create(server, new Dictionary<string, string?>
         {
             ["People:Enabled"] = "true",
@@ -267,6 +270,23 @@ public class DirectLdapTests
         Assert.True(everyone.Success, everyone.ErrorMessage);
         Assert.Equal(["Ann Other", "Jane Doe", "Josh Lovelace"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name).Order());
         Assert.Equal(["Josh Lovelace"], byName.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
+    }
+
+    [Fact]
+    public async Task An_OpenLDAP_entry_without_a_login_name_is_never_an_account()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Card,{LdapBroker.Staff}", ("objectClass", ["top", "person", "inetOrgPerson"]), ("cn", ["Card"]), ("sn", ["Card"]), ("mail", ["card@example.test"]));
+        server[$"cn=Card,{LdapBroker.Staff}"].Password = LdapBroker.Password;
+        var broker = LdapBroker.Create(server);
+        var admin = await broker.SignInAsync();
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("card@example.test", LdapBroker.Password, TestBroker.PortalSession));
+        var search = await broker.SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(admin, "example"));
+
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, signIn.ErrorCode);
+        Assert.True(search.Success, search.ErrorMessage);
+        Assert.DoesNotContain(search.PayloadAs<AdminUserSearchResult>()!.Users, user => user.DisplayName == "Card");
     }
 
     [Fact]

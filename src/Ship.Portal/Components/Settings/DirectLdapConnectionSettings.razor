@@ -18,11 +18,12 @@
     controller. The Direct LDAP section limits what it does with that account's rights.
 </MudText>
 
-@if (_setupCode is { } setupCode)
+@if (_stopped)
 {
     <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-        Direct LDAP is off. To set SHIP up again, open setup and enter this setup code: <b><code>@setupCode</code></b>
-        (it's also in the container log). Until then, nobody can sign in.
+        Direct LDAP is off. To set SHIP up again, open setup with the new setup code from the container log
+        (<code>docker logs ship</code>). It isn't shown here, because the service account's password file is still mounted
+        and setup could send it to any server. Until then, nobody can sign in.
     </MudAlert>
     <MudButton Href="/setup" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Open setup</MudButton>
 }
@@ -94,7 +95,7 @@ else
 
 @code {
     private BrokerStatus _status = BrokerStatus.Disconnected;
-    private string? _setupCode;
+    private bool _stopped;
     private string? _error;
     private string? _passwordProblem;
     private bool _busy;
@@ -125,7 +126,7 @@ else
     private async Task StopAsync()
     {
         if (await Dialogs.ShowMessageBoxAsync("Stop using direct LDAP?",
-                "Nobody can sign in until SHIP is set up again from the setup page. You'll get a setup code for that here.",
+                "Nobody can sign in until SHIP is set up again from the setup page, with a new setup code from the container log.",
                 yesText: "Stop using it", cancelText: "Cancel") != true)
         {
             return;
@@ -160,7 +161,8 @@ else
                 }
             }
 
-            _setupCode = DirectLdap.Stop(User.Identity?.Name ?? User.FindFirstValue(ShipClaims.UserPrincipalName) ?? "an admin");
+            DirectLdap.Stop(User.Identity?.Name ?? User.FindFirstValue(ShipClaims.UserPrincipalName) ?? "an admin");
+            _stopped = true;
         }
         finally
         {
