@@ -116,14 +116,17 @@ public static class SecurityIdentifiers
         };
     }
 
-    /// <summary>Anonymous and guest accounts and groups: SHIP never grants them anything.</summary>
+    /// <summary>
+    /// Anonymous and guest accounts and groups, krbtgt, and the domain controllers' groups (read-only and cloneable ones
+    /// too): SHIP never grants them anything.
+    /// </summary>
     public static bool IsNeverGranted(string sid)
     {
         ArgumentNullException.ThrowIfNull(sid);
         return sid.ToUpperInvariant() switch
         {
-            AnonymousLogon or Guests => true,
-            var text when text.StartsWith("S-1-5-21-", StringComparison.Ordinal) => Rid(text) is 501 or 502 or 514,
+            AnonymousLogon or Guests or EnterpriseDomainControllers => true,
+            var text when text.StartsWith("S-1-5-21-", StringComparison.Ordinal) => Rid(text) is 498 or 501 or 502 or 514 or 516 or 521 or 522,
             _ => false,
         };
     }

@@ -81,5 +81,8 @@ public sealed class AccessNameCatalog
 
     public RightName? Right(string name) => _rights.GetValueOrDefault(name);
 
+    /// <summary>The attributes in a property set (whose attributeSecurityGUID is the set's rightsGuid).</summary>
+    public IEnumerable<SchemaName> InSet(Guid set) => _attributesById.Values.Where(attribute => attribute.PropertySet == set);
+
     public IEnumerable<RightName> Rights => _rights.Values;
 }

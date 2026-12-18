@@ -182,6 +182,13 @@ public static partial class DelegationRules
                     }
                     else if (names.Right(name) is { IsPropertySet: true } set)
                     {
+                        // A property set grants every attribute in it, so it's refused when any of them holds secrets.
+                        if (names.InSet(set.Id).FirstOrDefault(member => IsSecret(member.Name, neverRead)) is { } secret)
+                        {
+                            return Refuse($"SHIP doesn't give rights on {name} this way: it includes {secret.Name}, which holds secrets.",
+                                $"custom rights on property set {name}, which includes secret attribute {secret.Name}");
+                        }
+
                         id = set.Id;
                     }
                     else

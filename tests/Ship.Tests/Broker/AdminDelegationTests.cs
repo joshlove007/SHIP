@@ -219,12 +219,18 @@ public class AdminDelegationTests
     [Fact]
     public async Task Trustees_must_be_principals_that_SHIP_may_give_permissions_to()
     {
+        var readOnlyControllers = _directory.AddObjectUser("CN=Read-only Domain Controllers,OU=Groups," + FakeDirectory.DomainDn, "Read-only Domain Controllers");
+        var group = _directory.Object(readOnlyControllers);
+        group.Values["objectClass"] = ["top", "group"];
+        group.Values["objectSid"] = [DomainSid + "-521"];
+        group.Values["groupType"] = [unchecked((int)0x80000002).ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        group.Values.Remove("userAccountControl");
         var session = await SignInAsync();
 
         foreach (var (trustee, code) in new[]
                  {
                      (Id(FakeDirectory.Krbtgt.Summary.Id), AdminErrorCodes.ProtectedAccount), (Id(FakeDirectory.DomainControllerId), AdminErrorCodes.ProtectedAccount),
-                     (Id(FakeDirectory.VendorContactId), AdminErrorCodes.WrongKind), (Id(FakeDirectory.ComputersOuId), AdminErrorCodes.WrongKind), (Id(FakeDirectory.AllStaffListId), AdminErrorCodes.WrongKind),
+                     (Id(FakeDirectory.VendorContactId), AdminErrorCodes.WrongKind), (Id(FakeDirectory.ComputersOuId), AdminErrorCodes.WrongKind), (Id(FakeDirectory.AllStaffListId), AdminErrorCodes.WrongKind), (Id(readOnlyControllers), AdminErrorCodes.ProtectedAccount),
                      (Id(Guid.NewGuid()), AdminErrorCodes.NotFound),
                  })
         {
@@ -302,7 +308,7 @@ public class AdminDelegationTests
         Assert.Equal(["Modify permissions", "Read and write telephoneNumber", "Reset Password", "Write Personal Information"], preview.Entries.Select(entry => string.Join(", ", entry.Rights)));
         Assert.All(preview.Entries, entry => Assert.Equal("Descendant user objects", entry.AppliesTo));
         Assert.Contains(preview.Warnings, warning => warning.Contains("Changing permissions", StringComparison.Ordinal));
-        foreach (var right in new[] { "read:unicodePwd", "read:msLAPS-Password", "read:msFVE-RecoveryPassword", "read:pwmResponseSet", "read:noSuchAttribute", "right:Personal-Information", "create:noSuchClass", "bogus" })
+        foreach (var right in new[] { "read:unicodePwd", "write:Private-Information", "read:msLAPS-Password", "read:msFVE-RecoveryPassword", "read:pwmResponseSet", "read:noSuchAttribute", "right:Personal-Information", "create:noSuchClass", "bogus" })
         {
             var refused = await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [], new AdminDelegationCustom("descendants", [right])));
             Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable, refused.ErrorCode);

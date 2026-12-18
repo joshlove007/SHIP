@@ -1241,7 +1241,7 @@ narrow that. None of it is offered in direct LDAP mode.
   deleting objects of a class, extended rights and validated writes). Every name is resolved against the forest's schema
   and extended rights; one that doesn't resolve refuses the task (for example LAPS when neither schema is there) instead
   of granting something else. Custom permissions never give rights on secrets (passwords, LAPS and BitLocker attributes,
-  `pwm*`, the security answers and authenticator attributes and everything the console never reads); the LAPS and
+  `pwm*`, the security answers and authenticator attributes and everything the console never reads, or a property set that includes one, such as Private Information); the LAPS and
   BitLocker tasks do that on purpose.
 - **Review, then apply.** The wizard shows exactly the entries it would add (each inherited by everything below the OU,
   or only by descendant objects of one class) and the ones already there. Risky choices come with warnings to confirm:
@@ -1256,7 +1256,7 @@ narrow that. None of it is offered in direct LDAP mode.
 - **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything Windows
   marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's rights so
   objects the admin can't see count too, is refused; protected accounts inside are mentioned, since AdminSDHolder keeps
-  them from inheriting. SHIP never gives permissions to krbtgt, domain controllers, guests or anonymous.
+  them from inheriting. SHIP never gives permissions to krbtgt, domain controllers or their groups (Domain Controllers, Read-only Domain Controllers, Enterprise Read-only Domain Controllers, Cloneable Domain Controllers, ENTERPRISE DOMAIN CONTROLLERS), guests, anonymous or distribution groups (which never get into anyone's token).
 - **Taking it back.** The Permissions tab lists what was delegated on the OU: its own allow entries that what's below
   inherits, for accounts that aren't admins, the system or part of how Windows works (CREATOR OWNER, SELF, ENTERPRISE
   DOMAIN CONTROLLERS and the like), grouped by account and named after the common task when every entry of one is there.

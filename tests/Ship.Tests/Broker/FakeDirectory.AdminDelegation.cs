@@ -17,6 +17,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
     public static readonly Guid MemberAttribute = new("bf9679c0-0de6-11d0-a285-00aa003049e2");
     public static readonly Guid ReplicationGetChangesAll = new("1131f6ad-9c07-11d1-f79f-00c04fc2dcd2");
     public static readonly Guid PersonalInformationSet = new("77b5b886-944a-11d1-aebd-0000f80367c1");
+    public static readonly Guid PrivateInformationSet = new("91e647de-d96f-4b70-9557-d63ff4f3ccd8");
 
     private readonly Dictionary<Guid, byte[]> _descriptors = [];
 
@@ -55,6 +56,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
             new("description", new("bf967950-0de6-11d0-a285-00aa003049e2")),
             new("servicePrincipalName", new("f3a64788-5306-11d1-a9c5-0000f80367c1")),
             new("unicodePwd", new("bf9679e1-0de6-11d0-a285-00aa003049e2")),
+            new("msPKIDPAPIMasterKeys", new("b3f93023-9239-4f7c-b99c-6745d87adbc2"), PrivateInformationSet),
             new("msFVE-RecoveryPassword", new("43061ac1-c8ad-4ccc-b785-2bfac20fc60a")),
             new("msFVE-KeyPackage", new("1fd55ea8-88a7-47dc-8129-0daa97186a54")),
             .. WithoutLaps ? Array.Empty<SchemaName>() :
@@ -71,6 +73,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
             new("DS-Replication-Get-Changes-All", "Replicating Directory Changes All", ReplicationGetChangesAll, 0x100),
             new("User-Account-Restrictions", "Account Restrictions", new("4c164200-20c0-11d0-a768-00aa006e0529"), 0x30),
             new("Personal-Information", "Personal Information", PersonalInformationSet, 0x30),
+            new("Private-Information", "Private Information", PrivateInformationSet, 0x30),
             new("Membership", "Group Membership", new("bc0ac240-79a9-11d0-9020-00c04fc2d4cf"), 0x30),
             new("Validated-DNS-Host-Name", "Validated write to DNS host name", new("72e39547-7b18-11d1-adef-00c04fd8d5cd"), 0x8),
             new("Validated-SPN", "Validated write to service principal name", new("f3a64788-5306-11d1-a9c5-0000f80367c1"), 0x8),
