@@ -228,7 +228,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
                 if (isLink)
                 {
                     encoded = Guid.TryParseExact(text.Trim(), "D", out var linked) && linked != Guid.Empty &&
-                              await actions.Objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(linked), ["objectGUID"], 1, cancellationToken) is { } entry
+                              await actions.Objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(linked), ["objectGUID"], 1, cancellationToken) is { } entry
                         ? entry.DistinguishedName
                         : null;
                     problem = encoded is null ? "That object doesn't exist, or you can't see it." : null;

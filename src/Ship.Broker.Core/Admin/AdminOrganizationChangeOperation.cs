@@ -39,7 +39,7 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
         }
 
         var plan = await sheets.PlanAsync(source, input.Changes, async id =>
-            await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null,
+            await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), ["objectGUID"], 1, cancellationToken) is { } entry ? entry.DistinguishedName : null,
             curated: true);
         if (plan.Refusal is { } refused)
         {

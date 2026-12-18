@@ -413,6 +413,27 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task Creating_copying_organization_edits_and_bulk_actions_never_reach_outside_the_domain_naming_context()
+    {
+        var (configuration, rootKey, _) = _directory.AddOtherNamingContexts();
+        var session = await SignInAsync();
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        var create = await SendAsync(AdminCreateOperations.Create, new AdminCreateRequest(session, AdminNewObjectKind.OrganizationalUnit, Id(configuration), "Inside", Ou: new AdminNewOu()));
+        var organization = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(ann), [new AdminAttributeEdit("manager", [], [Id(rootKey)])]));
+        var copy = await SendAsync(AdminLifecycleOperations.CopyUser, new AdminUserCopyRequest(session, Id(ann), Id(FakeDirectory.StaffOuId), "Carl Copy", "Carl", null, "Copy", null,
+            "carl.copy", "carl.copy@example.test", "Long-enough-1", true, false, false, [new AdminCopyField("manager", [Id(rootKey)])], []));
+        var bulk = (await SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.Disable, [Id(rootKey)]))).PayloadAs<AdminBulkPlan>()!;
+
+        Assert.Equal(AdminErrorCodes.NotFound, create.ErrorCode);
+        Assert.False(organization.Success);
+        Assert.Equal(AdminErrorCodes.InvalidValue, copy.ErrorCode);
+        Assert.Equal(AdminBulkItemState.Skip, Assert.Single(bulk.Items).State);
+        Assert.Empty(Modifies());
+        Assert.Empty(_directory.CreateCalls);
+    }
+
+    [Fact]
     public async Task Group_members_change_only_through_the_membership_checks()
     {
         var session = await SignInAsync();

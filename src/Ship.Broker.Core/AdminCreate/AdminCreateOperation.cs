@@ -78,7 +78,7 @@ public sealed partial class AdminCreateOperation(
             }
         }
 
-        var parent = await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(parentId), objects.Rules.Without(AdminCreateContainers.Attributes), AdminObjects.MaxValues, cancellationToken);
+        var parent = await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(parentId), objects.Rules.Without(AdminCreateContainers.Attributes), AdminObjects.MaxValues, cancellationToken);
         if (parent is null || AdminObjects.Id(parent) is null)
         {
             return Refuse(AdminErrorCodes.NotFound, "That container doesn't exist, or you can't see it.", "the container wasn't found");

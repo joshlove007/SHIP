@@ -36,7 +36,7 @@ public sealed class AdminCreateOptionsOperation(AdminObjectActions actions, Admi
         string? parentProblem = null;
         if (input.Parent is not null)
         {
-            var entry = await objects.Directory.ReadAsync(admin.Account, AdminTarget.Parse(input.Parent)!, objects.Rules.Without(AdminCreateContainers.Attributes), AdminObjects.MaxValues, cancellationToken);
+            var entry = await objects.ReadInDomainAsync(admin.Account, AdminTarget.Parse(input.Parent)!, objects.Rules.Without(AdminCreateContainers.Attributes), AdminObjects.MaxValues, cancellationToken);
             if (entry is null || AdminObjects.ToSummary(entry) is not { } summary)
             {
                 parentProblem = "That container doesn't exist, or you can't see it.";

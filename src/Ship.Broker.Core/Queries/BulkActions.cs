@@ -81,7 +81,7 @@ internal sealed partial class BulkActions(
             return await EvaluateAttributeAsync(admin, target, id, cancellationToken);
         }
 
-        if (await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(id), objects.Rules.Without(ReadAttributes), AdminObjects.MaxValues, cancellationToken) is not { } entry ||
+        if (await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), objects.Rules.Without(ReadAttributes), AdminObjects.MaxValues, cancellationToken) is not { } entry ||
             AdminObjects.ToSummary(entry) is not { } summary)
         {
             return Missing(id);

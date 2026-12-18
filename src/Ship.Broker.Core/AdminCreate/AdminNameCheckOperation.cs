@@ -76,7 +76,7 @@ public sealed class AdminNameCheckOperation(AdminObjectActions actions, AdminObj
 
         string? parentDn = null;
         if (name is not null && input.Parent is not null &&
-            await objects.Directory.ReadAsync(admin.Account, AdminTarget.Parse(input.Parent)!, ["objectGUID"], 1, cancellationToken) is { } parent)
+            await objects.ReadInDomainAsync(admin.Account, AdminTarget.Parse(input.Parent)!, ["objectGUID"], 1, cancellationToken) is { } parent)
         {
             parentDn = parent.DistinguishedName;
         }

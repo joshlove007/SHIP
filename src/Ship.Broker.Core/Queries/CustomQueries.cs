@@ -159,7 +159,7 @@ internal sealed class CustomQueries(AdminObjects objects)
                     var id = Guid.ParseExact(value!, "D");
                     if (!groupDns.TryGetValue(id, out var dn))
                     {
-                        if (await objects.Directory.ReadAsync(admin, AdminTarget.FromGuid(id), ["objectGUID", "objectClass"], AdminObjects.MaxValues, cancellationToken) is not { } entry ||
+                        if (await objects.ReadInDomainAsync(admin, AdminTarget.FromGuid(id), ["objectGUID", "objectClass"], AdminObjects.MaxValues, cancellationToken) is not { } entry ||
                             AdminObjectText.KindOf(entry.Texts("objectClass")) != AdminObjectKind.Group)
                         {
                             return (null, "A group in the query doesn't exist anymore, or you can't see it.");
