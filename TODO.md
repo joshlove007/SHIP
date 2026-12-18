@@ -40,7 +40,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       syntax (multi-valued, integers, large integers, booleans, timestamps as dates, DN pickers, binary as hex, SIDs and
       GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
-- [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
+- [~] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
 - [~] Verify a new recovery email with a code before saving it, in My profile and registration; notice to the old address
       (phone numbers wait for a text-message channel, B18)
 - [~] Import from PWM: question pool, recovery methods, registration OU, profile fields, mail, branding from PwmConfiguration.xml (preview, then saved through Settings; `import-pwm --dry-run` on the broker)
@@ -127,6 +127,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Recovery email confirmation: code mail arrives at the new address, otherMailbox written as the user (and with
       BrokerWritableAttributes), old-address notice, registration with a confirmed address
 - [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
+- [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
+      user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
+      values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
 
 ## Follow-ups
 

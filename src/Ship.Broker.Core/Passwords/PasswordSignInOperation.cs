@@ -1,14 +1,17 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Operations;
-using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Passwords;
 
-/// <summary><see cref="BrokerOperations.SignInWithPassword"/>: checks the password and issues a session ticket.</summary>
+/// <summary>
+/// <see cref="BrokerOperations.SignInWithPassword"/>: checks the password and issues a session ticket, or (when the account
+/// uses an authenticator app) a challenge for the code (<see cref="SignInSecondStep"/>).
+/// </summary>
 public sealed partial class PasswordSignInOperation(
-    CredentialGate gate, IAccountDirectory directory, SessionTicketService tickets, ILogger<PasswordSignInOperation> logger) : IBrokerOperation
+    CredentialGate gate, IAccountDirectory directory, SignInSecondStep secondStep, TimeProvider timeProvider, ILogger<PasswordSignInOperation> logger) : IBrokerOperation
 {
     public string Name => BrokerOperations.SignInWithPassword;
 
@@ -33,9 +36,14 @@ public sealed partial class PasswordSignInOperation(
         {
             case PasswordCheckOutcome.Valid:
                 gate.Succeeded(account);
-                var (ticket, expiresAt) = tickets.Issue(account, input.PortalSessionId, "password");
-                LogSignedIn(logger, account.SamAccountName);
-                return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary()));
+                var (response, signedIn) = await secondStep.FinishAsync(
+                    request, account, input.PortalSessionId, "password", timeProvider.GetUtcNow(), provenMfa: false, cancellationToken);
+                if (signedIn)
+                {
+                    LogSignedIn(logger, account.SamAccountName);
+                }
+
+                return response;
 
             case PasswordCheckOutcome.ChangeRequired:
                 gate.Succeeded(account);

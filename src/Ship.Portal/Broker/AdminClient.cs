@@ -118,6 +118,8 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
 
     public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), edits), cancellationToken);
+    public Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
     private static string Target(Guid id) => id.ToString("D");
 

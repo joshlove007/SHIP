@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
 /// "Check a user" on the Forgotten passwords settings: which recovery profile applies to a user with the saved settings, how
-/// they'd prove who they are, and whether they have what that needs (a recovery email, security answers).
+/// they'd prove who they are, and whether they have what that needs (a recovery email, security answers, an authenticator app).
 /// </summary>
 public sealed partial class RecoveryProfileCheckAction(
     IRecoveryDirectory directory, RecoveryProfiles profiles, RecoveryFlow flow, SecurityQuestions questions, ILogger<RecoveryProfileCheckAction> logger) : ISettingsAction
@@ -48,16 +48,19 @@ public sealed partial class RecoveryProfileCheckAction(
         var answers = questions.Policy.Enabled ? set?.Usable.Count ?? 0 : 0;
         var canUseEmail = flow.CanUseEmail(candidate, profile);
         var canUseQuestions = await flow.QuestionsAsync(candidate, profile, cancellationToken) is not null;
+        var canUseAuthenticator = await flow.HasAuthenticatorAsync(candidate, profile, cancellationToken);
         var methods = string.Join(" and ", new[]
         {
             Method(profile.EmailCode, "a code by email", null),
             Method(profile.SecurityQuestions, "security questions", string.Create(CultureInfo.InvariantCulture, $"{profile.CorrectAnswersRequired} right answers needed")),
+            Method(profile.Authenticator, "a code from an authenticator app", null),
         }.OfType<string>());
         var has =
             (string.IsNullOrWhiteSpace(candidate.RecoveryEmail) ? "No recovery email on file. " : "Has a recovery email. ") +
-            (answers == 0 ? "No security answers set up." : string.Create(CultureInfo.InvariantCulture, $"{answers} security answers set up."));
+            (answers == 0 ? "No security answers set up." : string.Create(CultureInfo.InvariantCulture, $"{answers} security answers set up.")) +
+            (profile.Authenticator == RecoveryMethodUse.Off ? string.Empty : canUseAuthenticator ? " Has an authenticator app." : " No authenticator app set up.");
                 // Done once they've proven everything they're able to: otherwise something the profile needs is missing.
-        var possible = profile.Next(canUseEmail, canUseQuestions, canUseEmail, canUseQuestions) == RecoveryStep.Done;
+        var possible = profile.Next(canUseEmail, canUseQuestions, canUseEmail, canUseQuestions, canUseAuthenticator, canUseAuthenticator) == RecoveryStep.Done;
         var summary = $"{name} uses the recovery profile '{profile.Name}': {(methods.Length == 0 ? "no methods" : methods)}. {has}" +
             (possible ? string.Empty : " As things stand, they can't complete recovery.");
         return new SettingsActionResult(possible, summary);

@@ -27,6 +27,12 @@ public static class AdminOperations
 
     /// <summary><see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes the user's security answers. Always needs a recent sign-in.</summary>
     public const string ClearQuestions = "admin.users.clearQuestions";
+
+    /// <summary>
+    /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes the user's authenticator app (and its recovery
+    /// codes), for example after a lost phone. Always needs a recent sign-in.
+    /// </summary>
+    public const string ResetAuthenticator = "admin.users.resetAuthenticator";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -137,6 +143,7 @@ public sealed record AdminGroupMembership(string Name, string DistinguishedName)
 /// <param name="IsProtected">adminCount=1: a member (or former member) of a protected group such as Domain Admins.</param>
 /// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
 /// <param name="SecurityQuestionsSet">Whether the user has security answers stored; null when security questions are off.</param>
+/// <param name="AuthenticatorSet">Whether the user has an authenticator app set up; null when authenticator apps are off.</param>
 public sealed record AdminUserDetails(
     AdminUserSummary Summary,
     string DistinguishedName,
@@ -159,4 +166,5 @@ public sealed record AdminUserDetails(
     DateTimeOffset? LastLogon,
     DateTimeOffset? Created,
     bool IsCritical,
-    bool? SecurityQuestionsSet = null);
+    bool? SecurityQuestionsSet = null,
+    bool? AuthenticatorSet = null);

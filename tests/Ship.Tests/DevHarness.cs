@@ -15,6 +15,8 @@ namespace Ship.Tests.Hosting;
 /// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
 /// attribute schema, and a "Big Group" with 2,500 members.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
+/// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
+/// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// </summary>
 public class DevHarness
 {
@@ -33,6 +35,7 @@ public class DevHarness
             ["Recovery:AllowedOus:1"] = "CN=Users,DC=example,DC=test",
             ["Recovery:EmailCode"] = "Optional",
             ["Recovery:SecurityQuestions"] = "Optional",
+            ["Recovery:Authenticator"] = "Optional",
             ["Recovery:Profiles:0:Name"] = "Administrators",
             ["Recovery:Profiles:0:Groups:0"] = "Domain Admins",
             ["Recovery:Profiles:0:AllowProtectedAccounts"] = "true",
@@ -47,6 +50,9 @@ public class DevHarness
             ["SecurityQuestions:Questions:2"] = "What was the name of your first school?",
             ["SecurityQuestions:Questions:3"] = "In what city were you born?",
             ["SecurityQuestions:Questions:4"] = "What was the make of your first car?",
+            // Authenticator apps: admins (josh.lovelace, dana.admin) set one up while signing in; jane.doe may in My profile.
+            ["Authenticator:Enabled"] = "true",
+            ["Authenticator:SignIn"] = "RequiredForAdmins",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
@@ -70,6 +76,7 @@ public class DevHarness
             {
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
             },
             factory: factory);
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.

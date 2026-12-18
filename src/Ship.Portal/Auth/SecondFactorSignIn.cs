@@ -1,0 +1,138 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
+using Ship.Channel;
+using Ship.Portal.Profile;
+
+namespace Ship.Portal.Auth;
+
+/// <summary>
+/// The second step of signing in: after the password (or Microsoft) checked out, the broker may want a code from the
+/// account's authenticator app, or have the account set one up first. The portal keeps the broker's challenge in a
+/// short-lived encrypted cookie, asks for the code on <see cref="CodePath"/> (or <see cref="SetupPath"/>), and posts it to
+/// <see cref="PostPath"/>; only the broker's answer to that creates the session.
+/// </summary>
+internal static class SecondFactorSignIn
+{
+    public const string CodePath = "/signin/code";
+    public const string SetupPath = "/signin/setup";
+    public const string RecoveryCodesPath = "/signin/recovery-codes";
+    public const string PostPath = "/auth/signin/code";
+
+    internal const string PendingCookie = "ship.signin2";
+    private const string ProtectorPurpose = "Ship.Portal.SecondFactor.v1";
+    private static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>A sign-in waiting for its second step, as the portal remembers it between pages.</summary>
+    internal sealed record Pending(string Challenge, string PortalSessionId, string ReturnUrl, bool Setup)
+    {
+        public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
+    }
+
+    public static void MapShipSecondFactor(this WebApplication app) => app.MapPost(PostPath, VerifyAsync);
+
+    /// <summary>
+    /// Ends a sign-in the broker answered: a finished one creates the session (and shows new recovery codes once), one that
+    /// needs a code goes to the code or set-up page.
+    /// </summary>
+    public static async Task<IResult> FinishAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string returnUrl)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(signIn);
+        if (signIn.SecondFactor is { } challenge)
+        {
+            var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+            lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
+            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired);
+            var cookie = CookieOptions(context);
+            cookie.MaxAge = lifetime;
+            context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
+            return Results.LocalRedirect(challenge.SetupRequired ? SetupPath : CodePath);
+        }
+
+        context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+        if (string.IsNullOrEmpty(signIn.Ticket))
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.BrokerError, returnUrl));
+        }
+
+        await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId);
+        if (signIn.RecoveryCodes is { Count: > 0 } codes)
+        {
+            context.RequestServices.GetRequiredService<RecoveryCodeHandoff>().Hold(portalSessionId, codes);
+            return Results.LocalRedirect($"{RecoveryCodesPath}?returnUrl={Uri.EscapeDataString(returnUrl)}");
+        }
+
+        return Results.LocalRedirect(returnUrl);
+    }
+
+    /// <summary>The sign-in waiting for a code in this browser, or null when there is none (or it expired).</summary>
+    public static Pending? ReadPending(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (context.Request.Cookies[PendingCookie] is not { Length: > 0 } value)
+        {
+            return null;
+        }
+
+        try
+        {
+            var pending = JsonSerializer.Deserialize<Pending>(Protector(context).Unprotect(value));
+            return pending is { Challenge.Length: > 0, PortalSessionId.Length: > 0 }
+                ? pending with { ReturnUrl = ShipAuthentication.SafeReturnUrl(pending.ReturnUrl) }
+                : null;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    public static string PageWithError(bool setup, string error) => $"{(setup ? SetupPath : CodePath)}?error={Uri.EscapeDataString(error)}";
+
+    private static async Task<IResult> VerifyAsync(
+        [FromForm] string? code, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter)
+    {
+        if (ReadPending(context) is not { } pending)
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired, "/"));
+        }
+
+        if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
+        {
+            return Results.LocalRedirect(PageWithError(pending.Setup, BrokerErrorCodes.Throttled));
+        }
+
+        if (string.IsNullOrWhiteSpace(code) || code.Length > 64)
+        {
+            return Results.LocalRedirect(PageWithError(pending.Setup, "missing"));
+        }
+
+        var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.RequestAborted);
+        if (result.Value is { } signIn)
+        {
+            return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl);
+        }
+
+        if (result.ErrorCode is AuthenticatorErrorCodes.ChallengeExpired or AuthenticatorErrorCodes.Unavailable)
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, pending.ReturnUrl));
+        }
+
+        return Results.LocalRedirect(PageWithError(pending.Setup, result.ErrorCode ?? BrokerErrorCodes.BrokerError));
+    }
+
+    private static ITimeLimitedDataProtector Protector(HttpContext context) =>
+        context.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(ProtectorPurpose).ToTimeLimitedDataProtector();
+
+    private static CookieOptions CookieOptions(HttpContext context) => new()
+    {
+        Path = "/",
+        HttpOnly = true,
+        Secure = context.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        IsEssential = true,
+    };
+}

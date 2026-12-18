@@ -7,6 +7,7 @@
 @inject BrokerClient Broker
 @inject ProfileEditingClient Profiles
 @inject QuestionsClient Questions
+@inject AuthenticatorClient Authenticators
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
@@ -150,7 +151,14 @@ else
             </MudItem>
         }
 
-        <MudItem xs="12" md="@(QuestionsStatus?.Enabled == true ? 6 : 12)">
+        @if (AuthenticatorStatus is { Enabled: true } authenticator)
+        {
+            <MudItem xs="12" md="6">
+                <AuthenticatorCard Status="authenticator" StatusChanged="status => AuthenticatorStatus = status" User="_user" />
+            </MudItem>
+        }
+
+        <MudItem xs="12" md="@GroupsWidth">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
                 @if (Profile.Groups.Count == 0)
@@ -192,6 +200,13 @@ else
     // The user's security questions (never the answers); null when the broker can't say.
     [PersistentState]
     public SecurityQuestionsStatus? QuestionsStatus { get; set; }
+
+    // The user's authenticator app (never the secret); null when the broker can't say.
+    [PersistentState]
+    public AuthenticatorStatus? AuthenticatorStatus { get; set; }
+
+    // Half width when it shares its row with an odd card out above.
+    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
 
     private string? _error;
     private ClaimsPrincipal _user = new();
@@ -291,6 +306,7 @@ else
         {
             EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
             QuestionsStatus = (await Questions.GetMineAsync(_user, CancellationToken.None)).Value;
+            AuthenticatorStatus = (await Authenticators.GetMineAsync(_user, CancellationToken.None)).Value;
         }
     }
 

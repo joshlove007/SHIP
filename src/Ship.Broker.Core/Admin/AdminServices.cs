@@ -33,6 +33,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminComputerSetEnabledOperation>();
         services.AddSingleton<IBrokerOperation, AdminAttributesOperation>();
         services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
+        services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }

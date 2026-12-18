@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <PackageReference Include="MudBlazor" />
+    <!-- QR codes for setting up authenticator apps, drawn on the server so no image or secret goes to another site. -->
+    <PackageReference Include="QRCoder" />
   </ItemGroup>
 
   <ItemGroup>

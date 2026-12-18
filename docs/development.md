@@ -34,6 +34,7 @@ Ship.Broker.Core/
   Entra/           sign-in with Microsoft Entra ID: token checks, signing keys, account matching
   Registration/    self-registration
   Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
+  Authenticator/   authenticator apps (TOTP): formats (PWM's and SHIP's), storage, setting one up, the second sign-in step
   Recovery/        forgotten passwords and recovery profiles
   Profile/         reading and editing your own profile and photo
   ContactVerification/  confirming a new recovery email with a code (My profile and self-registration)
@@ -107,7 +108,7 @@ Never log passwords, codes, tokens or attribute values.
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, the broker installer 3100 to 3199 and the PWM import 8100 to 8199.
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199 and the PWM import 8100 to 8199.
 
 ## Settings
 

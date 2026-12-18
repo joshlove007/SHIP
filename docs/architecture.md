@@ -47,10 +47,10 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 
 | Flow | Proof the broker checks | Acts as |
 |---|---|---|
-| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, nonce, `onprem_sid`; see below) | n/a, the broker issues a signed session ticket |
+| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, nonce, `onprem_sid`; see below), then a code from the account's authenticator app when the policy asks for one | n/a, the broker issues a signed session ticket |
 | Change own password | Session ticket + current password | the user |
 | Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the broker (LocalSystem on the DC), limited by that list |
-| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, and/or security answers the broker checks against peppered hashes it keeps | the broker (LocalSystem on the DC), limited by policy: only accounts in the configured OUs, never built-in accounts, and protected accounts only through a recovery profile that names them |
+| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, security answers the broker checks against peppered hashes it keeps, and/or a code from the account's authenticator app, whose secret only the broker can read | the broker (LocalSystem on the DC), limited by policy: only accounts in the configured OUs, never built-in accounts, and protected accounts only through a recovery profile that names them |
 | New user registration | Optional email verification and optional admin approval (both configurable) | the broker (LocalSystem on the DC), limited by policy: plain users in the registration OU only |
 | Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (a password, or an Entra sign-in whose `auth_time` is recent) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
 | People search | Session ticket | the user, via S4U impersonation, so people only see what AD lets them read; the policy narrows which people and attributes are shown |

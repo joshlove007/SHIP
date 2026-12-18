@@ -1,4 +1,4 @@
-@* Status at a glance: account state, lockout, password, security questions and protection. *@
+@* Status at a glance: account state, lockout, password, security questions, authenticator app and protection. *@
 
 <div class="ship-chips">
     @foreach (var chip in Chips)
@@ -51,6 +51,13 @@
                 yield return questionsSet
                     ? new("Questions set", Color.Success, Icons.Material.Outlined.Quiz, "Can reset a forgotten password with security questions, if a recovery profile allows it.")
                     : new("Questions not set", Color.Default, Icons.Material.Outlined.Quiz, "Hasn't set up security questions.");
+            }
+
+            if (Details?.AuthenticatorSet is { } authenticatorSet)
+            {
+                yield return authenticatorSet
+                    ? new("Authenticator set", Color.Success, Icons.Material.Outlined.PhonelinkLock, "Has an authenticator app for signing in and, if a recovery profile allows it, password recovery.")
+                    : new("No authenticator", Color.Default, Icons.Material.Outlined.PhonelinkLock, "Hasn't set up an authenticator app.");
             }
 
             if (Summary.IsProtected)

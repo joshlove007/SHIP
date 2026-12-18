@@ -53,6 +53,11 @@ else
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
                                Disabled="@(!CanAct || _busy)" OnClick="ClearQuestionsAsync">Clear security questions</MudButton>
                 }
+                @if (user.AuthenticatorSet == true)
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PhonelinkLock"
+                               Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
+                }
             </div>
         </div>
 
@@ -316,6 +321,21 @@ else
 
         await RunAsync(user.Summary.Id, principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
             $"{user.Summary.DisplayName}'s security questions were cleared.");
+    }
+
+    private async Task ResetAuthenticatorAsync()
+    {
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
+            await Dialogs.ShowMessageBoxAsync(
+                "Reset authenticator app?",
+                $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
+                yesText: "Reset", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None),
+            $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
 
     private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)

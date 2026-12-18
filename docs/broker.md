@@ -170,7 +170,7 @@ How Settings is protected:
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console, people search, Entra sign-in) stay off until you turn them on.
+  (registration, recovery, the admin console, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
   else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]` or `{}` inside the array) is refused
   rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
@@ -223,6 +223,12 @@ Here is a complete example with every section. Copy the parts you need:
     "QuestionsToAsk": 2,
     "Storage": "DirectoryAttribute",
     "Attribute": "pwmResponseSet"
+  },
+  "Authenticator": {
+    "Enabled": true,
+    "SignIn": "RequiredForAdmins",
+    "EnrollmentDeadline": "2027-03-31",
+    "Storage": "BrokerFiles"
   },
   "Mail": {
     "Host": "mail.example.com",
@@ -289,8 +295,9 @@ Here is a complete example with every section. Copy the parts you need:
 
 Users enter their username, prove who they are, and choose a new password. How they prove it is decided by **recovery
 profiles**: a code the broker emails to the account's recovery email (the `otherMailbox` attribute), [security
-questions](#securityquestions-security-questions), or both. Out of the box there are no profiles and everyone uses the
-settings at the top of the section: an emailed code, never for protected accounts. That's how recovery has always worked.
+questions](#securityquestions-security-questions), a code from their [authenticator app](#authenticator-authenticator-apps),
+or a combination. Out of the box there are no profiles and everyone uses the settings at the top of the section: an
+emailed code, never for protected accounts. That's how recovery has always worked.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -299,13 +306,14 @@ settings at the top of the section: an emailed code, never for protected account
 | `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
 | `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
 | `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
-| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones. With no required method at least one is always needed |
+| `Authenticator` | `Off` | For everyone no profile matches: a code from an authenticator app (or a recovery code), `Off`, `Optional` or `Required`. Needs `Authenticator:Enabled` |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 3). With no required method at least one is always needed |
 | `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
 | `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
 
 Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `SecurityQuestions`,
-`MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
+`Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
 
 | Profile setting | Default | Meaning |
 |---|---|---|
@@ -352,7 +360,7 @@ How it's protected:
 - **No account discovery.** Asking to start always gets the same answer after the same time, whether or not the account
   exists, may use recovery, has a recovery email or answers, and whichever profile it matches. The address is never shown,
   not even masked. The answer only says what the policy as a whole offers (whether any profile uses email codes, whether
-  any can start with questions), never anything about the account.
+  any can start with questions, whether any takes authenticator codes), never anything about the account.
 - **Questions without telling who has them.** When a profile lets an account start with questions (its `EmailCode` isn't
   `Required`), asking for the questions always returns `SecurityQuestions:QuestionsToAsk` questions after the same time:
   the account's own when it can use them, otherwise decoys from the admin's list, picked with a key only the broker has
@@ -381,17 +389,23 @@ How it's protected:
   try is reserved before the answers are checked, so parallel requests can't get around the limit. The recovery email, if
   there is one, is told once when a pause starts. This budget is separate from sign-in. A profile always needs at least
   one right answer, whatever `CorrectAnswersRequired` says.
+- **Authenticator codes:** the portal offers "Use my authenticator app" to everyone when any profile takes it, and every
+  refusal (unknown account, a profile without it, none set up, a wrong or used code, paused) gets the same answer after
+  the same time (event 1215 says which). A code can be given before or after the emailed code; it never shows the
+  account's questions on its own when the profile requires the emailed code. Recovery codes count too, once each. Wrong
+  codes count against the account's own recovery budget (`Authenticator:MaxWrongCodes`), separate from sign-in, so
+  strangers trying codes here can't lock the owner out of signing in.
 - **Reset:** a satisfied profile gives the portal a reset token that works once, for 10 minutes, only in the browser
   session that proved it and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes,
   and each visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor
   limit for password attempts (shared with sign-in and password changes).
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
   complexity and history rules apply.
-- Without mail, recovery still works for profiles that can be satisfied with security questions alone.
+- Without mail, recovery still works for profiles that can be satisfied with security questions or an authenticator app alone.
 - **Directory errors look like any other refusal.** If looking up the account, the groups the profiles name, or the
-  stored answers fails, the request gets the same answer after the same time as an ineligible account (decoy questions,
-  no code), and events 6012, 6115 or 6116 record it. A failed group lookup refuses recovery rather than falling through
-  to another profile that might ask for less.
+  stored answers or authenticator fails, the request gets the same answer after the same time as an ineligible account
+  (decoy questions, no code), and events 6012, 6115, 6116 or 1219 record it. A failed group lookup refuses recovery rather
+  than falling through to another profile that might ask for less.
 
 ### SecurityQuestions: security questions
 
@@ -463,6 +477,98 @@ says whether the pepper exists on this DC and when it was created.
 
 **Admins** see a "Questions set" or "Questions not set" chip on a user's page in the admin console, and can clear a user's
 answers there (with a recent sign-in), for example when they forgot them.
+
+### Authenticator: authenticator apps
+
+Users set up an authenticator app (Microsoft Authenticator, Google Authenticator, 2FAS, a password manager: anything that
+does time-based codes, RFC 6238) in **My profile** by scanning a QR code, or typing the key, and entering a code to
+confirm. They get one-time **recovery codes** with it, for when their phone is lost. The policy decides whether signing in
+asks for a code, and [recovery profiles](#recovery-forgotten-passwords) decide whether a code can reset a forgotten
+password (`Authenticator` on the profile).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Lets users set up an authenticator app, and turns on everything below |
+| `SignIn` | `Optional` | Who signing in asks for a code: `Off` (never; authenticators are only for recovery), `Optional` (everyone who has set one up), `RequiredForAdmins` (and admins must set one up), `RequiredForEveryone` (everyone must) |
+| `EnrollmentDeadline` | none | When one is required: until the end of this day (UTC, written `2027-03-31`), people without one still sign in with their password and are reminded on Home and in My profile; after it they set one up while signing in. Without a deadline they set it up at their next sign-in |
+| `TrustEntraMfa` | `true` | Doesn't ask again after Sign in with Microsoft when the token shows Microsoft already asked for a second factor (`amr` contains `mfa`) |
+| `SaveMaxSignInAge` | `00:15:00` | Setting one up, removing it and new recovery codes need a sign-in at most this old |
+| `Issuer` | `SHIP` | The name the app shows next to the codes |
+| `RecoveryCodes` | `10` | Recovery codes created with each authenticator (0 to 20; 0 turns them off) |
+| `MaxWrongCodes` | `5` | Wrong codes per account before codes are refused for `LockoutDuration`. Sign-in and recovery count separately |
+| `LockoutDuration` | `00:15:00` | How long codes are refused after too many wrong ones |
+| `Storage` | `BrokerFiles` | `BrokerFiles`: encrypted files on this DC. `DirectoryAttribute`: an attribute on the user |
+| `Attribute` | `pwmOtpSecret` | The attribute for `DirectoryAttribute` (PWM's, so authenticators set up in PWM keep working). Users must not be able to write it themselves (see below) |
+| `PwmFormat` | `false` | With `DirectoryAttribute`: writes PWM's own format, so PWM can keep using authenticators set up in SHIP. The secret is then stored unencrypted |
+
+"Admins" for `RequiredForAdmins` are members of `Admin:Group` and protected accounts (`adminCount=1`, or a member of a
+protected group such as Domain Admins, nested included). If that can't be worked out, the account counts as an admin
+(event 1217).
+
+**Signing in.** After the password (or Microsoft) checks out, the broker doesn't issue a session yet: it hands the portal
+a challenge, bound to that browser session and valid for 10 minutes, and the portal asks for the code. Only a right code
+turns it into a session. When one is required and the account has none (after the deadline), the same page shows a QR
+code to set one up, and the sign-in finishes with the first code from it; the recovery codes are shown once afterwards.
+Each challenge allows 5 wrong codes, and the account `MaxWrongCodes` per `LockoutDuration`, after which right codes are
+refused too (event 1207). A stored authenticator that can't be read, a store that can't be reached, or (with
+`DirectoryAttribute`) an account that could change its own attribute refuses the sign-in (events 1208, 1218, 1212): it
+never quietly skips the code. Signing in again for an action that needs a recent sign-in asks for
+a code again.
+
+How it's protected:
+
+- **Each code works once.** A code (and any earlier one) can't be used again for that account, at sign-in or in recovery,
+  even within its 90 seconds. Codes from one step either side of now are accepted, for phones whose clock is a little off.
+  The record of used codes is kept in memory, so a broker restart reopens at most that 90-second window.
+- **Recovery codes** are ten characters (about 50 bits), stored only as keyed hashes, and each is marked used in the store
+  before it counts. Changes to one account's authenticator are made one at a time, each from what's stored at that
+  moment, so codes used at the same time (or while new ones are made) can't undo each other.
+- **The secret never leaves the broker after set-up.** The portal sees it only while it's being set up (the QR code is drawn
+  on the portal, nothing is sent to another site), and never again; admins can't read it either.
+- **Where it's kept.** `BrokerFiles` keeps each user's authenticator in `C:\ProgramData\SHIP Broker\authenticators\<SID>.bin`,
+  encrypted with DPAPI for this machine (plus SHIP's own entropy) and readable only by SYSTEM and Administrators, around a
+  value whose secret is encrypted again (AES-256-GCM) with the broker's own key, `authenticator-key.bin`, which is bound to
+  the user's SID. `DirectoryAttribute` stores that same inner value (`shipotp1#...`) in the attribute, so someone who can
+  read the attribute learns nothing they can use, and copying it onto another account doesn't work. Neither is
+  replicated: if the key or the files are lost (a rebuilt DC, or the folder discarded as untrusted, event 3001),
+  authenticators saved by SHIP stop working, people who must use one are refused at sign-in (event 1208), and an admin
+  resets them. **Check the authenticator key** in Settings says whether the key exists and since when.
+- **Changes need a recent sign-in** (`SaveMaxSignInAge`), so a session left open on a shared computer can't add someone
+  else's phone. A required authenticator can't be removed in My profile, only replaced.
+- **Admins** see an "Authenticator set" or "No authenticator" chip on a user's page in the admin console and can reset it
+  (with a recent sign-in, as the admin, event 7001), for example after a lost phone. The user then sets up a new one in My
+  profile, or while signing in when one is required.
+
+**PWM compatibility.** SHIP reads `pwmOtpSecret` the way PWM does (`AbstractOtpOperator.decomposeOtpAttribute`): PWM's JSON
+(`OTPUserRecord`), an `otpauth://` URL, PAM text (the google-authenticator file format) or a bare base32 secret, all for
+time-based codes (HMAC-SHA1, 6 digits, 30 seconds, as PWM). PWM's recovery codes keep working too: PWM stores them as
+`hashCount` rounds of the `hashMethod` digest (SHA1 and 1000 by default) over the salt followed by the code, in base64, and
+SHIP checks them the same way and marks them used in PWM's format. Without `PwmFormat`, an authenticator from PWM keeps
+working in SHIP, and setting one up again (or new recovery codes) stores it in SHIP's encrypted format, which PWM can't
+read. With `PwmFormat`, SHIP writes PWM's JSON (the secret in base32, recovery codes hashed like PWM with a new 32-character
+salt), so PWM can still use it; turn it off once PWM is gone. Recovery codes are hashed exactly as SHIP shows them
+(`abcde-fghij`), since PWM compares what is typed; SHIP accepts them with or without the dash. Counter-based (HOTP)
+records and values PWM encrypted with its own key (`otp.secret.encrypt`) can't be read. Because SHIP can't tell such a
+second factor from none, users with one can't sign in while signing in asks for codes (`SignIn` isn't `Off`), whether or
+not one is required for them, until an admin resets them (event 1208 names each). Before you switch a directory PWM used
+to `DirectoryAttribute`, check that PWM didn't encrypt `pwmOtpSecret`, or clear those values first.
+
+**Make the attribute confidential** when you use `DirectoryAttribute` (and always while PWM's plain format is in it), the
+same way as `pwmResponseSet` above: `Set-ADObject "CN=pwmOtpSecret,$schema" -Replace @{ searchFlags = 129 }`.
+
+**Users must not be able to write the attribute.** Anyone with a user's password could otherwise bind to LDAP as them and
+clear the attribute (so signing in stops asking for a code) or put in a secret of their own. So the broker writes a user's
+authenticator itself, only on their own entry and only after SHIP checked them (a recent sign-in and a code from the new
+secret, or a recovery code), and admins resetting one use their own rights. Before a sign-in that can ask for codes
+(`SignIn` isn't `Off`), the broker checks, as the user, whether Active Directory lets them write the attribute
+(`allowedAttributesEffective`); if it does, the sign-in is refused (event 1212) until you remove that permission. Password
+recovery trusts SHIP's own format without that check, since it can't be made without the broker's key; an authenticator
+still in PWM's format is only used for recovery after the same check passes. That check is a logon as the user, which
+Windows refuses for a locked-out account, so such a user can't recover with an authenticator still in PWM's format
+(event 1219) until they set it up again in SHIP. PWM's setup usually gives users (SELF) write
+access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
+with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
+`dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
 
 ### Mail: sending codes and notices
 
@@ -774,6 +880,28 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
 | 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
 | 1107 | Warning | At startup: `EntraSignIn` is turned on but its settings can't be used (for example name matching without `AllowedGroups`), so it stays off |
+| **1200s** | | **Authenticator apps** |
+| 1200 | Information | A password (or Microsoft) sign-in checked out and now waits for a code from the authenticator app, or for one to be set up |
+| 1201 | Information | A sign-in finished with a code from the authenticator app |
+| 1202 | Warning | A sign-in's code was refused, with the reason (wrong, already used, paused, expired or from another browser session, the stored authenticator can't be used) |
+| 1203 | Information | A user set up an authenticator app in My profile, with where and in which format it's stored |
+| 1204 | Information | A user removed their authenticator app |
+| 1205 | Information | A user created new recovery codes |
+| 1206 | Warning | Setting up, removing or new recovery codes refused, with the reason (old sign-in, wrong code, required by the policy, the store refused) |
+| 1207 | Warning | Codes for an account are paused after too many wrong ones, at sign-in or during recovery |
+| 1208 | Error | An account's stored authenticator can't be used (damaged, an unknown or encrypted PWM value, or the authenticator key doesn't fit); an admin can reset it |
+| 1209 | Information | A sign-in finished with a recovery code, with how many are left |
+| 1210 | Information | Someone who must use an authenticator signed in without one, before `EnrollmentDeadline` |
+| 1211 | Information | A user set up an authenticator app while signing in, because the policy requires one |
+| 1212 | Error | An account's authenticator wasn't trusted because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace or clear it: the sign-in was refused, or recovery didn't use one in PWM's format. Remove that permission |
+| 1213 | Warning | Active Directory refused writing the authenticator attribute, with its result code |
+| 1214 | Information | A code from the authenticator app was accepted during password recovery, with the profile |
+| 1215 | Warning | A code from the authenticator app was refused during password recovery, with the reason (wrong or used code, none set up, profile without it, paused, unknown or ineligible account) |
+| 1216 | Warning | An admin couldn't reset a user's authenticator because the store refused |
+| 1217 | Error | Whether an account is an admin who must use an authenticator couldn't be worked out, so it was treated as one |
+| 1218 | Error | Reading an account's authenticator at sign-in failed, so the sign-in was refused |
+| 1219 | Error | Reading an account's authenticator during recovery failed, so it was treated as not set up |
+| 1220 | Error | The admin console couldn't read whether a user has an authenticator app |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -916,6 +1044,10 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
   codes that confirm a new recovery email, 5102 or 5112 (why none was sent) and 5103 or 5113 (the mail server refused).
 - **Users say their security answers don't work**: look for event 6102 (why they were refused), 6110 (whether they were
   shown their own questions or decoys, and why) and 6108 (answers SHIP can't read, such as PWM's bcrypt format).
+- **Codes from the authenticator app don't work**: almost always the phone's clock (codes are accepted one 30-second step
+  either side of the DC's time, so check the DC's time too). Event 1202 or 1215 says why a code was refused, 1207 that codes
+  are paused for a while, and 1208 that the stored authenticator can't be read (for example a PWM value encrypted with
+  PWM's key, or a lost `authenticator-key.bin`). An admin can reset the user's authenticator in the admin console.
 - **Sign in with Microsoft fails**: event 1104 means the DC can't reach `login.microsoftonline.com`; 1103 usually means a
   wrong `TenantId` or `ClientId` or a DC clock that's off; 1102 *no AD account matches its on-premises SID* means the
   `onprem_sid` optional claim is missing from the app registration or the user isn't synced. [entra.md](entra.md#troubleshooting)

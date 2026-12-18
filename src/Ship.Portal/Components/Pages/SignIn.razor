@@ -98,7 +98,7 @@
     // Microsoft ask again too, so the sign-in time is fresh.
     private string EntraStartUrl =>
         $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(ReturnUrl)}" +
-        (Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
+        (Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
 
     private string? Message => Error switch
     {
@@ -107,7 +107,9 @@
         BrokerErrorCodes.Throttled => "Too many attempts. Wait a few minutes and try again.",
         BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
         BrokerErrorCodes.InvalidSession => "Your session has ended. Please sign in again.",
-        AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired => "For your security, sign in again to continue.",
+        AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired => "For your security, sign in again to continue.",
+        AuthenticatorErrorCodes.ChallengeExpired => "That sign-in took too long or had too many wrong codes. Sign in again.",
+        AuthenticatorErrorCodes.Unavailable => "Signing in needs your authenticator app, but SHIP can't check it right now. Try again in a moment, or ask your administrator to reset it.",
         "missing" => "Enter your username and password.",
         EntraErrorCodes.Disabled => "Sign in with Microsoft isn't available right now. Use your username and password.",
         EntraErrorCodes.InvalidToken => "Your Microsoft sign-in couldn't be verified. Try again.",

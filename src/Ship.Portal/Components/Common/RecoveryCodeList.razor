@@ -1,0 +1,29 @@
+@* Recovery codes, shown once: a numbered list that reads well aloud, plus a download as a text file. *@
+
+<ol class="ship-recovery-codes" aria-label="Recovery codes">
+    @foreach (var recoveryCode in Codes)
+    {
+        <li><code>@recoveryCode</code></li>
+    }
+</ol>
+<div class="ship-form-actions">
+    <MudButton Href="@DownloadUrl" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+               UserAttributes="@(new Dictionary<string, object?> { ["download"] = "recovery-codes.txt" })">Download</MudButton>
+    @if (OnCopy.HasDelegate)
+    {
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="() => OnCopy.InvokeAsync(Text)">Copy</MudButton>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Codes { get; set; } = [];
+
+    /// <summary>Shown only where a copy button can work (an interactive page).</summary>
+    [Parameter]
+    public EventCallback<string> OnCopy { get; set; }
+
+    private string Text => "Recovery codes. Each one works once, instead of a code from your authenticator app.\n\n" + string.Join("\n", Codes) + "\n";
+
+    private string DownloadUrl => "data:text/plain;charset=utf-8," + Uri.EscapeDataString(Text);
+}

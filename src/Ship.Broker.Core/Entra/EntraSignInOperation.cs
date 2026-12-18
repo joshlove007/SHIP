@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.Recovery;
@@ -21,7 +22,7 @@ public sealed partial class EntraSignInOperation(
     IAccountDirectory accounts,
     IEntraDirectory directory,
     SignInThrottle throttle,
-    SessionTicketService tickets,
+    SignInSecondStep secondStep,
     IAdminDirectory adminDirectory,
     IOptionsMonitor<EntraSignInPolicy> policy,
     IOptionsMonitor<AdminPolicy> adminPolicy,
@@ -127,9 +128,15 @@ public sealed partial class EntraSignInOperation(
         }
 
         throttle.Reset(account.Sid);
-        var (ticket, expiresAt) = tickets.Issue(account, input.PortalSessionId, EntraSignIn.Method, identity.AuthenticatedAt);
-        LogSignedIn(logger, account.SamAccountName, matchedBy);
-        return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary()));
+        var provenMfa = identity.AuthenticationMethods.Contains(MfaMethod, StringComparer.OrdinalIgnoreCase);
+        var (response, signedIn) = await secondStep.FinishAsync(
+            request, account, input.PortalSessionId, EntraSignIn.Method, identity.AuthenticatedAt, provenMfa, cancellationToken);
+        if (signedIn)
+        {
+            LogSignedIn(logger, account.SamAccountName, matchedBy);
+        }
+
+        return response;
     }
 
     private async Task<(DirectoryAccount? Account, string MatchedBy, bool ByName)> FindAccountAsync(
