@@ -1,0 +1,123 @@
+using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.Admin;
+
+/// <summary>
+/// The shared path of every change to groups, computers and attributes: admin check, target lookup as the admin, the
+/// critical-object, protected-account and recent sign-in rules, and one audit event for each outcome. The events name the
+/// admin, the action, the object and (for attribute changes) the attribute names, never values.
+/// </summary>
+public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects objects, ILogger<AdminObjectActions> logger)
+{
+    public AdminGate Gate => gate;
+
+    /// <summary>The admin and the target, once every shared rule passed; otherwise the refusal to send back.</summary>
+    public sealed record Entered(AdminSession? Admin, AdminObjectState? Target, BrokerResponse? Refusal);
+
+    /// <summary>
+    /// Checks the session, reads the target as the admin and applies the shared rules: SHIP never changes critical objects,
+    /// changes to protected accounts can be turned off and need a recent sign-in, and so does anything
+    /// <paramref name="needsRecentSignIn"/>.
+    /// </summary>
+    public async Task<Entered> EnterAsync(
+        BrokerRequest request, SessionRequest? session, AdminTarget target, string action, bool needsRecentSignIn, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(target);
+        var (admin, refusal) = await gate.EnterAsync(request, session, cancellationToken);
+        if (admin is null)
+        {
+            return new Entered(null, null, refusal);
+        }
+
+        if (await objects.ReadAsync(admin.Account, target, cancellationToken) is not { } state)
+        {
+            LogRefused(logger, admin.Account.SamAccountName, action, target.ToString(), "no such object, or not visible to the admin");
+            return new Entered(admin, null, NotFound(request));
+        }
+
+        return new Entered(admin, state, Check(request, admin, state, action, needsRecentSignIn));
+    }
+
+    /// <summary>The shared rules for one object the change touches (the target, or a group or member along the way); null when they pass.</summary>
+    public BrokerResponse? Check(BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        if (state.Details.IsCritical)
+        {
+            return Refuse(request, admin, action, state, AdminErrorCodes.ProtectedAccount,
+                "SHIP never changes this object. It's critical to the domain (for example krbtgt, a domain controller or a system container).", "critical object");
+        }
+
+        var isProtected = state.Details.Summary.IsProtected;
+        if (isProtected && !gate.Policy.AllowProtectedAccounts)
+        {
+            return Refuse(request, admin, action, state, AdminErrorCodes.ProtectedAccount,
+                "Changes to protected accounts and groups (such as Domain Admins) are turned off on this broker.",
+                "protected object (adminCount=1) and the policy doesn't allow it");
+        }
+
+        return (needsRecentSignIn || isProtected) && !gate.HasRecentSignIn(admin)
+            ? Refuse(request, admin, action, state, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
+                admin.Ticket.SignedInAt is { } signedIn
+                    ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
+                    : "the session's sign-in time is unknown (Entra didn't send auth_time), so it doesn't count as recent")
+            : null;
+    }
+
+    public BrokerResponse Refuse(BrokerRequest request, AdminSession admin, string action, AdminObjectState state, string code, string message, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        LogRefused(logger, admin.Account.SamAccountName, action, state.Label, reason);
+        return BrokerResponse.Fail(request.Id, code, message);
+    }
+
+    public void Done(AdminSession admin, string action, AdminObjectState state)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        LogDone(logger, admin.Account.SamAccountName, action, state.Label);
+    }
+
+    /// <summary>The response for a change that didn't go through, logged as a refusal.</summary>
+    public BrokerResponse Failed(BrokerRequest request, AdminSession admin, string action, AdminObjectState state, AdminChangeOutcome outcome) => outcome switch
+    {
+        AdminChangeOutcome.NotFound => Refuse(request, admin, action, state, AdminErrorCodes.NotFound, "That object doesn't exist anymore, or you can't see it.", "the object disappeared before the change"),
+        AdminChangeOutcome.AccessDenied => Refuse(request, admin, action, state, AdminErrorCodes.AccessDenied, "Active Directory says you don't have permission to do that.", "Active Directory denied access"),
+        AdminChangeOutcome.Conflict => Refuse(request, admin, action, state, AdminErrorCodes.ChangedMeanwhile, "It changed since you opened it. Reload and try again.", "the object changed meanwhile"),
+        AdminChangeOutcome.ValueRejected => Refuse(request, admin, action, state, AdminErrorCodes.ValueRejected,
+            "Active Directory refused a value. Check it fits what the attribute expects.", "Active Directory refused a value"),
+        _ => Refuse(request, admin, action, state, BrokerErrorCodes.BrokerError, "The directory couldn't make the change. The broker's event log has the details.", "the directory reported an error"),
+    };
+
+    /// <summary>Runs the directory change, logging a refusal (and passing the exception on) when the call itself fails.</summary>
+    public async Task<AdminChangeOutcome> ApplyAsync(AdminSession admin, string action, AdminObjectState state, Func<Task<AdminChangeOutcome>> change)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(change);
+        try
+        {
+            return await change();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogRefused(logger, admin.Account.SamAccountName, action, state.Label, "the directory call failed: " + ex.GetType().Name);
+            throw;
+        }
+    }
+
+    internal static BrokerResponse NotFound(BrokerRequest request) =>
+        BrokerResponse.Fail(request.Id, AdminErrorCodes.NotFound, "That object doesn't exist, or you can't see it.");
+
+    [LoggerMessage(EventId = 7101, Level = LogLevel.Information, Message = "Admin {Admin}: {Action} on {Target} succeeded.")]
+    private static partial void LogDone(ILogger logger, string admin, string action, string target);
+
+    [LoggerMessage(EventId = 7102, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} on {Target} refused: {Reason}.")]
+    private static partial void LogRefused(ILogger logger, string admin, string action, string target, string reason);
+}
