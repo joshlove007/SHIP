@@ -77,6 +77,21 @@ public class WinRmHttpTransportTests
     }
 
     [Fact]
+    public async Task A_stray_connection_to_the_test_server_doesnt_change_what_the_transport_meets()
+    {
+        // Under a full parallel run another test can connect to this listener's port by chance (it was free a moment ago).
+        await using var server = new LoopbackWinRm(new FakeNtlm(acceptsPassword: false), (_, _) => throw new InvalidOperationException("Not signed in"));
+        using var stray = new TcpClient();
+        await stray.ConnectAsync(IPAddress.Loopback, server.Port, TestContext.Current.CancellationToken);
+        await using var transport = server.Transport(useHttps: false, new FakeNtlm());
+
+        var failure = await Assert.ThrowsAsync<WinRmException>(() => transport.SendAsync(Soap, TestContext.Current.CancellationToken));
+
+        Assert.Equal(WinRmFailure.SignInRefused, failure.Failure);
+        Assert.Equal(1, server.Connections);
+    }
+
+    [Fact]
     public async Task When_the_DC_closes_the_connection_the_next_message_signs_in_on_a_new_one()
     {
         await using var server = new LoopbackWinRm(new FakeNtlm(), (_, security) => LoopbackWinRm.Response.Encrypted(security, Answer) with { Close = true });
@@ -215,7 +230,9 @@ public class WinRmHttpTransportTests
 
     /// <summary>
     /// A WinRM endpoint on 127.0.0.1: Negotiate sign-in per connection, then <c>handle</c> for every signed-in request.
-    /// Only enough HTTP for the transport under test.
+    /// Only enough HTTP for the transport under test. Other tests (the channel's, which pick a free port, release it and
+    /// connect to it later) can reach this listener by chance, so only connections that send a request count, and the
+    /// security under test goes to the first one that signs in, not to whichever connected first.
     /// </summary>
     private sealed class LoopbackWinRm : IAsyncDisposable
     {
@@ -224,6 +241,8 @@ public class WinRmHttpTransportTests
         private readonly Func<Request, IServerSecurity, Response> _handle;
         private readonly CancellationTokenSource _stop = new();
         private readonly Task _accepting;
+        private int _connections;
+        private int _securityTaken;
 
         public LoopbackWinRm(IServerSecurity security, Func<Request, IServerSecurity, Response> handle)
         {
@@ -233,7 +252,9 @@ public class WinRmHttpTransportTests
             _accepting = AcceptAsync();
         }
 
-        public int Connections { get; private set; }
+        public int Connections => Volatile.Read(ref _connections);
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
         /// <summary>The body length of each request that carried an Authorization header.</summary>
         public List<int> SignInBodyLengths { get; } = [];
@@ -273,7 +294,6 @@ public class WinRmHttpTransportTests
                 while (true)
                 {
                     var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                    Connections++;
                     _ = ServeAsync(client);
                 }
             }
@@ -286,14 +306,22 @@ public class WinRmHttpTransportTests
         {
             using var _ = client;
             var stream = client.GetStream();
-            var security = Connections == 1 ? _security : new FakeNtlm();
+            IServerSecurity? security = null;
+            var counted = false;
             try
             {
                 while (await ReadRequestAsync(stream) is { } request)
                 {
+                    if (!counted)
+                    {
+                        counted = true;
+                        Interlocked.Increment(ref _connections);
+                    }
+
                     Response response;
                     if (request.Authorization is { } authorization)
                     {
+                        security ??= Interlocked.Exchange(ref _securityTaken, 1) == 0 ? _security : new FakeNtlm();
                         SignInBodyLengths.Add(request.Body.Length);
                         var reply = security.Accept(Convert.FromBase64String(authorization["Negotiate ".Length..]), out var refused);
                         response = refused ? new Response(401, null, [])
@@ -303,7 +331,7 @@ public class WinRmHttpTransportTests
                     }
                     else
                     {
-                        response = security.IsAuthenticated ? _handle(request, security) : new Response(401, null, [], Authenticate: "Negotiate");
+                        response = security is { IsAuthenticated: true } signedIn ? _handle(request, signedIn) : new Response(401, null, [], Authenticate: "Negotiate");
                     }
 
                     await WriteResponseAsync(stream, response);
