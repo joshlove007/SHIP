@@ -70,6 +70,9 @@ Every feature file in `src/Ship.Broker` works the same way:
   (event 2006) and the portal shows a generic error.
 - Use the shared helpers in `ActiveDirectory.cs` (`FindUserByLogin`, `FindUserBySid`, `PasswordState`, `UnicodePwd`,
   `Replace`, `Text`, `FileTime`) rather than writing your own, and clear password bytes when you're done with them.
+- Attribute lists that build on another file's list (`[.. AccountAttributes, ...]`) must be properties built on first use
+  (`private static string[] X => field ??= [...]`): static field initializers in different partial files run in no
+  guaranteed order.
 - Keep it thin. No decisions here: what may be done, to whom, is decided in Ship.Broker.Core where it can be tested.
 
 ## Logging
