@@ -345,6 +345,13 @@ Here is a complete example with every section. Copy the parts you need:
     "ReadOnlyAttributes": [],
     "HiddenAttributes": []
   },
+  "AdminTemplates": {
+    "Templates": [
+      { "Name": "Staff", "Kind": "User", "DefaultOu": "OU=People,DC=example,DC=com", "UpnSuffix": "example.com",
+        "Attributes": [ { "Attribute": "company", "Value": "Example Ltd" } ], "Groups": [ "Staff" ] },
+      { "Name": "Team group", "Kind": "Group", "DefaultOu": "OU=Groups,DC=example,DC=com", "GroupScope": "Universal" }
+    ]
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
