@@ -1,4 +1,4 @@
-@* Status at a glance: account state, lockout, password and protection. *@
+@* Status at a glance: account state, lockout, password, security questions and protection. *@
 
 <div class="ship-chips">
     @foreach (var chip in Chips)
@@ -44,6 +44,13 @@
             if (Details is { } details && PasswordChip(details) is { } password)
             {
                 yield return password;
+            }
+
+            if (Details?.SecurityQuestionsSet is { } questionsSet)
+            {
+                yield return questionsSet
+                    ? new("Questions set", Color.Success, Icons.Material.Outlined.Quiz, "Can reset a forgotten password with security questions, if a recovery profile allows it.")
+                    : new("Questions not set", Color.Default, Icons.Material.Outlined.Quiz, "Hasn't set up security questions.");
             }
 
             if (Summary.IsProtected)

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -8,11 +9,11 @@ namespace Ship.Broker.Core.Admin;
 /// The shared path of every change: admin check, target lookup (as the admin), the protected-account and recent sign-in
 /// rules, the change itself, and one audit event for the outcome.
 /// </summary>
-public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directory, ILogger<AdminActions> logger)
+public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, ILogger<AdminActions> logger)
 {
     public delegate (string Code, string Message, string Reason)? Check(AdminSession admin, AdminUserDetails user);
 
-    public delegate Task<AdminChangeOutcome> Change(AdminSession admin, Guid user, CancellationToken cancellationToken);
+    public delegate Task<AdminChangeOutcome> Change(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken);
 
     public async Task<BrokerResponse> RunAsync(
         BrokerRequest request, SessionRequest? session, string? targetText, string action, bool alwaysNeedsRecentSignIn, Check? check, Change change,
@@ -32,7 +33,7 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         }
 
         var name = admin.Account.SamAccountName;
-        if (await ReadAsync(directory, admin, target, cancellationToken) is not { } user)
+        if (await ReadUserAsync(admin, target, cancellationToken) is not { } user)
         {
             LogRefused(logger, name, action, target.ToString(), "no such user, or not visible to the admin");
             return NotFound(request);
@@ -71,7 +72,7 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         AdminChangeOutcome outcome;
         try
         {
-            outcome = await change(admin, user.Summary.Id, cancellationToken);
+            outcome = await change(admin, user, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -83,7 +84,7 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         {
             case AdminChangeOutcome.Done:
                 LogDone(logger, name, action, label);
-                return BrokerResponse.Ok(request.Id, await ReadAsync(directory, admin, target, cancellationToken) ?? user);
+                return BrokerResponse.Ok(request.Id, await ReadUserAsync(admin, target, cancellationToken) ?? user);
             case AdminChangeOutcome.NotFound:
                 LogRefused(logger, name, action, label, "the user disappeared before the change");
                 return NotFound(request);
@@ -101,11 +102,47 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         }
     }
 
-    /// <summary>Reads the target as the admin, marking accounts SHIP never changes.</summary>
-    internal static async Task<AdminUserDetails?> ReadAsync(IAdminDirectory directory, AdminSession admin, AdminTarget target, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads the target as the admin, marking accounts SHIP never changes and, when security questions are on, whether the
+    /// user has answers stored. That one flag is read with the broker's rights, since the answers' attribute is usually
+    /// confidential; the answers themselves never leave the broker.
+    /// </summary>
+    public async Task<AdminUserDetails?> ReadUserAsync(AdminSession admin, AdminTarget target, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(target);
         var user = await directory.GetUserAsync(admin.Account, target, cancellationToken);
-        return user is null ? null : user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
+        if (user is null)
+        {
+            return null;
+        }
+
+        user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
+        if (!questions.Policy.Enabled)
+        {
+            return user;
+        }
+
+        try
+        {
+            var (set, _) = await questions.ReadAsync(ToAccount(user), cancellationToken);
+            return user with { SecurityQuestionsSet = set?.Usable.Count > 0 };
+        }
+#pragma warning disable CA1031 // The flag is a nicety; the details page must still load if the store can't be read.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogQuestionsUnreadable(logger, ex, user.Summary.SamAccountName);
+            return user;
+        }
+    }
+
+    /// <summary>The target as the directory account the rest of the broker works with.</summary>
+    public static DirectoryAccount ToAccount(AdminUserDetails user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        var summary = user.Summary;
+        return new DirectoryAccount(summary.Sid, summary.SamAccountName, summary.UserPrincipalName, summary.DisplayName, user.DistinguishedName, summary.Enabled);
     }
 
     internal static BrokerResponse NotFound(BrokerRequest request) =>
@@ -116,6 +153,9 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
 
     [LoggerMessage(EventId = 7002, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} for {Target} refused: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string admin, string action, string target, string reason);
+
+    [LoggerMessage(EventId = 6112, Level = LogLevel.Error, Message = "Couldn't read whether {Account} has security answers stored.")]
+    private static partial void LogQuestionsUnreadable(ILogger logger, Exception exception, string account);
 
     [LoggerMessage(EventId = 7004, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} for {Target} only partly applied: the password was reset, the rest wasn't.")]
     private static partial void LogPartial(ILogger logger, string admin, string action, string target);

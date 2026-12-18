@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -15,7 +16,7 @@ public class AdminTests
     private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["SecurityQuestions:Enabled"] = "true" };
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs);
@@ -261,5 +262,44 @@ public class AdminTests
     public void Container_paths_read_like_aduc(string distinguishedName, string expected)
     {
         Assert.Equal(expected, AdminDirectoryText.ContainerPath(distinguishedName));
+    }
+
+    [Fact]
+    public async Task Admins_see_whether_a_user_has_answers_and_can_clear_them_with_a_recent_sign_in()
+    {
+        var ann = FakeDirectory.Ann.Summary;
+        _directory.Responses[ann.Sid] = ShipResponseSet.Create([("Q one", true, "answer one")], true, _time.GetUtcNow(), new FixedPepper(1), TestBroker.AnswerHashIterations);
+        var admin = await SignInAsync();
+
+        var details = (await SendAsync(AdminOperations.GetUser, new AdminUserRequest(admin, ann.Sid))).PayloadAs<AdminUserDetails>()!;
+        Assert.True(details.SecurityQuestionsSet);
+
+        var cleared = await SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(admin, ann.Sid));
+
+        Assert.True(cleared.Success, cleared.ErrorMessage);
+        Assert.False(cleared.PayloadAs<AdminUserDetails>()!.SecurityQuestionsSet);
+        Assert.False(_directory.Responses.ContainsKey(ann.Sid));
+        Assert.Equal(["ann.example pwmResponseSet by josh.lovelace as User"], _directory.ResponseWrites);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("clear security questions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Clearing_answers_needs_a_recent_sign_in_and_never_falls_back_to_the_broker()
+    {
+        var ann = FakeDirectory.Ann.Summary;
+        _directory.Responses[ann.Sid] = ShipResponseSet.Create([("Q one", true, "answer one")], true, _time.GetUtcNow(), new FixedPepper(1), TestBroker.AnswerHashIterations);
+        var admin = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var stale = await SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(admin, ann.Sid));
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+
+        _directory.AdminsMayWriteResponses = false;
+        admin = await SignInAsync();
+        var denied = await SendAsync(AdminOperations.ClearQuestions, new AdminUserRequest(admin, ann.Sid));
+
+        Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
+        Assert.True(_directory.Responses.ContainsKey(ann.Sid));
+        Assert.DoesNotContain(_directory.ResponseWrites, write => write.EndsWith("as Broker", StringComparison.Ordinal));
     }
 }

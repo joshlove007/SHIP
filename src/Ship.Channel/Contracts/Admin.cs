@@ -24,6 +24,9 @@ public static class AdminOperations
 
     /// <summary><see cref="AdminSetEnabledRequest"/> → <see cref="AdminUserDetails"/>.</summary>
     public const string SetEnabled = "admin.users.setEnabled";
+
+    /// <summary><see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes the user's security answers. Always needs a recent sign-in.</summary>
+    public const string ClearQuestions = "admin.users.clearQuestions";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -112,6 +115,7 @@ public sealed record AdminGroupMembership(string Name, string DistinguishedName)
 /// <summary>A user's details as the admin can read them.</summary>
 /// <param name="IsProtected">adminCount=1: a member (or former member) of a protected group such as Domain Admins.</param>
 /// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
+/// <param name="SecurityQuestionsSet">Whether the user has security answers stored; null when security questions are off.</param>
 public sealed record AdminUserDetails(
     AdminUserSummary Summary,
     string DistinguishedName,
@@ -133,4 +137,5 @@ public sealed record AdminUserDetails(
     DateTimeOffset? LockedOutSince,
     DateTimeOffset? LastLogon,
     DateTimeOffset? Created,
-    bool IsCritical);
+    bool IsCritical,
+    bool? SecurityQuestionsSet = null);
