@@ -238,21 +238,26 @@ public class QueriesTests
     [Fact]
     public async Task Results_are_counted_after_filtering_and_stop_at_the_most_a_query_looks_at()
     {
-        _policy["Queries:MaxResults"] = "100";
+        _policy["Queries:MaxResults"] = "120";
         _directory.AddBigGroup(150);
         var session = await SignInAsync();
         var members = Users(new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member"));
 
         var first = (await RunCustomAsync(session, members, page: 1)).PayloadAs<AdminQueryResult>()!;
+        var last = (await RunCustomAsync(session, members, page: 2)).PayloadAs<AdminQueryResult>()!;
         var all = (await RunCustomAsync(session, members, all: true)).PayloadAs<AdminQueryResult>()!;
-        var beyond = await RunCustomAsync(session, members, page: 2);
+        var beyond = await RunCustomAsync(session, members, page: 3);
+        var overflow = await RunCustomAsync(session, members, page: int.MaxValue);
 
         Assert.True(first.Truncated);
-        Assert.Equal(100, first.Total);
+        Assert.Equal(120, first.Total);
         Assert.Equal(50, first.Rows.Count);
-        Assert.Equal(100, all.Rows.Count);
-        Assert.Equal(100, _directory.QuerySearches[0].MaxEntries);
+        Assert.Equal(20, last.Rows.Count);
+        Assert.Equal(120, all.Rows.Count);
+        Assert.Equal(120, _directory.QuerySearches[0].MaxEntries);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, beyond.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, overflow.ErrorCode);
+        Assert.Equal(3, _directory.QuerySearches.Count);
     }
 
     [Fact]
@@ -401,6 +406,7 @@ public class QueriesTests
         Assert.Empty(Modifies());
         _time.Advance(BulkPlans.Lifetime);
         Assert.Equal(AdminQueryErrorCodes.PlanExpired, (await SendAsync(AdminQueryOperations.BulkFinish, new AdminBulkFinishRequest(session, plan.PlanId!.Value))).ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7364 && record.Message.Contains("expired before it was applied", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -486,9 +492,12 @@ public class QueriesTests
 
         Assert.Equal(AdminErrorCodes.NotEditable, (await PreviewAsync(session, AdminBulkAction.SetAttribute, [Ann], attribute: "description", value: "x")).ErrorCode);
 
-        _broker = null;
-        _policy["Queries:BulkAttributes:0"] = "userAccountControl";
-        await TestBroker.RefusedForBrokenRulesAsync(async () => await PreviewAsync(await SignInAsync(), AdminBulkAction.Disable, [Ann]));
+        foreach (var attribute in new[] { "userAccountControl", "userPrincipalName", "otherMailbox" })
+        {
+            _broker = null;
+            _policy["Queries:BulkAttributes:0"] = attribute;
+            await TestBroker.RefusedForBrokenRulesAsync(async () => await PreviewAsync(await SignInAsync(), AdminBulkAction.Disable, [Ann]));
+        }
     }
 
     [Fact]

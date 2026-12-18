@@ -25,10 +25,14 @@ public sealed class QueriesPolicy : IValidatableObject
 {
     public const string SectionName = "Queries";
 
-    /// <summary>Attributes a bulk action never sets, on top of what the attribute editor never writes: links and what could lock an account out.</summary>
+    /// <summary>
+    /// Attributes a bulk action never sets, on top of what the attribute editor never writes: links, what signs an account in
+    /// or could lock it out, and the recovery email, which would send many accounts' password resets elsewhere at once.
+    /// </summary>
     private static readonly HashSet<string> NeverBulk = new(StringComparer.OrdinalIgnoreCase)
     {
         "member", "memberOf", "accountExpires", "userWorkstations", "logonHours", "lockoutTime", "pwdLastSet", "managedBy", "manager",
+        "userPrincipalName", "homeDirectory", "homeDrive", "profilePath", Ship.Channel.ProfileAttributes.RecoveryEmail,
     };
 
     /// <summary>Shows the Queries page in the admin console. Default: on.</summary>
@@ -59,7 +63,7 @@ public sealed class QueriesPolicy : IValidatableObject
     /// Attributes (lDAPDisplayName) the "Set an attribute" bulk action may write, as text. The All attributes tab's rules
     /// apply too (read-only and hidden attributes, permissions). Default: description, title, department, company and office.
     /// </summary>
-    [Display(Name = "Attributes bulk actions may set", Description = "Text attributes only. Attributes that change how an account signs in (account flags, delegation, service principal names, logon hours and the like) can't be listed.", GroupName = "Bulk actions", Order = 50)]
+    [Display(Name = "Attributes bulk actions may set", Description = "Text attributes only. Attributes that change how an account signs in (sign-in name, account flags, delegation, service principal names, logon hours and the like) and the recovery email can't be listed.", GroupName = "Bulk actions", Order = 50)]
     [SettingEditor(SettingEditor.LdapAttribute)]
     [MaxLength(50)]
     public IReadOnlyList<string> BulkAttributes { get; set; } = ["description", "title", "department", "company", "physicalDeliveryOfficeName"];

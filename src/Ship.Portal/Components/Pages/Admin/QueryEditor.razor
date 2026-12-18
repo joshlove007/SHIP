@@ -383,11 +383,13 @@ else
         _saving = true;
         _saveError = null;
         var editing = Id;
+        var version = _draftVersion;
         try
         {
             var user = await GetUserAsync();
             var result = await QueryCalls.SaveAsync(user, editing, _name.Trim(), _description?.Trim(), _shared, definition, CancellationToken.None);
-            if (editing != Id)
+            // The page moved on (even back to the same query, which loads a new draft): this answer is for a draft no longer shown.
+            if (editing != Id || version != _draftVersion)
             {
                 return;
             }

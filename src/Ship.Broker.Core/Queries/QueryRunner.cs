@@ -32,7 +32,8 @@ internal sealed partial class QueryRunner(
             return refusal;
         }
 
-        if (!all && (long)(input.Page + 1) * pageSize > policy!.MaxResults)
+        // A page starting past the most a query looks at can't have results (and keeps page * size far from overflowing).
+        if (!all && (long)input.Page * pageSize >= policy!.MaxResults)
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -135,7 +136,7 @@ internal sealed partial class QueryRunner(
             return new AdminQueryResult(query.Title, columns, rows, 0, rows.Count, rows.Count, found.More);
         }
 
-        return new AdminQueryResult(query.Title, columns, [.. rows.Skip(page * pageSize).Take(pageSize)], page, pageSize, rows.Count, found.More);
+        return new AdminQueryResult(query.Title, columns, [.. rows.Skip((int)Math.Min((long)page * pageSize, int.MaxValue)).Take(pageSize)], page, pageSize, rows.Count, found.More);
     }
 
     private static bool IsValid(AdminQueryRunRequest input) =>

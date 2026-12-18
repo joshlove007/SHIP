@@ -189,6 +189,7 @@
     private bool _stopRequested;
     private bool _changed;
     private string? _error;
+    private string? _sessionError;
 
     private string Title => _step == Step.Choose || _plan is null ? $"Change {Targets.Count} selected" : _plan.Description;
 
@@ -340,12 +341,19 @@
                 var result = await QueryCalls.ApplyAsync(Principal, planId, chunk, CancellationToken.None);
                 if (result.Value is not { } applied)
                 {
-                    if (CloseForSession(result.ErrorCode))
+                    // Show what was applied before handing a session problem (such as a sign-in that's no longer recent) to the page.
+                    if (IsSessionError(result.ErrorCode))
                     {
-                        return;
+                        _sessionError = result.ErrorCode;
+                        _error = result.ErrorCode == AdminErrorCodes.ReauthenticationRequired
+                            ? "Your sign-in is no longer recent enough to go on. What was applied is listed below; sign in again to change the rest."
+                            : "Your session ended. What was applied is listed below.";
+                    }
+                    else
+                    {
+                        _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
                     }
 
-                    _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
                     break;
                 }
 
@@ -385,7 +393,7 @@
         Dialog.Close(DialogResult.Ok(new Outcome(_changed, null)));
     }
 
-    private void Close() => Dialog.Close(DialogResult.Ok(new Outcome(_changed, null)));
+    private void Close() => Dialog.Close(DialogResult.Ok(new Outcome(_changed, _sessionError)));
 
     // A previewed plan that won't be applied is closed on the broker, which writes its summary.
     private async Task ReleaseAsync()
@@ -406,10 +414,13 @@
         _plan = null;
     }
 
+    private static bool IsSessionError(string? errorCode) =>
+        errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled;
+
     /// <summary>Hands an ended session, a needed re-sign-in or lost admin rights to the results page. True when it closed.</summary>
     private bool CloseForSession(string? errorCode)
     {
-        if (errorCode is not (BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled))
+        if (!IsSessionError(errorCode))
         {
             return false;
         }

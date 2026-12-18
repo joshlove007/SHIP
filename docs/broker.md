@@ -823,7 +823,7 @@ It's on whenever the console is (it needs the broker: direct LDAP mode doesn't o
 | `MaxResults` | `5000` | The most objects one query looks at (100 to 20,000). When more match, the results stop there and say so |
 | `AllowBulkActions` | `true` | Lets admins change many objects at once from query results |
 | `MaxBulkObjects` | `500` | The most objects one bulk action changes (1 to 1,000), counted once duplicates are gone |
-| `BulkAttributes` | `description`, `title`, `department`, `company`, `physicalDeliveryOfficeName` | Attributes the "Set an attribute" action may write, as text. Attributes SHIP never edits, secrets, links (`member`, `manager`, `managedBy`) and anything that changes how an account signs in (account flags, delegation, SPNs, `accountExpires`, `logonHours`, `userWorkstations`, `lockoutTime`, `pwdLastSet` and the attributes that need a recent sign-in in the All attributes tab) are refused |
+| `BulkAttributes` | `description`, `title`, `department`, `company`, `physicalDeliveryOfficeName` | Attributes the "Set an attribute" action may write, as text. Attributes SHIP never edits, secrets, links (`member`, `manager`, `managedBy`), the recovery email (`otherMailbox`, which would send many accounts' password resets elsewhere at once) and anything that changes how an account signs in (`userPrincipalName`, account flags, delegation, SPNs, `accountExpires`, `logonHours`, `userWorkstations`, `lockoutTime`, `pwdLastSet`, home folder and profile paths, and the attributes that need a recent sign-in in the All attributes tab) are refused |
 
 **Queries.** The built-in pack covers locked-out users, disabled users, passwords expiring within N days (using each
 account's own password policy, `msDS-UserPasswordExpiryTimeComputed`, or the domain's maximum age where that can't be read),
@@ -1223,7 +1223,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7361 | Information | A bulk action changed an object: the action (attribute names, never values), the object and the plan |
 | 7362 | Warning | A bulk action skipped an object when applying it, with why (for example it became protected after the preview) |
 | 7363 | Warning | A bulk action failed on an object, with why (Active Directory denied access, it changed meanwhile, the value was refused) |
-| 7364 | Information | A bulk plan ended (applied, stopped, replaced by a newer preview, or expired), with how many objects changed, were already that way, were skipped, failed and weren't applied |
+| 7364 | Information | A bulk plan ended (applied, stopped, replaced by a newer preview, expired, or still open when the broker stopped), with how many objects changed, were already that way, were skipped, failed and weren't applied |
 | 7365 | Warning | A bulk request was refused as a whole, with the reason (bulk actions off, no recent sign-in, too many objects, the plan expired, the group or OU can't be used, an attribute that isn't allowed) |
 | 7366 | Error | A bulk action failed on an object with an error, including the exception; the other objects went on |
 | **8000s** | | **Settings (policy changes)** |

@@ -7,9 +7,10 @@ namespace Ship.Broker.Core.Queries;
 /// <summary>
 /// The bulk plans previews created, kept in memory until they're applied, stopped or expire. A plan belongs to the admin who
 /// previewed it, so applying always follows a preview of the same action by the same admin. Every plan ends with one summary
-/// event (7364): applied, stopped, replaced by a newer preview, or expired.
+/// event (7364): applied, stopped, replaced by a newer preview, expired (noticed on the next bulk request), or still open when
+/// the broker stops.
 /// </summary>
-internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkPlans> logger)
+internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkPlans> logger) : IDisposable
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(30);
 
@@ -31,12 +32,7 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
         BulkPlan? plan = null;
         lock (_gate)
         {
-            foreach (var expired in _plans.Values.Where(open => open.Expires <= now && !open.IsApplying).ToList())
-            {
-                _plans.Remove(expired.Id);
-                ended.Add((expired, "expired before it was applied"));
-            }
-
+            ended.AddRange(RemoveExpired(now));
             var mine = _plans.Values.Where(open => SameAdmin(open, admin) && !open.IsApplying).OrderBy(open => open.Created).ToList();
             foreach (var replaced in mine.Take(Math.Max(0, mine.Count - (MaxPerAdmin - 1))))
             {
@@ -63,10 +59,21 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
     public BulkPlan? Find(Guid id, AdminSession admin)
     {
         ArgumentNullException.ThrowIfNull(admin);
+        var now = timeProvider.GetUtcNow();
+        List<(BulkPlan Plan, string How)> ended;
+        BulkPlan? found;
         lock (_gate)
         {
-            return _plans.TryGetValue(id, out var plan) && SameAdmin(plan, admin) && plan.Expires > timeProvider.GetUtcNow() ? plan : null;
+            ended = RemoveExpired(now);
+            found = _plans.TryGetValue(id, out var plan) && SameAdmin(plan, admin) && plan.Expires > now ? plan : null;
         }
+
+        foreach (var (old, how) in ended)
+        {
+            LogSummary(old, how);
+        }
+
+        return found;
     }
 
     /// <summary>Closes a plan and writes its summary event.</summary>
@@ -79,6 +86,34 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
         }
 
         return LogSummary(plan, how);
+    }
+
+    /// <summary>Plans still open when the broker stops get their summary too.</summary>
+    public void Dispose()
+    {
+        List<BulkPlan> open;
+        lock (_gate)
+        {
+            open = [.. _plans.Values];
+            _plans.Clear();
+        }
+
+        foreach (var plan in open)
+        {
+            LogSummary(plan, "was still open when the broker stopped");
+        }
+    }
+
+    // Plans being applied right now are left alone; the next request after that sees them.
+    private List<(BulkPlan Plan, string How)> RemoveExpired(DateTimeOffset now)
+    {
+        var expired = _plans.Values.Where(open => open.Expires <= now && !open.IsApplying).ToList();
+        foreach (var plan in expired)
+        {
+            _plans.Remove(plan.Id);
+        }
+
+        return [.. expired.Select(plan => (plan, "expired before it was applied"))];
     }
 
     private static bool SameAdmin(BulkPlan plan, AdminSession admin) => string.Equals(plan.AdminSid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
