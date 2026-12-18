@@ -2343,3 +2343,19 @@ img.ship-avatar {
   margin: 0;
   padding-left: 1.25rem;
 }
+
+/* Deleted objects: the search box and the type filter side by side, stacked on narrow screens. */
+.ship-deleted-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+
+.ship-deleted-filters .ship-deleted-query {
+  flex: 1 1 16rem;
+}
+
+.ship-deleted-filters .ship-deleted-kind {
+  flex: 0 1 12rem;
+}

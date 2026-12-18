@@ -1,0 +1,435 @@
+@page "/admin/deleted"
+@implements IDisposable
+
+<ShipPageTitle Text="Deleted objects · Directory admin" />
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Deleted objects</MudText>
+    <MudText Class="mud-text-secondary">
+        Users, groups, computers, contacts and OUs that were deleted, from the AD Recycle Bin. A restored object comes back
+        exactly as it was: its attributes, groups, SID and password.
+    </MudText>
+</div>
+
+@if (Status is not { } status)
+{
+    @if (_statusError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_statusError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Checking the AD Recycle Bin…</MudText>
+        </MudStack>
+    }
+}
+else if (status.Enabled != true)
+{
+    <MudPaper Outlined="true" Class="pa-6 ship-recycle-off">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">
+            @(status.Enabled == false ? "The AD Recycle Bin is off" : "SHIP can't tell whether the AD Recycle Bin is on")
+        </MudText>
+        @if (status.Enabled is null)
+        {
+            <MudText Class="mb-3">
+                SHIP couldn't read the forest's settings, so it doesn't list or restore deleted objects.
+                If the Recycle Bin is on, check that your account can read the Configuration partition, then try again.
+            </MudText>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="ReloadAsync" Class="mb-4">Try again</MudButton>
+        }
+        <MudText Class="mb-3">
+            With the Recycle Bin on, a deleted user, group, computer, contact or OU keeps its attributes, group memberships, SID and
+            password for a while (180 days in new forests), so it can be restored exactly as it was. Without it, deleting is for good:
+            re-creating an object gives it a new SID, and its memberships and permissions are gone.
+        </MudText>
+        <MudText Class="mb-2">
+            To turn it on, an Enterprise Admin runs this in PowerShell with the Active Directory module. The forest functional level
+            must be Windows Server 2008 R2 or later. It can't be turned off again, and objects deleted before it's on can't be restored.
+        </MudText>
+        <CommandBlock Command="@EnableCommand(status.Forest)" />
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-3">SHIP never turns it on itself. Come back to this page once it's on.</MudText>
+    </MudPaper>
+}
+else
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
+        @(status.RestorableDays is { } days
+            ? $"Deleted objects can be restored for {Days(days)} after they're deleted. After that they're recycled and can't come back."
+            : "Deleted objects can be restored for a limited time after they're deleted (the forest's deleted object lifetime). After that they're recycled and can't come back.")
+        @if (!status.RestoreAllowed)
+        {
+            <span> Restoring is turned off in the broker policy, so this list is read-only.</span>
+        }
+    </MudAlert>
+
+    <MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
+        <div class="ship-deleted-filters">
+            <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Class="ship-deleted-query"
+                          Placeholder="Search by name or username" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                          UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search deleted objects by name or username", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+            <MudSelect T="AdminDeletedFilter" Value="Filter" ValueChanged="OnFilterChanged" Label="Type" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Class="ship-deleted-kind">
+                @foreach (var (value, label) in Filters)
+                {
+                    <MudSelectItem Value="value">@label</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+    </MudPaper>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">
+            @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+
+    <MudTable T="AdminDeletedObject" Items="@(Results?.Items ?? [])" Outlined="true" Elevation="0" Loading="_loading" Breakpoint="Breakpoint.Sm"
+              Class="ship-admin-table" RowsPerPage="AdminDeletedSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+        <HeaderContent>
+            <MudTh>Name</MudTh>
+            <MudTh>Deleted</MudTh>
+            <MudTh>Was in</MudTh>
+            <MudTh>Status</MudTh>
+            <MudTh><span class="ship-sr-only">Actions</span></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Name">
+                <div class="ship-admin-name">
+                    <div class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@AdminObjectUi.Icon(context.Kind)" Size="Size.Small" /></div>
+                    <div>
+                        <span>@context.Name</span>
+                        <div class="ship-admin-sub">@AdminObjectUi.Label(context.Kind)@(Sub(context) is { } sub ? $" · {sub}" : null)</div>
+                    </div>
+                </div>
+            </MudTd>
+            <MudTd DataLabel="Deleted">
+                @if (context.DeletedAt is { } deleted)
+                {
+                    <span>@ShipText.DateTime(deleted)</span>
+                    <div class="ship-admin-sub">@ShipText.Relative(deleted, Time.GetUtcNow())</div>
+                }
+                else
+                {
+                    <span>Unknown</span>
+                }
+            </MudTd>
+            <MudTd DataLabel="Was in">
+                @switch (context.LastKnownParent)
+                {
+                    case { Deleted: true } parent:
+                        <span>@parent.Name</span>
+                        <div class="ship-admin-sub">Deleted too</div>
+                        break;
+                    case { Exists: true, Id: { } id } parent:
+                        <a href="@AdminObjectUi.Href(parent.Kind, id)">@parent.Location</a>
+                        break;
+                    case { } parent:
+                        <span>@parent.Location</span>
+                        <div class="ship-admin-sub">No longer there</div>
+                        break;
+                    default:
+                        <span>Unknown</span>
+                        break;
+                }
+            </MudTd>
+            <MudTd DataLabel="Status">
+                @if (!context.Restorable)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">Recycled, can't be restored</MudChip>
+                }
+                else if (context.IsCritical)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">SHIP doesn't restore this</MudChip>
+                }
+                else
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success">Restorable</MudChip>
+                    @if (RestorableUntil(context) is { } until)
+                    {
+                        <div class="ship-admin-sub">Until @ShipText.Date(until)</div>
+                    }
+                }
+                @if (context.IsProtected)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning">Protected</MudChip>
+                }
+            </MudTd>
+            <MudTd DataLabel="Actions">
+                @if (status.RestoreAllowed && context.Restorable && !context.IsCritical)
+                {
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.RestoreFromTrash"
+                               OnClick="() => RestoreAsync(context)" aria-label="@($"Restore {context.Name}")">Restore…</MudButton>
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            @if (!_loading && _error is null)
+            {
+                <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
+                    <MudIcon Icon="@Icons.Material.Outlined.RestoreFromTrash" Size="Size.Large" Color="Color.Default" />
+                    <MudText>@(string.IsNullOrWhiteSpace(Query) && Filter == AdminDeletedFilter.Any ? "Nothing deleted that you can see." : "No deleted objects match.")</MudText>
+                </MudStack>
+            }
+        </NoRecordsContent>
+        <PagerContent>
+            @if (Results is { } results && (results.Page > 0 || results.HasMore || results.Truncated))
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+                    @if (results.Truncated)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mr-auto">More deleted objects match than SHIP looks at, so some may be missing. Search by name or pick a type to narrow it down.</MudText>
+                    }
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">Page @(results.Page + 1)</MudText>
+                    <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(results.Page == 0 || _loading)"
+                                   OnClick="() => GoToPage(results.Page - 1)" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!results.HasMore || _loading)"
+                                   OnClick="() => GoToPage(results.Page + 1)" />
+                </MudStack>
+            }
+        </PagerContent>
+    </MudTable>
+}
+
+@code {
+    private static readonly (AdminDeletedFilter Value, string Label)[] Filters =
+    [
+        (AdminDeletedFilter.Any, "All types"),
+        (AdminDeletedFilter.User, "Users"),
+        (AdminDeletedFilter.Group, "Groups"),
+        (AdminDeletedFilter.Computer, "Computers"),
+        (AdminDeletedFilter.Contact, "Contacts"),
+        (AdminDeletedFilter.OrganizationalUnit, "OUs"),
+    ];
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "type")]
+    public string? TypeQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminRecycleBinStatus? Status { get; set; }
+
+    [PersistentState]
+    public AdminDeletedObjectList? Results { get; set; }
+
+    [PersistentState]
+    public string? ResultsKey { get; set; }
+
+    private string? _query;
+    private string? _error;
+    private string? _statusError;
+    private bool _loading;
+    private int _generation;
+    private string? _requested;
+
+    private AdminDeletedFilter Filter => Enum.TryParse<AdminDeletedFilter>(TypeQuery, ignoreCase: true, out var filter) && Enum.IsDefined(filter) ? filter : AdminDeletedFilter.Any;
+
+    private int PageNumber => Math.Max(PageQuery ?? 0, 0);
+
+    private string Key => $"{Filter}\n{Query?.Trim()}\n{PageNumber}";
+
+    protected override void OnInitialized() => _query = Query;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.Equals(Query ?? string.Empty, _query?.Trim() ?? string.Empty, StringComparison.Ordinal))
+        {
+            _query = Query;
+        }
+
+        if (Status is null && !await LoadStatusAsync())
+        {
+            return;
+        }
+
+        if (Status is not { Enabled: true })
+        {
+            return;
+        }
+
+        var key = Key;
+        if (key == _requested)
+        {
+            return;
+        }
+
+        if (Results is not null && ResultsKey == key)
+        {
+            // Back to what's shown: a search still running for another page must not replace it.
+            _generation++;
+            _requested = key;
+            _loading = false;
+            return;
+        }
+
+        await SearchAsync(key);
+    }
+
+    /// <summary>Reads whether the Recycle Bin is on. False when it couldn't (the page says so, or it navigated away).</summary>
+    private async Task<bool> LoadStatusAsync()
+    {
+        var generation = ++_generation;
+        _statusError = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetRecycleBinStatusAsync(user, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return false;
+        }
+
+        if (result.Value is { } status)
+        {
+            Status = status;
+            return true;
+        }
+
+        if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _statusError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+
+        return false;
+    }
+
+    private async Task SearchAsync(string key)
+    {
+        var generation = ++_generation;
+        _requested = key;
+        _loading = true;
+        _error = null;
+        var (filter, query, page) = (Filter, Query?.Trim(), PageNumber);
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.SearchDeletedAsync(user, string.IsNullOrEmpty(query) ? null : query, filter, page, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Results = value;
+                ResultsKey = key;
+            }
+            else if (result.ErrorCode == RecycleBinErrorCodes.RecycleBinOff)
+            {
+                // Turned off (or unreadable) since the page loaded: show why, as on a fresh visit.
+                _loading = false;
+                Status = null;
+                Results = null;
+                ResultsKey = null;
+                _requested = null;
+                await LoadStatusAsync();
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _requested = null;
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _requested = null;
+        Results = null;
+        ResultsKey = null;
+        if (Status is not { Enabled: true })
+        {
+            Status = null;
+            if (!await LoadStatusAsync() || Status is not { Enabled: true })
+            {
+                return;
+            }
+        }
+
+        await SearchAsync(Key);
+    }
+
+    private void OnQueryChanged(string? value)
+    {
+        _query = value;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim(),
+            ["page"] = null,
+        }), replace: true);
+    }
+
+    private void OnFilterChanged(AdminDeletedFilter value) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["type"] = value == AdminDeletedFilter.Any ? null : value.ToString(),
+            ["page"] = null,
+        }), replace: false);
+
+    private void GoToPage(int page) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null), replace: false);
+
+    private async Task RestoreAsync(AdminDeletedObject item)
+    {
+        if (!await EnsureRecentSignInAsync(required: item.IsProtected))
+        {
+            return;
+        }
+
+        var principal = await GetUserAsync();
+        var restored = false;
+        var dialog = await Dialogs.ShowAsync<RestoreDialog>($"Restore {item.Name}", new DialogParameters<RestoreDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.Target, item },
+            { x => x.Restored, () => restored = true },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
+        var closed = await dialog.Result;
+        if (closed is { Canceled: false, Data: BrokerResult<AdminRestoreResult> { Value: null } failed })
+        {
+            if (TryHandleSessionError(principal, failed.ErrorCode))
+            {
+                return;
+            }
+
+            Snackbar.Add(ShipText.Describe(failed.ErrorCode, failed.ErrorMessage), Severity.Error);
+        }
+
+        if (restored)
+        {
+            DirectoryChanges.Notify();
+        }
+
+        if (restored || closed is { Canceled: false })
+        {
+            await ReloadAsync();
+        }
+    }
+
+    private DateTimeOffset? RestorableUntil(AdminDeletedObject item) =>
+        item.DeletedAt is { } deleted && Status?.RestorableDays is { } days ? deleted.AddDays(days) : null;
+
+    private static string? Sub(AdminDeletedObject item) => item.Detail ?? item.SamAccountName;
+
+    private static string Days(int days) => days == 1 ? "1 day" : $"{days} days";
+
+    private static string EnableCommand(string? forest) =>
+        $"Enable-ADOptionalFeature -Identity 'Recycle Bin Feature' -Scope ForestOrConfigurationSet -Target '{(forest ?? "your forest root domain").Replace("'", "''", StringComparison.Ordinal)}'";
+
+    public void Dispose() => _generation++;
+}
