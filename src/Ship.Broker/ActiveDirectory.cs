@@ -95,11 +95,21 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         return Text(response.Entries[0], "defaultNamingContext") ?? throw new InvalidOperationException("The DC didn't report its naming context.");
     });
 
-    /// <summary>The one user whose sAMAccountName or userPrincipalName is <paramref name="login"/>, or null.</summary>
+    /// <summary>
+    /// The one user whose sAMAccountName or userPrincipalName is <paramref name="login"/>, or null. When name@suffix matches
+    /// one account by its UPN and another by its sAMAccountName, the explicit UPN wins, as it does for Windows sign-in.
+    /// </summary>
     private SearchResultEntry? FindUserByLogin(LdapConnection connection, string login, string[] attributes)
     {
-        var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(connection, login), SearchScope.Subtree, attributes));
-        return response.Entries.Count == 1 ? response.Entries[0] : null;
+        var requested = attributes.Contains("userPrincipalName", StringComparer.OrdinalIgnoreCase) ? attributes : [.. attributes, "userPrincipalName"];
+        var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(connection, login), SearchScope.Subtree, requested));
+        var entries = response.Entries.Cast<SearchResultEntry>().ToList();
+        if (entries.Count > 1)
+        {
+            entries = [.. entries.Where(entry => string.Equals(Text(entry, "userPrincipalName"), login, StringComparison.OrdinalIgnoreCase))];
+        }
+
+        return entries.Count == 1 ? entries[0] : null;
     }
 
     /// <summary>The SID in its canonical form, or null when it isn't one. Checked before anything is sent to AD.</summary>

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
 using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
@@ -79,6 +80,18 @@ public class RegistrationTests
         Assert.Equal(("123 Pine St", "Springfield", "IL", "62701"), (user.StreetAddress, user.City, user.State, user.PostalCode));
         Assert.Equal(("US", "United States", 840), (user.Country.Code, user.Country.Name, user.Country.NumericCode));
         Assert.Null(user.Description);
+    }
+
+    [Fact]
+    public async Task A_name_whose_login_another_account_uses_as_its_UPN_gets_the_next_number()
+    {
+        // ann.smith@corp.example.test (the AD DNS domain) is someone else's UPN, so a new ann.smith would make that login
+        // match two accounts.
+        _directory.Replace(new DirectoryAccount("S-1-5-21-100-200-300-1500", "a.smith.old", $"ann.smith@{FakeDirectory.DnsDomain}", "Ann Old", "CN=Ann Old,CN=Users,DC=example,DC=test", true));
+
+        var response = await RegisterAsync(Ann);
+
+        Assert.Equal("ann.smith1", response.PayloadAs<RegistrationResult>()?.SamAccountName);
     }
 
     [Fact]

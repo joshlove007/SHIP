@@ -44,12 +44,21 @@ internal sealed partial class FakeDirectory : IAccountDirectory
 
     public static readonly IReadOnlyList<string> UpnSuffixes = [DnsDomain, "example.test"];
 
-    // As in ActiveDirectory.LoginFilter: the sAMAccountName, the UPN, or the name before a suffix the directory knows.
-    public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
-        Task.FromResult(_accounts.SingleOrDefault(account =>
+    // As in ActiveDirectory: the sAMAccountName, the UPN, or the name before a suffix the directory knows; when that finds
+    // two accounts, the one whose UPN is exactly the login wins.
+    public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken)
+    {
+        var matches = _accounts.Where(account =>
             string.Equals(account.SamAccountName, login, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(account.SamAccountName, LoginName.LookupKey(login, UpnSuffixes), StringComparison.OrdinalIgnoreCase)));
+            string.Equals(account.SamAccountName, LoginName.LookupKey(login, UpnSuffixes), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count > 1)
+        {
+            matches = [.. matches.Where(account => string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase))];
+        }
+
+        return Task.FromResult(matches.Count == 1 ? matches[0] : null);
+    }
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));

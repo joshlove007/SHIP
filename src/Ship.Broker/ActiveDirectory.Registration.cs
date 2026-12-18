@@ -21,8 +21,10 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             var sam = LdapFilter.Escape(names.SamAccountName);
             var upn = LdapFilter.Escape(names.UserPrincipalName);
             var mail = LdapFilter.Escape(names.Mail);
-            // Any kind of object (user, group, computer, contact) can hold these names.
-            var filter = $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}))";
+            // Any kind of object (user, group, computer, contact) can hold these names. A UPN of sam@<any suffix lookups
+            // drop> counts too: otherwise "sam@suffix" would match two accounts at sign-in.
+            var upnsOfSam = string.Concat(UpnSuffixes(connection).Select(suffix => $"(userPrincipalName={sam}@{LdapFilter.Escape(suffix)})"));
+            var filter = $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}){upnsOfSam})";
             var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, filter, SearchScope.Subtree, "objectGUID"));
             if (response.Entries.Count > 0)
             {

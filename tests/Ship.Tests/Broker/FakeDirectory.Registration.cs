@@ -26,7 +26,8 @@ internal sealed partial class FakeDirectory : IRegistrationDirectory
     public Task<bool> IsNameTakenAsync(GeneratedAccountNames names, string container, CancellationToken cancellationToken)
     {
         var dn = $"CN={RelativeDistinguishedName.EscapeValue(names.CommonName)},{container}";
-        string[] logins = [names.SamAccountName, names.UserPrincipalName, names.Mail];
+        // As in ActiveDirectory: sam@<any suffix lookups drop> as someone's UPN counts as taken too.
+        string[] logins = [names.SamAccountName, names.UserPrincipalName, names.Mail, .. UpnSuffixes.Select(suffix => $"{names.SamAccountName}@{suffix}")];
         var taken = Registered.ContainsKey(dn) ||
                     logins.Any(OtherNames.Contains) ||
                     _accounts.Any(account => logins.Contains(account.SamAccountName, StringComparer.OrdinalIgnoreCase) ||

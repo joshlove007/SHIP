@@ -181,6 +181,25 @@ public class RecoveryProfileTests
     }
 
     [Fact]
+    public async Task An_explicit_UPN_wins_over_a_username_with_a_known_suffix()
+    {
+        // B's UPN is jane@example.test; A's username is jane, so jane@example.test also names A. Like Windows, the UPN wins.
+        var b = new DirectoryAccount("S-1-5-21-100-200-300-1400", "jane.doe", "jane@example.test", "Jane Doe", "CN=Jane Doe,CN=Users,DC=example,DC=test", true);
+        _directory.Replace(b);
+        _directory.Recovery[b.Sid] = ("jane@personal.example", 0, [FakeDirectory.DomainUsers]);
+        _directory.Replace(new DirectoryAccount("S-1-5-21-100-200-300-1401", "jane", "jane.a@example.test", "Jane A", "CN=Jane A,CN=Users,DC=example,DC=test", true));
+        _directory.Recovery["S-1-5-21-100-200-300-1401"] = ("jane.a@personal.example", 0, [FakeDirectory.DomainUsers]);
+
+        var signIn = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane@example.test", FakeDirectory.Password, PortalSession));
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        Assert.Equal("jane.doe", signIn.PayloadAs<SignInResult>()!.Account.SamAccountName);
+
+        Assert.True((await StartAsync("jane@example.test")).Success);
+        Assert.Equal("jane@personal.example", (await _mailer.NextAsync()).To);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
     public async Task A_pepper_that_fails_once_is_tried_again_and_the_failure_looks_like_any_other_account()
     {
         QuestionsOnly();

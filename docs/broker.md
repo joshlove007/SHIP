@@ -242,7 +242,8 @@ How it's protected:
   UPN suffixes and `Registration:UpnSuffix`): `jdoe`, `jdoe@<AD DNS domain>` and `jdoe@<UPN suffix>` count as the same
   name and get the same questions, and other spellings (`jdoe@other.example`) different ones, for real accounts and
   unknown names alike. The forest's suffixes are read once an hour; if they can't be read, the rest of the list is used
-  (event 6118).
+  (event 6118). When `name@<suffix>` is one account's UPN and another's username plus a known suffix, the UPN wins (as
+  in Windows sign-in), and self-registration never creates a username whose `name@<suffix>` is already someone's UPN.
   Answers to decoys fail with the same message as wrong answers. When a profile requires the code, the account's
   questions only come back after a correct code, so its questions are never shown to someone who hasn't read its
   mailbox. The questions asked are also picked once per set of answers, so asking again can't be used to wait for easier
