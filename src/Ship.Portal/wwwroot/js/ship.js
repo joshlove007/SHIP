@@ -27,4 +27,7 @@ window.ship = {
       return { ok: false, status: 0, message: "The upload didn't reach SHIP. Check your connection and try again." };
     }
   },
+
+  // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
+  openFilePicker: (input) => input.click(),
 };

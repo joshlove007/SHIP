@@ -77,6 +77,29 @@ public sealed partial class RecoveryCoordinator(
             }
         });
 
+    /// <summary>
+    /// Looks the account up, turning a directory failure into "no account": an error that only existing accounts could
+    /// trigger would otherwise skip the uniform answer and timing and reveal which accounts exist.
+    /// </summary>
+    public async Task<(RecoveryAccount? Candidate, string? LookupFailure)> FindCandidateAsync(IRecoveryDirectory directory, string login, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(directory);
+        try
+        {
+            return (await directory.FindRecoveryAccountAsync(login, cancellationToken), null);
+        }
+#pragma warning disable CA1031 // Any directory failure gets the same refusal as everything else.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogLookupFailed(logger, ex, login);
+            return (null, "the directory lookup failed");
+        }
+    }
+
+    [LoggerMessage(EventId = 6012, Level = LogLevel.Error, Message = "Looking up '{Login}' for password recovery failed, so it was refused like any other.")]
+    private static partial void LogLookupFailed(ILogger logger, Exception exception, string login);
+
     [LoggerMessage(EventId = 6001, Level = LogLevel.Information, Message = "Recovery code sent to the recovery email of {Account}.")]
     private static partial void LogCodeSent(ILogger logger, string account);
 

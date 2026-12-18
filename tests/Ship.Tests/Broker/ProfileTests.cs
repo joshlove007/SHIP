@@ -192,6 +192,20 @@ public class ProfileTests
     }
 
     [Fact]
+    public async Task When_the_brokers_part_of_a_mixed_change_fails_the_answer_says_the_rest_was_saved()
+    {
+        _policy["Profile:BrokerWritableAttributes:0"] = "otherMailbox";
+        _directory.UserWritable.Remove("otherMailbox");
+        _directory.BrokerLacksRights = true;
+
+        var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example", ["mobile"] = "+1 555 010 0199" });
+
+        Assert.Equal(ProfileErrorCodes.PartlySaved, response.ErrorCode);
+        Assert.NotNull(_directory.Written(FakeDirectory.Josh, "mobile"));
+        Assert.Null(_directory.Written(FakeDirectory.Josh, "otherMailbox"));
+    }
+
+    [Fact]
     public async Task A_value_the_directory_refuses_is_reported()
     {
         _directory.RefusedAttributes.Add("mobile");
@@ -229,6 +243,8 @@ public class ProfileTests
         { "random bytes", [.. Enumerable.Range(0, 3000).Select(i => (byte)(i * 7))], TestJpeg.Thumbnail() },
         { "JPEG markers with no frame header", [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x00, 0xFF, 0xD9], TestJpeg.Thumbnail() },
         { "data appended after the image", [.. TestJpeg.Photo(), .. "<?php ?>"u8.ToArray()], TestJpeg.Thumbnail() },
+        { "junk hidden between two end markers", [.. TestJpeg.Photo(), .. "<?php ?>"u8.ToArray(), 0xFF, 0xD9], TestJpeg.Thumbnail() },
+        { "a frame header but no scan", [.. TestJpeg.Photo()[..39], .. new byte[20_000], 0xFF, 0xD9], TestJpeg.Thumbnail() },
         { "truncated segment", TestJpeg.Photo()[..30], TestJpeg.Thumbnail() },
         { "too many bytes", TestJpeg.Create(512, 512, ProfilePhotoLimits.MaxPhotoBytes + 1), TestJpeg.Thumbnail() },
         { "too large", TestJpeg.Create(1024, 1024, 40_000), TestJpeg.Thumbnail() },

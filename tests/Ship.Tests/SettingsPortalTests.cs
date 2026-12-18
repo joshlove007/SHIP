@@ -89,7 +89,6 @@ public class SettingsPortalTests
         Assert.Contains("Default: 10", registration, StringComparison.Ordinal);
         Assert.Contains("Send test email", mail, StringComparison.Ordinal);
         Assert.Contains("nowhere to keep it", mail, StringComparison.Ordinal);
-        File.WriteAllText(@"C:\Repos\SHIP.worktrees\settings\dbg-gen.html", general);
         Assert.Contains("Site name", general, StringComparison.Ordinal);
     }
 

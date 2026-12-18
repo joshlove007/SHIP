@@ -545,26 +545,12 @@ img.ship-avatar {
   accent-color: var(--mud-palette-primary);
 }
 
-.ship-photo-another {
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: .875rem;
-  font-weight: 600;
-  color: var(--mud-palette-primary);
-  cursor: pointer;
-}
-
-.ship-photo-another:hover {
-  background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
-}
-
 .ship-photo-actions {
   flex-wrap: wrap;
   row-gap: .25rem;
 }
 
-.ship-photo-actions .mud-button-root,
-.ship-photo-another {
+.ship-photo-actions .mud-button-root {
   white-space: nowrap;
 }
 

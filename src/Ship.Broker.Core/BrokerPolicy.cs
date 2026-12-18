@@ -79,35 +79,38 @@ public static class BrokerPolicy
         }
     }
 
-    // A JSON array. An empty one is present with no children and an empty (or null) value.
+    // A JSON array. An empty one is present with no children and an empty (or null) value. An item of the wrong shape (a
+    // null, an object among text, text among groups of settings) is refused rather than dropped: dropping it could turn a
+    // list that was meant to narrow something (like AllowedOus) into an empty one, which means "no restriction".
     private static object ReadList(IConfigurationSection setting, Type listType, Type itemType)
     {
-        if (!string.IsNullOrEmpty(setting.Value))
+        var isGroup = SettingTypes.IsGroup(itemType);
+        var children = string.IsNullOrEmpty(setting.Value) ? setting.GetChildren().ToList() : null;
+        if (children is null || !children.All(child => isGroup ? child.Value is null && child.GetChildren().Any() : child.Value is not null))
         {
             throw new InvalidOperationException(itemType == typeof(string)
-                ? $"{setting.Path} in {FileName} must be a list, for example [ \"first\", \"second\" ]."
-                : $"{setting.Path} in {FileName} must be a list, for example [ {{ ... }}, {{ ... }} ].");
+                ? $"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ]."
+                : isGroup
+                    ? $"{setting.Path} in {FileName} must be a list of groups of settings, for example [ {{ ... }}, {{ ... }} ]."
+                    : $"{setting.Path} in {FileName} must be a list of values, for example [ 1, 2 ].");
         }
 
         var items = new ArrayList();
-        foreach (var child in setting.GetChildren())
+        foreach (var child in children)
         {
             if (itemType == typeof(string))
             {
-                if (child.Value is { } text)
-                {
-                    items.Add(text);
-                }
+                items.Add(child.Value!);
             }
-            else if (SettingTypes.IsGroup(itemType))
+            else if (isGroup)
             {
                 var item = Activator.CreateInstance(itemType)!;
                 Bind(child, item);
                 items.Add(item);
             }
-            else if (child.Get(itemType) is { } value)
+            else
             {
-                items.Add(value);
+                items.Add(child.Get(itemType)!);
             }
         }
 

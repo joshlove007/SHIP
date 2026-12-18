@@ -311,6 +311,19 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_hand_edit_with_a_null_in_a_list_keeps_the_last_good_list()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test" ] } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "AllowedOus": [ null ] } }""");
+
+        var allowed = (await SectionAsync(session, "Recovery")).Fields.Single(field => field.Key == "AllowedOus").Value!.Value;
+        Assert.Equal(["OU=Staff,DC=example,DC=test"], allowed.EnumerateArray().Select(item => item.GetString()));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8003 && record.Message.Contains("Recovery:AllowedOus", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task The_test_email_goes_to_the_address_the_admin_typed_and_reports_the_server_error()
     {
         var session = await Broker.SignInAsync(_time);

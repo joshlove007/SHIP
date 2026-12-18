@@ -39,8 +39,8 @@ public sealed partial class RecoveryStartOperation(
         }
 
         var started = recovery.Now();
-        var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, policy.CurrentValue);
+        var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
+        var reason = lookupFailure ?? RecoveryEligibility.Refusal(candidate, policy.CurrentValue);
         IssuedCode? code = null;
         if (reason is null && !throttle.TryReserveAttempt(candidate!.Account.Sid))
         {

@@ -40,8 +40,8 @@ public sealed partial class RecoveryVerifyOperation(
         }
 
         var started = recovery.Now();
-        var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, policy.CurrentValue);
+        var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
+        var reason = lookupFailure ?? RecoveryEligibility.Refusal(candidate, policy.CurrentValue);
         if (reason is not null && candidate is not null)
         {
             codes.Revoke(RecoveryCoordinator.CodePurpose, candidate.Account.Sid);

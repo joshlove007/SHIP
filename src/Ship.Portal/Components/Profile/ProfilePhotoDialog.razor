@@ -35,7 +35,8 @@
     <DialogActions>
         @if (_hasImage)
         {
-            <label class="ship-photo-another" for="@_inputId">Choose another</label>
+            <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddAPhoto" Disabled="_busy"
+                       OnClick="ChooseAnotherAsync">Choose another</MudButton>
         }
         else if (HasPhoto)
         {
@@ -76,6 +77,20 @@
     public bool HasPhoto { get; set; }
 
     private ElementReference _input;
+
+    // The file input lives in the drop area, which is hidden once a photo is chosen.
+    private async Task ChooseAnotherAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.openFilePicker", _input);
+        }
+        catch (JSException)
+        {
+            _error = "The browser didn't open the file picker. Close this window and choose the photo again.";
+        }
+    }
+
     private ElementReference _drop;
     private ElementReference _canvas;
     private ElementReference _zoom;

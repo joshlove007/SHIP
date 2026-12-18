@@ -11,7 +11,9 @@ namespace Ship.Broker;
 // The object is always the account behind the session.
 internal sealed partial class ActiveDirectory : IProfileDirectory
 {
-    private static readonly string[] ProfileAttributes =
+    // Built on first use: static field initializers in different partial files run in no guaranteed order, so this
+    // can't be a field that reads AccountAttributes (declared in ActiveDirectory.cs).
+    private static string[] ProfileAttributes => field ??=
     [
         .. AccountAttributes,
         "givenName", "sn", "initials", "mail", "otherMailbox", "mobile", "title", "department", "company", "memberOf",

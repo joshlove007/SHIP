@@ -15,7 +15,8 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
     private const string PolicyHintsOid = "1.2.840.113556.1.4.2239";
     private static readonly byte[] PolicyHintsOn = [0x30, 0x03, 0x02, 0x01, 0x01];
 
-    private static readonly string[] RecoveryAttributes = [.. AccountAttributes, "otherMailbox", "adminCount"];
+    // Built on first use: static initializers in different partial files run in no guaranteed order.
+    private static string[] RecoveryAttributes => field ??= [.. AccountAttributes, "otherMailbox", "adminCount"];
 
     public Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>
@@ -61,10 +62,20 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
         var account = ToAccount(entry);
         // tokenGroups is computed by the DC (every group, nested ones and the primary group included) and can only be
         // read with a base search on the user. Without it the account counts as protected.
-        var groups = (SearchResponse)connection.SendRequest(new SearchRequest(entry.DistinguishedName, "(objectClass=*)", SearchScope.Base, "tokenGroups"));
-        var groupSids = groups.Entries.Count == 1 && groups.Entries[0].Attributes.Contains("tokenGroups")
-            ? groups.Entries[0].Attributes["tokenGroups"].GetValues(typeof(byte[])).Cast<byte[]>().Select(bytes => new SecurityIdentifier(bytes, 0).Value).ToList()
-            : null;
+        // A failed read is treated the same way, so it follows the normal refusal path instead of surfacing as an error
+        // that only existing accounts could trigger.
+        List<string>? groupSids = null;
+        try
+        {
+            var groups = (SearchResponse)connection.SendRequest(new SearchRequest(entry.DistinguishedName, "(objectClass=*)", SearchScope.Base, "tokenGroups"));
+            groupSids = groups.Entries.Count == 1 && groups.Entries[0].Attributes.Contains("tokenGroups")
+                ? groups.Entries[0].Attributes["tokenGroups"].GetValues(typeof(byte[])).Cast<byte[]>().Select(bytes => new SecurityIdentifier(bytes, 0).Value).ToList()
+                : null;
+        }
+        catch (Exception ex) when (ex is DirectoryOperationException or LdapException)
+        {
+            groupSids = null;
+        }
         return new RecoveryAccount(
             account,
             Texts(entry, "otherMailbox").FirstOrDefault(address => address.Contains('@', StringComparison.Ordinal))?.Trim(),
