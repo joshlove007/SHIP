@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// new one is added), so a change made meanwhile is refused instead of overwritten. Computers keep their pre-Windows 2000
 /// and DNS names: renaming those here would break the computer's trust with the domain.
 /// </summary>
-public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBrokerOperation
+public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAccountLocks locks) : IBrokerOperation
 {
     private const string Action = "rename";
 
@@ -33,7 +33,16 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
             return refusal!;
         }
 
-        var (state, missing) = await actions.ReadAsync(request, admin, target, Action, cancellationToken);
+        var (first, gone) = await actions.ReadAsync(request, admin, target, Action, cancellationToken);
+        if (first is null)
+        {
+            return gone!;
+        }
+
+        // One rename of an object at a time, read again inside: two dialogs can't both pass the check of what they saw and
+        // then write over each other.
+        using var held = await locks.EnterAsync(first.Id, cancellationToken);
+        var (state, missing) = await actions.ReadAsync(request, admin, AdminTarget.FromGuid(first.Id), Action, cancellationToken);
         if (state is null)
         {
             return missing!;
@@ -76,7 +85,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
         }
 
         // What the admin saw: a name they left alone keeps what's there now; one someone else changed since is refused.
-        var currentName = AdminObjectText.ParseLink(dn).Name;
+        var currentName = AdminObjectText.ParseLink(current.DistinguishedName).Name;
         if (input.Seen is { } seen)
         {
             if (seen.TryGetValue("name", out var seenName) && seenName is not null)

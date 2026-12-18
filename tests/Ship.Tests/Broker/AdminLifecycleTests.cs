@@ -330,6 +330,38 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task Two_renames_from_dialogs_that_saw_the_same_name_dont_write_over_each_other()
+    {
+        var session = await SignInAsync();
+        var seen = new Dictionary<string, string?> { ["name"] = "Ann Example" };
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _directory.BeforeNextMove = () =>
+        {
+            reached.TrySetResult();
+            return release.Task;
+        };
+
+        var first = SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann First", Seen: seen));
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var second = SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Second", Seen: seen));
+        try
+        {
+            // Without one rename at a time, the second would finish while the first is held.
+            await second.WaitAsync(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        }
+        catch (TimeoutException)
+        {
+        }
+
+        release.SetResult();
+
+        Assert.True((await first).Success);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, (await second).ErrorCode);
+        Assert.Equal($"CN=Ann First,OU=Staff,{Domain}", AnnObject.DistinguishedName);
+    }
+
+    [Fact]
     public async Task Renames_check_names_like_registration_but_not_against_the_object_itself()
     {
         var session = await SignInAsync();

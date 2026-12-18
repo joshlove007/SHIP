@@ -47,7 +47,21 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         return Task.FromResult(taken);
     }
 
-    public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken)
+    /// <summary>Awaited (once) before the next rename or move, to hold one while another request runs.</summary>
+    public Func<Task>? BeforeNextMove { get; set; }
+
+    public async Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken)
+    {
+        if (BeforeNextMove is { } wait)
+        {
+            BeforeNextMove = null;
+            await wait();
+        }
+
+        return await MoveNowAsync(admin, target, newRdn, newParentDn);
+    }
+
+    private Task<AdminChangeOutcome> MoveNowAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn)
     {
         ActAs(admin);
         LifecycleCalls.Add($"{(newParentDn is null ? "rename" : "move")} {target} to {newRdn}{(newParentDn is null ? null : "," + newParentDn)} by {admin.SamAccountName}");

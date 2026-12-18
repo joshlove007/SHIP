@@ -3,7 +3,8 @@ namespace Ship.Broker.Core.Admin;
 /// <summary>
 /// One change at a time per account, for changes that have to agree with each other: "must change password at next
 /// sign-in" (a reset, the Account tab, the attribute editor) and "User cannot change password". Each checks the other with a
-/// fresh read inside the lock, so two admins can't each pass a check the other's write makes untrue.
+/// fresh read inside the lock, so two admins can't each pass a check the other's write makes untrue. Renames take the same
+/// per-object lock (by objectGUID, for any kind of object), so two can't both pass the check of the names they saw.
 /// </summary>
 public sealed class AdminAccountLocks
 {
