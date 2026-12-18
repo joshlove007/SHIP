@@ -36,8 +36,24 @@ internal sealed partial class ActiveDirectory
             }
         }, cancellationToken);
 
-    public Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken) =>
-        Task.Run(() =>
+    public async Task<PasswordChangeOutcome> ChangePasswordAsync(
+        DirectoryAccount account, string currentPassword, string newPassword, Func<CancellationToken, Task<bool>>? beforeChange, CancellationToken cancellationToken)
+    {
+        // Proven with a logon first (an expired or must-change password still proves it, and Windows has no grace logins).
+        if (beforeChange is not null)
+        {
+            if (await CheckPasswordAsync(account, currentPassword, cancellationToken) == PasswordCheckOutcome.Invalid)
+            {
+                return PasswordChangeOutcome.WrongCurrentPassword;
+            }
+
+            if (!await beforeChange(cancellationToken))
+            {
+                return PasswordChangeOutcome.Stopped;
+            }
+        }
+
+        return await Task.Run(() =>
         {
             // The same call Ctrl+Alt+Del uses: checks the current password, applies the domain's rules, and works for
             // expired or must-change passwords. A null server means this DC.
@@ -57,6 +73,7 @@ internal sealed partial class ActiveDirectory
                     return PasswordChangeOutcome.WrongCurrentPassword;
             }
         }, cancellationToken);
+    }
 
     public Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>

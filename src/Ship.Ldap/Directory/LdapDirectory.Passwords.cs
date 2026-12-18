@@ -85,7 +85,8 @@ internal sealed partial class LdapDirectory
                 : PasswordCheckOutcome.Valid, cancellationToken);
     }
 
-    public async Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
+    public async Task<PasswordChangeOutcome> ChangePasswordAsync(
+        DirectoryAccount account, string currentPassword, string newPassword, Func<CancellationToken, Task<bool>>? beforeChange, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(currentPassword) || IsServiceAccount(account))
         {
@@ -96,8 +97,22 @@ internal sealed partial class LdapDirectory
         {
             if (_ad)
             {
-                // The change form works for expired and must-change passwords too, and needs only the "Change Password"
-                // right every user has on their own account, so the service account can send it.
+                // Proven with a bind first (Active Directory has no grace logins; an expired or must-change password still
+                // proves it). The change form works for expired and must-change passwords too, and needs only the "Change
+                // Password" right every user has on their own account, so the service account can send it.
+                if (beforeChange is not null)
+                {
+                    if (await CheckPasswordAsync(account, currentPassword, cancellationToken) == PasswordCheckOutcome.Invalid)
+                    {
+                        return PasswordChangeOutcome.WrongCurrentPassword;
+                    }
+
+                    if (!await beforeChange(cancellationToken))
+                    {
+                        return PasswordChangeOutcome.Stopped;
+                    }
+                }
+
                 var current = UnicodePwd(currentPassword);
                 var replacement = UnicodePwd(newPassword);
                 try
@@ -116,7 +131,14 @@ internal sealed partial class LdapDirectory
             }
             else
             {
+                // One bind proves the current password and makes the change: with ppolicy each bind on an expired password
+                // uses up a grace login, so the check before the change runs on this same session.
                 using var session = await _connector.OpenAsUserAsync(account.DistinguishedName, currentPassword, cancellationToken);
+                if (beforeChange is not null && !await beforeChange(cancellationToken))
+                {
+                    return PasswordChangeOutcome.Stopped;
+                }
+
                 await session.PasswordModifyAsync(account.DistinguishedName, currentPassword, newPassword, cancellationToken);
             }
 

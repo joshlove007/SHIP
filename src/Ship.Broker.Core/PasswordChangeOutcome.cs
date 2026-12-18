@@ -14,4 +14,7 @@ public enum PasswordChangeOutcome
 
     /// <summary>The current password was right but has expired past the point where it can still be used to change it.</summary>
     ExpiredNoChange,
+
+    /// <summary>The current password was right, and the caller's check before the change (SHIP's password rules) stopped it.</summary>
+    Stopped,
 }

@@ -151,8 +151,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       afterwards, BitLocker keys under a computer as a delegated admin, Find by key ID across the domain (speed of the
       name=*{XXXXXXXX* search on a big domain), a DC refused, events 7300 to 7306
 - [ ] Password rules: Have I Been Pwned online from the DC (outbound HTTPS, proxy, timeout), an offline --single file and
-      a range folder on the DC, Test the breach check; with rules on, a password change checks the current password first
-      (a wrong one still counts once toward lockout, an expired one still works); recovery, registration, and an admin
+      a range folder on the DC, Test the breach check; with rules on, a password change checks the rules inside its one
+      bind (a wrong one still counts once toward lockout, an expired one still works, an OpenLDAP grace login is used once); recovery, registration, and an admin
       reset that was warned and then done anyway (event 1303)
 - [ ] Account and Organization tabs: userAccountControl swap with a concurrent change, pwdLastSet 0/-1, cannot-change-password
       DACL (deny Everyone and SELF, then allow again; ADUC shows the same), DACL read refused for a delegated admin,

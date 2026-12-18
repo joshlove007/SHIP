@@ -9,7 +9,8 @@ namespace Ship.Broker.Core.Passwords;
 /// <summary>
 /// <see cref="BrokerOperations.ChangePassword"/>. Needs the current password, so it goes through the same
 /// <see cref="CredentialGate"/> as sign-in: same throttle, generic answer and timing floor. When SHIP has password rules of
-/// its own, the current password is checked first, so only someone who knows it learns what the rules say about the new one.
+/// its own, they're checked once the directory has proven the current password and before it changes anything, in the same
+/// bind, so only someone who knows it learns what the rules say about the new one, and no extra bind is spent.
 /// </summary>
 public sealed partial class ChangePasswordOperation(
     CredentialGate gate, IAccountDirectory directory, PasswordQualityChecker quality, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
@@ -39,25 +40,25 @@ public sealed partial class ChangePasswordOperation(
             return await gate.FailAsync(request, entry, cancellationToken);
         }
 
-        if (rules.HasRules)
-        {
-            if (await directory.CheckPasswordAsync(account, input.CurrentPassword, cancellationToken) == PasswordCheckOutcome.Invalid)
+        // SHIP's rules are checked once the current password is proven, inside the directory's change: on OpenLDAP every
+        // bind with an expired password uses up a grace login, so the check mustn't cost a bind of its own.
+        PasswordQualityVerdict? refused = null;
+        Func<CancellationToken, Task<bool>>? beforeChange = rules.HasRules
+            ? async ct =>
             {
-                LogPasswordChangeRefused(logger, account.SamAccountName, "wrong current password or account unavailable");
-                return await gate.FailAsync(request, entry, cancellationToken);
+                var verdict = await quality.CheckAsync(rules, input.NewPassword, PasswordOwner.From(account), "password change", ct);
+                refused = verdict.IsAllowed ? null : verdict;
+                return verdict.IsAllowed;
             }
+            : null;
 
-            gate.Succeeded(account);
-            var verdict = await quality.CheckAsync(rules, input.NewPassword, PasswordOwner.From(account), "password change", cancellationToken);
-            if (!verdict.IsAllowed)
-            {
+        switch (await directory.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword, beforeChange, cancellationToken))
+        {
+            case PasswordChangeOutcome.Stopped when refused is { } verdict:
+                gate.Succeeded(account);
                 LogPasswordChangeRefused(logger, account.SamAccountName, "the new password breaks the password rules: " + verdict.Codes);
                 return verdict.ToResponse(request);
-            }
-        }
 
-        switch (await directory.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword, cancellationToken))
-        {
             case PasswordChangeOutcome.Changed:
                 gate.Succeeded(account);
                 LogPasswordChanged(logger, account.SamAccountName);

@@ -19,8 +19,14 @@ public interface IAccountDirectory
     /// <summary>Reads the account's own entry while acting as that user, so the directory's permissions apply.</summary>
     Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken);
 
-    /// <summary>Changes a password the way a user does at Ctrl+Alt+Del: it needs the current one, and the domain's rules apply.</summary>
-    Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken);
+    /// <summary>
+    /// Changes a password the way a user does at Ctrl+Alt+Del: it needs the current one, and the domain's rules apply.
+    /// <paramref name="beforeChange"/>, when given, runs once the current password is proven and before anything changes
+    /// (on OpenLDAP inside the same bind, since every bind with an expired password uses up a grace login); when it says
+    /// no, nothing changes and the answer is <see cref="PasswordChangeOutcome.Stopped"/>.
+    /// </summary>
+    Task<PasswordChangeOutcome> ChangePasswordAsync(
+        DirectoryAccount account, string currentPassword, string newPassword, Func<CancellationToken, Task<bool>>? beforeChange, CancellationToken cancellationToken);
 
     Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken);
 }

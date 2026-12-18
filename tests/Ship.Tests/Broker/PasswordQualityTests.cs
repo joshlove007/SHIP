@@ -73,6 +73,27 @@ public sealed class PasswordQualityTests : IDisposable
     }
 
     [Fact]
+    public async Task With_rules_on_a_password_change_binds_once_and_an_expired_password_is_answered_at_once()
+    {
+        // On OpenLDAP every bind with an expired password uses up a grace login, so the rules mustn't cost a bind of their own.
+        var before = _directory.PasswordChecks;
+        var refused = await ChangeAsync(Banned);
+        var afterRefused = _directory.PasswordChecks;
+        var changed = await ChangeAsync(Good);
+        var afterChanged = _directory.PasswordChecks;
+        _directory.ExpiredNoChange.Add(FakeDirectory.Josh.Sid);
+        var expired = await ChangeAsync("Another-Quiet-River-8", current: Good);
+
+        Assert.Equal(PasswordQualityErrorCodes.NotAllowed, refused.ErrorCode);
+        Assert.Equal(1, afterRefused - before);
+        Assert.True(changed.Success, changed.ErrorMessage);
+        Assert.Equal(1, afterChanged - afterRefused);
+        Assert.Equal(BrokerErrorCodes.PasswordExpiredNoChange, expired.ErrorCode);
+        Assert.Equal(1, _directory.PasswordChecks - afterChanged);
+        Assert.Equal(Good, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+    }
+
+    [Fact]
     public async Task Breached_passwords_are_refused_and_only_five_characters_of_the_hash_leave_the_broker()
     {
         var breached = await ChangeAsync(Breached);

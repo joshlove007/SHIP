@@ -456,8 +456,9 @@ What is checked where:
 - **On the broker, before the password goes to Active Directory:** every rule, banned words and breaches included. A password
   that breaks one is refused with the rules it breaks, and the checklist marks them until a different password is typed.
   Then Active Directory applies the domain's own policy as before.
-- **When it's checked:** a password change checks the current password first, so only someone who knows it learns anything
-  about the new one. Forgotten passwords check after the reset was earned; a refused password keeps the reset for another
+- **When it's checked:** a password change checks the rules once the current password is proven and before anything
+  changes, in the same bind on OpenLDAP (where every bind with an expired password uses up a ppolicy grace login), so only
+  someone who knows the current password learns anything about the new one and the rules cost no extra bind. Forgotten passwords check after the reset was earned; a refused password keeps the reset for another
   try. Registration checks against the names the registrant typed (and the username they'd get if it's free) before
   anything is created, so the answer never depends on other accounts. Admin resets check after the admin and the target
   are, so nobody else hears about the rules; new and copied users check after everything else about them and before
