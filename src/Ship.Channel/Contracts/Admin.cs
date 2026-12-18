@@ -77,6 +77,9 @@ public static class AdminErrorCodes
     /// </summary>
     public const string OutsideAllowedNetworks = "admin_outside_allowed_networks";
 
+    /// <summary>The change was saved, but SHIP couldn't read the object back afterwards. The page should reload rather than retry.</summary>
+    public const string SavedButUnreadable = "admin_saved_unreadable";
+
     /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
     public const string MustChangeNotPossible = "admin_must_change_not_possible";
 

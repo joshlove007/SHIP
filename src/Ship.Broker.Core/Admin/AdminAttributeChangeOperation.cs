@@ -10,7 +10,8 @@ namespace Ship.Broker.Core.Admin;
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
 public sealed partial class AdminAttributeChangeOperation(
-    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminAccountLocks locks, AdminGroupRoutes routes) : IBrokerOperation
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminAccountLocks locks, AdminGroupRoutes routes, AdminLifecycle.IAdminLifecycleDirectory names)
+    : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -99,6 +100,16 @@ public sealed partial class AdminAttributeChangeOperation(
             return stale;
         }
 
+        // A sign-in name that another account uses already (sam@suffix as someone's UPN included) is refused as Rename
+        // refuses it: Active Directory doesn't always, and S4U would then find the wrong account, or none.
+        var newSam = Added(plan.Modifications, "sAMAccountName");
+        var newUpn = Added(plan.Modifications, "userPrincipalName");
+        if ((newSam ?? newUpn) is not null && await names.IsNameTakenAsync(new AdminLifecycle.AdminNameCheck(newSam, newUpn, state.Id), cancellationToken))
+        {
+            return actions.Refuse(request, admin, action, state, AdminLifecycleErrorCodes.NameTaken,
+                "Another account already uses that pre-Windows 2000 name or sign-in name. Choose another one.", "the new sAMAccountName or UPN is taken");
+        }
+
         var outcome = await actions.ApplyAsync(admin, action, state,
             () => objects.Directory.ModifyAsync(admin.Account, state.Id, plan.Modifications, permissive: false, cancellationToken));
         if (outcome != AdminChangeOutcome.Done)
@@ -110,12 +121,31 @@ public sealed partial class AdminAttributeChangeOperation(
         if (self)
         {
             actions.SelfChanges.Changed(admin, action, confirmed);
+            // Acting as the admin from here on (S4U) needs their new names.
+            admin = admin with { Account = admin.Account with { SamAccountName = newSam ?? admin.Account.SamAccountName, UserPrincipalName = newUpn ?? admin.Account.UserPrincipalName } };
         }
 
-        return await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
+        // The change is made: if it can't be read back now, say it was saved rather than that it failed.
+        AdminSheetSource? updated;
+        try
+        {
+            updated = await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            updated = null;
+        }
+
+        return updated is not null
             ? BrokerResponse.Ok(request.Id, sheets.Build(updated, editor: admin))
-            : AdminObjectActions.NotFound(request);
+            : BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, "The change was saved, but SHIP couldn't read it back. Reload the page to see it.");
     }
+
+    /// <summary>The single value a modification adds, or null when it adds none.</summary>
+    private static string? Added(IReadOnlyList<AdminModification> modifications, string name) =>
+        modifications.FirstOrDefault(modification => string.Equals(modification.Name, name, StringComparison.OrdinalIgnoreCase)) is { Add: [var value, ..] }
+            ? System.Text.Encoding.UTF8.GetString(value)
+            : null;
 
     /// <summary>What Admin:Group or the token depends on, never changed on the admin group here.</summary>
     private static readonly HashSet<string> AdminGroupAttributes = new(StringComparer.OrdinalIgnoreCase) { "sAMAccountName", "groupType" };

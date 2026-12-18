@@ -334,6 +334,14 @@ else
                 Snackbar.Add(drafts.Count == 1 ? $"{drafts[0].Attribute.Name} was changed." : $"{drafts.Count} attributes were changed.", Severity.Success);
                 await OnSaved.InvokeAsync();
             }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // It was saved; the editor starts again from what the directory has now.
+                _drafts.Clear();
+                Filter();
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+                await OnSaved.InvokeAsync();
+            }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
                 Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);

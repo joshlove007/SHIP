@@ -946,7 +946,10 @@ Besides users, the console has:
   values as links, binary as hex). "Only ones I can change" uses `allowedAttributesEffective`, read as the admin. Edits wait
   as pending changes, are shown old against new, and are applied together in one LDAP modify as the admin: values to
   remove must still be there (otherwise nothing changes and the admin is asked to reload), and DN values to add are picked
-  by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour.
+  by objectGUID and looked up as the admin, never taken from the portal as text. A new `sAMAccountName` or
+  `userPrincipalName` must be free, as Rename checks it (another account's UPN equal to name@suffix counts as taken). After
+  admins change their own names, SHIP reads the object back as them under the new names; if it can't, it says the change
+  was saved (`admin_saved_unreadable`) rather than that it failed. The schema is read once an hour.
 - **A user's Account tab**, like ADUC's: "User must change password at next logon" (pwdLastSet 0, or -1 to clear it),
   "User cannot change password", "Password never expires", reversible encryption, disabled, smart card required, "Account
   is sensitive and cannot be delegated", "Do not require Kerberos preauthentication", Kerberos AES 128 and 256

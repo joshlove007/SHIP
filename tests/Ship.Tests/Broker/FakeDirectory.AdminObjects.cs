@@ -125,6 +125,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
     {
+        // Reads run as the admin (S4U), which needs their current name.
+        ActAs(admin);
         RequestedAttributes.AddRange(attributes);
         var found = target is null ? Object(DomainId)
             : _objects.FirstOrDefault(item => !HiddenFromAdmins.Contains(item.Id) && (item.Id == target.ObjectGuid ||

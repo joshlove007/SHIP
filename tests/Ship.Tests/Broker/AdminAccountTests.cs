@@ -579,6 +579,23 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Renaming_your_own_account_in_all_attributes_checks_the_name_is_free_and_reads_back_as_you()
+    {
+        Set(Ann, "userPrincipalName", "boss@example.test");
+        var session = await SignInAsync();
+        var sam = Value(Self, "sAMAccountName")!;
+
+        // boss@example.test is Ann's sign-in name, so "boss" would sign in as her (and S4U wouldn't find Josh).
+        var taken = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["boss"]));
+        var renamed = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh.l"]));
+
+        Assert.Equal(AdminLifecycleErrorCodes.NameTaken, taken.ErrorCode);
+        Assert.True(renamed.Success, renamed.ErrorMessage);
+        Assert.Equal("josh.l", renamed.PayloadAs<AdminAttributeSheet>()!.Attributes.Single(row => row.Name == "sAMAccountName").Values.Single().Text);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
     public async Task Resetting_your_own_password_with_must_change_is_refused_while_you_cant_change_it()
     {
         _directory.CannotChangePassword.Add(Self);
