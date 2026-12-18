@@ -8,7 +8,8 @@ namespace Ship.Broker.Core.Admin;
 /// <summary>
 /// <see cref="AdminObjectOperations.SetComputerEnabled"/>, as the admin. Domain controllers are never changed. The account
 /// disabled bit is flipped by removing the exact userAccountControl value read and adding the new one in one modify, so a
-/// change someone else made meanwhile is never undone: Active Directory refuses the modify and it's read and tried again.
+/// change someone else made meanwhile is never undone: Active Directory refuses the modify and it's read and tried again,
+/// with every shared rule checked again on what was read (a computer that became a domain controller meanwhile is refused).
 /// </summary>
 public sealed class AdminComputerSetEnabledOperation(AdminObjectActions actions, AdminObjects objects) : IBrokerOperation
 {
@@ -51,6 +52,17 @@ public sealed class AdminComputerSetEnabledOperation(AdminObjectActions actions,
             if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts &&
                 await objects.ReadAsync(admin!.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is { } reread)
             {
+                // Checked again as read now: it may have become a domain controller, or protected, meanwhile.
+                if (reread.Details.Summary.Kind != AdminObjectKind.Computer)
+                {
+                    return actions.Refuse(request, admin, action, reread, AdminErrorCodes.WrongKind, "That isn't a computer.", "not a computer");
+                }
+
+                if (actions.Check(request, admin, reread, action, needsRecentSignIn: false) is { } changed)
+                {
+                    return changed;
+                }
+
                 state = reread;
                 continue;
             }

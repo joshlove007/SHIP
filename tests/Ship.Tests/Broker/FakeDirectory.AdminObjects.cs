@@ -47,6 +47,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     /// <summary>When set, the next modify returns this instead of being applied.</summary>
     public AdminChangeOutcome? NextModifyOutcome { get; set; }
 
+    /// <summary>Runs once, just before the next modify, like a change someone else makes between SHIP's read and its write.</summary>
+    public Action? BeforeNextModify { get; set; }
+
     /// <summary>The modifications of the last modify, as sent.</summary>
     public IReadOnlyList<AdminModification>? LastModifications { get; private set; }
 
@@ -147,6 +150,12 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     {
         AdminCalls.Add($"modify {target} {string.Join(",", modifications.Select(modification => modification.Name))} by {admin.SamAccountName}");
         LastModifications = modifications;
+        if (BeforeNextModify is { } meanwhile)
+        {
+            BeforeNextModify = null;
+            meanwhile();
+        }
+
         if (NextModifyOutcome is { } forced)
         {
             NextModifyOutcome = null;

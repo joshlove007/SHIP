@@ -156,35 +156,33 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         Task.Run(() => Change(admin, user, enabled ? "enable" : "disable", isPasswordChange: false, connection =>
         {
             // Flip one bit without undoing a change someone else made meanwhile: delete the exact value read and add the new
-            // one in a single modify, which AD applies atomically and refuses (noSuchAttribute) if the value has changed.
-            for (var attempt = 1; ; attempt++)
+            // one in a single modify, which AD applies atomically and refuses (noSuchAttribute) if the value has changed. Then
+            // it's a conflict: the caller reads the user again and checks it (critical, protected) before trying again.
+            var response = (SearchResponse)connection.SendRequest(new SearchRequest(GuidDn(user), AdminDirectoryText.AllUsersFilter, SearchScope.Base, "userAccountControl"));
+            if (response.Entries.Count != 1 || !int.TryParse(Text(response.Entries[0], "userAccountControl"), CultureInfo.InvariantCulture, out var flags))
             {
-                var response = (SearchResponse)connection.SendRequest(new SearchRequest(GuidDn(user), AdminDirectoryText.AllUsersFilter, SearchScope.Base, "userAccountControl"));
-                if (response.Entries.Count != 1 || !int.TryParse(Text(response.Entries[0], "userAccountControl"), CultureInfo.InvariantCulture, out var flags))
-                {
-                    return AdminChangeOutcome.NotFound;
-                }
+                return AdminChangeOutcome.NotFound;
+            }
 
-                var updated = enabled ? flags & ~AccountDisabled : flags | AccountDisabled;
-                if (updated == flags)
-                {
-                    return AdminChangeOutcome.Done;
-                }
+            var updated = enabled ? flags & ~AccountDisabled : flags | AccountDisabled;
+            if (updated == flags)
+            {
+                return AdminChangeOutcome.Done;
+            }
 
-                var swap = new ModifyRequest(GuidDn(user));
-                swap.Modifications.Add(new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Delete });
-                swap.Modifications[0].Add(flags.ToString(CultureInfo.InvariantCulture));
-                swap.Modifications.Add(new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Add });
-                swap.Modifications[1].Add(updated.ToString(CultureInfo.InvariantCulture));
-                try
-                {
-                    connection.SendRequest(swap);
-                    return AdminChangeOutcome.Done;
-                }
-                catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchAttribute && attempt < 3)
-                {
-                    // Changed between the read and the write; read it again.
-                }
+            var swap = new ModifyRequest(GuidDn(user));
+            swap.Modifications.Add(new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Delete });
+            swap.Modifications[0].Add(flags.ToString(CultureInfo.InvariantCulture));
+            swap.Modifications.Add(new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Add });
+            swap.Modifications[1].Add(updated.ToString(CultureInfo.InvariantCulture));
+            try
+            {
+                connection.SendRequest(swap);
+                return AdminChangeOutcome.Done;
+            }
+            catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchAttribute)
+            {
+                return AdminChangeOutcome.Conflict;
             }
         }), cancellationToken);
 

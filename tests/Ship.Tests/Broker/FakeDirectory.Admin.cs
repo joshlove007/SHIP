@@ -35,6 +35,9 @@ internal sealed partial class FakeDirectory : IAdminDirectory
     /// <summary>When set, the next change returns this instead of being applied (for example AccessDenied).</summary>
     public AdminChangeOutcome? NextChangeOutcome { get; set; }
 
+    /// <summary>Runs once with <see cref="NextChangeOutcome"/>, like a change someone else made that caused it.</summary>
+    public Action? OnForcedChange { get; set; }
+
     public AdminUserDetails AdminUser(Guid id) => _adminUsers.Single(user => user.Summary.Id == id);
 
     /// <summary>Replaces a test user's details, for example to set "password never expires".</summary>
@@ -109,6 +112,12 @@ internal sealed partial class FakeDirectory : IAdminDirectory
         if (NextChangeOutcome is { } forced)
         {
             NextChangeOutcome = null;
+            if (OnForcedChange is { } meanwhile)
+            {
+                OnForcedChange = null;
+                meanwhile();
+            }
+
             return Task.FromResult(forced);
         }
 

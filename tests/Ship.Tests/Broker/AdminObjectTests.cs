@@ -311,6 +311,20 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_computer_that_became_a_domain_controller_meanwhile_is_refused_on_the_retry()
+    {
+        var session = await SignInAsync();
+        // Promoted between SHIP's read (4096) and its write: the swap conflicts, and the reread shows a domain controller.
+        _directory.BeforeNextModify = () => _directory.Object(FakeDirectory.WorkstationId).Values["userAccountControl"] = ["8192"];
+
+        var refused = await SendAsync(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(session, Id(FakeDirectory.WorkstationId), false));
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, refused.ErrorCode);
+        Assert.Equal(["8192"], Values(_directory.Object(FakeDirectory.WorkstationId), "userAccountControl"));
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
     public async Task The_attribute_sheet_lists_every_allowed_attribute_decoded_by_syntax()
     {
         var session = await SignInAsync();
