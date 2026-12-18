@@ -302,7 +302,7 @@ else
             }
             else if (options.Templates.Count > 0)
             {
-                <MudSelect T="string" Value="_template" ValueChanged="ApplyTemplateAsync" Label="Template" Variant="Variant.Outlined" Clearable="true"
+                <MudSelect T="string" Value="_template" ValueChanged="ApplyTemplate" Label="Template" Variant="Variant.Outlined" Clearable="true"
                            HelperText="@(ChosenTemplate is null ? "Fills in where it goes, some details and groups." : null)">
                     <MudSelectItem T="string" Value="@((string?)null)">No template</MudSelectItem>
                     @foreach (var template in options.Templates)
@@ -801,8 +801,13 @@ else
         return text.Length == 0 ? null : text;
     }
 
-    private async Task ApplyTemplateAsync(string? name)
+    private void ApplyTemplate(string? name)
     {
+        if (_busy)
+        {
+            return;
+        }
+
         _template = name;
         if (ChosenTemplate is not { } template)
         {
@@ -829,12 +834,15 @@ else
         {
             Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("in", container.Id.ToString("D")), replace: true);
         }
-
-        await Task.CompletedTask;
     }
 
     private async Task ChooseContainerAsync()
     {
+        if (_busy)
+        {
+            return;
+        }
+
         var picked = await PickAsync("Choose where to create it", "Choose", [AdminObjectFilter.Container], multiple: false);
         if (picked is [var container, ..])
         {
@@ -910,6 +918,8 @@ else
             return;
         }
 
+        // The names changed, so an answer still on its way is about old ones.
+        _checkVersion++;
         _checkDelay?.Cancel();
         _checkDelay?.Dispose();
         _checkDelay = new CancellationTokenSource();
