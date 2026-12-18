@@ -1120,7 +1120,7 @@ shared with every admin.
 - Queries run as the signed-in admin (S4U), so Active Directory decides what each admin finds. Attributes the `Admin`
   policy hides (`HiddenAttributes`) are never read, and a query that would compare one is refused, so it can't reveal values.
 - Results are paged, sorted by name and counted after narrowing. CSV downloads quote every cell and put an apostrophe before
-  cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet never runs a value as a formula.
+  cells that start with `=`, `+`, `-`, `@`, a tab, a carriage return or a line feed, so a spreadsheet never runs a value as a formula.
   The broker runs an export once and sends it in parts of about a million characters each (a channel message holds at
   most 16 MiB), keeping the rest for 5 minutes for the admin who started it; the portal writes the file as the parts
   arrive and cuts the download off if one is missing. "Select all" gets only the objects, up to `MaxBulkObjects`. A query

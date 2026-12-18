@@ -214,6 +214,16 @@ public class QueriesPortalTests
     }
 
     [Theory]
+    [InlineData("\n=1+1", "\"'\n=1+1\"")]
+    [InlineData("\r=1+1", "\"'\r=1+1\"")]
+    [InlineData("\t@SUM(A1)", "\"'\t@SUM(A1)\"")]
+    [InlineData("Plain \"quoted\"", "\"Plain \"\"quoted\"\"\"")]
+    public void Csv_cells_that_could_start_a_formula_get_an_apostrophe(string value, string escaped)
+    {
+        Assert.Equal(escaped, QueryCsv.Escape(value));
+    }
+
+    [Theory]
     [InlineData("/admin/queries/export?query=nope", HttpStatusCode.NotFound)]
     [InlineData("/admin/queries/export?query=stale-users&p.days=3", HttpStatusCode.BadRequest)]
     [InlineData("/admin/queries/export?filter=(objectClass=*)", HttpStatusCode.BadRequest)]
