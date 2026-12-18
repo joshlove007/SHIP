@@ -76,34 +76,44 @@ internal sealed partial class DirectLdapSetupService(
 
     private async Task<LdapConnectionTestResult> UseOnceAsync(LdapConnectionSettings settings, string? adminGroup, string client, CancellationToken cancellationToken)
     {
-        // A pairing command made earlier in setup must not pair a broker behind direct LDAP's back, not even while the
-        // connection test below runs.
-        enrollment.Cancel();
-        var result = await TestAsync(settings, adminGroup, cancellationToken);
-        if (!result.Succeeded)
+        // From here no broker can pair, with a command made earlier in setup or one made while the test below runs; a
+        // broker that paired just before is caught by the setup check after the test.
+        enrollment.Block();
+        try
         {
-            LogTestFailed(logger, settings.Server, client, result.Problem ?? "unknown");
-            return result;
-        }
-
-        if (!setup.IsSetupOpen)
-        {
-            return LdapConnectionTestResult.Failed("Setup is closed.");
-        }
-
-        if (Clean(adminGroup) is { } group)
-        {
-            var policy = PortalPolicyFile.In(options.DataPath);
-            if (policy.Read() is null)
+            var result = await TestAsync(settings, adminGroup, cancellationToken);
+            if (!result.Succeeded)
             {
-                // Settings opens to members of this group, so the rest can be set up from the website.
-                policy.Write(new JsonObject { ["Admin"] = new JsonObject { ["Group"] = group } }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                enrollment.Unblock();
+                LogTestFailed(logger, settings.Server, client, result.Problem ?? "unknown");
+                return result;
             }
-        }
 
-        store.Save(settings);
-        host.Activate(settings);
-        LogTurnedOn(logger, settings.Flavor, settings.Server, client);
+            if (!setup.IsSetupOpen)
+            {
+                enrollment.Unblock();
+                return LdapConnectionTestResult.Failed("Setup is closed.");
+            }
+
+            if (Clean(adminGroup) is { } group)
+            {
+                var policy = PortalPolicyFile.In(options.DataPath);
+                if (policy.Read() is null)
+                {
+                    // Settings opens to members of this group, so the rest can be set up from the website.
+                    policy.Write(new JsonObject { ["Admin"] = new JsonObject { ["Group"] = group } }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                }
+            }
+
+            store.Save(settings);
+            host.Activate(settings);
+            LogTurnedOn(logger, settings.Flavor, settings.Server, client);
+        }
+        catch
+        {
+            enrollment.Unblock();
+            throw;
+        }
         return LdapConnectionTestResult.Ok;
     }
 
@@ -117,6 +127,7 @@ internal sealed partial class DirectLdapSetupService(
     {
         store.Forget();
         host.Deactivate();
+        enrollment.Unblock();
         LogTurnedOff(logger, admin);
         setup.ReopenInLogOnly();
     }

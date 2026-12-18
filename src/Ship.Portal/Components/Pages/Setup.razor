@@ -243,7 +243,14 @@
             return;
         }
 
-        _token = Enrollment.Create(url).Encode();
+        try
+        {
+            _token = Enrollment.Create(url).Encode();
+        }
+        catch (InvalidOperationException)
+        {
+            Snackbar.Add("A broker can't be paired while direct LDAP is being set up.", Severity.Warning);
+        }
     }
 
     public void Dispose() => Hub.StatusChanged -= OnStatusChanged;

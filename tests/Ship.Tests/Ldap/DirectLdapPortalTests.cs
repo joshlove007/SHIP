@@ -62,8 +62,9 @@ public sealed class DirectLdapPortalTests : IDisposable
         Assert.Contains("wasn't found", missingGroup.Problem, StringComparison.Ordinal);
         Assert.True(used.Succeeded, used.Problem);
         Assert.Equal("Setup is closed.", again.Problem);
-        // A pairing command made before choosing direct LDAP no longer pairs a broker.
+        // A pairing command made before choosing direct LDAP no longer pairs a broker, and no new one can be made.
         Assert.False(enrollment.TryEnroll(pairing.Code, new string('a', 64)));
+        Assert.Throws<InvalidOperationException>(() => enrollment.Create(new Uri("wss://192.0.2.10:8443/broker/channel")));
         Assert.False(factory.Services.GetRequiredService<SetupCodeService>().IsSetupOpen);
         Assert.True(factory.Services.GetRequiredService<BrokerHub>().Status.IsDirectLdap);
         Assert.DoesNotContain("not-read-by-the-fake-server", File.ReadAllText(Path.Combine(options.DataPath, LdapModeStore.FileName)), StringComparison.Ordinal);
@@ -77,6 +78,9 @@ public sealed class DirectLdapPortalTests : IDisposable
 
         setup.Stop("josh.lovelace");
         Assert.True(factory.Services.GetRequiredService<SetupCodeService>().IsSetupOpen);
+        Assert.False(factory.Services.GetRequiredService<SetupCodeService>().CodeShownInWebsite);
+        Assert.False(enrollment.TryEnroll(pairing.Code, new string('a', 64)));
+        Assert.NotNull(enrollment.Create(new Uri("wss://192.0.2.10:8443/broker/channel")));
         Assert.False(factory.Services.GetRequiredService<BrokerHub>().Status.IsConnected);
         Assert.False(File.Exists(Path.Combine(options.DataPath, LdapModeStore.FileName)));
     }
