@@ -1,14 +1,16 @@
 using System.Threading.RateLimiting;
 using Ship.Channel;
+using Ship.Portal.Auth;
 
 namespace Ship.Portal.Broker;
 
 /// <summary>
 /// The forgotten-password calls. On top of the broker's own per-account limits, each client (by IP address, as seen
 /// through the trusted reverse proxy) gets <see cref="PermitLimit"/> recovery calls per <see cref="Window"/>, so one
-/// visitor can't spray codes or usernames at the broker.
+/// visitor can't spray codes or usernames at the broker. Setting a new password also takes an attempt from the shared
+/// <see cref="PasswordAttemptLimiter"/>, like every other flow that sends a password.
 /// </summary>
-internal sealed class RecoveryClient(BrokerClient broker) : IDisposable
+internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter passwordAttempts) : IDisposable
 {
     public const int PermitLimit = 10;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
@@ -29,7 +31,9 @@ internal sealed class RecoveryClient(BrokerClient broker) : IDisposable
         CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Verify, new RecoveryVerifyRequest(username, code, portalSessionId), cancellationToken);
 
     public Task<BrokerResult<RecoveryResetResult>> ResetAsync(string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken) =>
-        CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken);
+        passwordAttempts.TryAcquire(client)
+            ? CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken)
+            : Task.FromResult(new BrokerResult<RecoveryResetResult>(null, BrokerErrorCodes.Throttled, ThrottledMessage));
 
     public void Dispose() => _limiter.Dispose();
 

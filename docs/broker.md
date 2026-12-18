@@ -146,7 +146,8 @@ How it's protected:
   a minute). Codes only exist in the broker's memory, as keyed hashes. Restarting the broker cancels them.
 - **Reset:** a correct code gives the portal a reset token that works once, for 10 minutes, only in the browser session that
   entered the code and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes, and each
-  visitor 10 per 5 minutes on the portal.
+  visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor limit for
+  password attempts (shared with sign-in and password changes).
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
   complexity and history rules apply.
 

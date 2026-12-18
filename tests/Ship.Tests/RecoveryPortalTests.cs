@@ -71,6 +71,21 @@ public class RecoveryPortalTests
     }
 
     [Fact]
+    public async Task Setting_the_new_password_shares_the_per_client_password_attempt_limit()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+        var limiter = portal.Factory.Services.GetRequiredService<Ship.Portal.Auth.PasswordAttemptLimiter>();
+        while (limiter.TryAcquire("203.0.113.9"))
+        {
+        }
+
+        var reset = await recovery.ResetAsync("203.0.113.9", "r1.token.sig", PortalSession, "Brand-New-Secret-42", TestContext.Current.CancellationToken);
+
+        Assert.Equal(BrokerErrorCodes.Throttled, reset.ErrorCode);
+    }
+
+    [Fact]
     public async Task Without_mail_on_the_broker_the_portal_hears_that_recovery_is_unavailable()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: Enabled);
