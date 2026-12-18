@@ -4,7 +4,9 @@ namespace Ship.Broker.Core.Queries;
 
 /// <summary>
 /// A previewed bulk action waiting to be applied: whose it is, what it does, the objects it would change that haven't been
-/// applied yet, and the tally so far (the preview's no-changes and skips included). Only one request applies it at a time.
+/// applied yet, and the tally so far (the preview's no-changes and skips included). Only one request applies it at a time,
+/// and whether it's still open and its objects still waiting is checked in the same step that lets a request start, so two
+/// requests can never both apply the same object.
 /// </summary>
 internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes,
     int noChange, int skipped, DateTimeOffset created, DateTimeOffset expires)
@@ -15,7 +17,17 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
     private int _noChange = noChange;
     private int _skipped = skipped;
     private int _failed;
-    private int _applying;
+    private bool _applying;
+    private bool _closed;
+
+    /// <summary>What <see cref="TryBeginApply"/> found.</summary>
+    public enum Start
+    {
+        Started,
+        Busy,
+        NotPending,
+        Closed,
+    }
 
     public Guid Id => id;
 
@@ -31,7 +43,16 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
 
     public DateTimeOffset Expires => expires;
 
-    public bool IsApplying => Volatile.Read(ref _applying) != 0;
+    public bool IsApplying
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _applying;
+            }
+        }
+    }
 
     public int Remaining
     {
@@ -44,9 +65,57 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
         }
     }
 
-    public bool TryBeginApply() => Interlocked.CompareExchange(ref _applying, 1, 0) == 0;
+    /// <summary>
+    /// Starts applying <paramref name="targets"/> (none, to stop the plan): only while the plan is open, no other request is
+    /// applying it, and every target is still waiting. <see cref="EndApply"/> ends it.
+    /// </summary>
+    public Start TryBeginApply(IReadOnlyCollection<Guid> targets)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        lock (_gate)
+        {
+            if (_closed)
+            {
+                return Start.Closed;
+            }
 
-    public void EndApply() => Volatile.Write(ref _applying, 0);
+            if (_applying)
+            {
+                return Start.Busy;
+            }
+
+            if (targets.Any(target => !_pending.ContainsKey(target)))
+            {
+                return Start.NotPending;
+            }
+
+            _applying = true;
+            return Start.Started;
+        }
+    }
+
+    public void EndApply()
+    {
+        lock (_gate)
+        {
+            _applying = false;
+        }
+    }
+
+    /// <summary>Closes the plan, so nothing more is applied; false when it was already closed.</summary>
+    public bool Close()
+    {
+        lock (_gate)
+        {
+            if (_closed)
+            {
+                return false;
+            }
+
+            _closed = true;
+            return true;
+        }
+    }
 
     /// <summary>The name the preview showed, or null when the object isn't waiting in this plan.</summary>
     public string? Pending(Guid target)

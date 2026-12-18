@@ -93,6 +93,26 @@ public class QueriesTests
     }
 
     [Fact]
+    public void A_plan_checks_its_targets_are_waiting_in_the_same_step_that_starts_applying_them()
+    {
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        var plan = new BulkPlan(Guid.NewGuid(), Kim.Sid, Kim.SamAccountName, new BulkRequest(AdminBulkAction.Disable, null, null, null, null), "disable",
+            new Dictionary<Guid, string> { [first] = "First", [second] = "Second" }, 0, 0, _time.GetUtcNow(), _time.GetUtcNow().AddMinutes(30));
+
+        Assert.Equal(BulkPlan.Start.Started, plan.TryBeginApply([first]));
+        Assert.Equal(BulkPlan.Start.Busy, plan.TryBeginApply([second]));
+        plan.Record(first, AdminBulkOutcomeState.Done);
+        plan.EndApply();
+
+        // A request that checked before the first one finished would apply it again.
+        Assert.Equal(BulkPlan.Start.NotPending, plan.TryBeginApply([first]));
+        Assert.True(plan.Close());
+        Assert.False(plan.Close());
+        Assert.Equal(BulkPlan.Start.Closed, plan.TryBeginApply([second]));
+        Assert.Equal(1, plan.Remaining);
+    }
+
+    [Fact]
     public async Task Nothing_is_searched_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();

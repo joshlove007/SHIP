@@ -33,14 +33,17 @@ internal sealed class BulkApplyOperation(QueryAccess access, BulkActions actions
                 "This preview has expired or was already applied. Preview the changes again.", $"no open plan {input.PlanId:D} of this admin");
         }
 
-        if (input.Targets.Any(target => plan.Pending(target) is null))
+        // Checked in the same step that starts applying: a request that finished meanwhile may have applied these objects
+        // or closed the plan.
+        switch (plan.TryBeginApply(input.Targets))
         {
-            return BrokerRequests.InvalidRequest(request);
-        }
-
-        if (!plan.TryBeginApply())
-        {
-            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "This bulk action is already being applied. Wait for it to finish.");
+            case BulkPlan.Start.Closed:
+                return access.RefuseBulk(request, admin!, AdminQueryErrorCodes.PlanExpired,
+                    "This preview has expired or was already applied. Preview the changes again.", $"plan {input.PlanId:D} was closed");
+            case BulkPlan.Start.Busy:
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "This bulk action is already being applied. Wait for it to finish.");
+            case BulkPlan.Start.NotPending:
+                return BrokerRequests.InvalidRequest(request);
         }
 
         try

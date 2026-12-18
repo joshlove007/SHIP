@@ -37,7 +37,10 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
             foreach (var replaced in mine.Take(Math.Max(0, mine.Count - (MaxPerAdmin - 1))))
             {
                 _plans.Remove(replaced.Id);
-                ended.Add((replaced, "was replaced by a newer preview"));
+                if (replaced.Close())
+                {
+                    ended.Add((replaced, "was replaced by a newer preview"));
+                }
             }
 
             if (_plans.Count < MaxPlans)
@@ -76,7 +79,7 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
         return found;
     }
 
-    /// <summary>Closes a plan and writes its summary event.</summary>
+    /// <summary>Closes a plan and writes its summary event (only once, whoever closes it).</summary>
     public AdminBulkSummary End(BulkPlan plan, string how)
     {
         ArgumentNullException.ThrowIfNull(plan);
@@ -85,7 +88,7 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
             _plans.Remove(plan.Id);
         }
 
-        return LogSummary(plan, how);
+        return plan.Close() ? LogSummary(plan, how) : plan.Summary();
     }
 
     /// <summary>Plans still open when the broker stops get their summary too.</summary>
@@ -98,7 +101,7 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
             _plans.Clear();
         }
 
-        foreach (var plan in open)
+        foreach (var plan in open.Where(plan => plan.Close()))
         {
             LogSummary(plan, "was still open when the broker stopped");
         }
@@ -113,7 +116,7 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
             _plans.Remove(plan.Id);
         }
 
-        return [.. expired.Select(plan => (plan, "expired before it was applied"))];
+        return [.. expired.Where(plan => plan.Close()).Select(plan => (plan, "expired before it was applied"))];
     }
 
     private static bool SameAdmin(BulkPlan plan, AdminSession admin) => string.Equals(plan.AdminSid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
