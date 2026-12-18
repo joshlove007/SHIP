@@ -518,7 +518,7 @@ details, photo, manager chain and direct reports. It replaces PWM's People Searc
 | `Enabled` | `false` | Turns people search on for every signed-in user |
 | `SearchBases` | `[]` (the whole domain) | Distinguished names of the OUs to search, sub-OUs included. People outside them are never shown, not even as someone's manager |
 | `ExcludeDisabled` | `true` | Leaves out disabled accounts |
-| `ExcludeGroups` | `[]` | Groups (sAMAccountName or distinguished name) whose members never appear, nested membership included, for example service accounts. If one can't be found, searches are refused (event 9004) rather than show its members |
+| `ExcludeGroups` | `[]` | Groups (sAMAccountName or distinguished name) whose members never appear, nested membership included, for example service accounts. Membership through the primary group (`primaryGroupID`, which AD leaves out of `memberOf`) counts too. If a group can't be found, or the primary groups nested in it can't be worked out, searches are refused (events 9004, 9006) rather than show its members |
 | `ExcludeOus` | `[]` | Distinguished names of OUs whose accounts never appear, sub-OUs included |
 | `SearchAttributes` | `displayName`, `givenName`, `sn`, `mail`, `sAMAccountName`, `title`, `department`, `telephoneNumber`, `mobile` | Attributes the search box matches, anywhere in the value. Every word typed has to match one of them |
 | `MinQueryLength` | `2` | The fewest characters a search needs (in its longest word), so nobody lists the whole directory |
@@ -722,6 +722,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 9003 | Warning | A people request was refused because people search is turned off |
 | 9004 | Warning | A group in `ExcludeGroups` wasn't found (or the user can't read it), so the search was refused |
 | 9005 | Warning | A `SearchBases` entry wasn't found or the user can't read it; it was skipped |
+| 9006 | Warning | People search was refused because it couldn't work out which primary groups put accounts in an `ExcludeGroups` group (a group's SID can't be read, or more than 200 groups are nested in it) |
 
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 

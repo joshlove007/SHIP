@@ -157,6 +157,33 @@ public class PeopleTests
     }
 
     [Fact]
+    public async Task Excluding_a_group_also_hides_the_accounts_whose_primary_group_puts_them_in_it()
+    {
+        // AD leaves the primary group out of memberOf, so excluding Domain Users must not leave everyone visible.
+        _policy["People:ExcludeGroups:0"] = "Domain Users";
+
+        var result = await SearchAsync("engineer");
+
+        Assert.Empty(result.People);
+        Assert.Contains($"(!(primaryGroupID={FakeDirectory.DomainUsersRid}))", _directory.LastPeopleQuery!.LdapFilter, StringComparison.Ordinal);
+        Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.Alan)).ErrorCode);
+        Assert.Contains($"primary groups of {FakeDirectory.DomainUsersGroupDn} by josh.lovelace", _directory.PeopleCalls);
+    }
+
+    [Fact]
+    public async Task An_excluded_group_whose_primary_members_cant_be_worked_out_stops_the_search()
+    {
+        _policy["People:ExcludeGroups:0"] = "Domain Users";
+        _directory.PrimaryGroupIds.Remove(FakeDirectory.DomainUsersGroupDn);
+
+        var response = await SendAsync(PeopleOperations.Search, new PeopleSearchRequest(await Broker.SignInAsync(_time), "engineer"));
+
+        Assert.Equal(PeopleErrorCodes.Misconfigured, response.ErrorCode);
+        Assert.Null(_directory.LastPeopleQuery);
+        Assert.Contains(_logs.GetSnapshot(), log => log.Id.Id == 9006);
+    }
+
+    [Fact]
     public async Task An_excluded_group_that_cant_be_found_stops_the_search_instead_of_showing_its_members()
     {
         _policy["People:ExcludeGroups:0"] = "Servce Accounts";

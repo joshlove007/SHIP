@@ -9,6 +9,14 @@ public interface IPeopleDirectory
     /// <summary>The distinguished name of a group (sAMAccountName or DN), or null when <paramref name="user"/> can't find it.</summary>
     Task<string?> FindGroupAsync(DirectoryAccount user, string group, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The primaryGroupID values (RIDs) that make an account a member of <paramref name="groupDn"/> through its primary
+    /// group, which AD leaves out of memberOf: the group's own, and those of the groups nested in it. Null when that can't be
+    /// worked out (a group's SID can't be read, or there are more than <see cref="PeopleDirectoryText.MaxPrimaryGroups"/>),
+    /// so people search refuses rather than show the group's members.
+    /// </summary>
+    Task<IReadOnlyList<int>?> FindPrimaryGroupIdsAsync(DirectoryAccount user, string groupDn, CancellationToken cancellationToken);
+
     /// <summary>Everyone matching the query, up to its size limit, in no particular order.</summary>
     Task<IReadOnlyList<PersonEntry>> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken);
 

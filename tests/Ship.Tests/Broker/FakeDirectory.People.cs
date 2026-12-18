@@ -13,6 +13,10 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
     public const string ServiceAccountsOu = "OU=Service Accounts,DC=example,DC=test";
     public const string ServiceAccountsGroup = "Service Accounts";
     public const string ServiceAccountsGroupDn = "CN=Service Accounts,OU=Groups,DC=example,DC=test";
+    public const string DomainUsersGroupDn = "CN=Domain Users,CN=Users,DC=example,DC=test";
+
+    /// <summary>The RID of Domain Users, everyone's primary group here (which AD leaves out of memberOf).</summary>
+    public const int DomainUsersRid = 513;
 
     public static readonly PersonEntry Ada = Person(101, "Ada Byron", "ada.byron", "Chief Executive", "Leadership", StaffOu, manager: null);
 
@@ -48,13 +52,28 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
 
     public void AddPerson(PersonEntry person) => _people.Add(person);
 
+    /// <summary>The primaryGroupID values that put an account in each group (the group's own and its nested groups'); a group missing here can't be worked out.</summary>
+    public Dictionary<string, int[]> PrimaryGroupIds { get; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [ServiceAccountsGroupDn] = [],
+        [DomainUsersGroupDn] = [DomainUsersRid],
+    };
+
     public Task<string?> FindGroupAsync(DirectoryAccount user, string group, CancellationToken cancellationToken)
     {
         PeopleCalls.Add($"group {group} by {user.SamAccountName}");
         return Task.FromResult<string?>(
             string.Equals(group, ServiceAccountsGroup, StringComparison.OrdinalIgnoreCase) || string.Equals(group, ServiceAccountsGroupDn, StringComparison.OrdinalIgnoreCase)
                 ? ServiceAccountsGroupDn
-                : null);
+                : string.Equals(group, "Domain Users", StringComparison.OrdinalIgnoreCase) || string.Equals(group, DomainUsersGroupDn, StringComparison.OrdinalIgnoreCase)
+                    ? DomainUsersGroupDn
+                    : null);
+    }
+
+    public Task<IReadOnlyList<int>?> FindPrimaryGroupIdsAsync(DirectoryAccount user, string groupDn, CancellationToken cancellationToken)
+    {
+        PeopleCalls.Add($"primary groups of {groupDn} by {user.SamAccountName}");
+        return Task.FromResult<IReadOnlyList<int>?>(PrimaryGroupIds.TryGetValue(groupDn, out var ids) ? ids : null);
     }
 
     public Task<IReadOnlyList<PersonEntry>> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken)
@@ -116,7 +135,8 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
     private bool Matches(PersonEntry person, string filter) =>
         IgnorePeopleFilter ||
         ((person.Enabled || !filter.Contains(PeopleDirectoryText.NotDisabledFilter, StringComparison.Ordinal)) &&
-         !ValuesOf(person, "memberOf").Any(group => filter.Contains($"(memberOf:1.2.840.113556.1.4.1941:={LdapFilter.Escape(group)})", StringComparison.Ordinal)));
+         !ValuesOf(person, "memberOf").Any(group => filter.Contains($"(memberOf:1.2.840.113556.1.4.1941:={LdapFilter.Escape(group)})", StringComparison.Ordinal)) &&
+         !ValuesOf(person, "primaryGroupID").Any(id => filter.Contains($"(!(primaryGroupID={id}))", StringComparison.Ordinal)));
 
     private bool InBases(PersonEntry person, IReadOnlyList<string> bases) =>
         IgnorePeopleFilter || bases.Count == 0 || bases.Any(searchBase => PeopleDirectoryText.IsWithin(person.DistinguishedName, searchBase));
@@ -143,6 +163,8 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
             ["otherMailbox"] = [$"{sam}@personal.example"],
             ["description"] = ["Internal note"],
             ["memberOf"] = groups ?? ["CN=Staff,OU=Groups,DC=example,DC=test"],
+            // Like AD: the primary group (Domain Users) is only here, never in memberOf.
+            ["primaryGroupID"] = [DomainUsersRid.ToString(System.Globalization.CultureInfo.InvariantCulture)],
         };
         if (title is not null)
         {

@@ -1,4 +1,5 @@
 using System.DirectoryServices.Protocols;
+using System.Security.Principal;
 using Ship.Broker.Core;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.People;
@@ -27,6 +28,54 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
             }
             catch (DirectoryOperationException ex) when (ex.Response?.ResultCode is ResultCode.NoSuchObject or ResultCode.InvalidDNSyntax or ResultCode.Referral)
             {
+                return null;
+            }
+        }), cancellationToken);
+
+    public Task<IReadOnlyList<int>?> FindPrimaryGroupIdsAsync(DirectoryAccount user, string groupDn, CancellationToken cancellationToken) =>
+        Task.Run<IReadOnlyList<int>?>(() => AsUser(user, connection =>
+        {
+            // The group and every group nested in it, by objectSid: an account whose primaryGroupID is one of their RIDs is a
+            // member, though AD leaves the primary group out of memberOf. Only groups of the user's own domain can be primary.
+            var escaped = LdapFilter.Escape(groupDn);
+            var request = new SearchRequest(
+                _baseDn.Value, $"(&(objectCategory=group)(|(distinguishedName={escaped})(memberOf:1.2.840.113556.1.4.1941:={escaped})))", SearchScope.Subtree, "objectSid");
+            var paging = new PageResultRequestControl(PeoplePageSize);
+            request.Controls.Add(paging);
+            var domain = new SecurityIdentifier(user.Sid).AccountDomainSid;
+            var ids = new List<int>();
+            var groups = 0;
+            try
+            {
+                while (true)
+                {
+                    var response = (SearchResponse)connection.SendRequest(request);
+                    foreach (SearchResultEntry entry in response.Entries)
+                    {
+                        if (++groups > PeopleDirectoryText.MaxPrimaryGroups || Bytes(entry, "objectSid") is not { } bytes)
+                        {
+                            return null;
+                        }
+
+                        var sid = new SecurityIdentifier(bytes, 0);
+                        if (domain is not null && sid.AccountDomainSid == domain && int.TryParse(sid.Value[(sid.Value.LastIndexOf('-') + 1)..], out var rid))
+                        {
+                            ids.Add(rid);
+                        }
+                    }
+
+                    var cookie = response.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie;
+                    if (cookie is not { Length: > 0 })
+                    {
+                        return ids;
+                    }
+
+                    paging.Cookie = cookie;
+                }
+            }
+            catch (DirectoryOperationException)
+            {
+                // Can't tell who is in the group through their primary group, so the caller refuses.
                 return null;
             }
         }), cancellationToken);
