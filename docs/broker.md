@@ -94,7 +94,9 @@ The password is held in the portal's memory only while that install runs. It is 
 page, and SHIP drops it when the install ends, however it ends (finished, failed, cancelled, or five minutes without an
 answer to the certificate question below). Only someone who entered the setup code sees the option, and only one install runs
 at a time. It's part of the broker choice in step 2: while it runs, setup can't switch to [direct LDAP](ldap.md), and once
-direct LDAP is chosen (or being set up) nothing is installed for you, so a portal never ends up with both.
+direct LDAP is chosen (or being set up) nothing is installed for you, so a portal never ends up with both. A setup page
+unlocked with an older setup code (a new one is made when a broker is unpaired or direct LDAP is turned off) can't start
+an install either: reload it and enter the new code.
 
 What the DC needs:
 

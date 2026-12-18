@@ -117,6 +117,10 @@ else
     [Parameter]
     public string? Client { get; set; }
 
+    /// <summary>Which setup code unlocked the page; the install is refused once a newer code exists.</summary>
+    [Parameter]
+    public long? UnlockedWith { get; set; }
+
     private RemoteInstallRun? _run;
     private string? _host;
     private string? _account;
@@ -145,7 +149,7 @@ else
 
     private void Start()
     {
-        var run = Installer.TryStart(new RemoteInstallRequest(_host, _account, _password, _allowHttp, Token, Client ?? "unknown"), out var problem);
+        var run = Installer.TryStart(new RemoteInstallRequest(_host, _account, _password, _allowHttp, Token, Client ?? "unknown", UnlockedWith), out var problem);
         _password = null;
         _error = problem;
         if (run is not null)

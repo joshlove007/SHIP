@@ -29,12 +29,13 @@ internal sealed partial class DirectLdapSetupService(
         ? "This setup code was shown on the website when the broker was unpaired. To use direct LDAP, restart the container and enter the new setup code from its log, so only whoever runs the container decides where the service account's password goes."
         : null;
 
-    public Task<LdapConnectionTestResult> TestAsync(LdapConnectionSettings settings, string? adminGroup, CancellationToken cancellationToken)
+    /// <param name="unlockedWith">Which setup code unlocked the page (<see cref="SetupCodeService.Unlock"/>); a newer code refuses it.</param>
+    public Task<LdapConnectionTestResult> TestAsync(LdapConnectionSettings settings, string? adminGroup, long? unlockedWith, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (!setup.IsSetupOpen)
+        if (setup.LockedReason(unlockedWith) is { } locked)
         {
-            return Task.FromResult(LdapConnectionTestResult.Failed("Setup is closed."));
+            return Task.FromResult(LdapConnectionTestResult.Failed(locked));
         }
 
         if (Refusal is { } refusal)
@@ -52,12 +53,18 @@ internal sealed partial class DirectLdapSetupService(
     /// Tests the settings, and when they work saves them to ldap.json, writes the admin group into a new policy.json, and
     /// switches the portal to direct LDAP. Setup closes as a result.
     /// </summary>
-    public async Task<LdapConnectionTestResult> UseAsync(LdapConnectionSettings settings, string? adminGroup, string client, CancellationToken cancellationToken)
+    public async Task<LdapConnectionTestResult> UseAsync(
+        LdapConnectionSettings settings, string? adminGroup, string client, long? unlockedWith, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (!setup.IsSetupOpen || store.FromEnvironment)
+        if (store.FromEnvironment)
         {
             return LdapConnectionTestResult.Failed("Setup is closed.");
+        }
+
+        if (setup.LockedReason(unlockedWith) is { } locked)
+        {
+            return LdapConnectionTestResult.Failed(locked);
         }
 
         if (Interlocked.Exchange(ref _busy, 1) == 1)
@@ -67,7 +74,7 @@ internal sealed partial class DirectLdapSetupService(
 
         try
         {
-            return await UseOnceAsync(settings, adminGroup, client, cancellationToken);
+            return await UseOnceAsync(settings, adminGroup, client, unlockedWith, cancellationToken);
         }
         finally
         {
@@ -75,7 +82,8 @@ internal sealed partial class DirectLdapSetupService(
         }
     }
 
-    private async Task<LdapConnectionTestResult> UseOnceAsync(LdapConnectionSettings settings, string? adminGroup, string client, CancellationToken cancellationToken)
+    private async Task<LdapConnectionTestResult> UseOnceAsync(
+        LdapConnectionSettings settings, string? adminGroup, string client, long? unlockedWith, CancellationToken cancellationToken)
     {
         if (remoteInstall.Current is { IsFinished: false })
         {
@@ -94,7 +102,7 @@ internal sealed partial class DirectLdapSetupService(
                 return LdapConnectionTestResult.Failed(InstallRunning);
             }
 
-            var result = await TestAsync(settings, adminGroup, cancellationToken);
+            var result = await TestAsync(settings, adminGroup, unlockedWith, cancellationToken);
             if (!result.Succeeded)
             {
                 enrollment.Unblock();
@@ -102,10 +110,10 @@ internal sealed partial class DirectLdapSetupService(
                 return result;
             }
 
-            if (!setup.IsSetupOpen)
+            if (setup.LockedReason(unlockedWith) is { } locked)
             {
                 enrollment.Unblock();
-                return LdapConnectionTestResult.Failed("Setup is closed.");
+                return LdapConnectionTestResult.Failed(locked);
             }
 
             if (Clean(adminGroup) is { } group)

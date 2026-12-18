@@ -6,7 +6,8 @@ using Ship.Portal.Broker;
 namespace Ship.Portal.RemoteInstall;
 
 /// <summary>What the admin typed in "Install it for me". The password is copied into a <see cref="RemoteCredential"/> and not kept here.</summary>
-internal sealed record RemoteInstallRequest(string? Host, string? Account, string? Password, bool AllowHttp, string? Token, string Client)
+/// <param name="UnlockedWith">Which setup code unlocked the page (<see cref="SetupCodeService.Unlock"/>); a newer code refuses it.</param>
+internal sealed record RemoteInstallRequest(string? Host, string? Account, string? Password, bool AllowHttp, string? Token, string Client, long? UnlockedWith)
 {
     public override string ToString() => $"RemoteInstallRequest {{ Host = {Host}, Account = {Account}, AllowHttp = {AllowHttp}, Client = {Client} }}";
 }
@@ -117,6 +118,11 @@ internal sealed partial class RemoteInstaller(
         if (!setup.IsSetupOpen)
         {
             return "A broker is already paired with this portal.";
+        }
+
+        if (setup.LockedReason(request.UnlockedWith) is { } locked)
+        {
+            return locked;
         }
 
         if (request.Token is null || !TokenPattern().IsMatch(request.Token))

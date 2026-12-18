@@ -235,7 +235,7 @@ public sealed class RemoteInstallerTests : IDisposable
         // While SHIP installs a broker for you, setup can't switch to direct LDAP, and the install's pairing code stays valid.
         var run = Start();
         await WaitForAsync(run, RemoteInstallStage.Installing);
-        var refused = await ldap.UseAsync(settings, null, "192.0.2.10", ct);
+        var refused = await ldap.UseAsync(settings, null, "192.0.2.10", Factory.Services.GetRequiredService<SetupCodeService>().CurrentGeneration, ct);
 
         Assert.False(refused.Succeeded);
         Assert.Contains("installing the broker", refused.Problem, StringComparison.Ordinal);
@@ -253,6 +253,20 @@ public sealed class RemoteInstallerTests : IDisposable
         Assert.Null(Installer.TryStart(Request(token: token), out var problem));
         Assert.Contains("direct LDAP", problem, StringComparison.Ordinal);
         Assert.Equal(probes, _connector.Probes);
+    }
+
+    [Fact]
+    public void A_page_unlocked_with_an_older_setup_code_installs_nothing()
+    {
+        var codes = Factory.Services.GetRequiredService<SetupCodeService>();
+        var old = codes.CurrentGeneration;
+        var token = Token;
+        // An admin unpaired a broker (or turned direct LDAP off) meanwhile, so there's a new setup code.
+        codes.ReopenInLogOnly();
+
+        Assert.Null(Installer.TryStart(Request(token: token) with { UnlockedWith = old }, out var problem));
+        Assert.Contains("setup code has changed", problem, StringComparison.Ordinal);
+        Assert.Equal(0, _connector.Probes);
     }
 
     [Theory]
@@ -315,7 +329,7 @@ public sealed class RemoteInstallerTests : IDisposable
     }
 
     private RemoteInstallRequest Request(string host = "dc01.example.test", string account = @"EXAMPLE\admin", string password = Password, bool allowHttp = false, string? token = null) =>
-        new(host, account, password, allowHttp, token ?? Token, "192.0.2.10");
+        new(host, account, password, allowHttp, token ?? Token, "192.0.2.10", Factory.Services.GetRequiredService<SetupCodeService>().CurrentGeneration);
 
     private static string DecodeScript(string arguments)
     {

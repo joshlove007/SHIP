@@ -8,7 +8,7 @@
 {
     <MudTabs Elevation="0" ApplyEffectsToContainer="true" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
         <MudTabPanel Text="Paste a command">@PasteCommand</MudTabPanel>
-        <MudTabPanel Text="Install it for me"><RemoteInstallForm Token="@Token" Client="@Client" /></MudTabPanel>
+        <MudTabPanel Text="Install it for me"><RemoteInstallForm Token="@Token" Client="@Client" UnlockedWith="@UnlockedWith" /></MudTabPanel>
     </MudTabs>
 }
 else if (Release.IsConfigured)
@@ -42,6 +42,10 @@ else
     /// <summary>The browser's address, which the remote install writes to the portal's log.</summary>
     [Parameter]
     public string? Client { get; set; }
+
+    /// <summary>Which setup code unlocked the page (passed on to Install it for me).</summary>
+    [Parameter]
+    public long? UnlockedWith { get; set; }
 
     private bool _showManual;
     private int _tab;

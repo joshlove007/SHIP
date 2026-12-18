@@ -55,9 +55,9 @@ public sealed class DirectLdapPortalTests : IDisposable
         var enrollment = factory.Services.GetRequiredService<EnrollmentService>();
         var pairing = enrollment.Create(new Uri("wss://192.0.2.10:8443/broker/channel"));
 
-        var missingGroup = await setup.UseAsync(_server.Settings, "No Such Group", "192.0.2.1", ct);
-        var used = await setup.UseAsync(_server.Settings, LdapBroker.AdminGroup, "192.0.2.1", ct);
-        var again = await setup.UseAsync(_server.Settings, null, "192.0.2.1", ct);
+        var missingGroup = await setup.UseAsync(_server.Settings, "No Such Group", "192.0.2.1", Unlocked(factory), ct);
+        var used = await setup.UseAsync(_server.Settings, LdapBroker.AdminGroup, "192.0.2.1", Unlocked(factory), ct);
+        var again = await setup.UseAsync(_server.Settings, null, "192.0.2.1", Unlocked(factory), ct);
 
         Assert.Contains("wasn't found", missingGroup.Problem, StringComparison.Ordinal);
         Assert.True(used.Succeeded, used.Problem);
@@ -95,15 +95,19 @@ public sealed class DirectLdapPortalTests : IDisposable
 
         // An admin unpaired a broker and was shown the new code.
         _ = codes.Reopen();
-        var test = await setup.TestAsync(_server.Settings, null, ct);
-        var use = await setup.UseAsync(_server.Settings, null, "192.0.2.1", ct);
+        var test = await setup.TestAsync(_server.Settings, null, Unlocked(factory), ct);
+        var use = await setup.UseAsync(_server.Settings, null, "192.0.2.1", Unlocked(factory), ct);
         var boundWhileRefused = _server.BoundAs.Count;
+        var shownPage = Unlocked(factory);
         codes.ReopenInLogOnly();
-        var fromTheLog = await setup.UseAsync(_server.Settings, null, "192.0.2.1", ct);
+        // A page still unlocked with the code that was shown can't use the new one.
+        var stalePage = await setup.UseAsync(_server.Settings, null, "192.0.2.1", shownPage, ct);
+        var fromTheLog = await setup.UseAsync(_server.Settings, null, "192.0.2.1", Unlocked(factory), ct);
 
         Assert.Contains("shown on the website", test.Problem, StringComparison.Ordinal);
         Assert.Contains("shown on the website", use.Problem, StringComparison.Ordinal);
         Assert.Equal(0, boundWhileRefused);
+        Assert.Contains("setup code has changed", stalePage.Problem, StringComparison.Ordinal);
         Assert.True(fromTheLog.Succeeded, fromTheLog.Problem);
     }
 
@@ -141,6 +145,9 @@ public sealed class DirectLdapPortalTests : IDisposable
     }
 
     public void Dispose() => _secrets.Dispose();
+
+    // As if the page had just been unlocked with the current setup code.
+    private static long Unlocked(PortalFactory factory) => factory.Services.GetRequiredService<SetupCodeService>().CurrentGeneration;
 
     private PortalFactory Portal(params (string Key, string Value)[] settings) => new(settings)
     {

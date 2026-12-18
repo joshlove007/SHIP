@@ -69,6 +69,8 @@ internal sealed partial class SetupCodeService
         lock (_gate)
         {
             _codeHash = Hash(code);
+            // As with Reopen: pages unlocked with an older code (before direct LDAP was turned on) don't stay unlocked.
+            _generation++;
             _failures.Clear();
             _shownInWebsite = false;
         }
@@ -144,6 +146,24 @@ internal sealed partial class SetupCodeService
         lock (_gate)
         {
             return generation == _generation && IsSetupOpen;
+        }
+    }
+
+    /// <summary>Why something setup allows can't be done with a page unlocked by <paramref name="generation"/>, or null when it can.</summary>
+    public string? LockedReason(long? generation) =>
+        !IsSetupOpen ? "Setup is closed."
+        : !IsUnlocked(generation) ? "The setup code has changed since this page was unlocked. Reload the page and enter the new code from the container log."
+        : null;
+
+    /// <summary>The current code's generation, as <see cref="Unlock"/> returns it for the right code. For tests.</summary>
+    internal long CurrentGeneration
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _generation;
+            }
         }
     }
 

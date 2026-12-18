@@ -102,6 +102,10 @@
     [Parameter, EditorRequired]
     public string Client { get; set; } = "unknown";
 
+    /// <summary>Which setup code unlocked the page; testing and saving are refused once a newer code exists.</summary>
+    [Parameter, EditorRequired]
+    public long? UnlockedWith { get; set; }
+
     /// <summary>Called once direct LDAP is in use.</summary>
     [Parameter]
     public EventCallback OnConnected { get; set; }
@@ -158,8 +162,8 @@
         {
             _passwordProblem = DirectLdap.PasswordFile.Problem();
             _result = testing
-                ? await DirectLdap.TestAsync(Settings(), _adminGroup, CancellationToken.None)
-                : await DirectLdap.UseAsync(Settings(), _adminGroup, Client, CancellationToken.None);
+                ? await DirectLdap.TestAsync(Settings(), _adminGroup, UnlockedWith, CancellationToken.None)
+                : await DirectLdap.UseAsync(Settings(), _adminGroup, Client, UnlockedWith, CancellationToken.None);
             if (!testing && _result.Succeeded)
             {
                 _used = true;
