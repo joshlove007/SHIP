@@ -60,7 +60,7 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         IReadOnlyList<string> confirmed = [];
         if (self)
         {
-            var (guarded, risks) = await actions.SelfChanges.AttributeGuardAsync(admin, state.Id, plan.Modifications, input.ConfirmSelfLockout, cancellationToken);
+            var (guarded, risks) = await actions.SelfChanges.AttributeGuardAsync(admin, source, plan.Modifications, input.ConfirmSelfLockout, cancellationToken);
             if (guarded is not null)
             {
                 return actions.Refuse(request, admin, action, state, guarded.Code, guarded.Message, guarded.Reason);

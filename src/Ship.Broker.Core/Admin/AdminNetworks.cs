@@ -63,7 +63,11 @@ public static class AdminNetworks
         return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
     }
 
-    // IPAddress.TryParse also takes shorthand like "10.1" or "167772161"; only dotted quads and IPv6 text count here.
+    // IPAddress.TryParse also takes shorthand like "10.1" or "167772161", and reads "010" as octal; only dotted quads of plain
+    // decimal octets (0 to 255, no leading zeros) and IPv6 text count here.
     private static bool IsPlainAddress(string value) =>
-        value.Contains(':', StringComparison.Ordinal) || (value.Count(c => c == '.') == 3 && value.All(c => char.IsAsciiDigit(c) || c == '.'));
+        value.Contains(':', StringComparison.Ordinal) || (value.Split('.') is { Length: 4 } octets && octets.All(IsOctet));
+
+    private static bool IsOctet(string octet) =>
+        octet is { Length: >= 1 and <= 3 } && octet.All(char.IsAsciiDigit) && (octet.Length == 1 || octet[0] != '0') && int.Parse(octet, System.Globalization.CultureInfo.InvariantCulture) <= 255;
 }

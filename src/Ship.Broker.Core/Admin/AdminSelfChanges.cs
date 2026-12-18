@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Channel;
 using Ship.Core.Directory;
 
@@ -54,20 +55,30 @@ public sealed partial class AdminSelfChanges(
     /// or <see cref="AdminErrorCodes.SelfLockoutUnconfirmed"/> when a risky change wasn't confirmed), or null with the risks the
     /// admin confirmed (for the audit log).
     /// </summary>
-    public (Refusal? Refused, IReadOnlyList<string> Confirmed) AccountGuard(IReadOnlyList<AdminModification> modifications, bool confirmed)
+    public (Refusal? Refused, IReadOnlyList<string> Confirmed) AccountGuard(AdminAccountTabs.Read read, AdminAccountTabs.Plan plan, bool confirmed)
     {
-        ArgumentNullException.ThrowIfNull(modifications);
-        return Guard(modifications, confirmed);
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(plan);
+        // "Cannot change password" as it ends up: what this change sets, or what's there now (null when it can't be read).
+        if (BecomesMustChange(plan.Modifications, read.Source.Values.Text(AdminAccountFields.MustChangePassword), read.Tab.UserAccountControl) &&
+            MustChangeRefusal(plan.CannotChangePassword ?? read.Tab.State.CannotChangePassword) is { } refused)
+        {
+            return (refused, []);
+        }
+
+        return Guard(plan.Modifications, confirmed);
     }
 
     /// <summary>
     /// The same guards for an All attributes change to the admin's own account, plus the ones only that tab can reach: the
-    /// primary group, and "must change" (pwdLastSet 0) while "cannot change" is set. Run whether self changes are on or off.
+    /// primary group, and "must change" (pwdLastSet 0, or turning off "Password never expires" while it's 0) while "cannot
+    /// change" is set or can't be read. Run whether self changes are on or off.
     /// </summary>
     public async Task<(Refusal? Refused, IReadOnlyList<string> Confirmed)> AttributeGuardAsync(
-        AdminSession admin, Guid target, IReadOnlyList<AdminModification> modifications, bool confirmed, CancellationToken cancellationToken)
+        AdminSession admin, AdminSheetSource source, IReadOnlyList<AdminModification> modifications, bool confirmed, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(modifications);
         if (modifications.Any(modification => Is(modification, "primaryGroupID")))
         {
@@ -76,21 +87,44 @@ public sealed partial class AdminSelfChanges(
                 "admin tried to change their own primary group"), []);
         }
 
-        if (modifications.FirstOrDefault(modification => Is(modification, "pwdLastSet")) is { } pwdLastSet && Final(pwdLastSet) is "0")
+        var flags = DirectoryText.AccountAttributeText.UserAccountControl(source.Head.Text("userAccountControl"));
+        if (BecomesMustChange(modifications, source.Values.Text("pwdLastSet"), flags) &&
+            MustChangeRefusal(await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken)) is { } refused)
         {
-            var cannotChange = await accounts.ReadCannotChangePasswordAsync(admin.Account, target, cancellationToken);
-            if (cannotChange != false)
-            {
-                return (new Refusal(AdminErrorCodes.SelfAction,
-                    cannotChange is null
-                        ? "SHIP couldn't read whether you may change your own password, so it doesn't make you change it at next logon."
-                        : "You'd have to change your password at next logon but wouldn't be allowed to, so you couldn't sign in. Turn off \"User cannot change password\" first.",
-                    "admin tried to set must change password on their own account while it can't change its password, or that couldn't be read"), []);
-            }
+            return (refused, []);
         }
 
         return Guard(modifications, confirmed);
     }
+
+    /// <summary>
+    /// Whether the change makes Windows ask for a new password at next logon when it didn't before: pwdLastSet ends up 0 and
+    /// "Password never expires" ends up off (or can't be told).
+    /// </summary>
+    private static bool BecomesMustChange(IReadOnlyList<AdminModification> modifications, string? pwdLastSet, long? flags)
+    {
+        var finalPwdLastSet = modifications.FirstOrDefault(modification => Is(modification, "pwdLastSet")) is { } changed ? Final(changed) : pwdLastSet;
+        var finalFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is { } options ? Number(Final(options)) : flags;
+        if (finalPwdLastSet?.Trim() != "0")
+        {
+            return false;
+        }
+
+        var after = finalFlags is not { } final || (final & PasswordFlags.DontExpirePassword) == 0;
+        var before = pwdLastSet?.Trim() == "0" && flags is { } current && (current & PasswordFlags.DontExpirePassword) == 0;
+        return after && !before;
+    }
+
+    private static Refusal? MustChangeRefusal(bool? cannotChange) => cannotChange switch
+    {
+        false => null,
+        null => new Refusal(AdminErrorCodes.SelfAction,
+            "SHIP couldn't read whether you may change your own password, so it doesn't make you change it at next logon.",
+            "admin tried to make their own account change its password while whether it may change it couldn't be read"),
+        true => new Refusal(AdminErrorCodes.SelfAction,
+            "You'd have to change your password at next logon but wouldn't be allowed to, so you couldn't sign in. Turn off \"User cannot change password\" first.",
+            "admin tried to make their own account change its password while it can't change it"),
+    };
 
     private (Refusal? Refused, IReadOnlyList<string> Confirmed) Guard(IReadOnlyList<AdminModification> modifications, bool confirmed)
     {

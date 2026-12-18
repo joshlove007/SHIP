@@ -470,6 +470,7 @@ public class SettingsTests
 
         var malformed = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "192.168.1.5/24" } });
         var shorthand = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "10.1/16" } });
+        var octal = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "192.168.010.0/24" } });
         var elsewhere = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "10.0.0.0/8", "fd00::/8" } });
         var unknown = await SaveAsync(session with { ClientAddress = null }, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24" } });
         var home = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "fd00::/8" } });
@@ -477,6 +478,7 @@ public class SettingsTests
         Assert.Equal("AllowedNetworks", Assert.Single(malformed.Errors).Field);
         Assert.Contains("192.168.1.5/24", malformed.Errors[0].Message, StringComparison.Ordinal);
         Assert.Equal("AllowedNetworks", Assert.Single(shorthand.Errors).Field);
+        Assert.Contains("192.168.010.0/24", Assert.Single(octal.Errors).Message, StringComparison.Ordinal);
         Assert.Contains("192.168.1.20", Assert.Single(elsewhere.Errors).Message, StringComparison.Ordinal);
         Assert.Equal("AllowedNetworks", Assert.Single(unknown.Errors).Field);
         Assert.Empty(home.Errors);

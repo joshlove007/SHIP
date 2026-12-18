@@ -425,6 +425,26 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Your_own_account_never_ends_up_having_to_change_a_password_it_may_not_or_might_not_change()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        Set(Self, "pwdLastSet", "0");
+        _directory.PermissionsUnreadable.Add(Self);
+        var session = await SignInAsync();
+        var tab = await TabAsync(session, Self);
+
+        // "Must change" is waiting behind "Password never expires"; turning that off would make it count.
+        var neverExpiresOff = await ChangeAsync(session, Self, tab.State, tab.State with { Options = tab.State.Options with { PasswordNeverExpires = false } });
+        var bitOff = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+
+        Assert.True(tab.MustChangeWaiting);
+        Assert.Equal(AdminErrorCodes.SelfAction, neverExpiresOff.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, bitOff.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task With_self_changes_off_the_primary_group_of_your_own_account_is_still_refused()
     {
         var session = await SignInAsync();

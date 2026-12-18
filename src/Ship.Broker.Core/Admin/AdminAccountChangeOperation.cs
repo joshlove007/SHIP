@@ -93,7 +93,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (self)
             {
                 // Checked on every attempt: the plan is worked out again on the account as read now.
-                var (guarded, risks) = actions.SelfChanges.AccountGuard(plan.Modifications, input.ConfirmSelfLockout);
+                var (guarded, risks) = actions.SelfChanges.AccountGuard(read, plan, input.ConfirmSelfLockout);
                 if (guarded is not null)
                 {
                     return permissionsChanged
