@@ -1,0 +1,440 @@
+@page "/admin/queries/new"
+@page "/admin/queries/edit/{Id:guid}"
+@inject QueriesClient QueryCalls
+
+<ShipPageTitle Text="@($"{Heading} · Directory admin")" />
+
+<div class="ship-admin-title">
+    <MudBreadcrumbs Items="_crumbs" Class="pa-0 mb-1" />
+    <MudText Typo="Typo.h4" HtmlTag="h1">@Heading</MudText>
+    <MudText Class="mud-text-secondary">
+        Pick what to look for and the conditions it must meet. SHIP builds the search itself, and it runs with your own permissions.
+    </MudText>
+</div>
+
+@if (Catalog is null || _loadError is not null)
+{
+    @if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_loadError</MudAlert>
+    }
+    else
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-4" />
+    }
+}
+else
+{
+    <form @onsubmit="Run" @onsubmit:preventDefault="true">
+        <MudPaper Outlined="true" Class="pa-4 mb-4">
+            <MudStack Row="true" Spacing="3" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Class="mb-3">
+                <MudSelect T="AdminQueryObjectKind" Value="_kind" ValueChanged="OnKindChanged" Label="Find" Variant="Variant.Outlined" Margin="Margin.Dense"
+                           Disabled="_saving" Style="min-width: 12rem">
+                    @foreach (var kind in Enum.GetValues<AdminQueryObjectKind>())
+                    {
+                        <MudSelectItem T="AdminQueryObjectKind" Value="kind">@KindLabel(kind)</MudSelectItem>
+                    }
+                </MudSelect>
+                @if (_groups.Count > 1)
+                {
+                    <MudSelect T="AdminQueryMatch" @bind-Value="_match" Label="Groups" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_saving" Style="min-width: 14rem">
+                        <MudSelectItem T="AdminQueryMatch" Value="AdminQueryMatch.All">Every group must match</MudSelectItem>
+                        <MudSelectItem T="AdminQueryMatch" Value="AdminQueryMatch.Any">Any group may match</MudSelectItem>
+                    </MudSelect>
+                }
+            </MudStack>
+
+            @for (var g = 0; g < _groups.Count; g++)
+            {
+                var group = _groups[g];
+                var groupNumber = g + 1;
+                <fieldset class="ship-query-group mb-3">
+                    <legend class="ship-admin-sub">Group @groupNumber</legend>
+                    @if (group.Conditions.Count > 1)
+                    {
+                        <MudSelect T="AdminQueryMatch" @bind-Value="group.Match" Label="Conditions" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_saving" Class="mb-2" Style="max-width: 16rem">
+                            <MudSelectItem T="AdminQueryMatch" Value="AdminQueryMatch.All">All of these</MudSelectItem>
+                            <MudSelectItem T="AdminQueryMatch" Value="AdminQueryMatch.Any">Any of these</MudSelectItem>
+                        </MudSelect>
+                    }
+                    @for (var c = 0; c < group.Conditions.Count; c++)
+                    {
+                        var condition = group.Conditions[c];
+                        var field = FieldOf(condition);
+                        var conditionNumber = c + 1;
+                        <div class="ship-query-condition">
+                            <MudSelect T="string" Value="condition.Attribute" ValueChanged="value => OnAttributeChanged(condition, value)" Label="Attribute"
+                                       Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_saving" aria-label="@($"Attribute of condition {conditionNumber} in group {groupNumber}")">
+                                @foreach (var offered in Fields)
+                                {
+                                    <MudSelectItem T="string" Value="offered.Name">@offered.Label</MudSelectItem>
+                                }
+                            </MudSelect>
+                            @if (field is not null)
+                            {
+                                <MudSelect T="AdminQueryOperator" @bind-Value="condition.Operator" Label="Compare" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_saving">
+                                    @foreach (var op in field.Operators)
+                                    {
+                                        <MudSelectItem T="AdminQueryOperator" Value="op">@OperatorLabel(op)</MudSelectItem>
+                                    }
+                                </MudSelect>
+                                @if (NeedsValue(condition.Operator))
+                                {
+                                    @switch (field.Type)
+                                    {
+                                        case AdminQueryValueType.Flag:
+                                            <MudSelect T="string" @bind-Value="condition.Value" Label="Flag" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_saving">
+                                                @foreach (var choice in field.Choices ?? [])
+                                                {
+                                                    <MudSelectItem T="string" Value="choice.Value">@choice.Label</MudSelectItem>
+                                                }
+                                            </MudSelect>
+                                            break;
+                                        case AdminQueryValueType.Group:
+                                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Disabled="_saving" OnClick="() => PickGroupAsync(condition)">
+                                                @(condition.GroupName ?? (condition.Value is null ? "Choose a group" : "A group"))
+                                            </MudButton>
+                                            break;
+                                        case AdminQueryValueType.Days:
+                                            <MudTextField T="string" @bind-Value="condition.Value" Label="Days" InputMode="InputMode.numeric" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                          MaxLength="5" Disabled="_saving" />
+                                            break;
+                                        case AdminQueryValueType.Number:
+                                            <MudTextField T="string" @bind-Value="condition.Value" Label="Number" InputMode="InputMode.numeric" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                          MaxLength="20" Disabled="_saving" />
+                                            break;
+                                        default:
+                                            <MudTextField T="string" @bind-Value="condition.Value" Label="Value" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                          MaxLength="AdminCustomQuery.MaxValueLength" Disabled="_saving" />
+                                            break;
+                                    }
+                                }
+                            }
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" Disabled="@(_saving || (group.Conditions.Count == 1 && _groups.Count == 1))"
+                                           aria-label="@($"Remove condition {conditionNumber} from group {groupNumber}")" OnClick="() => RemoveCondition(group, condition)" />
+                        </div>
+                    }
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add"
+                               Disabled="@(_saving || group.Conditions.Count >= AdminCustomQuery.MaxConditions)" OnClick="() => group.Conditions.Add(new DraftCondition())">Add a condition</MudButton>
+                </fieldset>
+            }
+
+            <div class="ship-admin-actions">
+                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlaylistAdd"
+                           Disabled="@(_saving || _groups.Count >= AdminCustomQuery.MaxGroups)" OnClick="() => _groups.Add(new DraftGroup())">Add a group</MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayArrow" Disabled="_saving">Run</MudButton>
+            </div>
+            @if (_draftError is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-3">@_draftError</MudAlert>
+            }
+        </MudPaper>
+    </form>
+
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Save</MudText>
+            <MudStack Spacing="2">
+                <MudTextField T="string" @bind-Value="_name" Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminQuerySaveRequest.MaxNameLength"
+                              Required="true" Disabled="_saving" />
+                <MudTextField T="string" @bind-Value="_description" Label="Description (optional)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              MaxLength="AdminQuerySaveRequest.MaxDescriptionLength" Disabled="_saving" />
+                <MudCheckBox T="bool" @bind-Value="_shared" Label="Share with every admin" Color="Color.Primary" Disabled="@(_saving || !_canUnshare && _shared)" />
+                @if (!_canUnshare && _shared)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Only the admin who saved it can make this query personal again.</MudText>
+                }
+                @if (_saveError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">@_saveError</MudAlert>
+                }
+                <div>
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Save" Disabled="_saving">
+                        @(_saving ? "Saving…" : "Save query")
+                    </MudButton>
+                </div>
+            </MudStack>
+        </form>
+    </MudPaper>
+
+    @if (_runSpec is { } spec)
+    {
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Results</MudText>
+        <QueryResults Spec="spec" Catalog="Catalog" Page="_page" PageChanged="page => _page = page" />
+    }
+}
+
+@code {
+    private sealed class DraftGroup
+    {
+        public AdminQueryMatch Match { get; set; }
+
+        public List<DraftCondition> Conditions { get; } = [new DraftCondition()];
+    }
+
+    private sealed class DraftCondition
+    {
+        public string? Attribute { get; set; }
+
+        public AdminQueryOperator Operator { get; set; }
+
+        public string? Value { get; set; }
+
+        /// <summary>For groups: the name shown on the button (the value is the objectGUID).</summary>
+        public string? GroupName { get; set; }
+    }
+
+    [Parameter]
+    public Guid? Id { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminQueryCatalog? Catalog { get; set; }
+
+    private List<DraftGroup> _groups = [new DraftGroup()];
+    private List<BreadcrumbItem> _crumbs = [];
+    private AdminQueryObjectKind _kind;
+    private AdminQueryMatch _match;
+    private string? _name;
+    private string? _description;
+    private bool _shared;
+    private bool _canUnshare = true;
+    private bool _saving;
+    private string? _loadError;
+    private string? _draftError;
+    private string? _saveError;
+    private QuerySpec? _runSpec;
+    private int _page;
+    private Guid? _loadedFor;
+    private int _draftVersion;
+
+    private string Heading => Id is null ? "New query" : "Edit query";
+
+    private IEnumerable<AdminQueryField> Fields => (Catalog?.Attributes ?? []).Where(offered => offered.Kinds.Contains(_kind));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _crumbs = [new BreadcrumbItem("Queries", "/admin/queries"), new BreadcrumbItem(Heading, null, disabled: true)];
+        if (Catalog is null)
+        {
+            var user = await GetUserAsync();
+            var result = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
+            if (result.Value is null)
+            {
+                if (!TryHandleSessionError(user, result.ErrorCode))
+                {
+                    _loadError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                }
+
+                return;
+            }
+
+            Catalog = result.Value;
+        }
+
+        if (_loadedFor == Id && (Id is not null || _draftVersion > 0))
+        {
+            return;
+        }
+
+        _loadedFor = Id;
+        var version = ++_draftVersion;
+        _runSpec = null;
+        _loadError = null;
+        if (Id is not { } id)
+        {
+            ResetDraft(null);
+            return;
+        }
+
+        if (Catalog.Saved.FirstOrDefault(query => query.Id == id) is not { } saved)
+        {
+            _loadError = "That saved query doesn't exist, or it's another admin's personal query.";
+            return;
+        }
+
+        ResetDraft(saved);
+        await NameGroupsAsync(version);
+    }
+
+    private void ResetDraft(AdminSavedQuery? saved)
+    {
+        _name = saved?.Name;
+        _description = saved?.Description;
+        _shared = saved?.Shared ?? false;
+        _canUnshare = saved is null || saved.IsMine;
+        _kind = saved?.Definition.Kind ?? AdminQueryObjectKind.Users;
+        _match = saved?.Definition.Match ?? AdminQueryMatch.All;
+        _groups = saved is null
+            ? [new DraftGroup()]
+            : [.. saved.Definition.Groups.Select(group =>
+            {
+                var draft = new DraftGroup { Match = group.Match };
+                draft.Conditions.Clear();
+                draft.Conditions.AddRange(group.Conditions.Select(condition => new DraftCondition { Attribute = condition.Attribute, Operator = condition.Operator, Value = condition.Value }));
+                return draft;
+            })];
+    }
+
+    // Saved conditions name groups by objectGUID; look their names up for the buttons, as long as this draft is still shown.
+    private async Task NameGroupsAsync(int version)
+    {
+        var user = await GetUserAsync();
+        foreach (var condition in _groups.SelectMany(group => group.Conditions).Where(condition => FieldOf(condition)?.Type == AdminQueryValueType.Group).ToList())
+        {
+            if (Guid.TryParse(condition.Value, out var groupId) && await Admin.GetObjectAsync(user, groupId, CancellationToken.None) is { Value: { } details } &&
+                version == _draftVersion)
+            {
+                condition.GroupName = details.Summary.Name;
+            }
+        }
+    }
+
+    private AdminQueryField? FieldOf(DraftCondition condition) =>
+        Catalog?.Attributes.FirstOrDefault(field => string.Equals(field.Name, condition.Attribute, StringComparison.OrdinalIgnoreCase));
+
+    private void OnKindChanged(AdminQueryObjectKind kind)
+    {
+        _kind = kind;
+        // Conditions on attributes the new kind doesn't have start over.
+        foreach (var condition in _groups.SelectMany(group => group.Conditions).Where(condition => FieldOf(condition) is { } field && !field.Kinds.Contains(kind)))
+        {
+            condition.Attribute = null;
+            condition.Value = null;
+            condition.GroupName = null;
+        }
+    }
+
+    private void OnAttributeChanged(DraftCondition condition, string? attribute)
+    {
+        condition.Attribute = attribute;
+        condition.Value = null;
+        condition.GroupName = null;
+        condition.Operator = FieldOf(condition)?.Operators.FirstOrDefault() ?? AdminQueryOperator.Is;
+    }
+
+    private void RemoveCondition(DraftGroup group, DraftCondition condition)
+    {
+        group.Conditions.Remove(condition);
+        if (group.Conditions.Count == 0)
+        {
+            _groups.Remove(group);
+        }
+
+        if (_groups.Count == 0)
+        {
+            _groups.Add(new DraftGroup());
+        }
+    }
+
+    private async Task PickGroupAsync(DraftCondition condition)
+    {
+        var picked = await PickAsync("Choose a group", "Choose", [AdminObjectFilter.Group], multiple: false);
+        if (picked is [var group])
+        {
+            condition.Value = group.Id.ToString("D");
+            condition.GroupName = group.Name;
+        }
+    }
+
+    /// <summary>The definition, or null (with what's missing shown) when a condition isn't finished.</summary>
+    private AdminCustomQuery? Definition()
+    {
+        var conditions = _groups.SelectMany(group => group.Conditions).ToList();
+        if (conditions.Any(condition => FieldOf(condition) is null))
+        {
+            _draftError = "Choose an attribute for every condition, or remove the ones you don't need.";
+            return null;
+        }
+
+        if (conditions.Any(condition => NeedsValue(condition.Operator) && string.IsNullOrWhiteSpace(condition.Value)))
+        {
+            _draftError = "Every condition needs a value, except \"has a value\" and \"has no value\".";
+            return null;
+        }
+
+        _draftError = null;
+        return new AdminCustomQuery(_kind, _match, [.. _groups.Select(group => new AdminQueryGroup(group.Match,
+            [.. group.Conditions.Select(condition => new AdminQueryCondition(condition.Attribute!, condition.Operator, NeedsValue(condition.Operator) ? condition.Value?.Trim() : null))]))]);
+    }
+
+    private void Run()
+    {
+        if (Definition() is { } definition)
+        {
+            _runSpec = QuerySpec.Builder(definition);
+            _page = 0;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || Definition() is not { } definition)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_name))
+        {
+            _saveError = "Give the query a name.";
+            return;
+        }
+
+        _saving = true;
+        _saveError = null;
+        var editing = Id;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await QueryCalls.SaveAsync(user, editing, _name.Trim(), _description?.Trim(), _shared, definition, CancellationToken.None);
+            if (editing != Id)
+            {
+                return;
+            }
+
+            if (result.Value is { } saved)
+            {
+                Snackbar.Add("Query saved.", Severity.Success);
+                Navigation.NavigateTo($"/admin/queries/saved/{saved.Id:D}");
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _saveError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static bool NeedsValue(AdminQueryOperator op) => op is not (AdminQueryOperator.Present or AdminQueryOperator.NotPresent);
+
+    private static string KindLabel(AdminQueryObjectKind kind) => kind switch
+    {
+        AdminQueryObjectKind.Users => "Users",
+        AdminQueryObjectKind.Computers => "Computers",
+        AdminQueryObjectKind.Groups => "Groups",
+        _ => "Contacts",
+    };
+
+    private static string OperatorLabel(AdminQueryOperator op) => op switch
+    {
+        AdminQueryOperator.Is => "is",
+        AdminQueryOperator.IsNot => "is not",
+        AdminQueryOperator.Contains => "contains",
+        AdminQueryOperator.StartsWith => "starts with",
+        AdminQueryOperator.EndsWith => "ends with",
+        AdminQueryOperator.Present => "has a value",
+        AdminQueryOperator.NotPresent => "has no value",
+        AdminQueryOperator.AtLeast => "is at least",
+        AdminQueryOperator.AtMost => "is at most",
+        AdminQueryOperator.OlderThanDays => "more than this many days ago",
+        AdminQueryOperator.NewerThanDays => "within the last this many days",
+        AdminQueryOperator.FlagSet => "is set",
+        AdminQueryOperator.FlagNotSet => "isn't set",
+        AdminQueryOperator.MemberOf => "is a direct member of",
+        AdminQueryOperator.NotMemberOf => "isn't a direct member of",
+        _ => "is a member of (nested groups count)",
+    };
+}

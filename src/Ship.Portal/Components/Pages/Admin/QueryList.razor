@@ -1,0 +1,133 @@
+@page "/admin/queries"
+@inject QueriesClient QueryCalls
+
+<ShipPageTitle Text="Queries · Directory admin" />
+
+<div class="ship-admin-title ship-query-head">
+    <div>
+        <MudText Typo="Typo.h4" HtmlTag="h1">Queries</MudText>
+        <MudText Class="mud-text-secondary">
+            Find accounts and groups that need attention, export them, or change many at once. Every query runs with your own
+            permissions, so you only see what Active Directory lets you see.
+        </MudText>
+    </div>
+    <MudButton Href="/admin/queries/new" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add">New query</MudButton>
+</div>
+
+@if (Catalog is null)
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">
+            @_error
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-4" />
+    }
+}
+else
+{
+    @if (Catalog.SavedError is { } savedError)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">@savedError</MudAlert>
+    }
+
+    @if (Catalog.Saved.Count > 0)
+    {
+        <section aria-labelledby="ship-saved-queries" class="mb-6">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="ship-saved-queries" Class="mb-2">Saved queries</MudText>
+            <div class="ship-query-grid">
+                @foreach (var saved in Catalog.Saved)
+                {
+                    <MudPaper Outlined="true" Class="ship-query-card pa-4">
+                        <div class="ship-query-card-title">
+                            <MudIcon Icon="@(saved.Shared ? Icons.Material.Outlined.Groups : Icons.Material.Outlined.Person)" Size="Size.Small" aria-hidden="true" />
+                            <a href="/admin/queries/saved/@saved.Id.ToString("D")">@saved.Name</a>
+                        </div>
+                        @if (!string.IsNullOrEmpty(saved.Description))
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">@saved.Description</MudText>
+                        }
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2 d-block">
+                            @(saved.Shared ? $"Shared by {saved.Owner}" : "Only you can see it") · changed @ShipText.Date(saved.Updated)
+                        </MudText>
+                    </MudPaper>
+                }
+            </div>
+        </section>
+    }
+
+    @foreach (var category in Catalog.BuiltIn.GroupBy(query => query.Category))
+    {
+        var headingId = "ship-queries-" + category.Key.Replace(' ', '-');
+        <section aria-labelledby="@headingId" class="mb-6">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="@headingId" Class="mb-2">@category.Key</MudText>
+            <div class="ship-query-grid">
+                @foreach (var query in category)
+                {
+                    <MudPaper Outlined="true" Class="@($"ship-query-card pa-4 {(query.Unavailable is null ? null : "unavailable")}")">
+                        <div class="ship-query-card-title">
+                            <MudIcon Icon="@QueryIcon(query)" Size="Size.Small" aria-hidden="true" />
+                            @if (query.Unavailable is null)
+                            {
+                                <a href="/admin/queries/run/@query.Id">@query.Name</a>
+                            }
+                            else
+                            {
+                                <span>@query.Name</span>
+                            }
+                        </div>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">@query.Explanation</MudText>
+                        @if (query.Unavailable is { } why)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Warning" Class="mt-2 d-block">@why</MudText>
+                        }
+                    </MudPaper>
+                }
+            </div>
+        </section>
+    }
+}
+
+@code {
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminQueryCatalog? Catalog { get; set; }
+
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Catalog is null)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
+        if (result.Value is { } value)
+        {
+            Catalog = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private static string QueryIcon(AdminQueryDefinition query) => query.Kind switch
+    {
+        AdminQueryObjectKind.Users => Icons.Material.Outlined.Person,
+        AdminQueryObjectKind.Computers => Icons.Material.Outlined.Computer,
+        AdminQueryObjectKind.Groups => Icons.Material.Outlined.Groups,
+        AdminQueryObjectKind.Contacts => Icons.Material.Outlined.ContactMail,
+        _ => Icons.Material.Outlined.Shield,
+    };
+}

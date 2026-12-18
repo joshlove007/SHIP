@@ -1,0 +1,224 @@
+@page "/admin/queries/run/{Id}"
+@page "/admin/queries/saved/{SavedId:guid}"
+@inject QueriesClient QueryCalls
+
+<ShipPageTitle Text="@($"{Title} · Directory admin")" />
+
+<div class="ship-admin-title">
+    <MudBreadcrumbs Items="_crumbs" Class="pa-0 mb-1" />
+    <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
+    @if (Definition is { } definition)
+    {
+        <MudText Class="mud-text-secondary">@definition.Explanation</MudText>
+    }
+    else if (Saved is { } saved)
+    {
+        @if (!string.IsNullOrEmpty(saved.Description))
+        {
+            <MudText Class="mud-text-secondary">@saved.Description</MudText>
+        }
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">@(saved.Shared ? $"Shared by {saved.Owner}" : "Only you can see this query.")</MudText>
+    }
+</div>
+
+@if (Catalog is null || _error is not null)
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">
+            @_error
+            @if (_canRetry)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
+            }
+        </MudAlert>
+    }
+    else
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-4" />
+    }
+}
+else
+{
+    @if (Definition is { Parameters.Count: > 0 } withParameters)
+    {
+        <MudPaper Outlined="true" Class="pa-3 mb-4">
+            <form @onsubmit="Run" @onsubmit:preventDefault="true" class="ship-query-parameters">
+                @foreach (var parameter in withParameters.Parameters)
+                {
+                    var name = parameter.Name;
+                    if (parameter.Type == AdminQueryParameterType.Days)
+                    {
+                        <MudNumericField T="int" Value="@DaysValue(parameter)" ValueChanged="value => _values[name] = value.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                                         Label="@parameter.Label" Min="parameter.Min" Max="parameter.Max" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                         HelperText="@($"{parameter.Min} to {parameter.Max}")" />
+                    }
+                    else
+                    {
+                        <MudTextField T="string" Value="@_values.GetValueOrDefault(name)" ValueChanged="value => _values[name] = value ?? string.Empty"
+                                      Label="@parameter.Label" MaxLength="parameter.Max" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    }
+                }
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayArrow">Run</MudButton>
+            </form>
+        </MudPaper>
+    }
+    else if (Saved is { } saved)
+    {
+        <div class="ship-admin-actions mb-4">
+            <MudButton Href="@($"/admin/queries/edit/{saved.Id:D}")" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Edit">Edit</MudButton>
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Delete" Disabled="_deleting" OnClick="DeleteAsync">
+                @(_deleting ? "Deleting…" : "Delete")
+            </MudButton>
+        </div>
+    }
+
+    @if (Spec is { } spec)
+    {
+        <QueryResults Spec="spec" Catalog="Catalog" Page="@Math.Max(PageQuery ?? 0, 0)" PageChanged="GoToPage" />
+    }
+}
+
+@code {
+    [Parameter]
+    public string? Id { get; set; }
+
+    [Parameter]
+    public Guid? SavedId { get; set; }
+
+    // The built-in queries' parameters; each query only reads its own.
+    [SupplyParameterFromQuery(Name = "days")]
+    public string? DaysQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "os")]
+    public string? OsQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminQueryCatalog? Catalog { get; set; }
+
+    private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+    private List<BreadcrumbItem> _crumbs = [];
+    private string? _error;
+    private bool _canRetry;
+    private bool _deleting;
+    private string? _shownKey;
+
+    private AdminQueryDefinition? Definition => Id is null ? null : Catalog?.BuiltIn.FirstOrDefault(query => query.Id == Id && query.Unavailable is null);
+
+    private AdminSavedQuery? Saved => SavedId is { } id ? Catalog?.Saved.FirstOrDefault(query => query.Id == id) : null;
+
+    private string Title => Definition?.Name ?? Saved?.Name ?? "Query";
+
+    // What's in the URL now; the form edits _values, and Run puts them in the URL.
+    private QuerySpec? Spec => Definition is { } definition
+        ? QuerySpec.BuiltIn(definition.Id, definition.Parameters.ToDictionary(parameter => parameter.Name, parameter => FromUrl(parameter) ?? parameter.Default, StringComparer.Ordinal))
+        : Saved is { } saved ? QuerySpec.Saved(saved.Id) : null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Catalog is null)
+        {
+            await LoadAsync();
+        }
+
+        var key = $"{Id}\n{SavedId}\n{DaysQuery}\n{OsQuery}";
+        if (key != _shownKey)
+        {
+            _shownKey = key;
+            _values.Clear();
+            foreach (var parameter in Definition?.Parameters ?? [])
+            {
+                _values[parameter.Name] = FromUrl(parameter) ?? parameter.Default;
+            }
+        }
+
+        _crumbs = [new BreadcrumbItem("Queries", "/admin/queries"), new BreadcrumbItem(Title, null, disabled: true)];
+        if (Catalog is not null && _error is null && Spec is null)
+        {
+            _canRetry = false;
+            _error = Id is not null && Catalog.BuiltIn.FirstOrDefault(query => query.Id == Id) is { Unavailable: { } why }
+                ? $"This query can't run here. {why}"
+                : "That query doesn't exist, or it's another admin's personal query.";
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
+        if (result.Value is { } value)
+        {
+            Catalog = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _canRetry = true;
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private string? FromUrl(AdminQueryParameter parameter) => parameter.Name switch
+    {
+        "days" => string.IsNullOrWhiteSpace(DaysQuery) ? null : DaysQuery.Trim(),
+        "os" => string.IsNullOrWhiteSpace(OsQuery) ? null : OsQuery.Trim(),
+        _ => null,
+    };
+
+    private int DaysValue(AdminQueryParameter parameter) =>
+        int.TryParse(_values.GetValueOrDefault(parameter.Name), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var days)
+            ? days
+            : int.Parse(parameter.Default, System.Globalization.CultureInfo.InvariantCulture);
+
+    private void Run()
+    {
+        var parameters = new Dictionary<string, object?> { ["page"] = null };
+        foreach (var parameter in Definition?.Parameters ?? [])
+        {
+            var value = _values.GetValueOrDefault(parameter.Name);
+            parameters[parameter.Name] = string.IsNullOrWhiteSpace(value) || value == parameter.Default ? null : value.Trim();
+        }
+
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(parameters));
+    }
+
+    private void GoToPage(int page) => Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null));
+
+    private async Task DeleteAsync()
+    {
+        if (Saved is not { } saved || _deleting)
+        {
+            return;
+        }
+
+        var shared = saved.Shared ? " It's shared, so it goes for every admin." : string.Empty;
+        if (await Dialogs.ShowMessageBoxAsync("Delete this query?", $"\u201c{saved.Name}\u201d will be deleted.{shared}", yesText: "Delete", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _deleting = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await QueryCalls.DeleteAsync(user, saved.Id, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                Snackbar.Add("Query deleted.", Severity.Success);
+                Navigation.NavigateTo("/admin/queries");
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+        }
+        finally
+        {
+            _deleting = false;
+        }
+    }
+}

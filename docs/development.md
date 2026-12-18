@@ -40,6 +40,7 @@ Ship.Broker.Core/
   Profile/         reading and editing your own profile and photo
   ContactVerification/  confirming a new recovery email with a code (My profile and self-registration)
   Admin/           the directory admin console: users, groups, computers, OUs, the tree and the attribute editor
+  Queries/         saved queries, the built-in query pack and bulk actions in the admin console
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -117,7 +118,7 @@ Never log passwords, codes, tokens or attribute values.
 
 Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199, direct LDAP mode
 3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
-its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+its own log; list them in broker.md all the same), saved queries and bulk actions 7350 to 7399, and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
 

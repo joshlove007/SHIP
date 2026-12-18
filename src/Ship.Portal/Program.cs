@@ -8,6 +8,7 @@ using Ship.Portal.DirectLdap;
 using Ship.Portal.Hosting;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
+using Ship.Portal.Queries;
 using Ship.Portal.RemoteInstall;
 using Ship.Portal.Settings;
 
@@ -62,6 +63,7 @@ builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminClient>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipPeople();
+builder.AddShipQueries();
 builder.AddShipRemoteInstall();
 
 var app = builder.Build();
@@ -93,6 +95,7 @@ app.MapShipProfileEditing();
 app.MapShipBranding();
 app.MapShipPwmImport();
 app.MapShipPeople();
+app.MapShipQueries();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

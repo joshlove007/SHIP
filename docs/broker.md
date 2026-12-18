@@ -345,6 +345,13 @@ Here is a complete example with every section. Copy the parts you need:
     "ReadOnlyAttributes": [],
     "HiddenAttributes": []
   },
+  "Queries": {
+    "Enabled": true,
+    "MaxResults": 5000,
+    "AllowBulkActions": true,
+    "MaxBulkObjects": 500,
+    "BulkAttributes": [ "description", "title", "department", "company", "physicalDeliveryOfficeName" ]
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
@@ -805,6 +812,59 @@ A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `
 `msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
 groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
 
+### Queries: saved queries and bulk actions
+
+The **Queries** page of the admin console finds what needs attention, exports it as CSV, and changes many objects at once.
+It's on whenever the console is (it needs the broker: direct LDAP mode doesn't offer it, like groups and computers).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Shows the Queries page. When `false`, every query and bulk request is refused |
+| `MaxResults` | `5000` | The most objects one query looks at (100 to 20,000). When more match, the results stop there and say so |
+| `AllowBulkActions` | `true` | Lets admins change many objects at once from query results |
+| `MaxBulkObjects` | `500` | The most objects one bulk action changes (1 to 1,000), counted once duplicates are gone |
+| `BulkAttributes` | `description`, `title`, `department`, `company`, `physicalDeliveryOfficeName` | Attributes the "Set an attribute" action may write, as text. Attributes SHIP never edits, secrets, links (`member`, `manager`, `managedBy`) and anything that changes how an account signs in (account flags, delegation, SPNs, `accountExpires`, `logonHours`, `userWorkstations`, `lockoutTime`, `pwdLastSet` and the attributes that need a recent sign-in in the All attributes tab) are refused |
+
+**Queries.** The built-in pack covers locked-out users, disabled users, passwords expiring within N days (using each
+account's own password policy, `msDS-UserPasswordExpiryTimeComputed`, or the domain's maximum age where that can't be read),
+passwords that never expire, users who never signed in, inactive users and computers (`lastLogonTimestamp`, which only
+replicates every 9 to 14 days, so the shortest window is 15 days), `adminCount=1`, Kerberoastable users (user accounts
+with an SPN), AS-REP roastable users (no Kerberos pre-authentication), unconstrained delegation (domain controllers left
+out), password not required, reversible encryption, empty groups, groups without `managedBy`, and computers by operating
+system or on one without security updates. Each explains why it matters. Admins can also build queries from allow-listed
+attributes (name, email, job title, department, operating system, account flags, group membership including nested groups,
+dates as "more than N days ago" and the like), combine conditions with all/any groups, and save them for themselves or
+shared with every admin.
+
+- The portal only ever names a query (a built-in ID or a saved query's ID) with its parameters, or sends a definition made of
+  allow-listed parts. The broker builds every LDAP filter itself, checks each value (types, ranges, no control characters)
+  and escapes it; groups are named by objectGUID and looked up as the admin. No filter or DN from the portal is used.
+- Queries run as the signed-in admin (S4U), so Active Directory decides what each admin finds. Attributes the `Admin`
+  policy hides (`HiddenAttributes`) are never read, and a query that would compare one is refused, so it can't reveal values.
+- Results are paged, sorted by name and counted after narrowing. CSV downloads quote every cell and put an apostrophe before
+  cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet never runs a value as a formula.
+- Saved queries are kept in `queries.json` in the broker's data folder (SYSTEM and Administrators only), written in one step.
+  Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
+  the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
+
+**Bulk actions** (enable, disable, unlock, add to or remove from a group, move to an OU, set an allow-listed attribute)
+always start with a dry run that lists, for each object, what would change, what's already that way, and what's skipped
+and why. Applying then needs that preview, from the same admin, within 30 minutes:
+
+- Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
+  Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
+- The console's rules apply to every object: SHIP never changes critical objects (krbtgt, domain controllers, system
+  containers), protected accounts follow `Admin:AllowProtectedAccounts`, admins can't disable themselves or remove themselves
+  from the admin group, and objects are never moved into critical containers (Users, Computers, Domain Controllers, System).
+  Primary group memberships, which Windows doesn't list, are recognized.
+- Each object is read and checked again as it's applied, so a change made since the preview is respected. Account flags are
+  changed by removing the exact value read and adding the new one, so a change someone else made meanwhile is never undone.
+  One object failing doesn't stop the rest; each one's result is shown and logged, and every plan ends with one summary event.
+- Expiring LAPS passwords is listed but stays unavailable until SHIP manages Windows LAPS.
+
+If the `Queries` section can't be used, every query and bulk request is refused (event 2006); the rest of the console keeps
+working.
+
 ### People: finding colleagues
 
 Signed-in users search the directory by name, email address, job title and so on, and open a card with the person's
@@ -1150,8 +1210,22 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
 | 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
-| 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
+| 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message (also when it refused moving an object, from a bulk action) |
 | 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| **7350s** | | **Saved queries and bulk actions** |
+| 7350 | Information | An admin ran a query, with how many objects it found (and whether it stopped at `Queries:MaxResults`); written for the first page only |
+| 7351 | Information | An admin downloaded a query's results as CSV, with how many rows |
+| 7352 | Warning | A query request was refused, with the reason (queries turned off, unknown query, a parameter or value that doesn't fit, an attribute the policy hides, a group that doesn't exist) |
+| 7353 | Information | An admin saved a query, personal or shared |
+| 7354 | Information | An admin deleted a saved query |
+| 7355 | Error | `queries.json` couldn't be read or written, including the exception; nothing was saved over it |
+| 7360 | Information | An admin previewed a bulk action, with its plan and how many objects would change, are already that way and would be skipped |
+| 7361 | Information | A bulk action changed an object: the action (attribute names, never values), the object and the plan |
+| 7362 | Warning | A bulk action skipped an object when applying it, with why (for example it became protected after the preview) |
+| 7363 | Warning | A bulk action failed on an object, with why (Active Directory denied access, it changed meanwhile, the value was refused) |
+| 7364 | Information | A bulk plan ended (applied, stopped, replaced by a newer preview, or expired), with how many objects changed, were already that way, were skipped, failed and weren't applied |
+| 7365 | Warning | A bulk request was refused as a whole, with the reason (bulk actions off, no recent sign-in, too many objects, the plan expired, the group or OU can't be used, an attribute that isn't allowed) |
+| 7366 | Error | A bulk action failed on an object with an error, including the exception; the other objects went on |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

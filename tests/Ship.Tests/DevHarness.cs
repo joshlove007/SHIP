@@ -16,7 +16,7 @@ namespace Ship.Tests.Hosting;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
 /// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
-/// attribute schema, and a "Big Group" with 2,500 members.
+/// attribute schema, and a "Big Group" with 2,500 members. The Queries page has something for most built-in queries to find.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
@@ -84,6 +84,8 @@ public class DevHarness
             factory: factory);
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
+        // The Queries page finds a locked-out user, an expiring password, an old Windows, an inactive account and so on.
+        portal.Directory.AddQuerySamples(DateTimeOffset.UtcNow);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
