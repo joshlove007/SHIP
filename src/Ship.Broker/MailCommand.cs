@@ -123,7 +123,15 @@ internal static class MailCommand
             return null;
         }
 
-        return BrokerPolicy.Read<MailPolicy>(policy, MailPolicy.SectionName);
+        try
+        {
+            return BrokerPolicy.Read<MailPolicy>(policy, MailPolicy.SectionName);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await Console.Error.WriteLineAsync(ex.Message);
+            return null;
+        }
     }
 
     private static async Task<bool> IsElevatedAsync()

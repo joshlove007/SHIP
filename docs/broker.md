@@ -173,8 +173,9 @@ A few rules apply to every section:
   JSON object (`{}` keeps the defaults); `null`, `[]` or a plain value there is refused.
 - A single setting (a switch, number, text or choice) must be a single value, not `null`, a list or an object.
   A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations are positive and
-  written with all three parts, hours:minutes:seconds (or days.hours:minutes:seconds), for example `"00:15:00"`: a bare
-  number such as `15` would otherwise be read as 15 days, and `"15:00"` as 15 hours, so both are refused.
+  written with all three parts, hours:minutes:seconds with hours 0 to 23 (`"00:15:00"`), and days as `"1.00:00:00"`: a
+  bare number such as `15`, `"15:00"` and `"24:00:00"` are refused, since .NET would read them as 15 days, 15 hours and
+  24 days.
 - A file that breaks any of these rules when you edit it by hand isn't applied: the broker keeps the last good settings
   and logs event 8003 naming the setting. Settings refuses to save such values too.
 - If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), requests that

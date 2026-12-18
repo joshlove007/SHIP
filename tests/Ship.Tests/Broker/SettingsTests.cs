@@ -425,6 +425,7 @@ public class SettingsTests
     [InlineData("""{ "Recovry": {} }""", "Recovry")]
     [InlineData("""{ "Admin": { "Group": "SHIP Admins", "ConsoleEnabled": true } }""", "Admin:ConsoleEnabled")]
     [InlineData("""{ "Admin": { "Group": "SHIP Admins", "ProtectedActionMaxSignInAge": "15:00" } }""", "Admin:ProtectedActionMaxSignInAge")]
+    [InlineData("""{ "Admin": { "Group": "SHIP Admins", "ProtectedActionMaxSignInAge": "24:00:00" } }""", "Admin:ProtectedActionMaxSignInAge")]
     [InlineData("""{ "Mail": { "Security": "StartTls, None" } }""", "Mail:Security")]
     [InlineData("""{ "Mail": { "Security": 2 } }""", "Mail:Security")]
     [InlineData("""{ "TestProfiles": { "Profiles": [ {} ] } }""", "TestProfiles:Profiles")]

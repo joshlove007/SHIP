@@ -217,11 +217,11 @@ public static class BrokerPolicy
 
         var type = Nullable.GetUnderlyingType(propertyType) ?? propertyType;
 
-        // TimeSpan.Parse reads "15" as 15 days and "15:00" as 15 hours, so only the full hours:minutes:seconds form
-        // (optionally with days, d.hh:mm:ss) is accepted.
+        // TimeSpan.Parse reads "15" as 15 days, "15:00" as 15 hours and "24:00:00" as 24 days, so only the invariant "c"
+        // form is accepted: [d.]hh:mm:ss with hours 0 to 23 (one day is "1.00:00:00").
         if (type == typeof(TimeSpan) && !IsDuration(setting.Value))
         {
-            throw new InvalidOperationException($"{setting.Path} in {FileName} must be a positive duration written as hours:minutes:seconds, for example \"00:15:00\".");
+            throw new InvalidOperationException($"{setting.Path} in {FileName} must be a positive duration written as hours:minutes:seconds (hours 0 to 23, with days as d.hh:mm:ss), for example \"00:15:00\" or \"1.00:00:00\".");
         }
 
         // The binder also takes numbers and comma lists for a choice ("StartTls, None" or 2 both become None, which would
@@ -232,10 +232,10 @@ public static class BrokerPolicy
         }
     }
 
-    /// <summary>Whether <paramref name="text"/> is a positive duration written as hours:minutes:seconds (d.hh:mm:ss allowed).</summary>
+    /// <summary>Whether <paramref name="text"/> is a positive duration in the invariant "c" form, [d.]hh:mm:ss with hours 0 to 23.</summary>
     internal static bool IsDuration(string? text) =>
         text is not null && text.Count(c => c == ':') == 2 &&
-        TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out var duration) && duration > TimeSpan.Zero;
+        TimeSpan.TryParseExact(text.Trim(), "c", CultureInfo.InvariantCulture, out var duration) && duration > TimeSpan.Zero;
 
     // Only a real JSON array is a list: [] (stored as EmptyList) is empty, and anything else (a string, "", null, {}) is
     // refused rather than guessed at, because an empty list in a setting like AllowedOus means "no restriction". An item of
