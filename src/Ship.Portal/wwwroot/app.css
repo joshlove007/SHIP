@@ -190,6 +190,45 @@ h1:focus {
   color: var(--mud-palette-text-primary);
 }
 
+/* "Sign in with Microsoft": Microsoft's logo on a plain outlined button, as their branding asks */
+.ship-auth-microsoft {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  padding: .7rem;
+  border-radius: 10px;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  background: var(--mud-palette-surface);
+  color: var(--mud-palette-text-primary);
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.ship-auth-microsoft:hover,
+.ship-auth-microsoft:focus-visible {
+  outline: none;
+  border-color: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 25%, transparent);
+}
+
+.ship-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  margin: 1.25rem 0 .5rem;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8rem;
+}
+
+.ship-auth-divider::before,
+.ship-auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
 .ship-auth-link {
   display: inline-block;
   margin-top: 1.25rem;

@@ -46,6 +46,7 @@ builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.AddShipBrokerChannel(hosting, channel);
 builder.AddShipAuthentication();
+builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
@@ -74,6 +75,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapHealthChecks("/healthz");
 app.MapShipBrokerChannel();
 app.MapShipAuthentication();
+app.MapShipEntraSignIn();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
 app.MapStaticAssets();

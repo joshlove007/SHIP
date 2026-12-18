@@ -1,0 +1,222 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
+using Ship.Channel;
+using Ship.Portal.Broker;
+using Ship.Portal.Hosting;
+
+namespace Ship.Portal.Auth;
+
+/// <summary>Errors the portal itself finds during "Sign in with Microsoft", shown on the sign-in page.</summary>
+internal static class EntraPortalErrors
+{
+    /// <summary>The sign-in took too long, was started in another tab, or came back without the browser's cookie.</summary>
+    public const string Expired = "entra_expired";
+
+    /// <summary>The person cancelled at Microsoft or didn't consent.</summary>
+    public const string Cancelled = "entra_cancelled";
+
+    /// <summary>Microsoft reported an error, or the code couldn't be redeemed.</summary>
+    public const string Failed = "entra_failed";
+}
+
+/// <summary>
+/// The browser side of "Sign in with Microsoft": an OpenID Connect authorization code flow with PKCE. <c>/auth/entra/start</c>
+/// sends the browser to Microsoft with a state, a nonce derived from the portal session it will become, and a code
+/// challenge, all remembered in a short-lived encrypted cookie; <c>/auth/entra/callback</c> checks the state, redeems the
+/// code and hands the ID token to the broker, which decides whether and as whom the person is signed in.
+/// </summary>
+internal static partial class EntraSignInEndpoints
+{
+    public const string StartPath = "/auth/entra/start";
+    public const string CallbackPath = "/auth/entra/callback";
+
+    /// <summary>The public certificate to upload to the app registration. Admins only.</summary>
+    public const string CertificatePath = "/admin/settings/entra/certificate";
+
+    public const string CertificateFileName = "ship-entra-sign-in.cer";
+
+    internal const string FlowCookie = "ship.entra";
+    private const string FlowCookiePath = "/auth/entra";
+    private const string ProtectorPurpose = "Ship.Portal.EntraSignIn.v1";
+    private const int MaxCodeLength = 8192;
+    private static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
+
+    public static void AddShipEntraSignIn(this WebApplicationBuilder builder, PortalHostingOptions hosting)
+    {
+        var keys = Path.Combine(hosting.GetDataPath(builder.Environment.ContentRootPath), "keys");
+        builder.Services.Configure<EntraSignInOptions>(builder.Configuration.GetSection(EntraSignInOptions.SectionName));
+        builder.Services.AddSingleton<EntraSignInClient>();
+        builder.Services.AddSingleton<EntraTokenClient>();
+        builder.Services.AddSingleton(services => new EntraClientCertificate(PrivateDirectory.Ensure(keys), services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddHttpClient(EntraTokenClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
+    }
+
+    public static void MapShipEntraSignIn(this WebApplication app)
+    {
+        app.MapGet(StartPath, StartAsync);
+        app.MapGet(CallbackPath, CallbackAsync);
+        app.MapGet(CertificatePath, DownloadCertificateAsync).RequireAuthorization();
+    }
+
+    /// <summary>The redirect URI to register in Entra: the configured public address, else this site as the request reached it.</summary>
+    public static string RedirectUri(HttpRequest request, EntraSignInOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(options);
+        return (options.GetPublicBaseUrl() ?? $"{request.Scheme}://{request.Host}{request.PathBase}") + CallbackPath;
+    }
+
+    private static async Task<IResult> StartAsync(
+        HttpContext context, string? returnUrl, string? reauth, EntraSignInClient entra, IDataProtectionProvider protection, IOptions<EntraSignInOptions> options)
+    {
+        var target = ShipAuthentication.SafeReturnUrl(returnUrl);
+        var settings = await entra.GetSettingsAsync(context.RequestAborted);
+        if (settings.Value is not { Enabled: true, TenantId: { } tenantId, ClientId: { } clientId })
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(settings.ErrorCode ?? EntraErrorCodes.Disabled, target));
+        }
+
+        var flow = new Flow(Random(), Random(), ShipAuthentication.NewPortalSessionId(), target, reauth == "1");
+        var cookie = FlowCookieOptions(context);
+        cookie.MaxAge = FlowLifetime;
+        context.Response.Cookies.Append(FlowCookie, Protector(protection).Protect(JsonSerializer.Serialize(flow), FlowLifetime), cookie);
+
+        var query = new Dictionary<string, string?>
+        {
+            ["client_id"] = clientId,
+            ["response_type"] = "code",
+            ["redirect_uri"] = RedirectUri(context.Request, options.Value),
+            ["response_mode"] = "query",
+            ["scope"] = EntraTokenClient.Scope,
+            ["state"] = flow.State,
+            ["nonce"] = EntraSignIn.NonceFor(flow.PortalSessionId),
+            ["code_challenge"] = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(flow.CodeVerifier))),
+            ["code_challenge_method"] = "S256",
+        };
+        if (flow.Reauthenticate)
+        {
+            // Actions that need a recent sign-in: make Microsoft ask again, so the token's auth_time is now.
+            query["prompt"] = "login";
+            query["max_age"] = "0";
+        }
+
+        return Results.Redirect(EntraTokenClient.AuthorizeEndpoint(tenantId) + QueryString.Create(query));
+    }
+
+    private static async Task<IResult> CallbackAsync(
+        HttpContext context,
+        EntraSignInClient entra,
+        EntraTokenClient tokens,
+        PasswordAttemptLimiter limiter,
+        IDataProtectionProvider protection,
+        IOptions<EntraSignInOptions> options,
+        ILogger<EntraTokenClient> logger)
+    {
+        var flow = ReadFlow(context, protection);
+        context.Response.Cookies.Delete(FlowCookie, FlowCookieOptions(context));
+        var query = context.Request.Query;
+        if (flow is null || !FixedTimeEquals(query["state"].ToString(), flow.State))
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Expired, flow?.ReturnUrl ?? "/"));
+        }
+
+        if (query["error"].ToString() is { Length: > 0 } error)
+        {
+            // OAuth error codes are short lowercase words; anything else isn't worth echoing into the log.
+            LogMicrosoftError(logger, error.Length <= 64 && error.All(c => char.IsAsciiLetterLower(c) || c == '_') ? error : "unrecognized error");
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(error == "access_denied" ? EntraPortalErrors.Cancelled : EntraPortalErrors.Failed, flow.ReturnUrl));
+        }
+
+        var code = query["code"].ToString();
+        if (code.Length is 0 or > MaxCodeLength)
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Failed, flow.ReturnUrl));
+        }
+
+        if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.Throttled, flow.ReturnUrl));
+        }
+
+        var settings = await entra.GetSettingsAsync(context.RequestAborted);
+        if (settings.Value is not { Enabled: true, TenantId: { } tenantId, ClientId: { } clientId })
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(settings.ErrorCode ?? EntraErrorCodes.Disabled, flow.ReturnUrl));
+        }
+
+        var idToken = await tokens.RedeemCodeAsync(tenantId, clientId, code, flow.CodeVerifier, RedirectUri(context.Request, options.Value), context.RequestAborted);
+        if (idToken is null)
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Failed, flow.ReturnUrl));
+        }
+
+        var result = await entra.SignInAsync(idToken, flow.PortalSessionId, context.RequestAborted);
+        if (result.Value is not { } signIn)
+        {
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, flow.ReturnUrl));
+        }
+
+        await ShipAuthentication.CompleteSignInAsync(context, signIn, flow.PortalSessionId);
+        return Results.LocalRedirect(flow.ReturnUrl);
+    }
+
+    private static async Task<IResult> DownloadCertificateAsync(HttpContext context, AdminClient admin, EntraClientCertificate certificate)
+    {
+        // Only admins: the certificate isn't secret, but there's no reason to hand it to anyone else.
+        if ((await admin.GetCapabilitiesAsync(context.User, context.RequestAborted)).Value?.IsAdmin != true)
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.File(certificate.ExportPublicCertificate(), "application/pkix-cert", CertificateFileName);
+    }
+
+    private static Flow? ReadFlow(HttpContext context, IDataProtectionProvider protection)
+    {
+        if (context.Request.Cookies[FlowCookie] is not { Length: > 0 } value)
+        {
+            return null;
+        }
+
+        try
+        {
+            var flow = JsonSerializer.Deserialize<Flow>(Protector(protection).Unprotect(value));
+            return flow is { State.Length: > 0, CodeVerifier.Length: > 0, PortalSessionId.Length: > 0 }
+                ? flow with { ReturnUrl = ShipAuthentication.SafeReturnUrl(flow.ReturnUrl) }
+                : null;
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static ITimeLimitedDataProtector Protector(IDataProtectionProvider protection) =>
+        protection.CreateProtector(ProtectorPurpose).ToTimeLimitedDataProtector();
+
+    // Lax: Microsoft sends the browser back with a top-level GET, which Lax cookies come along with.
+    private static CookieOptions FlowCookieOptions(HttpContext context) => new()
+    {
+        Path = FlowCookiePath,
+        HttpOnly = true,
+        Secure = context.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        IsEssential = true,
+    };
+
+    private static string Random() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+
+    private static bool FixedTimeEquals(string actual, string expected) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(actual), Encoding.UTF8.GetBytes(expected));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Microsoft returned an error instead of a sign-in: {Error}.")]
+    private static partial void LogMicrosoftError(ILogger logger, string error);
+
+    /// <summary>What the portal remembers between sending the browser to Microsoft and its return.</summary>
+    private sealed record Flow(string State, string CodeVerifier, string PortalSessionId, string ReturnUrl, bool Reauthenticate);
+}
