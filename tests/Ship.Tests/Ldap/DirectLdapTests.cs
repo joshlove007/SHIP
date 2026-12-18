@@ -341,6 +341,30 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task People_search_hides_members_of_an_excluded_group_through_their_primary_group_too()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        // Active Directory (and Samba) leave the primary group out of memberOf; Jane is only in "Contractors" that way, and
+        // Ann through a group nested in it.
+        server.AddGroup("Contractors", $"CN=Contractors,{LdapBroker.Other}", 1400);
+        server.AddGroup("Temps", $"CN=Temps,{LdapBroker.Other}", 1401);
+        server[$"CN=Contractors,{LdapBroker.Other}"].Set("member", $"CN=Temps,{LdapBroker.Other}");
+        server[LdapBroker.Jane(server)].Set("primaryGroupID", "1400");
+        server[LdapBroker.Ann(server)].Set("primaryGroupID", "1401");
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?>
+        {
+            ["People:Enabled"] = "true",
+            ["People:ExcludeGroups:0"] = "Contractors",
+        });
+        var session = await broker.SignInAsync();
+
+        var everyone = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "example"));
+
+        Assert.True(everyone.Success, everyone.ErrorMessage);
+        Assert.Equal(["Josh Lovelace"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
+    }
+
+    [Fact]
     public async Task Groups_computers_OUs_and_the_attribute_editor_are_refused_before_the_directory_is_asked()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);

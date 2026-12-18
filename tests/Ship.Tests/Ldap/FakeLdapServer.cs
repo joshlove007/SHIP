@@ -310,7 +310,7 @@ internal sealed class FakeLdapServer : ILdapConnector
             return IsAd && TokenGroupsReadable ? [.. GroupsOf(entry.Dn).Select(group => group.Bytes("objectSid")[0])] : [];
         }
 
-        if (string.Equals(name, "entryDN", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(name, "entryDN", StringComparison.OrdinalIgnoreCase) || (IsAd && string.Equals(name, "distinguishedName", StringComparison.OrdinalIgnoreCase)))
         {
             return [Encoding.UTF8.GetBytes(entry.Dn)];
         }

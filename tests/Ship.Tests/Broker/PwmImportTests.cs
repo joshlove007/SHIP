@@ -301,6 +301,43 @@ public class PwmImportTests
     }
 
     [Fact]
+    public async Task Everything_offered_for_email_checks_and_authenticator_apps_passes_the_rules_Settings_and_startup_check()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var preview = (await Broker.SendAsync(_time, PwmImportOperations.Preview, new PwmImportRequest(session, Configuration(
+            ("recovery.verificationMethods", "VERIFICATION_METHOD", ["""{"methodSettings":{"TOKEN":{"enabledState":"optional"},"OTP":{"enabledState":"optional"}},"minOptionalRequired":2}"""], "default"),
+            ("newUser.enable", "BOOLEAN", ["true"], null),
+            ("newUser.createContext", "STRING", ["OU=Registered,DC=example,DC=test"], "default"),
+            ("updateAttributes.enable", "BOOLEAN", ["true"], null),
+            ("updateAttributes.form", "FORM", ["""{"name":"otherMailbox","type":"email"}"""], "default"),
+            ("updateAttributes.email.verification", "BOOLEAN", ["true"], "default"),
+            ("otp.enabled", "BOOLEAN", ["true"], "default"),
+            ("otp.secret.recoveryCodes", "NUMERIC", ["0"], "default"))))).PayloadAs<PwmImportPreview>()!;
+
+        // Everything offered, picked or not, saves as a whole section: what startup would refuse, Settings refuses too.
+        foreach (var section in preview.Changes.Where(change => change.Section != PwmImportChange.BrandingSection).GroupBy(change => change.Section))
+        {
+            var current = (await Broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, section.Key))).PayloadAs<SettingsOverview>()!.Details[0];
+            var values = new JsonObject();
+            foreach (var change in section)
+            {
+                values[change.Setting] = JsonNode.Parse(change.Value.GetRawText());
+            }
+
+            var saved = (await Broker.SendAsync(_time, SettingsOperations.Update,
+                new SettingsUpdateRequest(session, section.Key, current.Version, JsonSerializer.SerializeToElement(values)))).PayloadAs<SettingsUpdateResult>()!;
+            Assert.True(saved.Saved, $"{section.Key}: " + string.Join(", ", saved.Errors.Select(error => $"{error.Field}: {error.Message}")));
+        }
+
+        var policy = JsonNode.Parse(_file.Read()!)!;
+        Assert.Equal("Optional", policy["Recovery"]!["Authenticator"]!.GetValue<string>());
+        Assert.Equal(2, policy["Recovery"]!["MinimumOptionalMethods"]!.GetValue<int>());
+        Assert.Equal("Required", policy["Profile"]!["VerifyRecoveryEmail"]!.GetValue<string>());
+        Assert.Equal("Required", policy["Registration"]!["VerifyRecoveryEmail"]!.GetValue<string>());
+        Assert.Equal("DirectoryAttribute", policy["Authenticator"]!["Storage"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Recovery_is_not_picked_when_SHIP_could_ask_fewer_questions_than_PWM_did()
     {
         // Three required questions plus PWM's own sample questions (not in the file): PWM asked five, SHIP can't know which.

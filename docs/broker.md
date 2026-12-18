@@ -269,13 +269,18 @@ A few rules apply to every section:
   setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. Other features
   keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
   while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
-  mail not configured, and the admin console's user page leaves out whether security answers are set. Recovery needs
-  both `Recovery` and `SecurityQuestions`, so if either can't be used every recovery request fails the same way, before
-  any account is looked up; name-matched Entra sign-ins are refused while `Admin` can't be used, since nobody can be
-  shown not to be an admin. An unknown section name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
-  or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
-  you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
-  Either way, saving the fixed file is enough.
+  mail not configured, and the admin console's user page leaves out whether security answers or an authenticator app
+  are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
+  `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
+  can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
+  are refused while `Admin` can't be used, since nobody can be shown not to be an admin. An `Authenticator` section that
+  can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` off,
+  or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft sign-ins are
+  refused (event 1221) until it's fixed. An unknown section name makes every feature refuse. If the file can't be read at
+  all when the service starts (not valid JSON, a setting written twice, or `"[]"` / `"{}"` in quotes), the broker doesn't
+  fall back to the defaults, which could be more permissive than what you wrote: every feature that reads the policy
+  refuses (event 2006 on each request) and event 3006 names the problem. Signing in is refused then too, since the file
+  might ask for authenticator codes. Either way, saving the fixed file is enough.
 
 Here is a complete example with every section. Copy the parts you need:
 
@@ -479,9 +484,13 @@ How it's protected:
   the same time (event 1215 says which). A code can be given before or after the emailed code; it never shows the
   account's questions on its own when the profile requires the emailed code. Recovery codes count too, once each. Wrong
   codes count against the account's own recovery budget (`Authenticator:MaxWrongCodes`), separate from sign-in, so
-  strangers trying codes here can't lock the owner out of signing in.
+  strangers trying codes here can't lock the owner out of signing in. A try is reserved before the code is checked and only
+  given back when nothing was decided (a right recovery code that couldn't be marked used). Every refused code is answered
+  no sooner than the recovery floor; checking a code is cheap, so it doesn't wait for one of the answer-check slots.
 - **Reset:** a satisfied profile gives the portal a reset token that works once, for 10 minutes, only in the browser
-  session that proved it and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes,
+  session that proved it and only for that account. The token records what was proven to get it (the emailed code, how
+  many answers were right, a code from the authenticator app), and the reset checks those proofs still satisfy the
+  profile that matches the account then; if not, recovery starts over. Each account also gets at most 10 recovery attempts per 15 minutes,
   and each visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor
   limit for password attempts (shared with sign-in and password changes).
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
@@ -1022,6 +1031,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1218 | Error | Reading an account's authenticator at sign-in failed, so the sign-in was refused |
 | 1219 | Error | Reading an account's authenticator during recovery failed, so it was treated as not set up |
 | 1220 | Error | The admin console couldn't read whether a user has an authenticator app |
+| 1221 | Error | A sign-in was refused because the `Authenticator` settings (or `policy.json` as a whole) can't be used and may ask for a code at sign-in, naming the account |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |

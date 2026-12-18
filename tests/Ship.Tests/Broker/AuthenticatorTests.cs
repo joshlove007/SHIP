@@ -52,6 +52,46 @@ public class AuthenticatorTests
 
     private async Task<(byte[] Secret, IReadOnlyList<string> Codes)> EnrollJoshAsync() => await SetUpAsync(await Broker.SignInAsync(_time));
 
+    [Theory]
+    [InlineData("false", null, true)]
+    [InlineData("true", "Off", true)]
+    [InlineData("true", null, false)]
+    [InlineData("true", "RequiredForEveryone", false)]
+    public async Task An_Authenticator_section_that_cant_be_used_stops_sign_in_only_when_it_may_ask_for_a_code(string enabled, string? signIn, bool signsIn)
+    {
+        // The name shown in the app can't contain a colon, which breaks the section's rules, so none of it applies.
+        _policy["Authenticator:Enabled"] = enabled;
+        _policy["Authenticator:Issuer"] = "SHIP: Example";
+        if (signIn is not null)
+        {
+            _policy["Authenticator:SignIn"] = signIn;
+        }
+
+        var response = await PasswordSignInAsync();
+
+        if (signsIn)
+        {
+            Assert.True(response.Success, response.ErrorMessage);
+            Assert.NotEmpty(response.PayloadAs<SignInResult>()!.Ticket);
+        }
+        else
+        {
+            Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
+            Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1221);
+        }
+    }
+
+    [Fact]
+    public async Task A_policy_json_that_cant_be_read_refuses_sign_in_since_it_may_ask_for_a_code()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("{ not json");
+        var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: file);
+
+        var response = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, response.ErrorCode);
+    }
+
     // RFC 6238 appendix B, SHA1 with the 20-byte ASCII secret, 8 digits.
     [Theory]
     [InlineData(59, "94287082")]

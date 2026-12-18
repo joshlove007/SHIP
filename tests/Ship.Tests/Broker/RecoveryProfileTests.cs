@@ -504,6 +504,51 @@ public class RecoveryProfileTests
     }
 
     [Fact]
+    public async Task A_reset_token_counts_the_authenticator_only_when_it_was_used_to_get_it()
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        _policy["Recovery:Profiles:0:Name"] = "Kids";
+        _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:0:Authenticator"] = "Required";
+        Enroll("josh.lovelace");
+        var token = Step(await VerifyAsync("josh.lovelace")).ResetToken!;
+
+        // The account moves to an OU whose profile also asks for the authenticator app before the token is used.
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        var reset = await ResetAsync(token);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6007 && record.Message.Contains("'Kids' now asks for more", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("josh.lovelace")]
+    [InlineData("nobody.here")]
+    public async Task An_authenticator_section_that_cant_be_used_fails_every_recovery_request_alike_while_a_profile_takes_codes(string username)
+    {
+        // The name shown in the app can't contain a colon, which breaks the section's rules.
+        _policy["Authenticator:Issuer"] = "SHIP: Example";
+        _policy["Recovery:Authenticator"] = "Optional";
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => StartAsync(username));
+        await TestBroker.RefusedForBrokenRulesAsync(() => AuthenticatorAsync(username, "123456"));
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
+    public async Task An_authenticator_section_that_cant_be_used_doesnt_matter_to_recovery_without_authenticator_codes()
+    {
+        _policy["Authenticator:Issuer"] = "SHIP: Example";
+
+        var verified = Step(await VerifyAsync("josh.lovelace"));
+
+        Assert.NotNull(verified.ResetToken);
+    }
+
+    [Fact]
     public async Task An_admin_profile_lets_protected_accounts_recover_with_a_code_and_their_answers()
     {
         AdminProfile(allowProtected: true);
