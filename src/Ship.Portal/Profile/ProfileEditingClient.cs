@@ -29,7 +29,8 @@ internal sealed class ProfileEditingClient(BrokerClient broker)
         {
             BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
             BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before profiles can be edited.",
-            BrokerErrorCodes.Denied or ProfileErrorCodes.NotEditable or ProfileErrorCodes.InvalidValue or ProfileErrorCodes.InvalidPhoto or ProfileErrorCodes.PhotoDisabled
+            BrokerErrorCodes.Denied or ProfileErrorCodes.NotEditable or ProfileErrorCodes.InvalidValue or ProfileErrorCodes.InvalidPhoto or ProfileErrorCodes.PhotoDisabled or
+                ProfileErrorCodes.PartlySaved
                 when result.ErrorMessage is { Length: > 0 } message => message,
             _ => "Your change couldn't be saved. Try again in a moment.",
         };

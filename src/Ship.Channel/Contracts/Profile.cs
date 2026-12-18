@@ -30,6 +30,9 @@ public static class ProfileErrorCodes
 
     /// <summary>Photo changes are turned off in the broker's policy.</summary>
     public const string PhotoDisabled = "profile_photo_disabled";
+
+    /// <summary>Part of an update was written before the rest failed; reload the profile to see what changed.</summary>
+    public const string PartlySaved = "profile_partly_saved";
 }
 
 /// <summary>LDAP names of the attributes this feature writes.</summary>

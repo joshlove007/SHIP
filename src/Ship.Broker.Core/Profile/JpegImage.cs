@@ -4,43 +4,60 @@ namespace Ship.Broker.Core.Profile;
 public static class JpegImage
 {
     /// <summary>
-    /// True when <paramref name="data"/> is a well-formed baseline or progressive JPEG (start marker, intact segments, a
-    /// frame header before the scan, end marker last) with 1 or 3 colour components.
+    /// True when <paramref name="data"/> is a well-formed baseline or progressive JPEG with 1 or 3 colour components: start
+    /// marker, intact segments, exactly one frame header, at least one scan with its entropy-coded data, and the end marker
+    /// as the last two bytes (nothing hidden after it, no second image).
     /// </summary>
     public static bool TryReadSize(ReadOnlySpan<byte> data, out int width, out int height)
     {
         width = height = 0;
-        if (data is not [0xFF, 0xD8, .., 0xFF, 0xD9])
+        if (data is not [0xFF, 0xD8, ..])
         {
             return false;
         }
 
+        int frameWidth = 0, frameHeight = 0;
+        var scans = 0;
         var i = 2;
-        while (i + 4 <= data.Length)
+        while (i < data.Length)
         {
             if (data[i] != 0xFF)
             {
                 return false;
             }
 
-            var marker = data[i + 1];
-            if (marker == 0xFF)
+            // Fill bytes before a marker.
+            while (i + 1 < data.Length && data[i + 1] == 0xFF)
             {
-                // Fill byte before a marker.
                 i++;
-                continue;
             }
 
+            if (i + 1 >= data.Length)
+            {
+                return false;
+            }
+
+            var marker = data[i + 1];
             i += 2;
+            if (marker == 0xD9)
+            {
+                if (frameWidth == 0 || scans == 0 || i != data.Length)
+                {
+                    return false;
+                }
+
+                (width, height) = (frameWidth, frameHeight);
+                return true;
+            }
+
             if (marker is 0x01 or >= 0xD0 and <= 0xD7)
             {
                 // Markers without a length.
                 continue;
             }
 
-            if (marker is 0x00 or 0xD8 or 0xD9 or 0xDA)
+            if (marker is 0x00 or 0xD8 || i + 2 > data.Length)
             {
-                // A scan, a second image or the end before any frame header: not a usable JPEG.
                 return false;
             }
 
@@ -52,7 +69,32 @@ public static class JpegImage
 
             if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
             {
-                return marker <= 0xC2 && TryReadFrame(data.Slice(i, length), out width, out height);
+                if (frameWidth != 0 || marker > 0xC2 || !TryReadFrame(data.Slice(i, length), out frameWidth, out frameHeight))
+                {
+                    return false;
+                }
+            }
+            else if (marker == 0xDA)
+            {
+                if (frameWidth == 0)
+                {
+                    return false;
+                }
+
+                // Skip the entropy-coded data: it ends at the first 0xFF that isn't a stuffed zero or a restart marker.
+                i += length;
+                while (i + 1 < data.Length && !(data[i] == 0xFF && data[i + 1] is not 0x00 and not (>= 0xD0 and <= 0xD7)))
+                {
+                    i++;
+                }
+
+                if (i + 1 >= data.Length)
+                {
+                    return false;
+                }
+
+                scans++;
+                continue;
             }
 
             i += length;
@@ -60,7 +102,6 @@ public static class JpegImage
 
         return false;
     }
-
     private static bool TryReadFrame(ReadOnlySpan<byte> segment, out int width, out int height)
     {
         width = height = 0;
