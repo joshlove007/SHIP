@@ -455,6 +455,28 @@ public class AdminObjectTests
     }
 
     [Theory]
+    [InlineData("Authenticator", "msLAPS-Password")]
+    [InlineData("Authenticator", "msLAPS-PasswordExpirationTime")]
+    [InlineData("SecurityQuestions", "ms-Mcs-AdmPwd")]
+    [InlineData("SecurityQuestions", "msFVE-RecoveryPassword")]
+    [InlineData("Authenticator", "msKds-RootKeyData")]
+    [InlineData("SecurityQuestions", "unicodePwd")]
+    [InlineData("Authenticator", "msTPM-OwnerInformation")]
+    public void A_secret_attribute_can_not_be_one_that_holds_another_secret(string section, string attribute)
+    {
+        object policy = section == "Authenticator"
+            ? new Ship.Broker.Core.Authenticator.AuthenticatorPolicy { Attribute = attribute }
+            : new Ship.Broker.Core.Questions.SecurityQuestionsPolicy { Attribute = attribute };
+        var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+
+        Assert.False(System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), results, validateAllProperties: true));
+        Assert.Contains(results, result => result.MemberNames.Contains("Attribute"));
+        // PWM's own attributes stay usable.
+        Assert.False(Ship.Broker.Core.Admin.AdminPolicy.IsReservedFromSecrets("pwmResponseSet"));
+        Assert.False(Ship.Broker.Core.Admin.AdminPolicy.IsReservedFromSecrets("pwmOtpSecret"));
+    }
+
+    [Theory]
     [InlineData("Authenticator", "adminCount")]
     [InlineData("Authenticator", "userAccountControl")]
     [InlineData("SecurityQuestions", "isCriticalSystemObject")]

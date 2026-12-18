@@ -111,6 +111,25 @@ public sealed class AdminPolicy : IValidatableObject
     public static IReadOnlySet<string> NotForSecrets { get; } =
         new HashSet<string>(DecisionAttributes.Concat(["memberOf", "member", "primaryGroupID", "distinguishedName", "nTSecurityDescriptor"]), StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Whether an attribute can't be where SecurityQuestions or Authenticator keep their secrets: it's one SHIP decides with
+    /// (<see cref="NotForSecrets"/>), or it already holds another secret or what goes with one: passwords and keys
+    /// (<see cref="AdminAttributeRules.NeverRead"/>, except PWM's own answer and authenticator attributes), and anything of
+    /// LAPS, BitLocker, the KDS root keys or TPM owner information.
+    /// </summary>
+    public static bool IsReservedFromSecrets(string attribute)
+    {
+        ArgumentNullException.ThrowIfNull(attribute);
+        var name = attribute.Trim();
+        return NotForSecrets.Contains(name) ||
+               (AdminAttributeRules.NeverRead.Contains(name) && !PwmSecretAttributes.Contains(name)) ||
+               SecretFamilies.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly HashSet<string> PwmSecretAttributes = new(StringComparer.OrdinalIgnoreCase) { "pwmResponseSet", "pwmOtpSecret" };
+
+    private static readonly string[] SecretFamilies = ["msLAPS-", "ms-Mcs-AdmPwd", "msFVE-", "msKds-", "msTPM-"];
+
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
 
     public IReadOnlySet<string> ReadOnly => ToSet(ReadOnlyAttributes);
