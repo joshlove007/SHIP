@@ -1240,12 +1240,14 @@ SHIP keeps them in an attribute), and nothing more.
 How it works:
 
 - **Who may help whom.** The broker checks the helpdesk group on every request. The helpdesk searches only under
-  `ScopeOus`, as the helpdesk user, and never lists or changes its own account, the built-in Administrator, Guest and
-  krbtgt, accounts with `adminCount=1` or in a protected group (Domain Admins and the like), members of the admin group
-  (`Admin:Group`), or members of a helpdesk group. Membership is read from the account's token groups with the broker's
-  rights, which works for locked-out accounts too; when it can't be read, or one of those groups can't be found, the
-  account counts as protected. While the `Admin` section can't be used, nobody can be shown not to be an admin, so the
-  helpdesk changes nothing.
+  `ScopeOus`, as the helpdesk user, and never changes its own account, the built-in Administrator, Guest and krbtgt,
+  accounts with `adminCount=1` or in a protected group (Domain Admins and the like), members of the admin group
+  (`Admin:Group`), or members of a helpdesk group. Search results leave out its own account, built-in accounts and
+  accounts with `adminCount=1`; group membership is only read when a card is opened, so the others can show up in a
+  search, but their card says the helpdesk can't change them and offers nothing. Membership is read from the account's
+  token groups with the broker's rights, which works for locked-out accounts too; when it can't be read, or one of those
+  groups can't be found, the account counts as protected. While the `Admin` section can't be used, nobody can be shown
+  not to be an admin, so the helpdesk changes nothing.
 - **Checking the caller first.** Every action needs the check its setting asks for, done by the same helpdesk user for
   the same account within `VerificationLifetime`. The event log records which method was used for every action (7560).
   A manager's approval is reserved as a later method and isn't offered yet. Phone numbers wait for a text-message

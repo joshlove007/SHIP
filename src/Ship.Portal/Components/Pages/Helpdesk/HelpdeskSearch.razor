@@ -37,7 +37,7 @@
         <div class="ship-people-state">
             <MudIcon Icon="@Icons.Material.Outlined.SearchOff" Size="Size.Large" Color="Color.Default" />
             <MudText Class="mt-2">@(string.IsNullOrWhiteSpace(Query) ? "Nobody the helpdesk can help is in the directory yet." : $"No one the helpdesk can help matches “{Query.Trim()}”.")</MudText>
-            <MudText Typo="Typo.body2" Class="mud-text-secondary">The helpdesk only finds people in the OUs your administrator chose, and never administrators.</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">The helpdesk only finds people in the OUs your administrator chose, and leaves out protected accounts.</MudText>
         </div>
     }
     else
