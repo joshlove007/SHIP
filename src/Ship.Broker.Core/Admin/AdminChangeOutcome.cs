@@ -11,5 +11,11 @@ public enum AdminChangeOutcome
     PasswordRejected,
     /// <summary>The password was reset but the follow-up (must change, unlock) failed.</summary>
     PartiallyApplied,
+
+    /// <summary>
+    /// "Must change at next sign-in" was asked for an account whose password is set never to expire, where Windows ignores
+    /// it. Nothing was changed.
+    /// </summary>
+    MustChangeNotPossible,
     Failed,
 }

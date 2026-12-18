@@ -156,6 +156,17 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task Must_change_at_next_sign_in_is_refused_for_a_password_that_never_expires_and_nothing_changes()
+    {
+        _directory.UpdateAdminUser(FakeDirectory.LockedBob.Summary.Id, user => user with { PasswordNeverExpires = true });
+
+        var reset = await ResetAsync(await SignInAsync(), FakeDirectory.LockedBob);
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, reset.ErrorCode);
+        Assert.False(_directory.ResetPasswords.ContainsKey(FakeDirectory.LockedBob.Summary.Id));
+    }
+
+    [Fact]
     public async Task Everyday_actions_on_ordinary_accounts_work_with_an_older_sign_in()
     {
         var session = await SignInAsync();

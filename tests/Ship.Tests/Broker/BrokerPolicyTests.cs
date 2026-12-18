@@ -91,6 +91,8 @@ public class BrokerPolicyTests
 
     [Theory]
     [InlineData("""{ "Recovery": { "AllowedOus": [ null ] } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": null } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": {} } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
     public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
     {
@@ -104,6 +106,8 @@ public class BrokerPolicyTests
     [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff" }, null ] } }""")]
     [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff" }, "Family" ] } }""")]
     [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Groups": [ "Staff", null ] } ] } }""")]
+    [InlineData("""{ "TestProfiles": { "Profiles": null } }""")]
+    [InlineData("""{ "TestProfiles": { "Profiles": {} } }""")]
     public void A_null_or_a_plain_value_inside_a_list_of_groups_is_refused_rather_than_dropped(string json)
     {
         var error = Assert.Throws<InvalidOperationException>(() => Bind<TestProfilesPolicy>(json, TestProfilesPolicy.SectionName));
