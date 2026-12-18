@@ -605,12 +605,13 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             var index = await UniqueMemberIndexAsync(cancellationToken);
             var frontier = new List<string> { user.DistinguishedName };
             var dn = LdapFilter.Escape(user.DistinguishedName);
-            var terms = $"(member={dn})(uniqueMember={dn})";
-            if (user.Text("uid") is { } uid)
+            if (MemberUidTerms(user) is not { } byUid)
             {
-                terms += $"(memberUid={LdapFilter.Escape(uid)})";
+                LogGroupsUnreadable(_logger, user.DistinguishedName, $"it has more than {MaxUidValues} uid values");
+                return null;
             }
 
+            var terms = $"(member={dn})(uniqueMember={dn}){byUid}";
             for (var depth = 0; terms.Length > 0; depth++)
             {
                 var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["entryUUID", "cn"], MaxGroups + 1, cancellationToken);
@@ -682,13 +683,61 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             .Where(group => group.Sid is not null)
             .Select(group => (group.Sid!, group.Dn))
             .ToList();
-        if (SidText.FromBytes(token.FirstBytes("objectSid") ?? []) is { } sid && token.Text("primaryGroupID") is { Length: > 0 } primary &&
-            int.TryParse(primary, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        if (token.Text("primaryGroupID") is not { } primary)
         {
-            groups.Add(($"{sid[..sid.LastIndexOf('-')]}-{primary}", null));
+            return groups;
+        }
+
+        // The primary group isn't in member (so not in the search above), and nor are the groups it's nested in: find it
+        // by its SID and add it and everything it's in. Anything that can't be worked out makes the groups unknown.
+        if (SidText.FromBytes(token.FirstBytes("objectSid") ?? []) is not { } sid ||
+            !int.TryParse(primary, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            LogGroupsUnreadable(_logger, user.DistinguishedName, "its primary group can't be told");
+            return null;
+        }
+
+        var primarySid = $"{sid[..sid.LastIndexOf('-')]}-{primary}";
+        var primaryGroups = SidText.ToBytes(primarySid) is { } primaryBytes
+            ? await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&(objectCategory=group)(objectSid={Escape(primaryBytes)}))", ["objectSid"], 2, cancellationToken)
+            : [];
+        if (primaryGroups.Count != 1)
+        {
+            LogGroupsUnreadable(_logger, user.DistinguishedName, $"its primary group ({primarySid}) wasn't found");
+            return null;
+        }
+
+        var parents = await session.SearchAsync(BaseDn, LdapScope.Subtree,
+            $"(&(objectCategory=group)(member:{OpenLdapFilter.InChainRule}:={LdapFilter.Escape(primaryGroups[0].DistinguishedName)}))", ["objectSid"], MaxGroups + 1, cancellationToken);
+        groups.Add((primarySid, primaryGroups[0].DistinguishedName));
+        foreach (var parent in parents)
+        {
+            if (SidText.FromBytes(parent.FirstBytes("objectSid") ?? []) is { } parentSid && !groups.Any(group => string.Equals(group.Item1, parentSid, StringComparison.OrdinalIgnoreCase)))
+            {
+                groups.Add((parentSid, parent.DistinguishedName));
+            }
+        }
+
+        if (parents.Count > MaxGroups || groups.Count > MaxGroups)
+        {
+            LogGroupsUnknown(_logger, user.DistinguishedName, MaxGroupDepth, MaxGroups);
+            return null;
         }
 
         return groups;
+    }
+
+    /// <summary>The most uid values of one account that membership is looked up by; more makes its groups unknown.</summary>
+    private const int MaxUidValues = 20;
+
+    /// <summary>
+    /// OpenLDAP: memberUid assertions for every uid value of <paramref name="user"/> (posixGroup's memberUid may name any of
+    /// them); null when it has more than <see cref="MaxUidValues"/>.
+    /// </summary>
+    private static string? MemberUidTerms(LdapEntry user)
+    {
+        var uids = user.Texts("uid").Where(uid => uid.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return uids.Count > MaxUidValues ? null : string.Concat(uids.Select(uid => $"(memberUid={LdapFilter.Escape(uid)})"));
     }
     /// <summary>The SID of a group (OpenLDAP: its stand-in), or null when there's no such group.</summary>
     private async Task<string?> GroupSidAsync(ILdapSession session, string group, CancellationToken cancellationToken) =>
@@ -856,6 +905,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
     [LoggerMessage(EventId = 3213, Level = LogLevel.Warning, Message = "The groups of {User} count as unknown: a uniqueMember value that could name {Member} can't be read (not a DN, or a malformed unique identifier). The account counts as protected, and group checks for it are refused.")]
     private static partial void LogUniqueMembersUnknown(ILogger logger, string user, string member);
+
+    [LoggerMessage(EventId = 3214, Level = LogLevel.Warning, Message = "The groups of {User} count as unknown: {Reason}. The account counts as protected, and group checks for it are refused.")]
+    private static partial void LogGroupsUnreadable(ILogger logger, string user, string reason);
 
     [LoggerMessage(EventId = 3212, Level = LogLevel.Warning, Message = "The groups of {User} go deeper than {Depth} levels or number more than {Count}, so they count as unknown: the account counts as protected, and group checks for it are refused.")]
     private static partial void LogGroupsUnknown(ILogger logger, string user, int depth, int count);
