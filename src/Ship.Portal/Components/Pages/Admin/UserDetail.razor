@@ -22,7 +22,7 @@ else
 {
     <MudPaper Class="ship-admin-hero pa-6 mb-4" Outlined="true">
         <div class="ship-admin-hero-row">
-            <div class="ship-avatar ship-avatar-initials ship-avatar-md" aria-hidden="true">@AdminText.Initials(user.Summary.DisplayName)</div>
+            <div class="ship-avatar ship-avatar-initials ship-avatar-md" aria-hidden="true">@ShipText.Initials(user.Summary.DisplayName)</div>
             <div class="ship-admin-hero-text">
                 <MudText Typo="Typo.h4" HtmlTag="h1">@user.Summary.DisplayName</MudText>
                 <MudText Class="mud-text-secondary">@user.Summary.UserPrincipalName</MudText>
@@ -85,13 +85,13 @@ else
                     <dt>Description</dt>
                     <dd>@(user.Description ?? NotSet)</dd>
                     <dt>Created</dt>
-                    <dd>@AdminText.Date(user.Created, "Unknown")</dd>
+                    <dd>@ShipText.DateTime(user.Created, "Unknown")</dd>
                     <dt>Last sign-in</dt>
                     <dd>
                         @if (user.LastLogon is { } lastLogon)
                         {
                             <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
-                                <span>@AdminText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@AdminText.Date(lastLogon))</span></span>
+                                <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span></span>
                             </MudTooltip>
                         }
                         else
@@ -112,14 +112,14 @@ else
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <MudText Typo="Typo.h6" Class="mb-3">Password and sign-in</MudText>
                 <dl class="ship-details">
-                    <dt>Password set</dt>
-                    <dd>@AdminText.Date(user.PasswordLastSet)</dd>
+                    <dt>Last changed</dt>
+                    <dd>@ShipText.DateTime(user.PasswordLastSet)</dd>
                     <dt>Expires</dt>
                     <dd>@ExpiryText</dd>
                     <dt>Account</dt>
                     <dd>@(user.Summary.Enabled ? "Enabled" : "Disabled")</dd>
                     <dt>Lockout</dt>
-                    <dd>@(user.Summary.LockedOut ? $"Locked out since {AdminText.Date(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
+                    <dd>@(user.Summary.LockedOut ? $"Locked out since {ShipText.DateTime(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
                 </dl>
             </MudPaper>
         </MudItem>
@@ -132,7 +132,7 @@ else
                     <dd>@(user.Summary.Mail ?? NotSet)</dd>
                     <dt>Phone</dt>
                     <dd>@(user.TelephoneNumber ?? NotSet)</dd>
-                    <dt>Mobile</dt>
+                    <dt>Mobile phone</dt>
                     <dd>@(user.Mobile ?? NotSet)</dd>
                     <dt>Office</dt>
                     <dd>@(user.Office ?? NotSet)</dd>
@@ -191,13 +191,6 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
-    // Only known during the first HTTP request; carried into the circuit for the per-client password attempt limit.
-    [CascadingParameter]
-    private HttpContext? HttpContext { get; set; }
-
-    [PersistentState]
-    public string? ClientAddress { get; set; }
-
     private PasswordPolicy? _policy;
     private string? _error;
     private bool _busy;
@@ -212,17 +205,9 @@ else
     {
         { PasswordMustChange: true } => "Must be changed at next sign-in",
         { PasswordNeverExpires: true } => "Never",
-        { PasswordExpires: { } expires } => $"{AdminText.Date(expires)} ({AdminText.Relative(expires, Now)})",
+        { PasswordExpires: { } expires } => $"{ShipText.DateTime(expires)} ({ShipText.Relative(expires, Now)})",
         _ => "Unknown",
     };
-
-    protected override void OnInitialized()
-    {
-        if (HttpContext is not null)
-        {
-            ClientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
-        }
-    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -241,7 +226,7 @@ else
         }
         else if (!TryHandleSessionError(principal, result.ErrorCode))
         {
-            _error = AdminText.Describe(result.ErrorCode, result.ErrorMessage);
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
         }
     }
 
@@ -261,7 +246,6 @@ else
                 { x => x.User, user },
                 { x => x.Policy, _policy },
                 { x => x.Principal, principal },
-                { x => x.ClientAddress, ClientAddress },
             },
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is { Canceled: false, Data: BrokerResult<AdminUserDetails> result })
@@ -347,13 +331,13 @@ else
             return;
         }
 
-        Snackbar.Add(AdminText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+        Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
         if (result.ErrorCode is AdminErrorCodes.PartiallyApplied or AdminErrorCodes.NotFound)
         {
             // Show the account as it is now.
             var reread = await Admin.GetUserAsync(principal, Id, CancellationToken.None);
             User = reread.Value;
-            _error = reread.Value is null ? AdminText.Describe(reread.ErrorCode, reread.ErrorMessage) : null;
+            _error = reread.Value is null ? ShipText.Describe(reread.ErrorCode, reread.ErrorMessage) : null;
         }
     }
 

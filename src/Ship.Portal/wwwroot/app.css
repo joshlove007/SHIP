@@ -83,6 +83,18 @@ h1:focus {
   white-space: pre-wrap;
 }
 
+/* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
+.mud-button-filled.mud-button-filled-primary:not(:disabled),
+.ship-auth-form button {
+  color: var(--mud-palette-primary-text);
+  background: linear-gradient(135deg, var(--mud-palette-primary), var(--mud-palette-secondary));
+}
+
+.mud-button-filled.mud-button-filled-primary:not(:disabled):hover,
+.ship-auth-form button:hover {
+  filter: brightness(1.08);
+}
+
 /* App bar user area */
 .ship-inline-form {
   display: inline-flex;
@@ -160,13 +172,7 @@ h1:focus {
   border-radius: 10px;
   font: inherit;
   font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, #2563eb, #0d9488);
   cursor: pointer;
-}
-
-.ship-auth-form button:hover {
-  filter: brightness(1.08);
 }
 
 .ship-auth-alert {
@@ -291,14 +297,6 @@ h1:focus {
   margin-top: 0;
 }
 
-.ship-register-done {
-  text-align: center;
-}
-
-.ship-register-done .text-left {
-  text-align: left;
-}
-
 /* Sign-in: "Forgot password?" next to the password label */
 .ship-auth-label-row {
   display: flex;
@@ -321,8 +319,8 @@ h1:focus {
   text-decoration: underline;
 }
 
-/* Forgot password */
-.ship-recovery-head {
+/* Page header and footer shared by every page */
+.ship-page-head {
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -392,13 +390,16 @@ h1:focus {
   margin-top: 1rem;
 }
 
-.ship-recovery-footer {
+.ship-page-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .5rem 1.5rem;
   margin-top: 1.25rem;
-  text-align: center;
 }
 
 @media (max-width: 600px) {
-  .ship-recovery-head h1 {
+  .ship-page-head h1 {
     font-size: 1.6rem;
   }
 

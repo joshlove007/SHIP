@@ -105,7 +105,7 @@ else
                     <dl class="ship-details">
                         <dt>Email</dt>
                         <dd>@(Profile.Mail ?? NotSet)</dd>
-                        <dt>Password reset email</dt>
+                        <dt>Recovery email</dt>
                         <dd>@(Profile.RecoveryEmail ?? NotSet)</dd>
                         <dt>Mobile phone</dt>
                         <dd>@(Profile.Mobile ?? NotSet)</dd>
@@ -118,14 +118,17 @@ else
 
         <MudItem xs="12" md="6">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Password</MudText>
+                <div class="ship-card-header">
+                    <MudText Typo="Typo.h6">Password</MudText>
+                    <MudButton Href="/password" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Password">Change</MudButton>
+                </div>
                 <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
                     <MudIcon Icon="@PasswordStatus.Icon" Color="PasswordStatus.Color" />
                     <MudText><b>@PasswordStatus.Text</b></MudText>
                 </MudStack>
                 <dl class="ship-details">
                     <dt>Last changed</dt>
-                    <dd>@(Profile.PasswordLastSet?.ToLocalTime().ToString("D") ?? "Unknown")</dd>
+                    <dd>@ShipText.Date(Profile.PasswordLastSet, "Unknown")</dd>
                     <dt>Expires</dt>
                     <dd>@ExpiryText</dd>
                 </dl>
@@ -211,7 +214,7 @@ else
     {
         { PasswordMustChange: true } => "Now: it must be changed at next sign-in",
         { PasswordNeverExpires: true } => "Never",
-        { PasswordExpires: { } expires } => expires.ToLocalTime().ToString("D"),
+        { PasswordExpires: { } expires } => ShipText.Date(expires),
         _ => "Unknown",
     };
 
@@ -279,9 +282,7 @@ else
         }
         else
         {
-            _error = result.ErrorCode == BrokerErrorCodes.Unavailable
-                ? "SHIP can't reach the domain controller right now. Try again shortly."
-                : "Your profile couldn't be loaded. Try again in a moment.";
+            _error = ShipText.Describe(result.ErrorCode, "Your profile couldn't be loaded. Try again in a moment.");
         }
 
         return false;

@@ -21,9 +21,9 @@ public class RegistrationPageTests
         var page = await browser.GetStringAsync(new Uri("/register", UriKind.Relative), ct);
         var signIn = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
 
-        Assert.Contains("Password Reset Email", page, StringComparison.Ordinal);
-        Assert.Contains("Not your domain @example.test email", page, StringComparison.Ordinal);
-        Assert.Contains("Street Address (House Number and Street Name)", page, StringComparison.Ordinal);
+        Assert.Contains("Recovery email", page, StringComparison.Ordinal);
+        Assert.Contains("(not an @example.test one)", page, StringComparison.Ordinal);
+        Assert.Contains("Street address", page, StringComparison.Ordinal);
         Assert.Contains("At least 10 characters", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/register\"", signIn, StringComparison.Ordinal);
     }
@@ -39,7 +39,7 @@ public class RegistrationPageTests
         var signIn = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
 
         Assert.Contains("Creating an account here is turned off", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("Password Reset Email", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Recovery email", page, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/register\"", signIn, StringComparison.Ordinal);
     }
 

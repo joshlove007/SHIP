@@ -1,0 +1,63 @@
+using System.Globalization;
+using Ship.Channel;
+
+namespace Ship.Portal.Components.Common;
+
+/// <summary>Wording and formatting every page shares, so the portal speaks with one voice.</summary>
+internal static class ShipText
+{
+    public const string Unavailable = "SHIP can't reach the domain controller right now. Try again shortly.";
+    public const string Busy = "The domain controller is busy. Try again in a moment.";
+    public const string TooManyAttempts = "Too many attempts. Wait a minute and try again.";
+    public const string PageExpired = "This page has expired. Reload it and try again.";
+    public const string SomethingWentWrong = "Something went wrong. Try again.";
+
+    /// <summary>The message for broker errors every page handles the same way, otherwise <paramref name="fallback"/>.</summary>
+    public static string Describe(string? errorCode, string? fallback = null) => errorCode switch
+    {
+        BrokerErrorCodes.Unavailable => Unavailable,
+        BrokerErrorCodes.Busy => Busy,
+        BrokerErrorCodes.Throttled => TooManyAttempts,
+        _ => string.IsNullOrWhiteSpace(fallback) ? SomethingWentWrong : fallback,
+    };
+
+    /// <summary>"Dec 7, 2026".</summary>
+    public static string Date(DateTimeOffset? time, string none = "Never") =>
+        time?.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture) ?? none;
+
+    /// <summary>"Dec 7, 2026, 9:32 PM".</summary>
+    public static string DateTime(DateTimeOffset? time, string none = "Never") =>
+        time?.ToLocalTime().ToString("MMM d, yyyy, h:mm tt", CultureInfo.InvariantCulture) ?? none;
+
+    /// <summary>"3 days ago", "in 2 hours", "just now".</summary>
+    public static string Relative(DateTimeOffset time, DateTimeOffset now)
+    {
+        var span = time - now;
+        var length = span.Duration();
+        var text = length switch
+        {
+            { TotalMinutes: < 1 } => null,
+            { TotalHours: < 1 } => Unit((int)length.TotalMinutes, "minute"),
+            { TotalDays: < 1 } => Unit((int)length.TotalHours, "hour"),
+            { TotalDays: < 60 } => Unit((int)length.TotalDays, "day"),
+            { TotalDays: < 730 } => Unit((int)(length.TotalDays / 30.4), "month"),
+            _ => Unit((int)(length.TotalDays / 365.25), "year"),
+        };
+        return text is null ? "just now" : span < TimeSpan.Zero ? $"{text} ago" : $"in {text}";
+
+        static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
+    }
+
+    /// <summary>"JL" for "Josh Lovelace".</summary>
+    public static string Initials(string? displayName)
+    {
+        var parts = (displayName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var letters = parts.Length switch
+        {
+            0 => "?",
+            1 => parts[0][..1],
+            _ => string.Concat(parts[0][..1], parts[^1][..1]),
+        };
+        return letters.ToUpperInvariant();
+    }
+}

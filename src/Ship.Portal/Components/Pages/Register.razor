@@ -1,6 +1,5 @@
 @page "/register"
 @using Ship.Core.Naming
-@using Ship.Core.Passwords
 @using Ship.Core.Registration
 @inject RegistrationClient Registration
 @inject BrokerClient Broker
@@ -10,19 +9,19 @@
 <PageTitle>Create an account · SHIP</PageTitle>
 
 <div class="ship-register">
-    <MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-1">Create an account</MudText>
+    <PageHeader Icon="@HeaderIcon" Color="Color.Secondary" Title="@HeaderTitle">@HeaderSubtitle</PageHeader>
 
     @if (Settings is null)
     {
         @if (_unavailable)
         {
-            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-4">
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
                 SHIP can't reach the domain controller right now, so new accounts can't be created. Try again shortly.
             </MudAlert>
         }
         else
         {
-            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
                 <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
                 <MudText>Loading…</MudText>
             </MudStack>
@@ -30,48 +29,35 @@
     }
     else if (!Settings.Enabled)
     {
-        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mt-4 mb-4">
-            Creating an account here is turned off. Ask an administrator to set one up for you.
-        </MudAlert>
-        <MudStack Row="true" Spacing="2">
-            <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary">Sign in</MudButton>
-            <MudButton Href="/" Variant="Variant.Text">Back to start</MudButton>
-        </MudStack>
+        <MudPaper Class="pa-6" Outlined="true">
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+                Creating an account here is turned off. Ask an administrator to set one up for you.
+            </MudAlert>
+            <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
+        </MudPaper>
     }
     else if (_result is { } result)
     {
-        <MudPaper Class="pa-6 mt-4 ship-register-done" Outlined="true">
-            <MudIcon Icon="@(result.PendingApproval ? Icons.Material.Outlined.HourglassTop : Icons.Material.Filled.CheckCircle)"
-                     Color="@(result.PendingApproval ? Color.Info : Color.Success)" Style="font-size: 3rem;" />
-            <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-2">
-                @(result.PendingApproval ? "Almost there" : $"Welcome, {result.DisplayName}")
-            </MudText>
-            <MudText Class="mt-2">
+        <MudPaper Class="pa-6" Outlined="true">
+            <MudAlert Severity="@(result.PendingApproval ? Severity.Info : Severity.Success)" Variant="Variant.Outlined" Class="mb-4">
                 Your username is <strong>@result.SamAccountName</strong>. You can also sign in with <strong>@result.UserPrincipalName</strong>.
-            </MudText>
+                @if (result.PendingApproval)
+                {
+                    <span>An administrator needs to approve your account before you can sign in.</span>
+                }
+            </MudAlert>
             @if (result.PendingApproval)
             {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4 text-left">
-                    An administrator needs to approve your account before you can sign in. You'll be able to use it once they do.
-                </MudAlert>
-                <MudButton Href="/" Variant="Variant.Text" Color="Color.Primary" Class="mt-4">Back to start</MudButton>
+                <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Back to start</MudButton>
             }
             else
             {
-                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" Class="mt-4">Sign in</MudButton>
+                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
             }
         </MudPaper>
     }
     else
     {
-        <MudText Class="mud-text-secondary mb-6">
-            Fill in your details and choose a password. Your username and email address are created for you from your name.
-            @if (Settings.RequiresApproval)
-            {
-                <span>An administrator approves new accounts before they can be used.</span>
-            }
-        </MudText>
-
         <MudPaper Class="pa-6" Outlined="true">
             @if (_error is not null)
             {
@@ -82,17 +68,17 @@
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">About you</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="5">
-                        <MudTextField @bind-Value="_givenName" Label="First Name" Variant="Variant.Outlined" Immediate="true" Required="true"
+                        <MudTextField @bind-Value="_givenName" Label="First name" Variant="Variant.Outlined" Immediate="true" Required="true"
                                       RequiredError="Enter your first name." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateGivenName))"
                                       MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("given-name")" />
                     </MudItem>
                     <MudItem xs="4" sm="2">
-                        <MudTextField @bind-Value="_initials" Label="Middle Initial" Variant="Variant.Outlined" Immediate="true"
+                        <MudTextField @bind-Value="_initials" Label="Middle initial" Variant="Variant.Outlined" Immediate="true"
                                       Validation="@(new Func<string?, string?>(RegistrationForm.ValidateInitials))" MaxLength="6"
                                       UserAttributes="@Autocomplete("additional-name")" />
                     </MudItem>
                     <MudItem xs="8" sm="5">
-                        <MudTextField @bind-Value="_surname" Label="Last Name" Variant="Variant.Outlined" Immediate="true" Required="true"
+                        <MudTextField @bind-Value="_surname" Label="Last name" Variant="Variant.Outlined" Immediate="true" Required="true"
                                       RequiredError="Enter your last name." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateSurname))"
                                       MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("family-name")" />
                     </MudItem>
@@ -108,14 +94,14 @@
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">Contact</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="7">
-                        <MudTextField @bind-Value="_recoveryEmail" Label="Password Reset Email" InputType="InputType.Email" Variant="Variant.Outlined"
-                                      Immediate="true" Required="true" RequiredError="Enter an email address for password resets."
+                        <MudTextField @bind-Value="_recoveryEmail" Label="Recovery email" InputType="InputType.Email" Variant="Variant.Outlined"
+                                      Immediate="true" Required="true" RequiredError="Enter a recovery email address."
                                       Validation="@(new Func<string?, string?>(ValidateRecoveryEmail))" MaxLength="RegistrationForm.MaxEmailLength"
-                                      HelperText="@($"Email where password reset emails go. Not your domain @{Settings.UpnSuffix} email")"
+                                      HelperText="@($"A personal address (not an @{Settings.UpnSuffix} one) for resetting your password if you forget it.")"
                                       UserAttributes="@Autocomplete("email")" />
                     </MudItem>
                     <MudItem xs="12" sm="5">
-                        <MudTextField @bind-Value="_mobile" Label="Mobile Phone Number" InputType="InputType.Telephone" Variant="Variant.Outlined"
+                        <MudTextField @bind-Value="_mobile" Label="Mobile phone" InputType="InputType.Telephone" Variant="Variant.Outlined"
                                       Immediate="true" Required="true" RequiredError="Enter your mobile phone number."
                                       Validation="@(new Func<string?, string?>(RegistrationForm.ValidateMobilePhone))" MaxLength="RegistrationForm.MaxPhoneLength"
                                       UserAttributes="@Autocomplete("tel")" />
@@ -125,7 +111,7 @@
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">Address</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12">
-                        <MudTextField @bind-Value="_street" Label="Street Address (House Number and Street Name)" Placeholder="123 pine"
+                        <MudTextField @bind-Value="_street" Label="Street address" Placeholder="123 Pine St"
                                       Variant="Variant.Outlined" Immediate="true" Required="true" RequiredError="Enter your street address."
                                       Validation="@(new Func<string?, string?>(RegistrationForm.ValidateStreetAddress))"
                                       MaxLength="RegistrationForm.MaxStreetAddressLength" UserAttributes="@Autocomplete("address-line1")" />
@@ -136,7 +122,7 @@
                                       MaxLength="RegistrationForm.MaxCityLength" UserAttributes="@Autocomplete("address-level2")" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudSelect T="string" @bind-Value="_state" Label="State / Province" Variant="Variant.Outlined" Required="true"
+                        <MudSelect T="string" @bind-Value="_state" Label="State / province" Variant="Variant.Outlined" Required="true"
                                    RequiredError="Choose your state." ToStringFunc="StateName" AnchorOrigin="Origin.BottomCenter">
                             @foreach (var state in RegistrationForm.States)
                             {
@@ -145,12 +131,12 @@
                         </MudSelect>
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_postalCode" Label="Zip / Postal Code" Variant="Variant.Outlined" Immediate="true" Required="true"
-                                      RequiredError="Enter your zip or postal code." Validation="@(new Func<string?, string?>(ValidatePostalCode))"
+                        <MudTextField @bind-Value="_postalCode" Label="ZIP / postal code" Variant="Variant.Outlined" Immediate="true" Required="true"
+                                      RequiredError="Enter your ZIP or postal code." Validation="@(new Func<string?, string?>(ValidatePostalCode))"
                                       MaxLength="10" UserAttributes="@Autocomplete("postal-code")" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudSelect T="string" @bind-Value="_country" Label="Country / Region" Variant="Variant.Outlined" Required="true"
+                        <MudSelect T="string" @bind-Value="_country" Label="Country / region" Variant="Variant.Outlined" Required="true"
                                    RequiredError="Choose your country." ToStringFunc="CountryName" AnchorOrigin="Origin.BottomCenter">
                             @foreach (var country in RegistrationForm.Countries)
                             {
@@ -163,36 +149,23 @@
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">Password</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_password" Label="New Password" InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                        <MudTextField @bind-Value="_password" Label="Password" InputType="@(_showPassword ? InputType.Text : InputType.Password)"
                                       Variant="Variant.Outlined" Immediate="true" Required="true" RequiredError="Choose a password."
                                       Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
                                       AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _showPassword = !_showPassword"
                                       UserAttributes="@Autocomplete("new-password")" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_confirm" Label="Confirm Password" InputType="InputType.Password" Variant="Variant.Outlined"
+                        <MudTextField @bind-Value="_confirm" Label="Confirm password" InputType="InputType.Password" Variant="Variant.Outlined"
                                       Immediate="true" Required="true" RequiredError="Type the password again." UserAttributes="@Autocomplete("new-password")" />
                     </MudItem>
                 </MudGrid>
             </MudForm>
 
-            <ul class="ship-checklist" aria-label="Password rules" aria-live="polite">
-                @foreach (var rule in Rules)
-                {
-                    <li class="@(rule.IsMet ? "met" : null)">
-                        <MudIcon Icon="@(rule.IsMet ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Size="Size.Small"
-                                 Color="@(rule.IsMet ? Color.Success : Color.Default)" aria-hidden="true" />
-                        <span>@rule.Description<span class="ship-sr-only">: @(rule.IsMet ? "met" : "not met yet")</span></span>
-                    </li>
-                }
-                @if (Policy is { ComplexityRequired: true } && Preview is null)
-                {
-                    <li class="note">
-                        <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" aria-hidden="true" />
-                        <span>Doesn't contain your name (checked once you've entered it)</span>
-                    </li>
-                }
-            </ul>
+            @if (!_loadingPolicy)
+            {
+                <PasswordChecklist Check="Check" NameCheckedWhen="checked once you've entered your name" OnRetry="LoadPolicyAsync" />
+            }
 
             <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-6" Disabled="@(!CanSubmit)" OnClick="RegisterAsync">
                 @if (_busy)
@@ -207,9 +180,9 @@
             </MudButton>
         </MudPaper>
 
-        <MudText Typo="Typo.body2" Class="mt-4 text-center">
-            Already have an account? <MudLink Href="/signin">Sign in</MudLink>
-        </MudText>
+        <div class="ship-page-footer">
+            <MudText Typo="Typo.body2">Already have an account? <MudLink Href="/signin" Typo="Typo.body2">Sign in</MudLink></MudText>
+        </div>
     }
 </div>
 
@@ -235,6 +208,7 @@
     private string? _confirm;
     private bool _showPassword;
     private bool _busy;
+    private bool _loadingPolicy;
     private bool _unavailable;
     private string? _error;
     private RegistrationResult? _result;
@@ -255,18 +229,39 @@
         }
     }
 
-    private IReadOnlyList<PasswordRuleResult> Rules
+    private PasswordCheck Check
     {
         get
         {
             var preview = Preview;
-            var rules = Policy is null ? [] : PasswordRules.Evaluate(Policy, _password, preview?.SamAccountName, preview?.DisplayName).ToList();
-            rules.Add(new PasswordRuleResult("Both password fields match", !string.IsNullOrEmpty(_password) && _password == _confirm));
-            return rules;
+            return new(Policy, _password, preview?.SamAccountName, preview?.DisplayName, Confirm: _confirm);
         }
     }
 
-    private bool CanSubmit => !_busy && PasswordRules.AllMet(Rules);
+    private string HeaderIcon => _result switch
+    {
+        { PendingApproval: true } => Icons.Material.Outlined.HourglassTop,
+        not null => Icons.Material.Outlined.TaskAlt,
+        _ => Icons.Material.Outlined.PersonAddAlt,
+    };
+
+    private string HeaderTitle => _result switch
+    {
+        { PendingApproval: true } => "Almost there",
+        { } result => $"Welcome, {result.DisplayName}",
+        _ => "Create an account",
+    };
+
+    private string HeaderSubtitle => _result switch
+    {
+        { PendingApproval: true } => "Your account has been created and is waiting for an administrator to approve it.",
+        not null => "Your account is ready. Sign in with your new username and password.",
+        _ when Settings?.RequiresApproval == true =>
+            "Fill in your details and choose a password. Your username and email address are made from your name, and an administrator approves new accounts before they can be used.",
+        _ => "Fill in your details and choose a password. Your username and email address are made from your name.",
+    };
+
+    private bool CanSubmit => !_busy && Check.AllMet;
 
     protected override async Task OnInitializedAsync()
     {
@@ -279,7 +274,20 @@
 
         if (Settings?.Enabled == true && Policy is null)
         {
+            await LoadPolicyAsync();
+        }
+    }
+
+    private async Task LoadPolicyAsync()
+    {
+        _loadingPolicy = true;
+        try
+        {
             Policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+        }
+        finally
+        {
+            _loadingPolicy = false;
         }
     }
 
@@ -329,10 +337,9 @@
 
             _error = result.ErrorCode switch
             {
-                BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
                 BrokerErrorCodes.PasswordRejected or RegistrationErrorCodes.InvalidFields or RegistrationErrorCodes.RateLimited or
                     RegistrationErrorCodes.NameUnavailable => result.ErrorMessage,
-                _ => "Your account couldn't be created. Try again later, or ask an administrator.",
+                _ => ShipText.Describe(result.ErrorCode, "Your account couldn't be created. Try again later, or ask an administrator."),
             };
         }
         finally

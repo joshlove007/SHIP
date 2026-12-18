@@ -129,7 +129,7 @@
     {
         if (_editor is null || Antiforgery.GetAntiforgeryToken() is not { } token)
         {
-            _error = "This page has expired. Reload it and try again.";
+            _error = ShipText.PageExpired;
             return;
         }
 

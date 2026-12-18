@@ -1,22 +1,14 @@
 @page "/forgot"
 @using System.Buffers.Text
 @using System.Security.Cryptography
-@using Ship.Core.Passwords
 @inject RecoveryClient Recovery
 @inject BrokerClient Broker
+@inject ClientAddress Client
 
 <PageTitle>Forgot password · SHIP</PageTitle>
 
 <div class="ship-narrow">
-    <div class="ship-recovery-head">
-        <MudAvatar Color="Color.Primary" Variant="Variant.Outlined" Size="Size.Large">
-            <MudIcon Icon="@StepIcon" />
-        </MudAvatar>
-        <div>
-            <MudText Typo="Typo.h4" HtmlTag="h1">@StepTitle</MudText>
-            <MudText Class="mud-text-secondary">@StepSubtitle</MudText>
-        </div>
-    </div>
+    <PageHeader Icon="@StepIcon" Title="@StepTitle">@StepSubtitle</PageHeader>
 
     <ol class="ship-steps" aria-label="Progress">
         @foreach (var (step, label) in Steps)
@@ -108,23 +100,10 @@
                                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
                     </MudStack>
 
-                    <ul class="ship-checklist" aria-label="Password rules" aria-live="polite">
-                        @foreach (var rule in Rules)
-                        {
-                            <li class="@(rule.IsMet ? "met" : null)">
-                                <MudIcon Icon="@(rule.IsMet ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Size="Size.Small"
-                                         Color="@(rule.IsMet ? Color.Success : Color.Default)" aria-hidden="true" />
-                                <span>@rule.Description<span class="ship-sr-only">: @(rule.IsMet ? "met" : "not met yet")</span></span>
-                            </li>
-                        }
-                        @if (Policy is { HistoryLength: > 0 } policy)
-                        {
-                            <li class="note">
-                                <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" aria-hidden="true" />
-                                <span>Not one of your last @policy.HistoryLength passwords</span>
-                            </li>
-                        }
-                    </ul>
+                    @if (!_loadingPolicy)
+                    {
+                        <PasswordChecklist Check="Check" ShowHistory="true" OnRetry="LoadPolicyAsync" />
+                    }
 
                     <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="@(!CanReset)">
                         @if (_busy)
@@ -151,7 +130,7 @@
 
     @if (_step != Step.Done)
     {
-        <div class="ship-recovery-footer">
+        <div class="ship-page-footer">
             <MudLink Href="/signin" Typo="Typo.body2">Back to sign in</MudLink>
         </div>
     }
@@ -168,13 +147,6 @@
 
     private static readonly (Step Step, string Label)[] Steps = [(Step.Account, "Account"), (Step.Code, "Code"), (Step.Password, "New password")];
 
-    [CascadingParameter]
-    private HttpContext? HttpContext { get; set; }
-
-    /// <summary>The visitor's address, captured while the page is first rendered (the live connection has no HttpContext).</summary>
-    [PersistentState]
-    public string? ClientAddress { get; set; }
-
     [PersistentState]
     public PasswordPolicy? Policy { get; set; }
 
@@ -187,6 +159,7 @@
     private string? _confirm;
     private bool _showNew;
     private bool _busy;
+    private bool _loadingPolicy;
     private string? _error;
     private string? _notice;
     private int _codeLength = 8;
@@ -202,7 +175,7 @@
 
     private string StepSubtitle => _step switch
     {
-        Step.Account => "Enter your username and we'll email a one-time code to the recovery address on your account.",
+        Step.Account => "Enter your username and we'll email a one-time code to the recovery email on your account.",
         Step.Code => "Enter the code from the email. It expires 15 minutes after it was sent.",
         Step.Password => "Pick something you haven't used before.",
         _ => "You can sign in with your new password now.",
@@ -220,20 +193,22 @@
 
     private bool CodeComplete => (_code ?? string.Empty).Count(char.IsAsciiDigit) == _codeLength;
 
-    private IReadOnlyList<PasswordRuleResult> Rules
+    private PasswordCheck Check => new(Policy, _new, _verified?.SamAccountName, _verified?.DisplayName, Confirm: _confirm);
+
+    private bool CanReset => !_busy && _verified is not null && Check.AllMet;
+
+    private async Task LoadPolicyAsync()
     {
-        get
+        _loadingPolicy = true;
+        try
         {
-            var rules = Policy is null ? [] : PasswordRules.Evaluate(Policy, _new, _verified?.SamAccountName, _verified?.DisplayName).ToList();
-            rules.Add(new PasswordRuleResult("Both new password fields match", !string.IsNullOrEmpty(_new) && _new == _confirm));
-            return rules;
+            Policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+        }
+        finally
+        {
+            _loadingPolicy = false;
         }
     }
-
-    private bool CanReset => !_busy && _verified is not null && PasswordRules.AllMet(Rules);
-
-    protected override void OnInitialized() =>
-        ClientAddress ??= HttpContext?.Connection.RemoteIpAddress?.ToString();
 
     private async Task StartAsync()
     {
@@ -244,7 +219,7 @@
 
         await RunAsync(async () =>
         {
-            var result = await Recovery.StartAsync(ClientAddress, _username.Trim(), _portalSessionId, CancellationToken.None);
+            var result = await Recovery.StartAsync(Client.Value, _username.Trim(), _portalSessionId, CancellationToken.None);
             if (result.Value is { } started)
             {
                 _codeLength = started.CodeLength;
@@ -284,14 +259,18 @@
 
         await RunAsync(async () =>
         {
-            var result = await Recovery.VerifyAsync(ClientAddress, _username!.Trim(), _code!, _portalSessionId, CancellationToken.None);
+            var result = await Recovery.VerifyAsync(Client.Value, _username!.Trim(), _code!, _portalSessionId, CancellationToken.None);
             _code = null;
             if (result.Value is { } verified)
             {
                 _verified = verified;
                 _notice = null;
                 _step = Step.Password;
-                Policy ??= (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+                if (Policy is null)
+                {
+                    await LoadPolicyAsync();
+                }
+
                 return;
             }
 
@@ -308,7 +287,7 @@
 
         await RunAsync(async () =>
         {
-            var result = await Recovery.ResetAsync(ClientAddress, _verified!.ResetToken, _portalSessionId, _new!, CancellationToken.None);
+            var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken, _portalSessionId, _new!, CancellationToken.None);
             if (result.Value is not null)
             {
                 _new = _confirm = null;
@@ -343,11 +322,10 @@
 
     private static string Describe(string? errorCode, string? message) => errorCode switch
     {
-        BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
         BrokerErrorCodes.InvalidRequest => "Check what you entered and try again.",
         RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or
             BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied
-            => message ?? "Something went wrong. Try again.",
-        _ => "Something went wrong. Try again.",
+            => message ?? ShipText.SomethingWentWrong,
+        _ => ShipText.Describe(errorCode),
     };
 }

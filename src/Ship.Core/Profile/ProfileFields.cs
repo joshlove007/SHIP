@@ -30,7 +30,7 @@ public static partial class ProfileFields
 
     public static IReadOnlyList<ProfileField> All { get; } =
     [
-        new(ProfileAttributes.RecoveryEmail, "Password reset email", ProfileFieldKind.Email, MaxEmailLength),
+        new(ProfileAttributes.RecoveryEmail, "Recovery email", ProfileFieldKind.Email, MaxEmailLength),
         new(ProfileAttributes.Mobile, "Mobile phone", ProfileFieldKind.Phone, MaxPhoneLength),
     ];
 

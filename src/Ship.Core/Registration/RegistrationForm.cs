@@ -52,16 +52,16 @@ public static partial class RegistrationForm
     /// <summary>The form's labels, used to name fields in error messages.</summary>
     public static IReadOnlyDictionary<string, string> Labels { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        [nameof(RegistrationRequest.GivenName)] = "First Name",
-        [nameof(RegistrationRequest.Initials)] = "Middle Initial",
-        [nameof(RegistrationRequest.Surname)] = "Last Name",
-        [nameof(RegistrationRequest.RecoveryEmail)] = "Password Reset Email",
-        [nameof(RegistrationRequest.MobilePhone)] = "Mobile Phone Number",
-        [nameof(RegistrationRequest.StreetAddress)] = "Street Address",
+        [nameof(RegistrationRequest.GivenName)] = "First name",
+        [nameof(RegistrationRequest.Initials)] = "Middle initial",
+        [nameof(RegistrationRequest.Surname)] = "Last name",
+        [nameof(RegistrationRequest.RecoveryEmail)] = "Recovery email",
+        [nameof(RegistrationRequest.MobilePhone)] = "Mobile phone",
+        [nameof(RegistrationRequest.StreetAddress)] = "Street address",
         [nameof(RegistrationRequest.City)] = "City",
-        [nameof(RegistrationRequest.State)] = "State / Province",
-        [nameof(RegistrationRequest.PostalCode)] = "Zip / Postal Code",
-        [nameof(RegistrationRequest.Country)] = "Country / Region",
+        [nameof(RegistrationRequest.State)] = "State / province",
+        [nameof(RegistrationRequest.PostalCode)] = "ZIP / postal code",
+        [nameof(RegistrationRequest.Country)] = "Country / region",
     };
 
     public static CountryOption? FindCountry(string? code) =>
@@ -152,14 +152,14 @@ public static partial class RegistrationForm
         var code = Collapse(value);
         if (code.Length == 0)
         {
-            return "Enter your zip or postal code.";
+            return "Enter your ZIP or postal code.";
         }
 
         return FindCountry(country)?.Code switch
         {
-            "US" => UsZipPattern().IsMatch(code) ? null : "Enter a 5-digit zip code, like 12345 or 12345-6789.",
+            "US" => UsZipPattern().IsMatch(code) ? null : "Enter a 5-digit ZIP code, like 12345 or 12345-6789.",
             "CA" => CanadianPostalCodePattern().IsMatch(code) ? null : "Enter a postal code like K1A 0B1.",
-            _ => code.Length <= 10 && code.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-') ? null : "Enter a valid zip or postal code.",
+            _ => code.Length <= 10 && code.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-') ? null : "Enter a valid ZIP or postal code.",
         };
     }
 

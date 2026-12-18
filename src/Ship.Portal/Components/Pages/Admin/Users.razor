@@ -31,7 +31,7 @@
     <RowTemplate>
         <MudTd DataLabel="Name">
             <div class="ship-admin-name">
-                <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@AdminText.Initials(context.DisplayName)</div>
+                <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@ShipText.Initials(context.DisplayName)</div>
                 <div>
                     <a href="/admin/users/@context.Id.ToString("D")">@context.DisplayName</a>
                     <div class="ship-admin-sub">@context.UserPrincipalName</div>
@@ -127,7 +127,7 @@
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
-                _error = AdminText.Describe(result.ErrorCode, result.ErrorMessage);
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
             }
         }
         finally

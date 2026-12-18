@@ -38,7 +38,7 @@
             if (Summary.LockedOut)
             {
                 yield return new("Locked out", Color.Error, Icons.Material.Outlined.Lock,
-                    Details?.LockedOutSince is { } since ? $"Since {AdminText.Date(since)}" : null);
+                    Details?.LockedOutSince is { } since ? $"Since {ShipText.DateTime(since)}" : null);
             }
 
             if (Details is { } details && PasswordChip(details) is { } password)
@@ -72,12 +72,12 @@
         }
 
         var now = Time.GetUtcNow();
-        var hint = AdminText.Date(expires);
+        var hint = ShipText.DateTime(expires);
         return (expires - now).TotalDays switch
         {
             <= 0 => new("Password expired", Color.Error, Icons.Material.Outlined.ErrorOutline, hint),
-            < 14 => new($"Password expires {AdminText.Relative(expires, now)}", Color.Warning, Icons.Material.Outlined.Schedule, hint),
-            _ => new($"Password expires {AdminText.Relative(expires, now)}", Color.Default, Icons.Material.Outlined.Schedule, hint),
+            < 14 => new($"Password expires {ShipText.Relative(expires, now)}", Color.Warning, Icons.Material.Outlined.Schedule, hint),
+            _ => new($"Password expires {ShipText.Relative(expires, now)}", Color.Default, Icons.Material.Outlined.Schedule, hint),
         };
     }
 }

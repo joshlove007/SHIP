@@ -125,20 +125,20 @@ public class RegistrationOperationTests
 
     public static TheoryData<string, RegistrationRequest> InvalidRequests => new()
     {
-        { "First Name", Ann with { GivenName = "  " } },
-        { "First Name", Ann with { GivenName = "李" } },
-        { "First Name", Ann with { GivenName = "Ann<script>" } },
-        { "Last Name", Ann with { Surname = new string('x', 41) } },
-        { "Middle Initial", Ann with { Initials = "B4" } },
-        { "Password Reset Email", Ann with { RecoveryEmail = "not-an-email" } },
-        { "Password Reset Email", Ann with { RecoveryEmail = "ann@Example.Test" } },
-        { "Mobile Phone Number", Ann with { MobilePhone = "555-1234" } },
-        { "Mobile Phone Number", Ann with { MobilePhone = "555 123 4567; DROP" } },
-        { "Street Address", Ann with { StreetAddress = "123 Pine\u0000St" } },
+        { "First name", Ann with { GivenName = "  " } },
+        { "First name", Ann with { GivenName = "李" } },
+        { "First name", Ann with { GivenName = "Ann<script>" } },
+        { "Last name", Ann with { Surname = new string('x', 41) } },
+        { "Middle initial", Ann with { Initials = "B4" } },
+        { "Recovery email", Ann with { RecoveryEmail = "not-an-email" } },
+        { "Recovery email", Ann with { RecoveryEmail = "ann@Example.Test" } },
+        { "Mobile phone", Ann with { MobilePhone = "555-1234" } },
+        { "Mobile phone", Ann with { MobilePhone = "555 123 4567; DROP" } },
+        { "Street address", Ann with { StreetAddress = "123 Pine\u0000St" } },
         { "City", Ann with { City = "" } },
-        { "State / Province", Ann with { State = "ZZ" } },
-        { "Zip / Postal Code", Ann with { PostalCode = "6270" } },
-        { "Country / Region", Ann with { Country = "MX" } },
+        { "State / province", Ann with { State = "ZZ" } },
+        { "ZIP / postal code", Ann with { PostalCode = "6270" } },
+        { "Country / region", Ann with { Country = "MX" } },
         { "Password", Ann with { Password = "" } },
     };
 

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -65,51 +64,10 @@ public abstract class AdminPageBase : ComponentBase
 
 internal static class AdminText
 {
-    public static string Describe(string? errorCode, string? message) => errorCode switch
-    {
-        BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
-        BrokerErrorCodes.Busy => "The domain controller is busy. Try again in a moment.",
-        _ => string.IsNullOrWhiteSpace(message) ? "Something went wrong. Try again." : message,
-    };
-
     /// <summary>Sign-in that returns to the current page, for actions that need a recent sign-in.</summary>
     public static string SignInAgainUrl(NavigationManager navigation)
     {
         var returnUrl = "/" + navigation.ToBaseRelativePath(navigation.Uri);
         return $"{ShipAuthentication.SignInPath}?error={AdminErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString(returnUrl)}";
-    }
-
-    public static string Initials(string displayName)
-    {
-        var parts = displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var letters = parts.Length switch
-        {
-            0 => "?",
-            1 => parts[0][..1],
-            _ => string.Concat(parts[0][..1], parts[^1][..1]),
-        };
-        return letters.ToUpperInvariant();
-    }
-
-    public static string Date(DateTimeOffset? time, string none = "Never") =>
-        time?.ToLocalTime().ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) ?? none;
-
-    /// <summary>"3 days ago", "in 2 hours", "just now".</summary>
-    public static string Relative(DateTimeOffset time, DateTimeOffset now)
-    {
-        var span = time - now;
-        var length = span.Duration();
-        var text = length switch
-        {
-            { TotalMinutes: < 1 } => null,
-            { TotalHours: < 1 } => Unit((int)length.TotalMinutes, "minute"),
-            { TotalDays: < 1 } => Unit((int)length.TotalHours, "hour"),
-            { TotalDays: < 60 } => Unit((int)length.TotalDays, "day"),
-            { TotalDays: < 730 } => Unit((int)(length.TotalDays / 30.4), "month"),
-            _ => Unit((int)(length.TotalDays / 365.25), "year"),
-        };
-        return text is null ? "just now" : span < TimeSpan.Zero ? $"{text} ago" : $"in {text}";
-
-        static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
     }
 }
