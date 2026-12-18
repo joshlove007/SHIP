@@ -1,0 +1,103 @@
+@using System.Globalization
+@using Ship.Core.Directory
+@inject TimeProvider Time
+
+@* One attribute value, shown by its syntax: links for DNs, dates for timestamps, named flags, hex for binary. *@
+
+@switch (Attribute.Syntax)
+{
+    case AdminAttributeSyntax.DistinguishedName:
+        <span class="ship-attr-dn">
+            @if (Link is { } link)
+            {
+                <a href="@AdminObjectUi.Href(link)">@AdminObjectUi.DnName(Text)</a>
+            }
+            else
+            {
+                <span>@AdminObjectUi.DnName(Text)</span>
+            }
+            <span class="ship-admin-sub ship-attr-raw">@Text</span>
+        </span>
+        break;
+
+    case AdminAttributeSyntax.OctetString or AdminAttributeSyntax.SecurityDescriptor when Attribute.Format != AdminAttributeFormat.UniqueId:
+        <code class="ship-attr-hex">@Text@(Length is { } length && length * 2 > Text.Length ? $"… ({length} bytes)" : null)</code>
+        break;
+
+    case AdminAttributeSyntax.Number or AdminAttributeSyntax.LargeNumber when Attribute.Format == AdminAttributeFormat.Flags && long.TryParse(Text, CultureInfo.InvariantCulture, out var flags):
+        <span>
+            <span class="ship-attr-raw">@Text</span>
+            <span class="ship-chips ship-attr-flags">
+                @foreach (var name in DirectoryFlags.Describe(Attribute.Name, flags))
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0" title="@Label(name)">@name</MudChip>
+                }
+            </span>
+        </span>
+        break;
+
+    case AdminAttributeSyntax.LargeNumber when Attribute.Format == AdminAttributeFormat.FileTime && long.TryParse(Text, CultureInfo.InvariantCulture, out var fileTime):
+        <span>@FileTimeText(fileTime) <span class="ship-admin-sub ship-attr-raw">@Text</span></span>
+        break;
+
+    case AdminAttributeSyntax.LargeNumber when Attribute.Format == AdminAttributeFormat.Interval && long.TryParse(Text, CultureInfo.InvariantCulture, out var interval):
+        <span>@IntervalText(interval) <span class="ship-admin-sub ship-attr-raw">@Text</span></span>
+        break;
+
+    case AdminAttributeSyntax.GeneralizedTime or AdminAttributeSyntax.UtcTime when ParseTime(Text) is { } time:
+        <span>@ShipText.DateTime(time) <span class="ship-admin-sub ship-attr-raw">@Text</span></span>
+        break;
+
+    default:
+        <span class="ship-attr-text">@Text</span>
+        break;
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminAttributeRow Attribute { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = default!;
+
+    [Parameter]
+    public Guid? Link { get; set; }
+
+    [Parameter]
+    public int? Length { get; set; }
+
+    private string? Label(string name) => DirectoryFlags.For(Attribute.Name)?.FirstOrDefault(flag => flag.Name == name)?.Label;
+
+    private string FileTimeText(long value)
+    {
+        if (value is 0 or long.MaxValue)
+        {
+            return "Never";
+        }
+
+        try
+        {
+            var time = new DateTimeOffset(DateTime.FromFileTimeUtc(value));
+            return $"{ShipText.DateTime(time)} ({ShipText.Relative(time, Time.GetUtcNow())})";
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return "Not a valid time";
+        }
+    }
+
+    internal static string IntervalText(long value)
+    {
+        if (value == long.MinValue || value == 0)
+        {
+            return value == 0 ? "None" : "Never";
+        }
+
+        var span = TimeSpan.FromTicks(Math.Abs(value));
+        return span.TotalDays >= 1 ? $"{span.TotalDays:0.##} days" : span.TotalHours >= 1 ? $"{span.TotalHours:0.##} hours" : $"{span.TotalMinutes:0.##} minutes";
+    }
+
+    internal static DateTimeOffset? ParseTime(string text) =>
+        DateTimeOffset.TryParseExact(text, ["yyyyMMddHHmmss.f'Z'", "yyyyMMddHHmmss'Z'", "yyMMddHHmmss'Z'"], CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time) ? time : null;
+}

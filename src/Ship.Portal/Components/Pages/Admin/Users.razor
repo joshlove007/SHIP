@@ -20,7 +20,7 @@
 }
 
 <MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
-          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table" LoadingProgressColor="Color.Primary">
+          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>Name</MudTh>
         <MudTh>Username</MudTh>

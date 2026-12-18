@@ -181,7 +181,9 @@ public sealed class AdminObjects(IAdminObjectDirectory directory)
 
         var kind = AdminObjectText.KindOf(entry.Texts("objectClass"));
         var flags = entry.Number("userAccountControl");
-        var name = (kind == AdminObjectKind.User ? entry.Text("displayName") : null) ?? entry.Text("name") ?? AdminObjectText.ParseLink(entry.DistinguishedName).Name;
+        // The domain reads as its DNS name (example.test), the way ADUC shows it at the top of the tree.
+        var name = kind == AdminObjectKind.Domain ? AdminDirectoryText.ContainerPath(entry.DistinguishedName)
+            : (kind == AdminObjectKind.User ? entry.Text("displayName") : null) ?? entry.Text("name") ?? AdminObjectText.ParseLink(entry.DistinguishedName).Name;
         if (name.Length == 0)
         {
             name = entry.DistinguishedName;

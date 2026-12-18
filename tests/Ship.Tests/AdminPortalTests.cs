@@ -41,11 +41,14 @@ public class AdminPortalTests
         using var response = await browser.GetAsync(new Uri("/admin/users?q=ann", UriKind.Relative), ct);
         var page = await response.Content.ReadAsStringAsync(ct);
         var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+        using var objectPage = await browser.GetAsync(new Uri($"/admin/objects/{FakeDirectory.StaffGroupId:D}", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, objectPage.StatusCode);
         Assert.Contains(message, page, StringComparison.Ordinal);
         Assert.DoesNotContain("Ann Example", page, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.AdminCalls);
+        Assert.Empty(portal.Directory.RequestedAttributes);
         Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);
     }
 
@@ -69,6 +72,51 @@ public class AdminPortalTests
         Assert.Contains("ann.example@example.test", details, StringComparison.Ordinal);
         Assert.Contains("Reset password", details, StringComparison.Ordinal);
         Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Admins_get_group_and_computer_lists_and_object_pages_with_the_directory_tree()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var groups = await GetAsync("/admin/groups?q=all");
+        var computers = await GetAsync("/admin/computers");
+        var group = await GetAsync($"/admin/objects/{FakeDirectory.StaffGroupId:D}");
+        var ou = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}");
+        var workstation = await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}");
+        var dc = await GetAsync($"/admin/objects/{FakeDirectory.DomainControllerId:D}");
+        var browse = await GetAsync("/admin/browse");
+
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.AllStaffListId:D}\"", groups, StringComparison.Ordinal);
+        Assert.Contains("Universal distribution group", groups, StringComparison.Ordinal);
+        Assert.DoesNotContain("SHIP Admins", groups, StringComparison.Ordinal);
+        Assert.Contains("ws-ann.example.test", computers, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Directory tree\"", group, StringComparison.Ordinal);
+        Assert.Contains("Global security group", group, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.JoshAsTarget.Summary.Id:D}\"", group, StringComparison.Ordinal);
+        Assert.Contains("All attributes", group, StringComparison.Ordinal);
+        Assert.Contains("Protected from deletion", ou, StringComparison.Ordinal);
+        Assert.Contains("Windows 11 Pro", workstation, StringComparison.Ordinal);
+        Assert.Contains("Disable", workstation, StringComparison.Ordinal);
+        Assert.Contains("critical to the domain", dc, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Disable<", dc, StringComparison.Ordinal);
+        Assert.Contains("Everything at the top of the domain", browse, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Users_opened_as_objects_land_on_their_own_page()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        using var response = await browser.GetAsync(new Uri($"/admin/objects/{ann:D}?tab=attributes", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal($"http://localhost/admin/users/{ann:D}?tab=attributes", response.Headers.Location?.ToString());
     }
 
     [Fact]

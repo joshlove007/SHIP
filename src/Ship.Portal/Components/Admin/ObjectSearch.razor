@@ -1,0 +1,153 @@
+@inherits AdminPageBase
+@* A search box and a paged table of directory objects of one kind, with the query and page kept in the URL. *@
+
+<MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
+    <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
+                  Placeholder="@Placeholder" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
+                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = Placeholder, ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+</MudPaper>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+}
+
+<MudTable T="AdminObjectSummary" Items="@(Results?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
+          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table" RowsPerPage="AdminObjectSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+    <HeaderContent>@Header</HeaderContent>
+    <RowTemplate>@Row(context)</RowTemplate>
+    <NoRecordsContent>
+        @if (!_loading && _error is null)
+        {
+            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
+                <MudIcon Icon="@EmptyIcon" Size="Size.Large" Color="Color.Default" />
+                <MudText>@(string.IsNullOrWhiteSpace(_query) ? $"No {Noun} you can see." : $"No {Noun} match \u201c{_query}\u201d.")</MudText>
+            </MudStack>
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (Results is { } results && (results.Page > 0 || results.HasMore))
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">Page @(results.Page + 1)</MudText>
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(results.Page == 0 || _loading)"
+                               OnClick="() => GoToPage(results.Page - 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!results.HasMore || _loading)"
+                               OnClick="() => GoToPage(results.Page + 1)" />
+            </MudStack>
+        }
+    </PagerContent>
+</MudTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminObjectFilter Filter { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Placeholder { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Noun { get; set; } = default!;
+
+    [Parameter]
+    public string EmptyIcon { get; set; } = Icons.Material.Outlined.Search;
+
+    [Parameter, EditorRequired]
+    public RenderFragment Header { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public RenderFragment<AdminObjectSummary> Row { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminObjectList? Results { get; set; }
+
+    [PersistentState]
+    public string? ResultsKey { get; set; }
+
+    private string? _query;
+    private bool _loading;
+    private string? _error;
+    private int _searchVersion;
+
+    private string Key => $"{Filter}\n{Query?.Trim()}\n{PageQuery ?? 0}";
+
+    protected override void OnInitialized() => _query = Query;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.Equals(Query ?? string.Empty, _query?.Trim() ?? string.Empty, StringComparison.Ordinal))
+        {
+            _query = Query;
+        }
+
+        if (Results is not null && ResultsKey == Key)
+        {
+            return;
+        }
+
+        await SearchAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        var version = ++_searchVersion;
+        var key = Key;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.SearchObjectsAsync(user, Query?.Trim(), Filter, Math.Max(PageQuery ?? 0, 0), CancellationToken.None);
+            if (version != _searchVersion)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Results = value;
+                ResultsKey = key;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _searchVersion)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private void OnQueryChanged(string? value)
+    {
+        _query = value;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim(),
+            ["page"] = null,
+        }), replace: true);
+    }
+
+    private void GoToPage(int page) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null), replace: false);
+
+    private void OnRowClick(TableRowClickEventArgs<AdminObjectSummary> args)
+    {
+        if (args.Item is { } item)
+        {
+            Navigation.NavigateTo(AdminObjectUi.Href(item.Kind, item.Id));
+        }
+    }
+}

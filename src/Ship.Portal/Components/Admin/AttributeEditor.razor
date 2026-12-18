@@ -1,0 +1,328 @@
+@inherits AdminPageBase
+
+@* "All attributes": every attribute the object's classes allow, set or not, like ADUC's Attribute Editor. Values are
+   shown by syntax; edits wait as pending changes until they're reviewed and applied together, as the admin. The list is
+   virtualized, so objects with hundreds of attributes stay quick. It loads once the page is interactive. *@
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+    </MudAlert>
+}
+else if (_sheet is not { } sheet)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="py-4" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading attributes…</MudText>
+    </MudStack>
+}
+else
+{
+    @if (sheet.EditingNote is { } note)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@note</MudAlert>
+    }
+
+    <div class="ship-panel-tools">
+        <MudTextField T="string" Value="_search" ValueChanged="OnSearchChanged" Immediate="true" DebounceInterval="200" Placeholder="Search attributes and values"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search attributes and values", ["autocomplete"] = "off", ["spellcheck"] = "false" })"
+                      Class="ship-panel-filter" />
+        <MudSwitch T="bool" Value="_onlySet" ValueChanged="v => { _onlySet = v; Filter(); }" Color="Color.Primary" Label="Only set values" />
+        <MudSwitch T="bool" Value="_onlyWritable" ValueChanged="v => { _onlyWritable = v; Filter(); }" Color="Color.Primary" Label="Only ones I can change"
+                   Disabled="@(sheet.EditingNote is not null)" />
+        <MudTooltip Text="Reload">
+            <MudIconButton Icon="@Icons.Material.Outlined.Refresh" aria-label="Reload the attributes" OnClick="ReloadAsync" Disabled="_busy" />
+        </MudTooltip>
+    </div>
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-2" role="status">
+        Showing @_view.Count of @sheet.Attributes.Count attributes (@sheet.Attributes.Count(item => item.Values.Count > 0) set).
+    </MudText>
+
+    @if (_drafts.Count > 0)
+    {
+        <div class="ship-attr-pending" role="status">
+            <MudIcon Icon="@Icons.Material.Outlined.EditNote" />
+            <span class="flex-grow-1">
+                @(_drafts.Count == 1 ? "1 change waiting" : $"{_drafts.Count} changes waiting"):
+                <span class="ship-attr-pending-names">@string.Join(", ", _drafts.Keys)</span>
+            </span>
+            <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Discard">Discard</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="ReviewAsync">
+                @(_busy ? "Applying…" : "Review and apply")
+            </MudButton>
+        </div>
+    }
+
+    <div class="ship-attr-list" role="list" aria-label="Attributes">
+        @if (_view.Count == 0)
+        {
+            <MudText Class="pa-4 mud-text-secondary">No attributes match.</MudText>
+        }
+        <Virtualize Items="_view" Context="row" ItemSize="64" OverscanCount="10">
+            @{
+                var draft = _drafts.GetValueOrDefault(row.Name);
+                var values = draft?.Values ?? row.Values.Select(DraftValue.From).ToList();
+                var expanded = _expanded.Contains(row.Name);
+            }
+            <div class="ship-attr-row @(draft is not null ? "pending" : null)" role="listitem" @key="row.Name">
+                <div class="ship-attr-name">
+                    <code>@row.Name</code>
+                    <div class="ship-attr-meta">
+                        <span>@SyntaxLabel(row)@(row.IsSingleValued ? null : ", multi-valued")</span>
+                        @if (row.IsRequired)
+                        {
+                            <span class="ship-attr-tag">Required</span>
+                        }
+                        @if (draft is not null)
+                        {
+                            <span class="ship-attr-tag pending">Pending</span>
+                        }
+                        @if (!row.IsWritable && row.ReadOnlyReason is { } reason && sheet.EditingNote is null)
+                        {
+                            <MudTooltip Text="@reason">
+                                <span class="ship-attr-icon" tabindex="0" aria-label="@($"Read-only: {reason}")"><MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Small" /></span>
+                            </MudTooltip>
+                        }
+                        @if (row.NeedsRecentSignIn)
+                        {
+                            <MudTooltip Text="Changing it needs a recent sign-in.">
+                                <span class="ship-attr-icon" tabindex="0" aria-label="Changing it needs a recent sign-in"><MudIcon Icon="@Icons.Material.Outlined.Key" Size="Size.Small" /></span>
+                            </MudTooltip>
+                        }
+                    </div>
+                </div>
+                <div class="ship-attr-values">
+                    @if (!row.IsLoaded)
+                    {
+                        <span class="mud-text-secondary ship-attr-empty">@row.ReadOnlyReason</span>
+                    }
+                    else if (values.Count == 0)
+                    {
+                        <span class="mud-text-secondary ship-attr-empty">Not set</span>
+                    }
+                    else
+                    {
+                        <ul>
+                            @foreach (var value in expanded ? values : values.Take(MaxShown))
+                            {
+                                <li>
+                                    @if (value.Display is { } display)
+                                    {
+                                        <span>@display</span>
+                                    }
+                                    else
+                                    {
+                                        var original = row.Values.FirstOrDefault(existing => existing.Text == value.Text);
+                                        <AttributeValueView Attribute="row" Text="@value.Text" Link="@value.Link" Length="@original?.Length" />
+                                    }
+                                </li>
+                            }
+                        </ul>
+                        @if (values.Count > MaxShown)
+                        {
+                            <button type="button" class="ship-tree-more" @onclick="() => ToggleExpanded(row.Name)">
+                                @(expanded ? "Show fewer" : $"Show all {values.Count}")@(row.ValuesTruncated ? " (more exist than SHIP reads)" : null)
+                            </button>
+                        }
+                    }
+                </div>
+                <div class="ship-attr-actions">
+                    @if (row.IsLoaded && values.Count > 0)
+                    {
+                        <MudTooltip Text="Copy the values">
+                            <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="@($"Copy {row.Name}")"
+                                           OnClick="() => CopyAsync(string.Join(Environment.NewLine, values.Select(value => value.Text)))" />
+                        </MudTooltip>
+                    }
+                    @if (row.IsWritable)
+                    {
+                        <MudTooltip Text="Edit">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" Color="Color.Primary" aria-label="@($"Edit {row.Name}")"
+                                           Disabled="_busy" OnClick="() => EditAsync(row)" />
+                        </MudTooltip>
+                    }
+                </div>
+            </div>
+        </Virtualize>
+    </div>
+}
+
+@code {
+    private const int MaxShown = 5;
+
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    /// <summary>Raised after changes were applied, so the page can show the new details.</summary>
+    [Parameter]
+    public EventCallback OnSaved { get; set; }
+
+    private readonly Dictionary<string, AttributeDraft> _drafts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
+    private AdminAttributeSheet? _sheet;
+    private List<AdminAttributeRow> _view = [];
+    private string? _search;
+    private string? _error;
+    private bool _onlySet;
+    private bool _onlyWritable;
+    private bool _busy;
+    private Guid _loaded;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loaded != TargetId)
+        {
+            _loaded = TargetId;
+            _drafts.Clear();
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetAttributesAsync(user, TargetId, CancellationToken.None);
+        if (result.Value is { } sheet)
+        {
+            _sheet = sheet;
+            Filter();
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_drafts.Count > 0 &&
+            await Dialogs.ShowMessageBoxAsync("Reload attributes?", "Your changes that haven't been applied will be lost.", yesText: "Reload", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _drafts.Clear();
+        await LoadAsync();
+    }
+
+    private void OnSearchChanged(string? value)
+    {
+        _search = value;
+        Filter();
+    }
+
+    private void Filter()
+    {
+        var search = _search?.Trim();
+        _view = _sheet is null ? [] : [.. _sheet.Attributes.Where(attribute =>
+            (!_onlySet || attribute.Values.Count > 0 || _drafts.ContainsKey(attribute.Name)) &&
+            (!_onlyWritable || attribute.IsWritable) &&
+            (string.IsNullOrEmpty(search) ||
+             attribute.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+             attribute.Values.Any(value => value.Text.Contains(search, StringComparison.CurrentCultureIgnoreCase))))];
+    }
+
+    private void ToggleExpanded(string name)
+    {
+        if (!_expanded.Remove(name))
+        {
+            _expanded.Add(name);
+        }
+    }
+
+    private static string SyntaxLabel(AdminAttributeRow attribute) => attribute.Syntax switch
+    {
+        AdminAttributeSyntax.Text => "Text",
+        AdminAttributeSyntax.Number => attribute.Format == AdminAttributeFormat.Flags ? "Flags" : "Number",
+        AdminAttributeSyntax.LargeNumber => attribute.Format switch
+        {
+            AdminAttributeFormat.FileTime => "Time (FILETIME)",
+            AdminAttributeFormat.Interval => "Interval",
+            AdminAttributeFormat.Flags => "Flags",
+            _ => "Large number",
+        },
+        AdminAttributeSyntax.Boolean => "Boolean",
+        AdminAttributeSyntax.GeneralizedTime or AdminAttributeSyntax.UtcTime => "Time",
+        AdminAttributeSyntax.DistinguishedName => "Link (DN)",
+        AdminAttributeSyntax.ObjectIdentifier => "OID",
+        AdminAttributeSyntax.OctetString => attribute.Format == AdminAttributeFormat.UniqueId ? "GUID" : "Binary",
+        AdminAttributeSyntax.Sid => "SID",
+        AdminAttributeSyntax.SecurityDescriptor => "Permissions",
+        AdminAttributeSyntax.DnWithBinary => "DN with binary",
+        AdminAttributeSyntax.DnWithString => "DN with text",
+        _ => "Other",
+    };
+
+    private async Task EditAsync(AdminAttributeRow attribute)
+    {
+        var start = _drafts.GetValueOrDefault(attribute.Name)?.Values ?? attribute.Values.Select(DraftValue.From).ToList();
+        var dialog = await Dialogs.ShowAsync<AttributeEditDialog>($"Edit {attribute.Name}", new DialogParameters<AttributeEditDialog>
+        {
+            { x => x.Attribute, attribute },
+            { x => x.Values, start },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: List<DraftValue> values })
+        {
+            return;
+        }
+
+        var draft = new AttributeDraft(attribute, values);
+        if (draft.Changes)
+        {
+            _drafts[attribute.Name] = draft;
+        }
+        else
+        {
+            _drafts.Remove(attribute.Name);
+        }
+
+        Filter();
+    }
+
+    private void Discard()
+    {
+        _drafts.Clear();
+        Filter();
+    }
+
+    private async Task ReviewAsync()
+    {
+        var drafts = _drafts.Values.ToList();
+        var dialog = await Dialogs.ShowAsync<AttributeReviewDialog>("Review changes", new DialogParameters<AttributeReviewDialog>
+        {
+            { x => x.Drafts, drafts },
+            { x => x.ObjectName, _sheet?.Target.Name ?? "this object" },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false } || !await EnsureRecentSignInAsync(drafts.Any(draft => draft.Attribute.NeedsRecentSignIn)))
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.ChangeAttributesAsync(user, TargetId, [.. drafts.Select(draft => draft.ToEdit())], CancellationToken.None);
+            if (result.Value is { } sheet)
+            {
+                _sheet = sheet;
+                _drafts.Clear();
+                Filter();
+                Snackbar.Add(drafts.Count == 1 ? $"{drafts[0].Attribute.Name} was changed." : $"{drafts.Count} attributes were changed.", Severity.Success);
+                await OnSaved.InvokeAsync();
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

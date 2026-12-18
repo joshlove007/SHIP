@@ -1,0 +1,20 @@
+@* An object's icon and name, linking to its page, with an optional second line. *@
+
+<div class="ship-admin-name">
+    <div class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@AdminObjectUi.Icon(Item.Kind)" Size="Size.Small" /></div>
+    <div>
+        <a href="@AdminObjectUi.Href(Item.Kind, Item.Id)" title="@Item.DistinguishedName">@Item.Name</a>
+        @if (!string.IsNullOrEmpty(Sub) && !string.Equals(Sub, Item.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            <div class="ship-admin-sub">@Sub</div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminObjectSummary Item { get; set; } = default!;
+
+    [Parameter]
+    public string? Sub { get; set; }
+}

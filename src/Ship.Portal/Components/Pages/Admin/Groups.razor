@@ -1,0 +1,23 @@
+@page "/admin/groups"
+
+<ShipPageTitle Text="Groups · Directory admin" />
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Groups</MudText>
+    <MudText Class="mud-text-secondary">Find a group by name, then open it to see and change its members.</MudText>
+</div>
+
+<ObjectSearch Filter="AdminObjectFilter.Group" Placeholder="Search groups" EmptyIcon="@Icons.Material.Outlined.Groups" Noun="groups">
+    <Header>
+        <MudTh>Name</MudTh>
+        <MudTh>Type</MudTh>
+        <MudTh>Description</MudTh>
+        <MudTh>Location</MudTh>
+    </Header>
+    <Row>
+        <MudTd DataLabel="Name"><ObjectName Item="context" Sub="@context.SamAccountName" /></MudTd>
+        <MudTd DataLabel="Type">@context.Detail</MudTd>
+        <MudTd DataLabel="Description">@(context.Description ?? "–")</MudTd>
+        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Location</span></MudTd>
+    </Row>
+</ObjectSearch>
