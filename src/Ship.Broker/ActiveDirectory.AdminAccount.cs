@@ -12,18 +12,27 @@ namespace Ship.Broker;
 internal sealed partial class ActiveDirectory : IAdminAccountDirectory
 {
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
-        Task.Run(() => AsUser<bool?>(admin, connection =>
+        Task.Run(() =>
         {
-            try
-            {
-                // Without the user's token (their SID and groups) a deny for one of their groups can't be seen: unknown.
-                return ReadDacl(connection, user) is { } descriptor && Token(user) is { } token ? ChangePasswordRights.IsDenied(descriptor, token) : null;
-            }
-            catch (Exception ex) when (ex is DirectoryOperationException or FormatException)
+            // The user's token (their SID and groups) is read with the broker's own rights, before impersonating the admin;
+            // without it a deny for one of their groups can't be seen, so the answer is unknown.
+            if (Token(user) is not { } token)
             {
                 return null;
             }
-        }), cancellationToken);
+
+            return AsUser<bool?>(admin, connection =>
+            {
+                try
+                {
+                    return ReadDacl(connection, user) is { } descriptor ? ChangePasswordRights.IsDenied(descriptor, token) : null;
+                }
+                catch (Exception ex) when (ex is DirectoryOperationException or FormatException)
+                {
+                    return null;
+                }
+            });
+        }, cancellationToken);
 
     public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken) =>
         Task.Run(() =>

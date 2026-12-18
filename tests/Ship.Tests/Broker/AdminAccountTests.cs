@@ -895,6 +895,22 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public void Changing_cannot_change_password_leaves_entries_passed_on_to_whats_below()
+    {
+        var owner = Sid(1, 5, 32, 544);
+        var belowOnly = Entry(ChangePasswordRights.AccessDeniedObject, 0x02 | ChangePasswordRights.InheritOnly, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Everyone);
+        var hereAndBelow = Entry(ChangePasswordRights.AccessAllowedObject, 0x02, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self);
+
+        var denied = ChangePasswordRights.Apply(Descriptor(owner, belowOnly, hereAndBelow), deny: true);
+
+        var raws = ChangePasswordRights.Read(denied).Dacl.Select(entry => entry.Raw).ToList();
+        Assert.Contains(raws, raw => raw.AsSpan().SequenceEqual(belowOnly));
+        Assert.Contains(raws, raw => raw.AsSpan().SequenceEqual(hereAndBelow));
+        // Turning it on still denies the account itself.
+        Assert.True(ChangePasswordRights.IsDenied(denied));
+    }
+
+    [Fact]
     public async Task Changes_that_must_agree_wait_for_each_other_per_account_only()
     {
         var locks = new AdminAccountLocks();

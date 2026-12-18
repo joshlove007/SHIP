@@ -25,6 +25,9 @@ public static class ChangePasswordRights
     internal const int ObjectTypePresent = 0x1;
     internal const byte InheritOnly = 0x08;
 
+    // OBJECT_INHERIT_ACE and CONTAINER_INHERIT_ACE.
+    private const byte Inheritable = 0x01 | 0x02;
+
     /// <summary>GENERIC_ALL, which covers every extended right; stored descriptors usually hold it mapped to the specific rights.</summary>
     internal const int GenericAll = 0x10000000;
 
@@ -108,7 +111,9 @@ public static class ChangePasswordRights
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         var (control, owner, group, sacl, dacl) = Read(descriptor);
-        var entries = dacl.Where(entry => !(entry.IsChangePassword && !entry.IsInherited && entry.Mask == ControlAccess && !entry.HasInheritedObjectType)).ToList();
+        // Only entries for this account alone: one passed on to what's below (or only to what's below) isn't SHIP's to change.
+        var entries = dacl.Where(entry => !(entry.IsChangePassword && !entry.IsInherited && entry.Mask == ControlAccess && !entry.HasInheritedObjectType &&
+                                            (entry.Flags & (InheritOnly | Inheritable)) == 0)).ToList();
         var at = deny ? 0 : entries.TakeWhile(entry => entry.IsDeny && !entry.IsInherited).Count();
         var type = deny ? AccessDeniedObject : AccessAllowedObject;
         entries.InsertRange(at, [NewEntry(type, Self), NewEntry(type, Everyone)]);
