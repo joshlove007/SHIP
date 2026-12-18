@@ -141,8 +141,11 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
                 current = managerEntry;
             }
 
+            // Only visible reports, each once, count towards the limit (overlapping bases can return someone twice).
             var reportsFilter = PeopleDirectoryText.DirectReportsFilter(lookup.LdapFilter, entry.DistinguishedName);
             var reports = new List<PersonEntry>();
+            var reportIds = new HashSet<Guid> { person.Id };
+            var scanned = 0;
             foreach (var searchBase in PeopleBases(lookup.SearchBases))
             {
                 if (reports.Count >= PersonLookup.MaxDirectReports)
@@ -150,7 +153,15 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
                     break;
                 }
 
-                reports.AddRange(SearchPeople(connection, user, searchBase, reportsFilter, attributes, lookup.Attributes, PersonLookup.MaxDirectReports - reports.Count).Found);
+                var (found, count, stoppedEarly) = SearchPeople(
+                    connection, user, searchBase, reportsFilter, attributes, lookup.Attributes, PersonLookup.MaxDirectReports - reports.Count,
+                    report => (lookup.AcceptsReport?.Invoke(report) ?? true) && reportIds.Add(report.Id), PeopleQuery.MaxScanned - scanned);
+                reports.AddRange(found);
+                scanned += count;
+                if (stoppedEarly)
+                {
+                    break;
+                }
             }
 
             return new PersonRecord(person, managers, reports);

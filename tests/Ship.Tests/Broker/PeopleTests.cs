@@ -293,6 +293,31 @@ public class PeopleTests
     }
 
     [Fact]
+    public async Task Direct_reports_hidden_by_an_excluded_ou_dont_use_up_the_report_limit()
+    {
+        // Ada has more hidden reports (in an excluded OU) than the limit, and one visible report after them.
+        _policy["People:ExcludeOus:0"] = FakeDirectory.ServiceAccountsOu;
+        for (var i = 0; i < PersonLookup.MaxDirectReports; i++)
+        {
+            _directory.AddPerson(new PersonEntry(Guid.NewGuid(), $"CN=Bot {i},{FakeDirectory.ServiceAccountsOu}", true, new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["displayName"] = [$"Bot {i}"],
+                ["manager"] = [FakeDirectory.Ada.DistinguishedName],
+            }));
+        }
+
+        _directory.AddPerson(new PersonEntry(Guid.NewGuid(), $"CN=Dana Scully,{FakeDirectory.StaffOu}", true, new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["displayName"] = ["Dana Scully"],
+            ["manager"] = [FakeDirectory.Ada.DistinguishedName],
+        }));
+
+        var details = (await GetAsync(FakeDirectory.Ada)).PayloadAs<PersonDetails>()!;
+
+        Assert.Equal(["Dana Scully", "Grace Hopper"], Names(details.DirectReports));
+    }
+
+    [Fact]
     public async Task Page_sizes_are_capped()
     {
         var result = await SearchAsync("example.test", pageSize: 5000);

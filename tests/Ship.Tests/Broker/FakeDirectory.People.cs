@@ -139,7 +139,13 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
             current = manager;
         }
 
-        var reports = _people.Where(entry => ValuesOf(entry, "manager").Contains(person.DistinguishedName) && InBases(entry, lookup.SearchBases) && Matches(entry, lookup.LdapFilter)).ToList();
+        // Like ActiveDirectory: only accepted reports, each once, count towards the limit.
+        var reports = _people
+            .Where(entry => ValuesOf(entry, "manager").Contains(person.DistinguishedName) && InBases(entry, lookup.SearchBases) && Matches(entry, lookup.LdapFilter))
+            .Where(entry => entry.Id != person.Id && (lookup.AcceptsReport?.Invoke(entry) ?? true))
+            .DistinctBy(entry => entry.Id)
+            .Take(PersonLookup.MaxDirectReports)
+            .ToList();
         return Task.FromResult<PersonRecord?>(new PersonRecord(person, lookup.WithOrgChart ? managers : [], lookup.WithOrgChart ? reports : []));
     }
 
