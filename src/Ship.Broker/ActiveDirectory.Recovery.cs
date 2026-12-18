@@ -15,7 +15,8 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
     private const string PolicyHintsOid = "1.2.840.113556.1.4.2239";
     private static readonly byte[] PolicyHintsOn = [0x30, 0x03, 0x02, 0x01, 0x01];
 
-    private static readonly string[] RecoveryAttributes = [.. AccountAttributes, "otherMailbox", "adminCount"];
+    // Built on first use: static initializers in different partial files run in no guaranteed order.
+    private static string[] RecoveryAttributes => field ??= [.. AccountAttributes, "otherMailbox", "adminCount"];
 
     public Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>

@@ -27,8 +27,11 @@ builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker
 builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = EventLogSource.Name);
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
-// Broker policy (registration OU, admin group, mail, ...) lives in the locked-down settings folder, next to broker.json.
-var policy = PolicyFile.Load();
+// Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
+// policy (registration OU, admin group, mail, ...) that lives there next to broker.json. BrokerService reports both.
+var discardedUntrusted = BrokerDataDirectory.Ensure();
+var (policy, policyError) = PolicyFile.Load();
+builder.Services.AddSingleton(new BrokerStartup(discardedUntrusted, policyError));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddActiveDirectory();
