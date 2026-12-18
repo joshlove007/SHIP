@@ -204,6 +204,21 @@ public class RegistrationTests
     }
 
     [Fact]
+    public async Task Accounts_created_and_deleted_again_still_count_toward_a_higher_hourly_cap()
+    {
+        _policy["Registration:MaxPerHour"] = "1";
+        var attempts = RegistrationThrottle.AttemptsPerAllowedAccount;
+
+        for (var i = 0; i < attempts; i++)
+        {
+            Assert.Equal(BrokerErrorCodes.PasswordRejected, (await RegisterAsync(Ann with { Password = $"Ann.Smith-{i}" })).ErrorCode);
+        }
+
+        Assert.Equal(RegistrationErrorCodes.RateLimited, (await RegisterAsync(Ann)).ErrorCode);
+        Assert.Equal(attempts, _directory.CreateRequests.Count);
+    }
+
+    [Fact]
     public async Task A_password_the_domain_rejects_removes_the_new_account()
     {
         var response = await RegisterAsync(Ann with { Password = "Ann.Smith-2026" });

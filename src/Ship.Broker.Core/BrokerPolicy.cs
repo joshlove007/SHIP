@@ -98,7 +98,11 @@ public static class BrokerPolicy
 
                 break;
             case JsonValueKind.String:
-                data[path!] = element.GetString();
+                // The text "[]" would look like an empty list; a string is never a list.
+                var text = element.GetString();
+                data[path!] = text == EmptyList
+                    ? throw new FormatException($"{path} in {FileName} is the text \"[]\". Write an empty list without quotes: []")
+                    : text;
                 break;
             case JsonValueKind.Null:
                 data[path!] = null;
@@ -141,6 +145,16 @@ public static class BrokerPolicy
             .Select(setting => (Setting: setting, Property: typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)))
             .Where(pair => pair.Property is { CanWrite: true } && pair.Property.PropertyType == typeof(IReadOnlyList<string>))
             .ToList();
+        // The binder treats read-only properties (computed ones like ConsoleEnabled) as known names and silently ignores a
+        // value for them, so any name that isn't a setting the policy can take is refused here first.
+        foreach (var setting in section.GetChildren())
+        {
+            if (typeof(TPolicy).GetProperty(setting.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)?.SetMethod is not { IsPublic: true })
+            {
+                throw new InvalidOperationException($"{setting.Path} in {FileName} isn't a setting. Check the spelling against docs/broker.md.");
+            }
+        }
+
         var listKeys = lists.Select(pair => pair.Setting.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var others = section.AsEnumerable(makePathsRelative: true)
             .Where(pair => !listKeys.Contains(pair.Key.Split(ConfigurationPath.KeyDelimiter)[0]));
@@ -162,7 +176,7 @@ public static class BrokerPolicy
             return [];
         }
 
-        return setting.Value is null && items.Count > 0 && items.All(item => item.Value is not null && !item.GetChildren().Any())
+        return setting.Value is null && items.Count > 0 && items.All(item => item.Value is not null and not EmptyList && !item.GetChildren().Any())
             ? [.. items.Select(item => item.Value!)]
             : throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ].");
     }

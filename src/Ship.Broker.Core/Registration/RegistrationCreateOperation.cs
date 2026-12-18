@@ -113,6 +113,7 @@ public sealed partial class RegistrationCreateOperation(
 
                 if (created)
                 {
+                    throttle.RecordAttempt();
                     var response = await FinishAsync(request, user, input.Password, settings.RequireApproval);
                     if (response.Success)
                     {

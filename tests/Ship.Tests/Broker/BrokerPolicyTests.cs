@@ -56,6 +56,12 @@ public class BrokerPolicyTests
     }
 
     [Fact]
+    public void The_text_of_an_empty_list_is_refused_rather_than_read_as_one()
+    {
+        Assert.Throws<FormatException>(() => BrokerPolicy.Parse("""{ "Recovery": { "AllowedOus": "[]" } }"""));
+    }
+
+    [Fact]
     public void A_misspelled_setting_is_refused_instead_of_leaving_the_default()
     {
         // Ignoring "AllowedOu" would leave AllowedOus empty, which means the whole domain.
@@ -63,6 +69,18 @@ public class BrokerPolicyTests
             Bind<RecoveryPolicy>("""{ "Recovery": { "Enabled": true, "AllowedOu": [ "OU=Staff,DC=example,DC=test" ] } }""", RecoveryPolicy.SectionName));
 
         Assert.Contains("AllowedOu", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Profile", """{ "Profile": { "BrokerWritable": [] } }""")]
+    [InlineData("Admin", """{ "Admin": { "ConsoleEnabled": true } }""")]
+    public void A_name_that_only_matches_a_computed_property_is_refused(string section, string json)
+    {
+        var error = section == "Profile"
+            ? Assert.Throws<InvalidOperationException>(() => Bind<ProfilePolicy>(json, ProfilePolicy.SectionName))
+            : Assert.Throws<InvalidOperationException>(() => Bind<AdminPolicy>(json, AdminPolicy.SectionName));
+
+        Assert.Contains("isn't a setting", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -76,6 +94,7 @@ public class BrokerPolicyTests
     [InlineData("""{ "Recovery": { "AllowedOus": null } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": {} } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": "" } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", [] ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
     public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
     {
