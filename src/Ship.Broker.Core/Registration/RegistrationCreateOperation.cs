@@ -65,18 +65,18 @@ public sealed partial class RegistrationCreateOperation(
             return BrokerResponse.Fail(request.Id, RegistrationErrorCodes.InvalidFields, $"Check these fields: {fields}.");
         }
 
-        if (!throttle.TryReserve(settings.MaxPerHour))
-        {
-            LogRefused(logger, $"more than {settings.MaxPerHour} registrations in the last hour");
-            return BrokerResponse.Fail(request.Id, RegistrationErrorCodes.RateLimited, "Too many accounts were created recently. Try again in an hour.");
-        }
-
         var container = settings.CreateIn!.Trim();
         var country = RegistrationForm.FindCountry(input.Country)!;
         var generator = new AccountNameGenerator(suffix);
         await _serial.WaitAsync(cancellationToken);
         try
         {
+            if (!throttle.HasRoom(settings.MaxPerHour))
+            {
+                LogRefused(logger, $"more than {settings.MaxPerHour} registrations in the last hour");
+                return BrokerResponse.Fail(request.Id, RegistrationErrorCodes.RateLimited, "Too many accounts were created recently. Try again in an hour.");
+            }
+
             for (var index = 0; index <= MaxUniquenessIndex; index++)
             {
                 var names = generator.Generate(input.GivenName, input.Initials, input.Surname, index);
@@ -113,7 +113,13 @@ public sealed partial class RegistrationCreateOperation(
 
                 if (created)
                 {
-                    return await FinishAsync(request, user, input.Password, settings.RequireApproval);
+                    var response = await FinishAsync(request, user, input.Password, settings.RequireApproval);
+                    if (response.Success)
+                    {
+                        throttle.Record();
+                    }
+
+                    return response;
                 }
             }
 

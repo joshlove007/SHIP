@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Mail;
-using Ship.Broker.Core.Settings;
 using Ship.Tests.Broker;
 
 namespace Ship.Tests.Hosting;
@@ -63,7 +62,7 @@ public class DevHarness
             brokerServices: services =>
             {
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
-                services.AddSingleton<ISettingSecret>(new FakeSecret(MailPolicy.SectionName, nameof(MailPolicy.Password)));
+                services.AddMailPasswordStore(new FakeMailPasswordStore());
             },
             factory: factory);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);

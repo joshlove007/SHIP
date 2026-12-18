@@ -93,6 +93,10 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
             case AdminChangeOutcome.PasswordRejected:
                 return Refuse(AdminErrorCodes.PasswordRejected,
                     "The new password doesn't meet the domain's rules. Make it longer or more complex.", "the new password breaks a domain rule");
+            case AdminChangeOutcome.MustChangeNotPossible:
+                return Refuse(AdminErrorCodes.MustChangeNotPossible,
+                    "This account's password is set never to expire, so it can't be made to change it at next sign-in. Untick that option, or turn off \"Password never expires\" in Active Directory first.",
+                    "the password never expires, so must change at next sign-in can't apply");
             case AdminChangeOutcome.PartiallyApplied:
                 LogPartial(logger, name, action, label);
                 return BrokerResponse.Fail(request.Id, AdminErrorCodes.PartiallyApplied,

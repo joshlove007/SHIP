@@ -80,6 +80,7 @@ How Settings is protected:
 - The broker checks every request: a valid session of a member of the admin group, exactly like the directory admin console.
 - Saving needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`). Older sessions are sent through sign-in first.
 - A change made from an older copy is refused (someone else saved meanwhile, or the file was edited by hand).
+- Actions such as Send test email need a recent sign-in too.
 - Admins can't lock themselves out: the admin group can only be changed to a group they're in, and can't be removed there.
 - Event 8001 records who changed which settings, with the new values; write-only settings (the SMTP password) are only
   recorded as changed or cleared, never their value. Event 8002 records refusals.
@@ -405,7 +406,14 @@ then send a test message:
 `set-password` asks for the password twice without showing it, encrypts it with DPAPI for this machine (plus SHIP's own
 entropy) and saves it as `mail-password.bin` in `C:\ProgramData\SHIP Broker`, readable only by SYSTEM and Administrators.
 The service picks up a new password on its next message; no restart needed. To remove it, use Clear in Settings or delete
-that file. Settings never shows the password, only whether one is set. `mail test`
+that file. Settings never shows the password, only whether one is set.
+
+The password is tied to the server it was entered for: SHIP keeps a fingerprint of `Host`, the port, `Security` and
+`Username` next to it (`mail-password.endpoint`, same permissions) and never sends the password anywhere else. So
+whoever can change the Mail settings can't point them at their own server and collect the stored password. Changing any
+of those four in Settings needs the password entered again in the same save. If they're changed in `policy.json` by hand,
+mail that needs the password stops (event 8008, and Send test email says why) until the password is entered again.
+Passwords stored before this check existed have no fingerprint, so enter the password once more after upgrading. `mail test`
 sends a test message with the current `Mail` settings and prints the server's error if it fails.
 
 ## 7. Event IDs
@@ -497,6 +505,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 8005 | Information | An admin sent a test email from Settings |
 | 8006 | Warning | A test email failed, with the mail server's error |
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
+| 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
 
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 

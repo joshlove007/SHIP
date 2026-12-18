@@ -58,6 +58,9 @@ public static class AdminErrorCodes
 
     /// <summary>Admins can't disable their own account from the console.</summary>
     public const string SelfAction = "admin_self_action";
+
+    /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
+    public const string MustChangeNotPossible = "admin_must_change_not_possible";
 }
 
 /// <summary>What the signed-in user may do in the console. The broker still checks every call.</summary>

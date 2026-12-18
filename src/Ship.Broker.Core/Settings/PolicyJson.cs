@@ -48,8 +48,8 @@ internal static class PolicyJson
     public static string Serialize(JsonObject document) => document.ToJsonString(WriteOptions) + Environment.NewLine;
 
     /// <summary>
-    /// The document as configuration keys (<c>Recovery:AllowedOus:0</c>), like the JSON configuration provider: an empty
-    /// object or list is a key with no value, true and false become "True" and "False", and null means "not set".
+    /// The document as configuration keys (<c>Recovery:AllowedOus:0</c>), like the JSON configuration provider: [] is a key with
+    /// an empty value, {} a key with no value, true and false become "True" and "False", and null means "not set".
     /// </summary>
     public static bool Flatten(JsonObject document, out Dictionary<string, string?> data, out string? problem)
     {
@@ -84,9 +84,10 @@ internal static class PolicyJson
 
                 break;
             case JsonArray array:
+                // [] is an empty value, which policy lists read as "none"; null and {} have no value and are refused there.
                 if (array.Count == 0 && path is not null)
                 {
-                    Add(data, path, null);
+                    Add(data, path, string.Empty);
                 }
 
                 for (var i = 0; i < array.Count; i++)

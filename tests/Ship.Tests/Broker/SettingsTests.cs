@@ -21,9 +21,10 @@ public class SettingsTests
     private readonly FakeDirectory _directory = new();
     private readonly FakeLogCollector _logs = new();
     private readonly FakeMailer _mailer = new();
-    private readonly FakeSecret _mailPassword = new(MailPolicy.SectionName, nameof(MailPolicy.Password));
+    private readonly FakeMailPasswordStore _mailPassword = new();
     private readonly InMemoryPolicyFile _file = new("""{ "Admin": { "Group": "SHIP Admins" } }""");
     private IBrokerRequestHandler? _broker;
+    private IServiceProvider? _services;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
         _directory,
@@ -32,8 +33,12 @@ public class SettingsTests
         policyFile: _file,
         services: services =>
         {
-            services.AddSingleton<IBrokerMailer>(_mailer);
-            services.AddSingleton<ISettingSecret>(_mailPassword);
+            services.AddSingleton<IBrokerMailer>(provider =>
+            {
+                _services = provider;
+                return _mailer;
+            });
+            services.AddMailPasswordStore(_mailPassword);
         },
         policies: (services, policy) => services.AddBrokerPolicy<TestProfilesPolicy>(policy, TestProfilesPolicy.SectionName));
 
@@ -234,7 +239,7 @@ public class SettingsTests
         var overview = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session));
 
         Assert.True(saved.Saved);
-        Assert.Equal(SecretPassword, _mailPassword.Value);
+        Assert.Equal(SecretPassword, _mailPassword.Password);
         Assert.True(saved.Section!.Fields.Single(field => field.Key == "Password").IsSet);
         Assert.DoesNotContain(SecretPassword, overview.Payload!.Value.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain(SecretPassword, JsonSerializer.Serialize(saved), StringComparison.Ordinal);
@@ -246,7 +251,7 @@ public class SettingsTests
 
         var cleared = await SaveAsync(session, "Mail", new Dictionary<string, object?>(), [new SettingSecretChange("Password", null)]);
         Assert.False(cleared.Section!.Fields.Single(field => field.Key == "Password").IsSet);
-        Assert.Null(_mailPassword.Value);
+        Assert.Null(_mailPassword.Password);
     }
 
     [Fact]
@@ -388,13 +393,16 @@ public class SettingsTests
         Assert.Null((await GetAsync(session)).Problem);
     }
 
-    [Fact]
-    public async Task A_hand_edit_with_a_null_in_a_list_keeps_the_last_good_list()
+    [Theory]
+    [InlineData("[ null ]")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task A_hand_edit_with_a_null_list_or_item_keeps_the_last_good_list(string list)
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test" ] } }""");
         var session = await Broker.SignInAsync(_time);
 
-        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "AllowedOus": [ null ] } }""");
+        _file.Edit($$"""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "AllowedOus": {{list}} } }""");
 
         var allowed = (await SectionAsync(session, "Recovery")).Fields.Single(field => field.Key == "AllowedOus").Value!.Value;
         Assert.Equal(["OU=Staff,DC=example,DC=test"], allowed.EnumerateArray().Select(item => item.GetString()));
@@ -420,6 +428,76 @@ public class SettingsTests
         Assert.Equal(SettingsErrorCodes.UnknownAction, unknown.ErrorCode);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8005);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8006);
+    }
+
+    [Fact]
+    public async Task Pointing_mail_at_another_server_needs_the_password_again()
+    {
+        var session = await Broker.SignInAsync(_time);
+        await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.example.test", ["Username"] = "ship" },
+            [new SettingSecretChange("Password", SecretPassword)]);
+        var boundTo = _mailPassword.Endpoint;
+
+        var refused = await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.attacker.test" });
+        var port = await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Port"] = 2525 });
+        var withPassword = await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail2.example.test" },
+            [new SettingSecretChange("Password", "Another-Secret-7")]);
+        var unrelated = await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["FromName"] = "SHIP" });
+
+        Assert.Equal("Password", Assert.Single(refused.Errors).Field);
+        Assert.Contains("Enter the password again", refused.Errors[0].Message, StringComparison.Ordinal);
+        Assert.Equal("Password", Assert.Single(port.Errors).Field);
+        Assert.True(withPassword.Saved);
+        Assert.True(unrelated.Saved);
+        Assert.NotEqual(boundTo, _mailPassword.Endpoint);
+        Assert.Equal(MailCredentials.Endpoint(new MailPolicy { Host = "mail2.example.test", Username = "ship" }), _mailPassword.Endpoint);
+        Assert.Equal("mail2.example.test", File(_file)["Mail"]!["Host"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_hand_edited_mail_server_never_gets_the_stored_password()
+    {
+        var session = await Broker.SignInAsync(_time);
+        await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.example.test", ["Username"] = "ship" },
+            [new SettingSecretChange("Password", SecretPassword)]);
+        _mailer.SignIn = () => _services!.GetRequiredService<MailCredentials>()
+            .PasswordFor(_services!.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<MailPolicy>>().CurrentValue);
+        Assert.True((await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, "jane@example.test"))).PayloadAs<SettingsActionResult>()!.Succeeded);
+
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Mail": { "Host": "mail.attacker.test", "Username": "ship" } }""");
+        var result = (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, "jane@example.test"))).PayloadAs<SettingsActionResult>()!;
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Enter the password again", result.Message, StringComparison.Ordinal);
+        Assert.Single(_mailer.Sent);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8008 && record.Message.Contains("mail.attacker.test", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Set_password_binds_the_password_to_the_server_in_the_policy()
+    {
+        var store = new FakeMailPasswordStore();
+        var mail = new MailPolicy { Host = "mail.example.test", Security = MailSecurity.SslOnConnect, Username = "ship" };
+
+        // What `ship-broker mail set-password` does.
+        MailCredentials.Save(store, mail, SecretPassword);
+
+        Assert.Equal(MailCredentials.Endpoint(mail), store.Endpoint);
+        Assert.Equal(SecretPassword, MailCredentials.PasswordFor(store, new MailPolicy { Host = "MAIL.example.test ", Security = MailSecurity.SslOnConnect, Port = 465, Username = "ship" }));
+        Assert.Throws<InvalidOperationException>(() => MailCredentials.PasswordFor(store, new MailPolicy { Host = "mail.example.test", Username = "ship" }));
+        Assert.Throws<InvalidOperationException>(() => MailCredentials.PasswordFor(store, new MailPolicy { Host = "mail.example.test", Security = MailSecurity.SslOnConnect, Username = "other" }));
+    }
+
+    [Fact]
+    public async Task Actions_need_a_recent_sign_in()
+    {
+        var session = await Broker.SignInAsync(_time);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var response = await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Mail", MailTestAction.Key, "jane@example.test"));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, response.ErrorCode);
+        Assert.Empty(_mailer.Sent);
     }
 
     [Fact]

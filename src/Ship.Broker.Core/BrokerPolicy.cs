@@ -79,14 +79,15 @@ public static class BrokerPolicy
         }
     }
 
-    // A JSON array. An empty one is present with no children and an empty (or null) value. An item of the wrong shape (a
-    // null, an object among text, text among groups of settings) is refused rather than dropped: dropping it could turn a
-    // list that was meant to narrow something (like AllowedOus) into an empty one, which means "no restriction".
+    // A JSON array. [] is stored as "" with no children; a JSON null or {} has a null value and no children, and is refused,
+    // since reading it as [] would mean "no restriction". An item of the wrong shape (a null, an object among text, text
+    // among groups of settings) is refused rather than dropped, for the same reason: dropping it could turn a list that was
+    // meant to narrow something (like AllowedOus) into an empty one.
     private static object ReadList(IConfigurationSection setting, Type listType, Type itemType)
     {
         var isGroup = SettingTypes.IsGroup(itemType);
-        var children = string.IsNullOrEmpty(setting.Value) ? setting.GetChildren().ToList() : null;
-        if (children is null || !children.All(child => isGroup ? child.Value is null && child.GetChildren().Any() : child.Value is not null))
+        var children = setting.Value is null or "" ? setting.GetChildren().ToList() : null;
+        if (children is null || (children.Count == 0 && setting.Value is null) || !children.All(child => isGroup ? child.Value is null && child.GetChildren().Any() : child.Value is not null))
         {
             throw new InvalidOperationException(itemType == typeof(string)
                 ? $"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ]."

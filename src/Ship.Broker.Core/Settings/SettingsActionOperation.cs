@@ -4,7 +4,7 @@ using Ship.Channel;
 
 namespace Ship.Broker.Core.Settings;
 
-/// <summary><see cref="SettingsOperations.RunAction"/>: one of a section's actions (such as a test email), for admins only.</summary>
+/// <summary><see cref="SettingsOperations.RunAction"/>: one of a section's actions (such as a test email), for admins who signed in recently.</summary>
 public sealed class SettingsActionOperation(AdminGate gate, SettingsService settings) : IBrokerOperation
 {
     public string Name => SettingsOperations.RunAction;
@@ -19,6 +19,19 @@ public sealed class SettingsActionOperation(AdminGate gate, SettingsService sett
         }
 
         var (admin, refusal) = await gate.EnterAsync(request, input.Session, cancellationToken);
-        return admin is null ? refusal! : await settings.RunActionAsync(request, admin, input, cancellationToken);
+        if (admin is null)
+        {
+            return refusal!;
+        }
+
+        // Actions use the stored settings and secrets (a test email signs in with the SMTP password), so they need the same
+        // recent sign-in as changes.
+        if (!gate.HasRecentSignIn(admin))
+        {
+            settings.RecordRefusal(admin, input.Section, $"{input.Action}: signed in {admin.Ticket.IssuedAt:u}, longer ago than the policy allows");
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.");
+        }
+
+        return await settings.RunActionAsync(request, admin, input, cancellationToken);
     }
 }

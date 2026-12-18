@@ -131,7 +131,7 @@
 
                     @foreach (var panel in _panels)
                     {
-                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" />
+                        <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn" />
                     }
                 }
             </section>
