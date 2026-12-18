@@ -21,8 +21,18 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             var sam = LdapFilter.Escape(names.SamAccountName);
             var upn = LdapFilter.Escape(names.UserPrincipalName);
             var mail = LdapFilter.Escape(names.Mail);
-            // Any kind of object (user, group, computer, contact) can hold these names.
-            var filter = $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}))";
+            // Any kind of object (user, group, computer, contact) can hold these names. Every account also answers to
+            // sam@<AD DNS domain> (its implicit UPN), so the new sAMAccountName must not equal another account's explicit
+            // UPN there, and a new UPN in the DNS domain must not equal another account's implicit one.
+            var terms = $"(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail})" +
+                        $"(userPrincipalName={LdapFilter.Escape($"{names.SamAccountName}@{_dnsDomain}")})";
+            var at = names.UserPrincipalName.LastIndexOf('@');
+            if (at > 0 && string.Equals(names.UserPrincipalName[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
+            {
+                terms += $"(sAMAccountName={LdapFilter.Escape(names.UserPrincipalName[..at])})";
+            }
+
+            var filter = $"(|{terms})";
             var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, filter, SearchScope.Subtree, "objectGUID"));
             if (response.Entries.Count > 0)
             {

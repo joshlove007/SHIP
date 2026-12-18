@@ -99,6 +99,9 @@
 
         if (Results is not null && ResultsKey == Key)
         {
+            // Back on the results already shown: a search still running for another query must not replace them.
+            _searchVersion++;
+            _loading = false;
             return;
         }
 
@@ -115,7 +118,7 @@
         {
             var user = await GetUserAsync();
             var result = await Admin.SearchUsersAsync(user, Query?.Trim(), Math.Max(PageQuery ?? 0, 0), CancellationToken.None);
-            if (version != _searchVersion)
+            if (version != _searchVersion || key != Key)
             {
                 return;
             }
