@@ -491,9 +491,8 @@ password (`Authenticator` on the profile).
 | `MaxWrongCodes` | `5` | Wrong codes per account before codes are refused for `LockoutDuration`. Sign-in and recovery count separately |
 | `LockoutDuration` | `00:15:00` | How long codes are refused after too many wrong ones |
 | `Storage` | `BrokerFiles` | `BrokerFiles`: encrypted files on this DC. `DirectoryAttribute`: an attribute on the user |
-| `Attribute` | `pwmOtpSecret` | The attribute for `DirectoryAttribute` (PWM's, so authenticators set up in PWM keep working) |
+| `Attribute` | `pwmOtpSecret` | The attribute for `DirectoryAttribute` (PWM's, so authenticators set up in PWM keep working). Users must not be able to write it themselves (see below) |
 | `PwmFormat` | `false` | With `DirectoryAttribute`: writes PWM's own format, so PWM can keep using authenticators set up in SHIP. The secret is then stored unencrypted |
-| `BrokerWritesAttribute` | `true` | With `DirectoryAttribute`: when users can't write the attribute themselves, the broker writes it, only on their own entry (event 1212) |
 
 "Admins" for `RequiredForAdmins` are members of `Admin:Group` and protected accounts (`adminCount=1`, or a member of a
 protected group such as Domain Admins, nested included). If that can't be worked out, the account counts as an admin
@@ -504,8 +503,9 @@ a challenge, bound to that browser session and valid for 10 minutes, and the por
 turns it into a session. When one is required and the account has none (after the deadline), the same page shows a QR
 code to set one up, and the sign-in finishes with the first code from it; the recovery codes are shown once afterwards.
 Each challenge allows 5 wrong codes, and the account `MaxWrongCodes` per `LockoutDuration`, after which right codes are
-refused too (event 1207). A stored authenticator that can't be read, or a store that can't be reached, refuses the sign-in
-(events 1208, 1218): it never quietly skips the code. Signing in again for an action that needs a recent sign-in asks for
+refused too (event 1207). A stored authenticator that can't be read, a store that can't be reached, or (with
+`DirectoryAttribute`) an account that could change its own attribute refuses the sign-in (events 1208, 1218, 1212): it
+never quietly skips the code. Signing in again for an action that needs a recent sign-in asks for
 a code again.
 
 How it's protected:
@@ -514,7 +514,8 @@ How it's protected:
   even within its 90 seconds. Codes from one step either side of now are accepted, for phones whose clock is a little off.
   The record of used codes is kept in memory, so a broker restart reopens at most that 90-second window.
 - **Recovery codes** are ten characters (about 50 bits), stored only as keyed hashes, and each is marked used in the store
-  before it counts, so two requests can't both use it.
+  before it counts. Changes to one account's authenticator are made one at a time, each from what's stored at that
+  moment, so codes used at the same time (or while new ones are made) can't undo each other.
 - **The secret never leaves the broker after set-up.** The portal sees it only while it's being set up (the QR code is drawn
   on the portal, nothing is sent to another site), and never again; admins can't read it either.
 - **Where it's kept.** `BrokerFiles` keeps each user's authenticator in `C:\ProgramData\SHIP Broker\authenticators\<SID>.bin`,
@@ -547,6 +548,16 @@ to `DirectoryAttribute`, check that PWM didn't encrypt `pwmOtpSecret`, or clear 
 
 **Make the attribute confidential** when you use `DirectoryAttribute` (and always while PWM's plain format is in it), the
 same way as `pwmResponseSet` above: `Set-ADObject "CN=pwmOtpSecret,$schema" -Replace @{ searchFlags = 129 }`.
+
+**Users must not be able to write the attribute.** Anyone with a user's password could otherwise bind to LDAP as them and
+clear the attribute (so signing in stops asking for a code) or put in a secret of their own. So the broker writes a user's
+authenticator itself, only on their own entry and only after SHIP checked them (a recent sign-in and a code from the new
+secret, or a recovery code), and admins resetting one use their own rights. Whenever signing in can ask for codes
+(`SignIn` isn't `Off`), the broker first checks, as the user, whether Active Directory lets them write the attribute (`allowedAttributesEffective`); if it
+does, the sign-in is refused (event 1212) until you remove that permission. PWM's setup usually gives users (SELF) write
+access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
+with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
+`dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
 
 ### Mail: sending codes and notices
 
@@ -737,7 +748,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1209 | Information | A sign-in finished with a recovery code, with how many are left |
 | 1210 | Information | Someone who must use an authenticator signed in without one, before `EnrollmentDeadline` |
 | 1211 | Information | A user set up an authenticator app while signing in, because the policy requires one |
-| 1212 | Information | The user can't write the authenticator attribute, so the broker wrote it on their own entry |
+| 1212 | Error | A sign-in was refused because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace or clear it. Remove that permission |
 | 1213 | Warning | Active Directory refused writing the authenticator attribute, with its result code |
 | 1214 | Information | A code from the authenticator app was accepted during password recovery, with the profile |
 | 1215 | Warning | A code from the authenticator app was refused during password recovery, with the reason (wrong or used code, none set up, profile without it, paused, unknown or ineligible account) |

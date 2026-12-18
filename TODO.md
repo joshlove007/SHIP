@@ -120,8 +120,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
-- [ ] Authenticator apps: S4U write of pwmOtpSecret and broker fallback, DPAPI key and files under ProgramData, PWM-written
-      pwmOtpSecret values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
+- [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
+      user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
+      values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
 
 ## Follow-ups
 

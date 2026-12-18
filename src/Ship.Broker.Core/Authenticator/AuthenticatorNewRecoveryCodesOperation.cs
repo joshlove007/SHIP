@@ -24,27 +24,16 @@ public sealed partial class AuthenticatorNewRecoveryCodesOperation(
         }
 
         var account = session.Account;
-        if ((await authenticators.ReadAsync(account, cancellationToken)).Record is not { } current)
+        if (await authenticators.ReplaceRecoveryCodesAsync(account, cancellationToken) is not { } replaced)
         {
             gate.Refused("new recovery codes", account, "no usable authenticator is set up");
             return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Set up your authenticator app first; recovery codes come with it.");
         }
 
-        var (record, codes) = authenticators.WithNewCodes(account, current);
-        AuthenticatorWriteOutcome outcome;
-        try
-        {
-            outcome = await authenticators.SaveAsync(account, record, account, cancellationToken);
-        }
-        finally
-        {
-            // The new record shares the secret with the one read.
-            current.Wipe();
-        }
-
+        var (outcome, codes) = replaced;
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
-            gate.Refused("new recovery codes", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory doesn't let the account or the broker write it" : "the store refused it");
+            gate.Refused("new recovery codes", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory refused the change" : "the store refused it");
             return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "New recovery codes couldn't be saved. Ask your administrator to check the broker's event log.");
         }
 

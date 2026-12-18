@@ -82,8 +82,11 @@ public sealed class AuthenticatorPolicy : IValidatableObject
     [Display(Name = "Where authenticators are stored", Description = "Encrypted files on this domain controller, or an attribute on the user (encrypted by the broker unless PWM's format is on).", GroupName = "Storage", Order = 30)]
     public AuthenticatorStorage Storage { get; set; } = AuthenticatorStorage.BrokerFiles;
 
-    /// <summary>The attribute for <see cref="AuthenticatorStorage.DirectoryAttribute"/>. Default: <c>pwmOtpSecret</c>.</summary>
-    [Display(Name = "Attribute", Description = "Mark it confidential in the schema so ordinary users can't read it.", GroupName = "Storage", Order = 31)]
+    /// <summary>
+    /// The attribute for <see cref="AuthenticatorStorage.DirectoryAttribute"/>. Users must not be able to write it themselves;
+    /// the broker writes it on their own entry. Default: <c>pwmOtpSecret</c>.
+    /// </summary>
+    [Display(Name = "Attribute", Description = "Mark it confidential in the schema, and don't let users write it themselves: the broker writes it for them. Sign-in is refused for anyone who can.", GroupName = "Storage", Order = 31)]
     [SettingEditor(SettingEditor.LdapAttribute)]
     [Required]
     [RegularExpression("^[A-Za-z][A-Za-z0-9-]{0,63}$")]
@@ -96,10 +99,6 @@ public sealed class AuthenticatorPolicy : IValidatableObject
     /// </summary>
     [Display(Name = "Write PWM's format", Description = "Lets PWM keep using authenticators set up here, but the secret is then stored unencrypted. SHIP reads PWM's format either way.", GroupName = "Storage", Order = 32)]
     public bool PwmFormat { get; set; }
-
-    /// <summary>When users can't write the attribute themselves, the broker writes it, only on their own entry. Default: on.</summary>
-    [Display(Name = "The broker may write the attribute", Description = "Only on the user's own entry, when Active Directory doesn't let them write it themselves.", GroupName = "Storage", Order = 33)]
-    public bool BrokerWritesAttribute { get; set; } = true;
 
     /// <summary>The end of the set-up deadline day, or null when there's no deadline (or it can't be read).</summary>
     public DateTimeOffset? Deadline =>

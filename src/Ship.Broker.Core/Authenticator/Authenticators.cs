@@ -7,7 +7,8 @@ namespace Ship.Broker.Core.Authenticator;
 /// <summary>
 /// Reading, creating, saving and checking authenticators, in the store and format the policy names. Shared by My profile,
 /// sign-in, password recovery and the admin console. Secrets and codes never leave this class except as a new secret
-/// being set up.
+/// being set up. Changes to one account's authenticator are made one at a time (each starting from what's stored then), so
+/// two recovery codes used at once, or a code used while new ones are made, can't undo each other.
 /// </summary>
 public sealed partial class Authenticators(
     IEnumerable<IAuthenticatorStore> stores,
@@ -15,13 +16,12 @@ public sealed partial class Authenticators(
     IAuthenticatorKey key,
     AuthenticatorReplay replay,
     TimeProvider timeProvider,
-    ILogger<Authenticators> logger)
+    ILogger<Authenticators> logger) : IDisposable
 {
     public const int SecretLength = 20;
-    private static readonly TimeSpan SpentCodeMemory = TimeSpan.FromHours(1);
+    private const int LockStripes = 64;
 
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, DateTimeOffset> _spentCodes = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim[] _locks = [.. Enumerable.Range(0, LockStripes).Select(_ => new SemaphoreSlim(1, 1))];
 
     /// <summary>The policy as it is now; changes saved in Settings apply on the next request.</summary>
     public AuthenticatorPolicy Policy => policy.CurrentValue;
@@ -84,25 +84,58 @@ public sealed partial class Authenticators(
         WithCodes(account, [.. secret], timeProvider.GetUtcNow(), null);
 
     /// <summary>The same authenticator with new recovery codes (the old ones stop working).</summary>
-    public (AuthenticatorRecord Record, IReadOnlyList<string> Codes) WithNewCodes(DirectoryAccount account, AuthenticatorRecord record)
+    private (AuthenticatorRecord Record, IReadOnlyList<string> Codes) WithNewCodes(DirectoryAccount account, AuthenticatorRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
         return WithCodes(account, record.Secret, record.CreatedAt ?? timeProvider.GetUtcNow(), record.PwmIdentifier);
     }
 
-    /// <summary>Stores <paramref name="record"/> in its own format, as <paramref name="actingAs"/> where the store has rights.</summary>
-    public Task<AuthenticatorWriteOutcome> SaveAsync(DirectoryAccount account, AuthenticatorRecord record, DirectoryAccount actingAs, CancellationToken cancellationToken)
+    /// <summary>Stores <paramref name="record"/> (replacing what's there) in its own format, as <paramref name="actingAs"/> where the store has rights.</summary>
+    public async Task<AuthenticatorWriteOutcome> SaveAsync(DirectoryAccount account, AuthenticatorRecord record, DirectoryAccount actingAs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(record);
-        var value = record.Format == OtpFormat.Pwm
-            ? PwmOtpFormat.Write(record, account.UserPrincipalName, timeProvider.GetUtcNow())
-            : ShipOtpFormat.Write(record, account.Sid, key.Value.Span);
-        return Store.WriteAsync(account, value, actingAs, cancellationToken);
+        using (await LockAsync(account, cancellationToken))
+        {
+            return await WriteAsync(account, record, actingAs, cancellationToken);
+        }
     }
 
-    public Task<AuthenticatorWriteOutcome> ClearAsync(DirectoryAccount account, DirectoryAccount actingAs, CancellationToken cancellationToken) =>
-        Store.WriteAsync(account, null, actingAs, cancellationToken);
+    public async Task<AuthenticatorWriteOutcome> ClearAsync(DirectoryAccount account, DirectoryAccount actingAs, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        using (await LockAsync(account, cancellationToken))
+        {
+            return await Store.WriteAsync(account, null, actingAs, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Replaces the account's recovery codes, starting from what's stored now. Null when it has no usable authenticator;
+    /// otherwise how the write went, and the new codes to show once.
+    /// </summary>
+    public async Task<(AuthenticatorWriteOutcome Outcome, IReadOnlyList<string> Codes)?> ReplaceRecoveryCodesAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        using (await LockAsync(account, cancellationToken))
+        {
+            if ((await ReadAsync(account, cancellationToken)).Record is not { } current)
+            {
+                return null;
+            }
+
+            try
+            {
+                var (record, codes) = WithNewCodes(account, current);
+                return (await WriteAsync(account, record, account, cancellationToken), codes);
+            }
+            finally
+            {
+                // The new record shares the secret with the one read.
+                current.Wipe();
+            }
+        }
+    }
 
     /// <summary>
     /// Whether <paramref name="typed"/> is a current code for <paramref name="secret"/> that hasn't been used yet; if so it is
@@ -121,7 +154,9 @@ public sealed partial class Authenticators(
 
     /// <summary>
     /// Checks what someone typed for the account's authenticator: a current code (each works once) or, when
-    /// <paramref name="allowRecoveryCodes"/>, an unused recovery code, which is marked used in the store (as the account) before it counts.
+    /// <paramref name="allowRecoveryCodes"/>, an unused recovery code, which is marked used in the store before it counts.
+    /// The recovery code is looked up again in what's stored at that moment, one change at a time per account, so it
+    /// works once even when requests race.
     /// </summary>
     public async Task<AuthenticatorCheck> CheckAsync(
         DirectoryAccount account, AuthenticatorRecord record, string? typed, bool allowRecoveryCodes, CancellationToken cancellationToken)
@@ -133,34 +168,55 @@ public sealed partial class Authenticators(
             return CheckCode(account, record.Secret, typed);
         }
 
-        if (!allowRecoveryCodes || RecoveryCodeText.Normalize(typed) is not { } normalized || FindRecoveryCode(account, record, typed!, normalized) is not { } index)
+        if (!allowRecoveryCodes || RecoveryCodeText.Normalize(typed) is not { } normalized)
         {
             return AuthenticatorCheck.Wrong;
         }
 
-        // Claimed in memory first, so two requests with the same code can't both get in before the store says it's used.
-        var spentKey = account.Sid.ToUpperInvariant() + "|" + record.RecoveryCodes[index].Hash;
-        if (!TryClaim(spentKey))
+        using (await LockAsync(account, cancellationToken))
         {
-            return AuthenticatorCheck.Replayed;
-        }
-
-        var codes = record.RecoveryCodes.Select((code, position) => position == index ? code with { Used = true } : code).ToList();
-        try
-        {
-            if (await SaveAsync(account, record with { RecoveryCodes = codes }, account, cancellationToken) == AuthenticatorWriteOutcome.Written)
+            var stored = await ReadAsync(account, cancellationToken);
+            try
             {
-                return AuthenticatorCheck.RecoveryCode;
+                if (stored.Record is not { } current || FindRecoveryCode(account, current, typed!, normalized) is not { } index)
+                {
+                    return AuthenticatorCheck.Wrong;
+                }
+
+                var codes = current.RecoveryCodes.Select((code, position) => position == index ? code with { Used = true } : code).ToList();
+                return await WriteAsync(account, current with { RecoveryCodes = codes }, account, cancellationToken) == AuthenticatorWriteOutcome.Written
+                    ? AuthenticatorCheck.RecoveryCode
+                    : AuthenticatorCheck.NotSaved;
+            }
+            finally
+            {
+                stored.Wipe();
             }
         }
-        catch
-        {
-            Release(spentKey);
-            throw;
-        }
+    }
 
-        Release(spentKey);
-        return AuthenticatorCheck.NotSaved;
+    public void Dispose()
+    {
+        foreach (var gate in _locks)
+        {
+            gate.Dispose();
+        }
+    }
+
+    private Task<AuthenticatorWriteOutcome> WriteAsync(DirectoryAccount account, AuthenticatorRecord record, DirectoryAccount actingAs, CancellationToken cancellationToken)
+    {
+        var value = record.Format == OtpFormat.Pwm
+            ? PwmOtpFormat.Write(record, account.UserPrincipalName, timeProvider.GetUtcNow())
+            : ShipOtpFormat.Write(record, account.Sid, key.Value.Span);
+        return Store.WriteAsync(account, value, actingAs, cancellationToken);
+    }
+
+    /// <summary>Waits for this account's turn to change its authenticator; dispose the result to let the next one go.</summary>
+    private async Task<IDisposable> LockAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        var gate = _locks[(StringComparer.OrdinalIgnoreCase.GetHashCode(account.Sid) & int.MaxValue) % LockStripes];
+        await gate.WaitAsync(cancellationToken);
+        return new Releaser(gate);
     }
 
     private (AuthenticatorRecord Record, IReadOnlyList<string> Codes) WithCodes(DirectoryAccount account, byte[] secret, DateTimeOffset created, string? pwmIdentifier)
@@ -205,26 +261,9 @@ public sealed partial class Authenticators(
         return found;
     }
 
-    private bool TryClaim(string spentKey)
+    private sealed class Releaser(SemaphoreSlim gate) : IDisposable
     {
-        var now = timeProvider.GetUtcNow();
-        lock (_gate)
-        {
-            foreach (var stale in _spentCodes.Where(pair => pair.Value + SpentCodeMemory <= now).Select(pair => pair.Key).ToList())
-            {
-                _spentCodes.Remove(stale);
-            }
-
-            return _spentCodes.TryAdd(spentKey, now);
-        }
-    }
-
-    private void Release(string spentKey)
-    {
-        lock (_gate)
-        {
-            _spentCodes.Remove(spentKey);
-        }
+        public void Dispose() => gate.Release();
     }
 
     [LoggerMessage(EventId = 1208, Level = LogLevel.Error, Message = "The authenticator stored for {Account} can't be used: {Reason}. An admin can reset it in the admin console.")]

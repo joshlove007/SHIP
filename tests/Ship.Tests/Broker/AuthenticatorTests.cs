@@ -404,31 +404,52 @@ public class AuthenticatorTests
     }
 
     [Fact]
-    public async Task In_an_attribute_it_is_written_as_the_user_first_then_by_the_broker_on_their_own_entry()
+    public async Task In_an_attribute_the_broker_writes_it_encrypted_on_the_users_own_entry_and_admins_reset_it_as_themselves()
     {
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
 
-        var (secret, _) = await EnrollJoshAsync();
-
-        Assert.Equal(["josh.lovelace pwmOtpSecret by josh.lovelace as User", "josh.lovelace pwmOtpSecret by josh.lovelace as Broker"], _directory.AuthenticatorWrites);
+        var admin = await Broker.SignInAsync(_time);
+        var (secret, _) = await SetUpAsync(admin);
         var value = _directory.AuthenticatorValues[FakeDirectory.Josh.Sid];
+        var ann = FakeDirectory.Ann.Summary;
+        _directory.AuthenticatorValues[ann.Sid] = "JBSWY3DPEHPK3PXP";
+        var reset = await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, ann.Sid));
+
         Assert.StartsWith(ShipOtpFormat.Prefix, value, StringComparison.Ordinal);
         Assert.DoesNotContain(Base32.Encode(secret), value, StringComparison.Ordinal);
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1212);
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(["josh.lovelace pwmOtpSecret by josh.lovelace as Broker", "ann.example pwmOtpSecret by josh.lovelace as User"], _directory.AuthenticatorWrites);
     }
 
     [Fact]
-    public async Task Without_broker_writes_users_who_cant_write_the_attribute_get_a_clear_refusal()
+    public async Task Accounts_that_can_write_the_attribute_themselves_are_refused_at_sign_in_whether_or_not_they_have_one()
     {
+        // With write access, anyone holding the password could clear or replace the second factor over LDAP.
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
-        _policy["Authenticator:BrokerWritesAttribute"] = "false";
-        var session = await Broker.SignInAsync(_time);
-        var setup = (await SendAsync(AuthenticatorOperations.BeginSetup, session)).PayloadAs<AuthenticatorSetup>()!;
+        _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
 
-        var refused = await SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(session, CodeFor(Base32.Decode(setup.Secret)!)));
+        var refused = await PasswordSignInAsync();
 
-        Assert.Equal(AuthenticatorErrorCodes.NotSaved, refused.ErrorCode);
-        Assert.Equal(["josh.lovelace pwmOtpSecret by josh.lovelace as User"], _directory.AuthenticatorWrites);
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, refused.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1212 && record.Message.Contains("pwmOtpSecret", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Two_recovery_codes_used_at_once_are_both_marked_used()
+    {
+        var (_, codes) = await EnrollJoshAsync();
+        var first = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        var second = (await PasswordSignInAsync("josh.lovelace", "portal-session-second-0001")).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        _files.ReadDelay = TimeSpan.FromMilliseconds(50);
+
+        var both = await Task.WhenAll(
+            SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(first, PortalSession, codes[0])),
+            SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(second, "portal-session-second-0001", codes[1])));
+
+        _files.ReadDelay = TimeSpan.Zero;
+        Assert.All(both, response => Assert.True(response.Success, response.ErrorMessage));
+        var stored = ShipOtpFormat.Read(_files.Files[FakeDirectory.Josh.Sid], FakeDirectory.Josh.Sid, _key.Value.Span);
+        Assert.Equal(8, stored.RecoveryCodesLeft);
     }
 
     [Fact]
@@ -436,7 +457,6 @@ public class AuthenticatorTests
     {
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
         _policy["Authenticator:PwmFormat"] = "true";
-        _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
 
         var (secret, codes) = await EnrollJoshAsync();
         var written = PwmOtpFormat.Read(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid])!;

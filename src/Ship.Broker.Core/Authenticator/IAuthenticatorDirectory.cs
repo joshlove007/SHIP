@@ -14,4 +14,11 @@ public interface IAuthenticatorDirectory
     /// </summary>
     Task<DirectoryWriteOutcome> WriteAuthenticatorAsync(
         DirectoryAccount account, string attribute, string? value, DirectoryAccount actingAs, WriteAs writeAs, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether Active Directory lets the account write <paramref name="attribute"/> on its own entry (read as the account,
+    /// from <c>allowedAttributesEffective</c>). If it can, anyone with its password could replace or clear its
+    /// authenticator over LDAP, so the authenticator can't be trusted.
+    /// </summary>
+    Task<bool> CanWriteOwnAuthenticatorAsync(DirectoryAccount account, string attribute, CancellationToken cancellationToken);
 }
