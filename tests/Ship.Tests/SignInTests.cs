@@ -241,6 +241,20 @@ public class SignInTests
     }
 
     [Fact]
+    public async Task A_password_expired_past_changing_points_to_a_reset_not_the_change_page()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(
+            new Uri($"/signin?error={BrokerErrorCodes.PasswordExpiredNoChange}", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("can't be used to change it any more", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/forgot\">Reset it with", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Change it now", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_photo_is_served_separately_and_kept_out_of_the_page_state()
     {
         await using var portal = await PortalWithBroker.StartAsync();

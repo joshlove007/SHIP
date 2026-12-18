@@ -185,7 +185,9 @@ Users are `inetOrgPerson` entries, the login name is `uid` and the sign-in name 
   sends the password policy control with every user's bind: a bind that only worked on a grace login after the
   password expired (`pwdGraceAuthNLimit`, `pwdGraceExpiry`), or that must change the password first, goes to the change
   page instead of signing in, as does a password older than its policy's `pwdMaxAge` (from `pwdChangedTime`). Checking
-  the password and then changing it each bind once, so allow at least two grace logins.
+  the password and then changing it each bind once, so allow at least two grace logins. When the sign-in took the last
+  one, or none were left, the password can't be used to change it any more: the sign-in page says so and points to
+  "Forgot password" (or an administrator), with no session, and the right password doesn't count as a failed attempt.
 - **memberOf** for people search's "hide members of these groups".
 
 | For | Rights (slapd ACLs) |

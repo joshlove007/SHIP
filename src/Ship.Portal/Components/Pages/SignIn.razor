@@ -20,6 +20,13 @@
                 <a href="/password?user=@Uri.EscapeDataString(User ?? string.Empty)">Change it now</a>
             </div>
         }
+        else if (Error == BrokerErrorCodes.PasswordExpiredNoChange)
+        {
+            <div class="ship-auth-alert" role="alert">
+                Your password has expired, and it can't be used to change it any more.
+                <a href="/forgot">Reset it with "Forgot password"</a>, or ask an administrator to reset it.
+            </div>
+        }
         else if (Message is not null)
         {
             <div class="ship-auth-alert" role="alert">@Message</div>

@@ -11,4 +11,7 @@ public enum PasswordChangeOutcome
 
     /// <summary>The account may not change its password (for example "user cannot change password").</summary>
     Denied,
+
+    /// <summary>The current password was right but has expired past the point where it can still be used to change it.</summary>
+    ExpiredNoChange,
 }

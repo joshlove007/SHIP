@@ -489,7 +489,6 @@ public class DirectLdapTests
     [Theory]
     [InlineData(2, null)]
     [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.ChangeAfterReset)]
-    [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.PasswordExpired)]
     public async Task OpenLDAP_grace_logins_and_must_change_answers_lead_to_the_change_page(int? graceLeft, int? error)
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
@@ -497,15 +496,38 @@ public class DirectLdapTests
         var broker = LdapBroker.Create(server);
 
         var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+        // The change binds on a grace login (or after the reset) too, and goes through.
+        var changed = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword));
 
         // Never a session on a grace login (or a password that must be changed): the change page instead.
         Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, signIn.ErrorCode);
-        if (graceLeft is not null)
+        Assert.True(changed.Success, changed.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.PasswordExpired)]
+    public async Task An_OpenLDAP_password_expired_past_its_grace_logins_is_sent_to_a_reset_not_counted_as_wrong(int? graceLeft, int? error)
+    {
+        // The sign-in took the last grace login, or none were left: a change would have to bind with it and be refused too.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.BindPolicies[LdapBroker.Jane(server)] = new Ship.Ldap.Client.PasswordPolicyResponse(null, graceLeft, error);
+        var broker = LdapBroker.Create(server);
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+        server.BindPolicies[LdapBroker.Jane(server)] = new Ship.Ldap.Client.PasswordPolicyResponse(null, null, Ship.Ldap.Client.PasswordPolicyResponse.PasswordExpired);
+        // More tries than the sign-in throttle allows: the password is right each time, so none count against her.
+        var changes = new List<BrokerResponse>();
+        for (var i = 0; i <= Ship.Broker.Core.Passwords.SignInThrottle.MaxAttempts; i++)
         {
-            // The change binds on a grace login too, and goes through.
-            var changed = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword));
-            Assert.True(changed.Success, changed.ErrorMessage);
+            changes.Add(await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword)));
         }
+
+        var wrong = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", "not-her-password", NewPassword));
+
+        Assert.Equal(BrokerErrorCodes.PasswordExpiredNoChange, signIn.ErrorCode);
+        Assert.All(changes, change => Assert.Equal(BrokerErrorCodes.PasswordExpiredNoChange, change.ErrorCode));
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
     }
 
     [Fact]

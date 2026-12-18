@@ -32,8 +32,9 @@ internal sealed partial class LdapDirectory
         }
         catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.InvalidCredentials && !_ad && ex.BindPolicy is { Error: PasswordPolicyResponse.PasswordExpired })
         {
-            // OpenLDAP's ppolicy: the password was right but has expired (and no grace logins are left).
-            return PasswordCheckOutcome.ChangeRequired;
+            // OpenLDAP's ppolicy: the password was right but has expired, and no grace logins are left, so the change
+            // (which binds with it too) would be refused the same way.
+            return PasswordCheckOutcome.ExpiredNoChange;
         }
         catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.InvalidCredentials)
         {
@@ -65,6 +66,13 @@ internal sealed partial class LdapDirectory
         // OpenLDAP's ppolicy lets a user bind on a grace login after the password expired, or after an admin reset (which
         // means "change it first"); the password policy control says so. SHIP signs in neither, and checks the expiry
         // itself too (pwdChangedTime plus the policy's pwdMaxAge), in case the server didn't send the control.
+        // That bind took the last grace login: the change would need another one, so it can't be made with this password.
+        // (Changing it here, on this connection, would need the new password, which a sign-in doesn't have.)
+        if (bindPolicy is { GraceAuthNsRemaining: <= 0 })
+        {
+            return PasswordCheckOutcome.ExpiredNoChange;
+        }
+
         if (bindPolicy is { MustChange: true })
         {
             return PasswordCheckOutcome.ChangeRequired;
@@ -113,6 +121,11 @@ internal sealed partial class LdapDirectory
             }
 
             return PasswordChangeOutcome.Changed;
+        }
+        catch (LdapResultException ex) when (!_ad && ex.ResultCode == LdapResultCodes.InvalidCredentials && ex.BindPolicy is { Error: PasswordPolicyResponse.PasswordExpired })
+        {
+            // Right, but expired with no grace logins left: the change can't bind with it. Not a wrong password.
+            return PasswordChangeOutcome.ExpiredNoChange;
         }
         catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.InvalidCredentials ||
             (ex.ResultCode == LdapResultCodes.ConstraintViolation && ex.Mentions(ErrorInvalidPassword)))
