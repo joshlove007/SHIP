@@ -10,7 +10,17 @@ internal sealed class WinRmShell : IAsyncDisposable
 
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>After a dropped connection, how long WinRM may keep refusing the resent Receive as a duplicate.</summary>
+    private static readonly TimeSpan PendingLimit = ReceiveTimeout + TimeSpan.FromSeconds(20);
+
     private const int MaxReceiveRetries = 3;
+
+    /// <summary>
+    /// ERROR_INTERNAL_ERROR, which WinRM answers a resent Receive with while it still holds the original one (whose answer was
+    /// lost with the connection), until that one produces output or times out.
+    /// </summary>
+    private const string PendingDuplicateCode = "1359";
 
     private readonly IWinRmTransport _transport;
     private readonly Uri _endpoint;
@@ -22,6 +32,9 @@ internal sealed class WinRmShell : IAsyncDisposable
         _endpoint = endpoint;
         _shellId = shellId;
     }
+
+    /// <summary>How long to wait before asking again while WinRM still holds a Receive from a dropped connection.</summary>
+    internal TimeSpan PendingRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
 
     public static async Task<WinRmShell> OpenAsync(IWinRmTransport transport, Uri endpoint, CancellationToken cancellationToken)
     {
@@ -38,6 +51,7 @@ internal sealed class WinRmShell : IAsyncDisposable
         try
         {
             var retries = 0;
+            long? droppedAt = null;
             while (true)
             {
                 XDocument reply;
@@ -45,6 +59,7 @@ internal sealed class WinRmShell : IAsyncDisposable
                 {
                     reply = await SendAsync(_transport, WinRmMessages.Receive(_endpoint, _shellId, commandId, ReceiveTimeout), cancellationToken);
                     retries = 0;
+                    droppedAt = null;
                 }
                 catch (WinRmException exception) when (exception.IsOperationTimeout)
                 {
@@ -53,6 +68,13 @@ internal sealed class WinRmShell : IAsyncDisposable
                 catch (WinRmException exception) when (exception.Failure == WinRmFailure.ConnectionLost && ++retries <= MaxReceiveRetries)
                 {
                     // Asking again only risks missing some output; the command keeps running on the DC either way.
+                    droppedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    continue;
+                }
+                catch (WinRmException exception) when (exception.WsManCode == PendingDuplicateCode && droppedAt is { } since &&
+                                                       System.Diagnostics.Stopwatch.GetElapsedTime(since) < PendingLimit)
+                {
+                    await Task.Delay(PendingRetryDelay, cancellationToken);
                     continue;
                 }
 
@@ -92,6 +114,7 @@ internal sealed class WinRmShell : IAsyncDisposable
             throw new WinRmException(WinRmFailure.Fault, fault.Message ?? $"WinRM refused the request ({fault.Subcode ?? fault.Code ?? "no details"}).")
             {
                 FaultCode = fault.Subcode ?? fault.Code,
+                WsManCode = fault.Code,
                 IsOperationTimeout = fault.IsTimeout,
             };
         }

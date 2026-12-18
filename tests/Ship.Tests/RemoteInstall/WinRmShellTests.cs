@@ -65,6 +65,26 @@ public class WinRmShellTests
     }
 
     [Fact]
+    public async Task After_a_dropped_connection_it_waits_while_WinRM_still_holds_the_lost_Receive()
+    {
+        var winrm = new FakeWinRm(
+            new FakeWinRm.Step(Drop: true),
+            new FakeWinRm.Step(Pending: true),
+            new FakeWinRm.Step(Pending: true),
+            new FakeWinRm.Step(Stdout: "ok\r\n", ExitCode: 0));
+        await using var shell = await WinRmShell.OpenAsync(winrm, Endpoint, TestContext.Current.CancellationToken);
+        shell.PendingRetryDelay = TimeSpan.Zero;
+
+        Assert.Equal(0, await shell.RunAsync("powershell.exe", string.Empty, _ => { }, TestContext.Current.CancellationToken));
+
+        // Without a dropped connection first, the same fault is an error like any other.
+        var unexpected = new FakeWinRm(new FakeWinRm.Step(Pending: true));
+        await using var shell2 = await WinRmShell.OpenAsync(unexpected, Endpoint, TestContext.Current.CancellationToken);
+        var failure = await Assert.ThrowsAsync<WinRmException>(() => shell2.RunAsync("powershell.exe", string.Empty, _ => { }, TestContext.Current.CancellationToken));
+        Assert.Equal("1359", failure.WsManCode);
+    }
+
+    [Fact]
     public async Task Cancelling_terminates_the_command_and_deletes_the_shell()
     {
         var winrm = new FakeWinRm { HoldReceive = new TaskCompletionSource() };

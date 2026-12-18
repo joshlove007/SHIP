@@ -10,6 +10,7 @@
 @inject PortalChannelIdentity Identity
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
+@inject Ship.Portal.RemoteInstall.RemoteInstaller RemoteInstall
 
 <ShipPageTitle Text="Setup" />
 
@@ -74,6 +75,14 @@
                         The broker checks it is talking to this portal by its certificate fingerprint:
                         <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
                     </MudText>
+                </MudPaper>
+            }
+            else if (RemoteInstall.Current is { IsFinished: false })
+            {
+                @* Back after a reload while "Install it for me" runs: show it, with the pairing command it already carries. *@
+                <MudPaper Class="pa-6" Outlined="true">
+                    <MudText Typo="Typo.h6" Class="mb-3">3. Install and pair the broker</MudText>
+                    <RemoteInstallForm Token="" Client="@Client" />
                 </MudPaper>
             }
         }
@@ -186,6 +195,13 @@
         if (!Uri.TryCreate(_channelUrl?.Trim(), UriKind.Absolute, out var url) || url.Scheme != "wss")
         {
             Snackbar.Add("Enter an address that starts with wss://", Severity.Warning);
+            return;
+        }
+
+        // A new pairing command cancels the one a running remote install has already passed to the DC.
+        if (RemoteInstall.Current is { IsFinished: false })
+        {
+            Snackbar.Add("SHIP is installing the broker right now. Wait for it to finish, or cancel it, before creating a new pairing command.", Severity.Warning);
             return;
         }
 

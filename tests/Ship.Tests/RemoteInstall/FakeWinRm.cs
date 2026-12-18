@@ -41,7 +41,8 @@ internal sealed class FakeWinRm : IWinRmTransport
     /// <param name="Drop">The connection drops instead of an answer.</param>
     /// <param name="TimedOut">WinRM's "nothing yet" fault.</param>
     /// <param name="ExitCode">The command finished with this code.</param>
-    public sealed record Step(string? Stdout = null, string? Stderr = null, bool TimedOut = false, int? ExitCode = null, bool Drop = false);
+    /// <param name="Pending">WinRM still holds a Receive whose answer was lost with a dropped connection.</param>
+    public sealed record Step(string? Stdout = null, string? Stderr = null, bool TimedOut = false, int? ExitCode = null, bool Drop = false, bool Pending = false);
 
     public async Task<WinRmReply> SendAsync(string envelope, CancellationToken cancellationToken)
     {
@@ -87,6 +88,11 @@ internal sealed class FakeWinRm : IWinRmTransport
                 if (step.Drop)
                 {
                     throw new WinRmException(WinRmFailure.ConnectionLost, "The connection to the domain controller dropped.");
+                }
+
+                if (step.Pending)
+                {
+                    return Fault("w:InternalError", "1359", "An internal error occurred.");
                 }
 
                 if (step.TimedOut)

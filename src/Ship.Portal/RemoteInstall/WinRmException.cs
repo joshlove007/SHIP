@@ -29,6 +29,9 @@ internal sealed class WinRmException(WinRmFailure failure, string message, Excep
     /// <summary>For <see cref="WinRmFailure.Fault"/>: the WS-Management fault subcode, for example <c>w:TimedOut</c>.</summary>
     public string? FaultCode { get; init; }
 
+    /// <summary>For <see cref="WinRmFailure.Fault"/>: the code in the WSManFault detail, for example <c>5</c> or <c>2150858793</c>.</summary>
+    public string? WsManCode { get; init; }
+
     /// <summary>The fault WinRM answers a Receive with when the command printed nothing in time. Not an error.</summary>
     public bool IsOperationTimeout { get; init; }
 }
