@@ -1,5 +1,3 @@
-using System.Text.Json;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Passwords;
@@ -8,23 +6,17 @@ using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
-public class BrokerOperationHandlerTests
+public class PasswordTests
 {
-    private const string PortalSession = "portal-session-0123456789";
+    private const string PortalSession = TestBroker.PortalSession;
 
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
-    private readonly IBrokerRequestHandler _handler;
+    private IBrokerRequestHandler? _broker;
 
-    public BrokerOperationHandlerTests() => _handler = TestBroker.Create(_directory, _time);
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time);
 
-    private Task<BrokerResponse> SendAsync(string operation, object? payload)
-    {
-        var now = _time.GetUtcNow();
-        var element = payload is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions);
-        return _handler.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), element), TestContext.Current.CancellationToken);
-    }
-
+    private Task<BrokerResponse> SendAsync(string operation, object? payload) => Broker.SendAsync(_time, operation, payload);
     private Task<BrokerResponse> SignInAsync(string username, string password = FakeDirectory.Password, string portalSession = PortalSession) =>
         SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSession));
 
@@ -164,12 +156,10 @@ public class BrokerOperationHandlerTests
     [Fact]
     public async Task Failed_sign_ins_take_at_least_the_minimum_time()
     {
-        var handler = TestBroker.Create(_directory, TimeProvider.System, TimeSpan.FromMilliseconds(300));
-        var now = DateTimeOffset.UtcNow;
-        var payload = JsonSerializer.SerializeToElement(new PasswordSignInRequest("nobody.here", "x", PortalSession), ChannelProtocol.JsonOptions);
+        var broker = TestBroker.Create(_directory, TimeProvider.System, TimeSpan.FromMilliseconds(300));
         var started = System.Diagnostics.Stopwatch.StartNew();
 
-        await handler.HandleAsync(new BrokerRequest(Guid.NewGuid(), BrokerOperations.SignInWithPassword, now, now.AddSeconds(30), payload), TestContext.Current.CancellationToken);
+        await broker.SendAsync(TimeProvider.System, BrokerOperations.SignInWithPassword, new PasswordSignInRequest("nobody.here", "x", PortalSession));
 
         Assert.True(started.Elapsed >= TimeSpan.FromMilliseconds(280), $"took {started.Elapsed}");
     }

@@ -4,7 +4,7 @@ using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
-/// <summary>The admin console's side of the fake directory: a few users to manage and an admin group.</summary>
+// The admin console: a few users to manage and an admin group, with changes recorded per admin.
 internal sealed partial class FakeDirectory : IAdminDirectory
 {
     public const string AdminGroup = "SHIP Admins";
@@ -21,7 +21,6 @@ internal sealed partial class FakeDirectory : IAdminDirectory
     public static readonly AdminUserDetails JoshAsTarget = User(5, "-1105", "Josh Lovelace", "josh.lovelace");
 
     private readonly List<AdminUserDetails> _adminUsers = [Ann, LockedBob, ProtectedDana, Krbtgt, JoshAsTarget];
-
 
     /// <summary>Group name to member SIDs, nested membership already resolved (as the S4U token does on a DC).</summary>
     public Dictionary<string, HashSet<string>> GroupMembers { get; } = new(StringComparer.OrdinalIgnoreCase) { [AdminGroup] = [Josh.Sid] };

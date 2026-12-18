@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
@@ -11,28 +10,26 @@ using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
-public sealed class RecoveryTests : IDisposable
+public class RecoveryTests
 {
-    private const string PortalSession = "portal-session-0123456789";
+    private const string PortalSession = TestBroker.PortalSession;
     private const string NewPassword = "Brand-New-Secret-42";
 
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
     private readonly FakeMailer _mailer = new();
     private readonly FakeLogCollector _logs = new();
-    private readonly ILoggerFactory _loggerFactory;
     private readonly Dictionary<string, string?> _policy = new()
     {
         ["Recovery:Enabled"] = "true",
         ["Recovery:AllowedOus:0"] = "CN=Users,DC=example,DC=test",
     };
 
-    private IBrokerRequestHandler? _handler;
     private TimeSpan _floor = TimeSpan.Zero;
+    private IBrokerRequestHandler? _broker;
 
     public RecoveryTests()
     {
-        _loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(new FakeLoggerProvider(_logs)).SetMinimumLevel(LogLevel.Trace));
         _directory.Add("1200", "domain.admin", "admin@personal.example", adminCount: 1);
         _directory.Add("1201", "nested.admin", "nested@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         _directory.Add("1202", "backup.operator", "backup@personal.example", groups: [FakeDirectory.DomainUsers, "S-1-5-32-551"]);
@@ -54,22 +51,10 @@ public sealed class RecoveryTests : IDisposable
         "switched.off", "Administrator",
     ];
 
-    private IBrokerRequestHandler Handler => _handler ??= TestBroker.Create(_directory, _time, _floor, _policy, services =>
-    {
-        services.AddSingleton<IBrokerMailer>(_mailer);
-        services.AddSingleton(_loggerFactory);
-        services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
-    });
+    private IBrokerRequestHandler Broker => _broker ??=
+        TestBroker.Create(_directory, _time, _floor, _policy, services => services.AddSingleton<IBrokerMailer>(_mailer), _logs);
 
-    public void Dispose() => _loggerFactory.Dispose();
-
-    private Task<BrokerResponse> SendAsync(string operation, object payload)
-    {
-        var now = _time.GetUtcNow();
-        return Handler.HandleAsync(
-            new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions)),
-            TestContext.Current.CancellationToken);
-    }
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
     private Task<BrokerResponse> StartAsync(string username) =>
         SendAsync(RecoveryOperations.Start, new RecoveryStartRequest(username, PortalSession));

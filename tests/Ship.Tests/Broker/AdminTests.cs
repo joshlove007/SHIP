@@ -1,5 +1,3 @@
-using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
@@ -9,47 +7,22 @@ using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
-public class AdminConsoleTests
+public class AdminTests
 {
-    private const string PortalSession = "portal-session-0123456789";
+    private const string PortalSession = TestBroker.PortalSession;
     private const string NewPassword = "Sup3r-Secret-Pass!";
 
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
-    private readonly FakeLogCollector _log = new();
-    private IBrokerRequestHandler _handler;
+    private readonly FakeLogCollector _logs = new();
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private IBrokerRequestHandler? _broker;
 
-    public AdminConsoleTests() => _handler = CreateBroker();
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs);
 
-    private IBrokerRequestHandler CreateBroker(params (string Key, string Value)[] policy)
-    {
-        var settings = new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup };
-        foreach (var (key, value) in policy)
-        {
-            settings[key] = value;
-        }
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
-        return TestBroker.Create(_directory, _time, policy: settings, services: services =>
-        {
-            services.AddSingleton<ILoggerFactory>(new LoggerFactory([new FakeLoggerProvider(_log)]));
-            services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
-        });
-    }
-
-    private Task<BrokerResponse> SendAsync(string operation, object payload)
-    {
-        var now = _time.GetUtcNow();
-        return _handler.HandleAsync(
-            new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions)),
-            TestContext.Current.CancellationToken);
-    }
-
-    private async Task<SessionRequest> SignInAsync()
-    {
-        var response = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession));
-        return new SessionRequest(response.PayloadAs<SignInResult>()!.Ticket, PortalSession);
-    }
-
+    private Task<SessionRequest> SignInAsync() => Broker.SignInAsync(_time);
     private static string Id(AdminUserDetails user) => user.Summary.Id.ToString("D");
 
     private Task<BrokerResponse> ResetAsync(SessionRequest session, AdminUserDetails user, string password = NewPassword) =>
@@ -82,7 +55,7 @@ public class AdminConsoleTests
     [Fact]
     public async Task Without_an_admin_group_the_console_is_off()
     {
-        _handler = CreateBroker(("Admin:Group", ""));
+        _policy["Admin:Group"] = "";
         var session = await SignInAsync();
 
         var capabilities = (await SendAsync(AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
@@ -198,7 +171,7 @@ public class AdminConsoleTests
     [Fact]
     public async Task Actions_on_protected_accounts_need_a_recent_sign_in_within_the_configured_age()
     {
-        _handler = CreateBroker(("Admin:ProtectedActionMaxSignInAge", "00:05:00"));
+        _policy["Admin:ProtectedActionMaxSignInAge"] = "00:05:00";
         var session = await SignInAsync();
         Assert.True((await SetEnabledAsync(session, FakeDirectory.ProtectedDana, false)).Success);
 
@@ -211,7 +184,7 @@ public class AdminConsoleTests
     [Fact]
     public async Task Actions_on_protected_accounts_can_be_turned_off()
     {
-        _handler = CreateBroker(("Admin:AllowProtectedAccounts", "false"));
+        _policy["Admin:AllowProtectedAccounts"] = "false";
         var session = await SignInAsync();
 
         Assert.Equal(AdminErrorCodes.ProtectedAccount, (await ResetAsync(session, FakeDirectory.ProtectedDana)).ErrorCode);
@@ -261,7 +234,7 @@ public class AdminConsoleTests
         await ResetAsync(session, FakeDirectory.Ann);
         await ResetAsync(session, FakeDirectory.Krbtgt);
 
-        var admin = _log.GetSnapshot().Where(record => record.Id.Id is >= 7000 and < 8000).ToList();
+        var admin = _logs.GetSnapshot().Where(record => record.Id.Id is >= 7000 and < 8000).ToList();
         Assert.Collection(admin,
             done =>
             {
@@ -277,7 +250,7 @@ public class AdminConsoleTests
                 Assert.Contains("krbtgt", refused.Message, StringComparison.Ordinal);
                 Assert.Contains("refused", refused.Message, StringComparison.Ordinal);
             });
-        Assert.DoesNotContain(_log.GetSnapshot(), record => record.Message.Contains(NewPassword, StringComparison.Ordinal));
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(NewPassword, StringComparison.Ordinal));
         Assert.DoesNotContain(NewPassword, new AdminPasswordResetRequest(session, "x", NewPassword, true, false).ToString(), StringComparison.Ordinal);
     }
 

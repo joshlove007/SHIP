@@ -7,8 +7,8 @@ namespace Ship.Tests.Broker;
 
 public class SessionTicketTests
 {
-    private const string PortalSession = "portal-session-0123456789";
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private const string PortalSession = TestBroker.PortalSession;
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly EphemeralTicketKey _key = new();
 
     [Fact]

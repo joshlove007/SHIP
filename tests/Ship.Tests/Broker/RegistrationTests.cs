@@ -6,7 +6,7 @@ using Ship.Channel;
 
 namespace Ship.Tests.Broker;
 
-public class RegistrationOperationTests
+public class RegistrationTests
 {
     private const string Ou = "OU=Registered,DC=example,DC=test";
     private const string GoodPassword = "Str0ng-Passw0rd!";
@@ -14,49 +14,37 @@ public class RegistrationOperationTests
     private static readonly RegistrationRequest Ann = new(
         " Ann ", "b.", "Smith", "ann@personal.example", "(555) 123-4567", "123  Pine St", "Springfield", "il", "62701", "us", GoodPassword);
 
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
-
-    private static Dictionary<string, string?> EnabledPolicy(params (string Key, string Value)[] overrides)
+    private readonly Dictionary<string, string?> _policy = new()
     {
-        var policy = new Dictionary<string, string?>
-        {
-            ["Registration:Enabled"] = "true",
-            ["Registration:CreateIn"] = Ou,
-            ["Registration:UpnSuffix"] = "example.test",
-        };
-        foreach (var (key, value) in overrides)
-        {
-            policy[$"Registration:{key}"] = value;
-        }
+        ["Registration:Enabled"] = "true",
+        ["Registration:CreateIn"] = Ou,
+        ["Registration:UpnSuffix"] = "example.test",
+    };
 
-        return policy;
-    }
+    private IBrokerRequestHandler? _broker;
 
-    private IBrokerRequestHandler Broker(Dictionary<string, string?>? policy = null) => TestBroker.Create(_directory, _time, policy: policy ?? EnabledPolicy());
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy);
 
-    private Task<BrokerResponse> SendAsync(IBrokerRequestHandler handler, string operation, object? payload)
-    {
-        var now = _time.GetUtcNow();
-        var element = payload is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions);
-        return handler.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), element), TestContext.Current.CancellationToken);
-    }
+    private Task<BrokerResponse> SendAsync(string operation, object? payload) => Broker.SendAsync(_time, operation, payload);
 
-    private Task<BrokerResponse> RegisterAsync(IBrokerRequestHandler handler, RegistrationRequest request) =>
-        SendAsync(handler, RegistrationOperations.Register, request);
+    private Task<BrokerResponse> RegisterAsync(RegistrationRequest request) => SendAsync(RegistrationOperations.Register, request);
 
     [Fact]
     public async Task Settings_report_registration_off_unless_it_is_enabled_and_configured()
     {
-        var off = await SendAsync(Broker([]), RegistrationOperations.GetSettings, null);
-        var noOu = await SendAsync(Broker(EnabledPolicy(("CreateIn", ""))), RegistrationOperations.GetSettings, null);
-        var on = await SendAsync(Broker(EnabledPolicy(("UpnSuffix", "@Example.TEST"), ("RequireApproval", "true"))), RegistrationOperations.GetSettings, null);
+        async Task<RegistrationSettings?> SettingsWith(Dictionary<string, string?> policy) =>
+            (await TestBroker.Create(_directory, _time, policy: policy).SendAsync(_time, RegistrationOperations.GetSettings, null)).PayloadAs<RegistrationSettings>();
 
-        Assert.Equal(new RegistrationSettings(false, null, false), off.PayloadAs<RegistrationSettings>());
-        Assert.Equal(new RegistrationSettings(false, null, false), noOu.PayloadAs<RegistrationSettings>());
-        Assert.Equal(new RegistrationSettings(true, "example.test", true), on.PayloadAs<RegistrationSettings>());
+        var off = await SettingsWith([]);
+        var noOu = await SettingsWith(new(_policy) { ["Registration:CreateIn"] = "" });
+        var on = await SettingsWith(new(_policy) { ["Registration:UpnSuffix"] = "@Example.TEST", ["Registration:RequireApproval"] = "true" });
+
+        Assert.Equal(new RegistrationSettings(false, null, false), off);
+        Assert.Equal(new RegistrationSettings(false, null, false), noOu);
+        Assert.Equal(new RegistrationSettings(true, "example.test", true), on);
     }
-
     [Theory]
     [InlineData(false, Ou, "example.test")]
     [InlineData(true, "", "example.test")]
@@ -64,9 +52,11 @@ public class RegistrationOperationTests
     [InlineData(true, Ou, "")]
     public async Task Nothing_is_created_when_registration_is_off_or_not_configured(bool enabled, string createIn, string upnSuffix)
     {
-        var policy = EnabledPolicy(("Enabled", enabled.ToString()), ("CreateIn", createIn), ("UpnSuffix", upnSuffix));
+        _policy["Registration:Enabled"] = enabled.ToString();
+        _policy["Registration:CreateIn"] = createIn;
+        _policy["Registration:UpnSuffix"] = upnSuffix;
 
-        var response = await RegisterAsync(Broker(policy), Ann);
+        var response = await RegisterAsync(Ann);
 
         Assert.Equal(RegistrationErrorCodes.Disabled, response.ErrorCode);
         Assert.Empty(_directory.CreateRequests);
@@ -75,7 +65,7 @@ public class RegistrationOperationTests
     [Fact]
     public async Task A_valid_registration_creates_an_enabled_user_with_generated_names_in_the_configured_ou()
     {
-        var response = await RegisterAsync(Broker(), Ann);
+        var response = await RegisterAsync(Ann);
 
         Assert.True(response.Success, response.ErrorMessage);
         Assert.Equal(new RegistrationResult("ann.smith", "ann.smith@example.test", "Ann B. Smith", false), response.PayloadAs<RegistrationResult>());
@@ -99,8 +89,8 @@ public class RegistrationOperationTests
         var josh = Ann with { GivenName = "Josh", Initials = null, Surname = "Lovelace" };
 
         // josh.lovelace is an existing account, josh.lovelace1 a mail address in use, josh.lovelace2 taken during the create.
-        var first = await RegisterAsync(Broker(), josh);
-        var second = await RegisterAsync(Broker(), josh);
+        var first = await RegisterAsync(josh);
+        var second = await RegisterAsync(josh);
 
         Assert.Equal("josh.lovelace3", first.PayloadAs<RegistrationResult>()?.SamAccountName);
         Assert.Equal("josh.lovelace4", second.PayloadAs<RegistrationResult>()?.SamAccountName);
@@ -113,7 +103,9 @@ public class RegistrationOperationTests
     {
         var canadian = Ann with { State = "NY", PostalCode = "k1a0b1", Country = "CA" };
 
-        var response = await RegisterAsync(Broker(EnabledPolicy(("RequireApproval", "true"))), canadian);
+        _policy["Registration:RequireApproval"] = "true";
+
+        var response = await RegisterAsync(canadian);
 
         Assert.True(response.PayloadAs<RegistrationResult>()?.PendingApproval);
         var account = Assert.Single(_directory.Registered.Values);
@@ -146,7 +138,7 @@ public class RegistrationOperationTests
     [MemberData(nameof(InvalidRequests))]
     public async Task Invalid_fields_are_named_and_nothing_is_created(string field, RegistrationRequest request)
     {
-        var response = await RegisterAsync(Broker(), request);
+        var response = await RegisterAsync(request);
 
         Assert.Equal(RegistrationErrorCodes.InvalidFields, response.ErrorCode);
         Assert.Contains(field, response.ErrorMessage, StringComparison.Ordinal);
@@ -167,7 +159,8 @@ public class RegistrationOperationTests
         payload["userAccountControl"] = 66048;
         payload["description"] = "approved";
 
-        var response = await SendAsync(Broker(EnabledPolicy(("RequireApproval", "true"))), RegistrationOperations.Register, payload);
+        _policy["Registration:RequireApproval"] = "true";
+        var response = await SendAsync(RegistrationOperations.Register, payload);
 
         Assert.True(response.Success, response.ErrorMessage);
         var account = Assert.Single(_directory.Registered.Values);
@@ -180,13 +173,13 @@ public class RegistrationOperationTests
     [Fact]
     public async Task Registrations_are_limited_per_hour_across_all_registrants()
     {
-        var broker = Broker(EnabledPolicy(("MaxPerHour", "2")));
+        _policy["Registration:MaxPerHour"] = "2";
 
-        var first = await RegisterAsync(broker, Ann);
-        var second = await RegisterAsync(broker, Ann with { GivenName = "Bea" });
-        var third = await RegisterAsync(broker, Ann with { GivenName = "Cy" });
+        var first = await RegisterAsync(Ann);
+        var second = await RegisterAsync(Ann with { GivenName = "Bea" });
+        var third = await RegisterAsync(Ann with { GivenName = "Cy" });
         _time.Advance(RegistrationThrottle.Window);
-        var later = await RegisterAsync(broker, Ann with { GivenName = "Cy" });
+        var later = await RegisterAsync(Ann with { GivenName = "Cy" });
 
         Assert.True(first.Success && second.Success);
         Assert.Equal(RegistrationErrorCodes.RateLimited, third.ErrorCode);
@@ -197,7 +190,7 @@ public class RegistrationOperationTests
     [Fact]
     public async Task A_password_the_domain_rejects_removes_the_new_account()
     {
-        var response = await RegisterAsync(Broker(), Ann with { Password = "Ann.Smith-2026" });
+        var response = await RegisterAsync(Ann with { Password = "Ann.Smith-2026" });
 
         Assert.Equal(BrokerErrorCodes.PasswordRejected, response.ErrorCode);
         Assert.Empty(_directory.Registered);
@@ -209,7 +202,7 @@ public class RegistrationOperationTests
     {
         _directory.FailEnable = true;
 
-        var response = await RegisterAsync(Broker(), Ann);
+        var response = await RegisterAsync(Ann);
 
         Assert.Equal(BrokerErrorCodes.BrokerError, response.ErrorCode);
         Assert.Empty(_directory.Registered);

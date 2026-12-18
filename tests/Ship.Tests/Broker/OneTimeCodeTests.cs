@@ -9,7 +9,7 @@ public class OneTimeCodeTests
     private const string Purpose = "test";
     private const string Sid = "S-1-5-21-1-2-3-1105";
 
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly OneTimeCodeService _codes;
 
     public OneTimeCodeTests() => _codes = new OneTimeCodeService(_time);

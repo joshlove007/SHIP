@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Profile;
@@ -7,56 +6,20 @@ using Ship.Core.Profile;
 
 namespace Ship.Tests.Broker;
 
-/// <summary>Builds JPEG-shaped bytes: start marker, a JFIF header, a frame header with the given size, a scan and the end marker.</summary>
-internal static class TestJpeg
+public class ProfileTests
 {
-    public static byte[] Create(int width, int height, int totalBytes = 2048, byte frameMarker = 0xC0)
-    {
-        var bytes = new List<byte> { 0xFF, 0xD8 };
-        bytes.AddRange([0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
-        bytes.AddRange([0xFF, frameMarker, 0x00, 0x11, 0x08, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 0x03,
-            0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
-        bytes.AddRange([0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3F, 0x00]);
-        while (bytes.Count < totalBytes - 2)
-        {
-            bytes.Add(0x55);
-        }
+    private const string PortalSession = TestBroker.PortalSession;
 
-        bytes.AddRange([0xFF, 0xD9]);
-        return [.. bytes];
-    }
-
-    public static byte[] Photo(int side = 512) => Create(side, side, 40_000);
-
-    public static byte[] Thumbnail() => Create(96, 96, 4_000);
-}
-
-public class ProfileEditingTests
-{
-    private const string PortalSession = "portal-session-0123456789";
-
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly FakeDirectory _directory = new();
-    private IBrokerRequestHandler _handler;
+    private readonly Dictionary<string, string?> _policy = [];
+    private IBrokerRequestHandler? _broker;
 
-    public ProfileEditingTests() => _handler = TestBroker.Create(_directory, _time);
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy);
 
-    private void UsePolicy(Dictionary<string, string?> policy) => _handler = TestBroker.Create(_directory, _time, policy: policy);
+    private Task<BrokerResponse> SendAsync(string operation, object? payload) => Broker.SendAsync(_time, operation, payload);
 
-    private Task<BrokerResponse> SendAsync(string operation, object? payload)
-    {
-        var now = _time.GetUtcNow();
-        var element = payload is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions);
-        return _handler.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), element), TestContext.Current.CancellationToken);
-    }
-
-    private async Task<SessionRequest> SignInAsync(string username = "josh.lovelace")
-    {
-        var response = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, FakeDirectory.Password, PortalSession));
-        Assert.True(response.Success, response.ErrorMessage);
-        return new SessionRequest(response.PayloadAs<SignInResult>()!.Ticket, PortalSession);
-    }
-
+    private Task<SessionRequest> SignInAsync() => Broker.SignInAsync(_time);
     private async Task<BrokerResponse> UpdateAsync(Dictionary<string, string?> values, SessionRequest? session = null) =>
         await SendAsync(ProfileOperations.Update, new ProfileUpdateRequest(session ?? await SignInAsync(), values));
 
@@ -114,7 +77,8 @@ public class ProfileEditingTests
     [Fact]
     public async Task The_policy_can_narrow_the_editable_attributes_and_unknown_names_in_it_are_ignored()
     {
-        UsePolicy(new() { ["Profile:EditableAttributes:0"] = "mobile", ["Profile:EditableAttributes:1"] = "description" });
+        _policy["Profile:EditableAttributes:0"] = "mobile";
+        _policy["Profile:EditableAttributes:1"] = "description";
         var session = await SignInAsync();
 
         var options = await SendAsync(ProfileOperations.GetOptions, session);
@@ -179,7 +143,7 @@ public class ProfileEditingTests
     [Fact]
     public async Task Without_a_broker_writable_entry_the_users_own_rights_decide()
     {
-        UsePolicy(new() { ["Profile:BrokerWritableAttributes:0"] = "jpegPhoto" });
+        _policy["Profile:BrokerWritableAttributes:0"] = "jpegPhoto";
         _directory.UserWritable.Remove("otherMailbox");
 
         var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example" });
@@ -191,7 +155,7 @@ public class ProfileEditingTests
     [Fact]
     public async Task An_empty_broker_writable_list_turns_the_fallback_off()
     {
-        UsePolicy(new() { ["Profile:BrokerWritableAttributes"] = null });
+        _policy["Profile:BrokerWritableAttributes"] = null;
         _directory.UserWritable.Clear();
 
         var response = await SetPhotoAsync(TestJpeg.Photo(), TestJpeg.Thumbnail());
@@ -203,7 +167,7 @@ public class ProfileEditingTests
     [Fact]
     public async Task In_a_mixed_change_the_broker_writes_only_the_allow_listed_part()
     {
-        UsePolicy(new() { ["Profile:BrokerWritableAttributes:0"] = "otherMailbox" });
+        _policy["Profile:BrokerWritableAttributes:0"] = "otherMailbox";
         _directory.UserWritable.Remove("otherMailbox");
 
         var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example", ["mobile"] = "+1 555 010 0199" });
@@ -217,7 +181,7 @@ public class ProfileEditingTests
     [Fact]
     public async Task In_a_mixed_change_nothing_is_written_when_the_user_may_not_write_the_rest()
     {
-        UsePolicy(new() { ["Profile:BrokerWritableAttributes:0"] = "otherMailbox" });
+        _policy["Profile:BrokerWritableAttributes:0"] = "otherMailbox";
         _directory.UserWritable.Clear();
 
         var response = await UpdateAsync(new() { ["otherMailbox"] = "josh@new.example", ["mobile"] = "+1 555 010 0199" });
@@ -299,7 +263,7 @@ public class ProfileEditingTests
     [Fact]
     public async Task Photo_changes_can_be_turned_off()
     {
-        UsePolicy(new() { ["Profile:PhotoEnabled"] = "false" });
+        _policy["Profile:PhotoEnabled"] = "false";
         var session = await SignInAsync();
 
         var options = await SendAsync(ProfileOperations.GetOptions, session);
