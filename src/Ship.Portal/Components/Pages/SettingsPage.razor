@@ -86,8 +86,17 @@
 
                     @if (details.Problem is { } sectionProblem)
                     {
-                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
-                            These settings couldn't be read, so they're shown at their defaults: @sectionProblem
+                        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.ErrorOutline">
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h3">These settings can't be read from policy.json</MudText>
+                            <MudText Class="mt-1">@sectionProblem</MudText>
+                            <MudText Class="mt-2">
+                                So they can't be changed here, and nothing in policy.json is touched. Fix policy.json on the domain
+                                controller by hand (the fix applies as soon as the file is saved), or reset this section to its defaults.
+                            </MudText>
+                            <MudButton Variant="Variant.Outlined" Color="Color.Error" Class="mt-3" StartIcon="@Icons.Material.Outlined.RestartAlt"
+                                       OnClick="ResetAsync" Disabled="_saving">
+                                @(_saving ? "Resetting…" : "Reset this section to defaults")
+                            </MudButton>
                         </MudAlert>
                     }
 
@@ -108,26 +117,29 @@
                         </MudAlert>
                     }
 
-                    <form @onsubmit="SubmitAsync">
-                        <CascadingValue Value="_state" IsFixed="true">
-                            <MudPaper Class="pa-6" Outlined="true">
-                                <SettingsFields Fields="details.Fields" Values="_draft" />
-                            </MudPaper>
-                        </CascadingValue>
+                    @if (details.CanSave)
+                    {
+                        <form @onsubmit="SubmitAsync">
+                            <CascadingValue Value="_state" IsFixed="true">
+                                <MudPaper Class="pa-6" Outlined="true">
+                                    <SettingsFields Fields="details.Fields" Values="_draft" />
+                                </MudPaper>
+                            </CascadingValue>
 
-                        @if (IsDirty)
-                        {
-                            <div class="ship-settings-savebar" role="region" aria-label="Unsaved changes">
-                                <MudText>You have unsaved changes.</MudText>
-                                <div class="ship-form-actions mt-0">
-                                    <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="_saving">Discard</MudButton>
-                                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
-                                        @(_saving ? "Saving…" : "Save changes")
-                                    </MudButton>
+                            @if (IsDirty)
+                            {
+                                <div class="ship-settings-savebar" role="region" aria-label="Unsaved changes">
+                                    <MudText>You have unsaved changes.</MudText>
+                                    <div class="ship-form-actions mt-0">
+                                        <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="_saving">Discard</MudButton>
+                                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                                            @(_saving ? "Saving…" : "Save changes")
+                                        </MudButton>
+                                    </div>
                                 </div>
-                            </div>
-                        }
-                    </form>
+                            }
+                        </form>
+                    }
 
                     @foreach (var panel in _panels)
                     {
@@ -390,7 +402,7 @@
             return;
         }
 
-        if (Details is not { } details || _draft is null || _original is null || _saving || !IsDirty)
+        if (Details is not { CanSave: true } details || _draft is null || _original is null || _saving || !IsDirty)
         {
             return;
         }
@@ -448,6 +460,66 @@
                     else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
                     {
                         await AskToSignInAgainAsync("Your changes here will be lost, so you can make them again after signing in.");
+                    }
+                    else if (!TryHandleSessionError(result.ErrorCode))
+                    {
+                        Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                    }
+
+                    break;
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>Removes the open section from policy.json, the way out when what's written there can't be read.</summary>
+    private async Task ResetAsync()
+    {
+        if (Details is not { } details || _saving)
+        {
+            return;
+        }
+
+        if (!HasRecentSignIn)
+        {
+            await AskToSignInAgainAsync("Nothing has been reset yet.");
+            return;
+        }
+
+        if (await Dialogs.ShowMessageBoxAsync(
+                $"Reset {details.Title} to defaults?",
+                "Everything written for this section in policy.json is removed, so every setting in it goes back to its default right away. Write-only settings such as passwords are kept. This can't be undone.",
+                yesText: "Reset", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var result = await SettingsApi.ResetAsync(_user, details.Key, details.Version, CancellationToken.None);
+            switch (result.Value)
+            {
+                case { Saved: true, Section: { } saved }:
+                    View = View! with { Details = saved, Problem = null };
+                    _draftFor = null;
+                    await PrepareSectionAsync();
+                    Snackbar.Add("Reset. The defaults apply right away.", Severity.Success);
+                    break;
+                case { Errors: { Count: > 0 } errors }:
+                    Snackbar.Add(string.Join(" ", errors.Select(error => error.Message).Distinct()), Severity.Warning);
+                    break;
+                default:
+                    if (result.ErrorCode == SettingsErrorCodes.Conflict)
+                    {
+                        _conflict = true;
+                    }
+                    else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
+                    {
+                        await AskToSignInAgainAsync("Nothing has been reset yet.");
                     }
                     else if (!TryHandleSessionError(result.ErrorCode))
                     {

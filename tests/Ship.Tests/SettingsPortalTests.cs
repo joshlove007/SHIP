@@ -93,6 +93,25 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task A_section_policy_json_refuses_is_shown_as_an_error_without_a_form()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Recovery:AllowedOu:0"] = "OU=Staff,DC=example,DC=test" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var recovery = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/Recovery", UriKind.Relative), ct));
+        var profile = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/Profile", UriKind.Relative), ct));
+
+        Assert.Contains("These settings can't be read from policy.json", recovery, StringComparison.Ordinal);
+        Assert.Contains("Recovery:AllowedOu", recovery, StringComparison.Ordinal);
+        Assert.Contains("Reset this section to defaults", recovery, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-settings-fields", recovery, StringComparison.Ordinal);
+        Assert.Contains("ship-settings-fields", profile, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reset this section to defaults", profile, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Sign_in_with_Microsoft_shows_what_the_app_registration_needs()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

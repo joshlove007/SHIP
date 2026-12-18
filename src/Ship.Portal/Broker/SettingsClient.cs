@@ -21,6 +21,9 @@ internal sealed class SettingsClient(BrokerClient broker)
             new SettingsUpdateRequest(ShipClaims.ToSessionRequest(user), section, version, values, secrets.Count == 0 ? null : secrets),
             cancellationToken);
 
+    public Task<BrokerResult<SettingsUpdateResult>> ResetAsync(ClaimsPrincipal user, string section, string version, CancellationToken cancellationToken) =>
+        broker.CallAsync<SettingsUpdateResult>(
+            SettingsOperations.Reset, new SettingsResetRequest(ShipClaims.ToSessionRequest(user), section, version), cancellationToken);
     public Task<BrokerResult<SettingsActionResult>> RunActionAsync(ClaimsPrincipal user, string section, string action, string? input, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsActionResult>(
             SettingsOperations.RunAction, new SettingsActionRequest(ShipClaims.ToSessionRequest(user), section, action, input), cancellationToken, ActionTimeout);

@@ -15,6 +15,12 @@ public static class SettingsOperations
     /// <summary><see cref="SettingsUpdateRequest"/> → <see cref="SettingsUpdateResult"/>. Needs a recent sign-in.</summary>
     public const string Update = "settings.update";
 
+    /// <summary>
+    /// <see cref="SettingsResetRequest"/> → <see cref="SettingsUpdateResult"/>: removes a section from policy.json so every
+    /// setting in it is back at its default. Needs a recent sign-in. The way out for a section that can't be read.
+    /// </summary>
+    public const string Reset = "settings.reset";
+
     /// <summary><see cref="SettingsActionRequest"/> → <see cref="SettingsActionResult"/>, for example sending a test email.</summary>
     public const string RunAction = "settings.action";
 
@@ -36,6 +42,12 @@ public static class SettingsErrorCodes
 
     /// <summary>The section has no action with that name.</summary>
     public const string UnknownAction = "settings_unknown_action";
+
+    /// <summary>
+    /// The section's settings in policy.json can't be read, so it can't be saved here (saving would replace what's written
+    /// there with values the admin never saw). Fix policy.json by hand, or reset the section.
+    /// </summary>
+    public const string Unreadable = "settings_unreadable";
 }
 
 /// <summary>What a setting holds, which decides how the portal edits it.</summary>
@@ -117,7 +129,11 @@ public sealed record SettingsSectionSummary(string Key, string Title, string? De
 
 /// <summary>One page of settings with its current values.</summary>
 /// <param name="Version">Identifies the values as read; send it back with a change so the broker can refuse when they changed meanwhile.</param>
-/// <param name="Problem">Why the section's current values couldn't be read, when they couldn't (they are shown as defaults).</param>
+/// <param name="Problem">
+/// Why the section's settings in policy.json can't be read, when they can't. Then <see cref="SettingField.Value"/> is never
+/// set, the section can't be saved (<see cref="SettingsErrorCodes.Unreadable"/>), and it can only be fixed by hand or reset
+/// to its defaults (<see cref="SettingsOperations.Reset"/>).
+/// </param>
 public sealed record SettingsSection(
     string Key,
     string Title,
@@ -126,7 +142,11 @@ public sealed record SettingsSection(
     string Version,
     IReadOnlyList<SettingField> Fields,
     IReadOnlyList<SettingsActionInfo> Actions,
-    string? Problem = null);
+    string? Problem = null)
+{
+    /// <summary>False when the section's settings can't be read (see <see cref="Problem"/>).</summary>
+    public bool CanSave => Problem is null;
+}
 
 /// <summary>One setting: how to show and check it, its default and its current value.</summary>
 public sealed record SettingField
@@ -203,6 +223,10 @@ public sealed record SettingsUpdateRequest(
     public override string ToString() =>
         $"{nameof(SettingsUpdateRequest)} {{ Section = {Section}, Version = {Version}, Secrets = {Secrets?.Count ?? 0} }}";
 }
+
+/// <summary>Payload of <see cref="SettingsOperations.Reset"/>.</summary>
+/// <param name="Version">The <see cref="SettingsSection.Version"/> the admin saw, so a reset of something changed meanwhile is refused.</param>
+public sealed record SettingsResetRequest(SessionRequest Session, string Section, string Version);
 
 /// <summary>A new value for a write-only setting, or null to clear it.</summary>
 public sealed record SettingSecretChange(string Field, string? Value)

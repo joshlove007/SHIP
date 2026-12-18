@@ -146,7 +146,13 @@ You can still edit the file by hand from an elevated editor (only SYSTEM and Adm
 the file if it doesn't exist yet). The broker notices when the file is saved and applies it within a second. If the new
 file can't be used (it isn't valid JSON, or a setting has the wrong type or breaks its rules), the broker keeps the last
 good settings, logs event 8003 with what's wrong, and Settings shows the problem too. Saving a section in Settings writes
-the whole file again (comments in it are not kept, and a password typed into it is removed).
+the whole file again (comments in it are not kept).
+
+A section the broker can't read when the service starts (for example a misspelled setting, or a password typed into the
+file) shows in Settings as an error with the reason, and without its settings: it can't be saved there, because that would
+replace what you wrote with values you never saw, and saving other sections leaves it exactly as it is. Fix it in the file,
+or use **Reset this section to defaults**, which removes the section from the file (write-only settings such as the SMTP
+password are kept; event 8001 records the reset).
 
 How Settings is protected:
 

@@ -320,19 +320,60 @@ public class SettingsTests
     }
 
     [Fact]
-    public async Task A_password_or_an_unknown_name_written_into_policy_json_by_hand_is_dropped_on_save()
+    public async Task A_section_policy_json_refuses_shows_no_values_cant_be_saved_and_keeps_what_was_written()
     {
-        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Mail": { "Host": "mail.example.test", "Password": "oops", "Future": 3 } }""");
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true, "AllowedOu": [ "OU=Staff,DC=example,DC=test" ] } }""");
         var session = await Broker.SignInAsync(_time);
 
-        await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["FromName"] = "SHIP" });
+        var recovery = await SectionAsync(session, "Recovery");
+        var refused = await UpdateAsync(session, "Recovery", new Dictionary<string, object?> { ["Enabled"] = false });
+        var profile = await SaveAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
 
-        // Both names are refused when policy.json is read, so the section can't be read until a save rewrites it.
-        var mail = File(_file)["Mail"]!.AsObject();
-        Assert.False(mail.ContainsKey("Password"));
-        Assert.False(mail.ContainsKey("Future"));
-        Assert.Equal("SHIP", mail["FromName"]!.GetValue<string>());
-        Assert.Equal("SHIP", BrokerPolicy.Read<MailPolicy>(BrokerPolicy.Parse(_file.Read()!), MailPolicy.SectionName).FromName);
+        Assert.False(recovery.CanSave);
+        Assert.Contains("Recovery:AllowedOu", recovery.Problem, StringComparison.Ordinal);
+        Assert.All(recovery.Fields, field => Assert.Null(field.Value));
+        Assert.Equal(SettingsErrorCodes.Unreadable, refused.ErrorCode);
+        Assert.True(profile.Saved);
+        var file = File(_file);
+        Assert.Equal("OU=Staff,DC=example,DC=test", file["Recovery"]!["AllowedOu"]![0]!.GetValue<string>());
+        Assert.True(file["Recovery"]!["Enabled"]!.GetValue<bool>());
+        Assert.False(file["Profile"]!["PhotoEnabled"]!.GetValue<bool>());
+        Assert.False((await SectionAsync(session, "Recovery")).CanSave);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8002 && record.Message.Contains("Recovery", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Resetting_a_section_policy_json_refuses_removes_it_and_makes_it_editable_again()
+    {
+        // A password typed into the file and an unknown name both make the section unreadable.
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Mail": { "Host": "mail.example.test", "Password": "oops", "Future": 3 } }""");
+        var session = await Broker.SignInAsync(_time);
+        var mail = await SectionAsync(session, "Mail");
+
+        var stale = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Mail", "older"));
+        var reset = (await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Mail", mail.Version))).PayloadAs<SettingsUpdateResult>()!;
+
+        Assert.False(mail.CanSave);
+        Assert.Equal(SettingsErrorCodes.Conflict, stale.ErrorCode);
+        Assert.True(reset.Saved);
+        Assert.True(reset.Section!.CanSave);
+        Assert.False(File(_file).ContainsKey("Mail"));
+        Assert.Equal("SHIP Admins", File(_file)["Admin"]!["Group"]!.GetValue<string>());
+        Assert.True((await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["FromName"] = "SHIP" })).Saved);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8001 && record.Message.Contains("reset to defaults", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Resetting_the_admin_section_cant_lock_the_admin_out()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var admin = await SectionAsync(session, "Admin");
+
+        var result = (await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Admin", admin.Version))).PayloadAs<SettingsUpdateResult>()!;
+
+        Assert.False(result.Saved);
+        Assert.NotEmpty(result.Errors);
+        Assert.Equal("SHIP Admins", File(_file)["Admin"]!["Group"]!.GetValue<string>());
     }
 
     [Fact]

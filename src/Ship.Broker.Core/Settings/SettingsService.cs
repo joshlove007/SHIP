@@ -123,12 +123,9 @@ public sealed partial class SettingsService : IDisposable
         try
         {
             ReloadLocked();
-            if (_document.IsUnreadable)
+            if (Unreadable(request, admin, section) is { } unreadable)
             {
-                // Saving now would replace the whole file with this one section.
-                RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} can't be read");
-                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
-                    $"{BrokerPolicy.FileName} can't be read, so nothing can be saved here until it's fixed by hand: {_document.Problem}");
+                return unreadable;
             }
 
             var document = _document.Snapshot();
@@ -217,6 +214,83 @@ public sealed partial class SettingsService : IDisposable
             if (changes.Length > 0)
             {
                 LogChanged(_logger, name, section.Name, changes);
+            }
+
+            return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Removes a section from policy.json, so every setting in it is back at its default (secrets stay as they are). The
+    /// admin's recent sign-in has already been checked. The defaults go through the same checks a save does, so for example
+    /// the admin group can't be reset away.
+    /// </summary>
+    public async Task<BrokerResponse> ResetAsync(BrokerRequest request, AdminSession admin, SettingsResetRequest input, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(input);
+        if (Find(input.Section) is not { } section)
+        {
+            return BrokerResponse.Fail(request.Id, SettingsErrorCodes.UnknownSection, "This broker doesn't have that settings section. Reload the page.");
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ReloadLocked();
+            if (_document.IsUnreadable || Unusable(_document.Configuration) is not null)
+            {
+                // The file as a whole is the problem; writing it from here would drop every other section.
+                RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} can't be read as a whole");
+                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Unreadable,
+                    $"{BrokerPolicy.FileName} can't be read as a whole, so it has to be fixed by hand: {_document.Problem ?? Unusable(_document.Configuration)}");
+            }
+
+            var document = _document.Snapshot();
+            var key = PolicyJson.FindKey(document, section.Name);
+            var stored = key is null ? null : document[key];
+            if (!string.Equals(PolicyJson.Version(stored), input.Version, StringComparison.Ordinal))
+            {
+                RecordRefusal(admin, section.Name, "the settings changed after the admin read them");
+                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
+                    "Someone else changed these settings after you opened them (here or in policy.json). Reload to see their changes, then try again.");
+            }
+
+            var before = BindOrDefault(section, out _);
+            var defaults = Activator.CreateInstance(section.PolicyType)!;
+            var errors = SettingValidation.Validate(section.Settings, defaults);
+            if (errors.Count == 0)
+            {
+                foreach (var check in _checks)
+                {
+                    errors.AddRange(await check.CheckAsync(new SettingsChange(section.Name, defaults, admin) { Previous = before }, cancellationToken));
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                RecordRefusal(admin, section.Name, "reset to defaults not valid: " + string.Join(", ", errors.Select(error => error.Field.Length == 0 ? section.Name : error.Field).Distinct()));
+                return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(null, errors));
+            }
+
+            if (key is not null)
+            {
+                document.Remove(key);
+                if (Problems(document, section) is { Count: > 0 } problems)
+                {
+                    throw new InvalidOperationException($"The {section.Name} defaults wouldn't read back: {string.Join(" ", problems)}");
+                }
+
+                var text = PolicyJson.Serialize(document);
+                _document.File.Write(text);
+                _document.Apply(document, text);
+                _reportedProblem = null;
+                LogChanged(_logger, admin.Account.SamAccountName, section.Name, "reset to defaults");
             }
 
             return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(DescribeSection(section, _document.Snapshot()), []));
@@ -354,6 +428,20 @@ public sealed partial class SettingsService : IDisposable
         return problems;
     }
 
+    // A section that can't be read is never saved: the admin was shown no values, and saving would replace what's written.
+    private BrokerResponse? Unreadable(BrokerRequest request, AdminSession admin, Section section)
+    {
+        BindOrDefault(section, out var problem);
+        if (problem is null)
+        {
+            return null;
+        }
+
+        RecordRefusal(admin, section.Name, "its settings in " + BrokerPolicy.FileName + " can't be read");
+        return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Unreadable,
+            $"These settings can't be saved here because what's in {BrokerPolicy.FileName} can't be read: {problem} Fix {BrokerPolicy.FileName} by hand, or reset this section to its defaults.");
+    }
+
     private IEnumerable<Section> Visible() =>
         _sections.Where(section => section.Attribute is not null).OrderBy(section => section.Attribute!.Order).ThenBy(section => section.Attribute!.Title, StringComparer.Ordinal);
 
@@ -402,7 +490,8 @@ public sealed partial class SettingsService : IDisposable
             section.Attribute.Description,
             section.Attribute.Order,
             PolicyJson.Version(key is null ? null : document[key]),
-            [.. section.Settings.Select(setting => ToField(section.Name, setting, policy, defaults))],
+            // A section that can't be read shows no values at all, rather than defaults that look like what's in force.
+            [.. section.Settings.Select(setting => ToField(section.Name, setting, problem is null ? policy : null, defaults))],
             [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
             problem);
     }

@@ -134,10 +134,10 @@ in memory for the install only, and:
 Admins change both kinds of settings in the portal's Settings area, but they flow differently:
 
 `
- Settings page ── settings.get / settings.update ──> broker: admin check, recent sign-in, validation
-      │                                                 │  writes policy.json (atomic, folder ACL kept)
-      │                                                 ▼  audit event (8000s), applies at once (IOptionsMonitor)
-      │                                              features read the new values on their next request
+ Settings page ── settings.get / settings.update / settings.reset ──> broker: admin check, recent sign-in, validation
+      │                                                                  │  writes policy.json (atomic, folder ACL kept)
+      │                                                                  ▼  audit event (8000s), applies at once (IOptionsMonitor)
+      │                                                               features read the new values on their next request
       └── General: branding.json in /config, after the broker confirms the admin (admin.capabilities)
 `
 

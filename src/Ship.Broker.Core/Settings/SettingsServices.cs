@@ -15,6 +15,7 @@ internal static class SettingsServices
         services.AddSingleton<SettingsService>();
         services.AddSingleton<IBrokerOperation, SettingsGetOperation>();
         services.AddSingleton<IBrokerOperation, SettingsUpdateOperation>();
+        services.AddSingleton<IBrokerOperation, SettingsResetOperation>();
         services.AddSingleton<IBrokerOperation, SettingsActionOperation>();
         services.AddSingleton<IBrokerOperation, SettingsDirectorySearchOperation>();
         return services;
