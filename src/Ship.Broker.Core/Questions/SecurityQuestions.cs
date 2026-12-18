@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -16,10 +17,10 @@ public sealed partial class SecurityQuestions(
     IAnswerPepper pepper,
     IOptionsMonitor<SecurityQuestionsPolicy> policy,
     BrokerOperationOptions options,
-    ILogger<SecurityQuestions> logger)
+    ILogger<SecurityQuestions> logger) : IDisposable
 {
-    // Hashing for decoy work only needs to cost the same, not to be secret, so it never depends on the real pepper.
-    private static readonly IAnswerPepper DecoyPepper = new EphemeralAnswerPepper();
+    // How much slower than measured a check may run before its failure answer is late: other work on the DC, a cold cache.
+    private const double CalibrationMargin = 1.5;
 
     // Only for decoys, after the admin's questions and SHIP's defaults: together there are always more than the most
     // questions recovery can ask (QuestionsToAsk is at most 10), so a decoy set is never shorter than a real one.
@@ -34,6 +35,8 @@ public sealed partial class SecurityQuestions(
     private readonly Lock _gate = new();
     private byte[]? _selectionKey;
     private long _workSpent;
+    private readonly Lazy<TimeSpan> _measuredPerMillion = new(MeasurePerMillion);
+    private readonly SemaphoreSlim _checkSlots = new(Math.Max(1, options.MaxConcurrentAnswerChecks), Math.Max(1, options.MaxConcurrentAnswerChecks));
 
     public SecurityQuestionsPolicy Policy => policy.CurrentValue;
 
@@ -95,8 +98,19 @@ public sealed partial class SecurityQuestions(
     /// </summary>
     public long CheckBudget => (long)Policy.EffectiveQuestionsToAsk * options.MaxAnswerCost;
 
-    /// <summary>Work spent checking answers and on decoys, for tests.</summary>
+    /// <summary>
+    /// How long checking <see cref="CheckBudget"/> takes on this machine (measured once, with a margin, unless
+    /// <see cref="BrokerOperationOptions.AnswerCheckTimePerMillionIterations"/> says). Every failed recovery answer check is
+    /// answered no sooner than this after it started, so the time never tells whose answers were checked, and refusals
+    /// don't hash anything to get there.
+    /// </summary>
+    public TimeSpan CheckBudgetTime => WorkTime(CheckBudget);
+
+    /// <summary>Work spent checking answers, for tests.</summary>
     internal long WorkSpent => Interlocked.Read(ref _workSpent);
+
+    /// <summary>The slots for checking answers, for tests.</summary>
+    internal SemaphoreSlim CheckSlots => _checkSlots;
 
     /// <summary>
     /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
@@ -130,6 +144,31 @@ public sealed partial class SecurityQuestions(
     }
 
     /// <summary>
+    /// <see cref="CountCorrect"/> in one of <see cref="BrokerOperationOptions.MaxConcurrentAnswerChecks"/> slots, so a flood of
+    /// answers can't keep the DC's processors busy. Null, without checking anything, when no slot frees up early enough for
+    /// the check to finish within <paramref name="available"/>.
+    /// </summary>
+    public async Task<int?> TryCountCorrectAsync(
+        IReadOnlyList<StoredResponse> asked, IReadOnlyDictionary<string, string> answers, TimeSpan available, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+        var wait = available - WorkTime(asked.Sum(response => response.Answer.Cost));
+        if (!await _checkSlots.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, cancellationToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            return CountCorrect(asked, answers);
+        }
+        finally
+        {
+            _checkSlots.Release();
+        }
+    }
+
+    /// <summary>
     /// How many of the <paramref name="asked"/> questions were answered right. Every answer is checked, even after a wrong
     /// one, so the time taken doesn't say which was wrong. <paramref name="answers"/> are keyed by
     /// <see cref="SecurityQuestionsPolicy.QuestionText"/>.
@@ -153,28 +192,29 @@ public sealed partial class SecurityQuestions(
         return correct;
     }
 
-    /// <summary>
-    /// Tops a failed recovery answer check up to <see cref="CheckBudget"/>: the rest after checking <paramref name="checkedAnswers"/>,
-    /// or all of it when nothing was checked (unknown or ineligible account, answers paused). Every failure then costs the same,
-    /// even when the account's stored answers are expensive to check.
-    /// </summary>
-    public void SpendRestOfBudget(IReadOnlyList<StoredResponse>? checkedAnswers)
+    public void Dispose() => _checkSlots.Dispose();
+
+    private TimeSpan WorkTime(long units)
     {
-        var spent = checkedAnswers?.Sum(response => response.Answer.Cost) ?? 0;
-        SpendDecoyWork(CheckBudget - spent);
+        var perMillion = options.AnswerCheckTimePerMillionIterations ?? _measuredPerMillion.Value;
+        return TimeSpan.FromTicks((long)Math.Ceiling(perMillion.Ticks * (units / 1_000_000.0)));
     }
 
-    /// <summary>Hashes <paramref name="units"/> PBKDF2-SHA512 iterations (<see cref="StoredAnswer.Cost"/>'s unit) for nothing.</summary>
-    public void SpendDecoyWork(long units)
+    // The slowest of a few short runs of the hash StoredAnswer.Cost counts in, scaled to a million iterations, plus a margin.
+    private static TimeSpan MeasurePerMillion()
     {
+        const int iterations = 20_000;
         var salt = new byte[ShipResponseSet.SaltBytes];
-        while (units > 0)
+        var slowest = TimeSpan.Zero;
+        for (var run = 0; run < 3; run++)
         {
-            var iterations = (int)Math.Min(units, Math.Max(1, options.MaxAnswerCost));
-            _ = ShipResponseSet.Hash("decoy", salt, iterations, DecoyPepper);
-            Interlocked.Add(ref _workSpent, iterations);
-            units -= iterations;
+            var started = Stopwatch.GetTimestamp();
+            _ = Rfc2898DeriveBytes.Pbkdf2("calibration"u8, salt, iterations, HashAlgorithmName.SHA512, 64);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            slowest = elapsed > slowest ? elapsed : slowest;
         }
+
+        return slowest * (1_000_000.0 / iterations) * CalibrationMargin;
     }
 
     /// <summary>The value to store for these answers, in SHIP's format. The answers must already have passed the policy.</summary>

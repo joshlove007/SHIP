@@ -48,14 +48,22 @@ public sealed partial class RecoveryCoordinator(
     public DateTimeOffset UtcNow() => timeProvider.GetUtcNow();
 
     /// <summary>Waits until <see cref="BrokerOperationOptions.MinimumFailureDuration"/> has passed since <paramref name="started"/>.</summary>
-    public async Task HoldUntilFloorAsync(long started, CancellationToken cancellationToken)
+    public Task HoldUntilFloorAsync(long started, CancellationToken cancellationToken) =>
+        HoldUntilFloorAsync(started, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Waits until the floor, or <paramref name="atLeast"/> if that's longer, has passed since <paramref name="started"/>.</summary>
+    public async Task HoldUntilFloorAsync(long started, TimeSpan atLeast, CancellationToken cancellationToken)
     {
-        var remaining = options.MinimumFailureDuration - timeProvider.GetElapsedTime(started);
+        var remaining = TimeLeft(started, atLeast);
         if (remaining > TimeSpan.Zero)
         {
             await Task.Delay(remaining, timeProvider, cancellationToken);
         }
     }
+
+    /// <summary>How long until the floor (or <paramref name="atLeast"/>, if longer) has passed since <paramref name="started"/>.</summary>
+    public TimeSpan TimeLeft(long started, TimeSpan atLeast) =>
+        (atLeast > options.MinimumFailureDuration ? atLeast : options.MinimumFailureDuration) - timeProvider.GetElapsedTime(started);
 
     /// <summary>
     /// Sends in the background, so how long the mail server takes never shows in the broker's answer (that would tell

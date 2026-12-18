@@ -440,9 +440,15 @@ exactly like PWM: the answer is trimmed and, for case-insensitive sets, lower-ca
 iterations, 192/128/64 bytes, base64), the older `SHA512_SALT`, `SHA256_SALT`, `SHA1_SALT`, `SHA1` and `MD5` digests, and
 plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again.
 So can users whose answers take more work to check than 1,500,000 PBKDF2-SHA512 iterations (PWM's `PBKDF2_SHA512` at
-500,000 `hashcount` is the most; SHA-256 and SHA-1 count four iterations per `hashcount`): every failed recovery answer
-check does exactly `QuestionsToAsk` times that much work, whatever the account, so how long it takes can't tell an
-account that may use questions from one that can't. PWM's
+500,000 `hashcount` is the most; SHA-256 and SHA-1 count four iterations per `hashcount`).
+
+**Timing and load.** The first time it's needed, the broker measures how long that hash takes on the DC. Every failed recovery answer
+(unknown or ineligible account, answers paused, wrong answers) is then answered no sooner than checking `QuestionsToAsk`
+answers of the most allowed cost would take there (with a margin), or the usual 3.5 seconds if that's longer, so the time
+never tells an account that may use questions from one that can't. Refusals hash nothing; they just wait. Real answers
+are checked in at most half as many slots as the DC has processors; when none frees up in time, the answers get the same
+refusal at the same time and the try doesn't count against the account, so a flood of requests can neither keep the DC's
+processors busy nor lock real users out. PWM's
 own "required" and "random" rules are replaced by `QuestionsToAsk` and the profile's `CorrectAnswersRequired`.
 
 **Better than PWM.** SHIP never writes PWM's format. It writes `ship1#` followed by the questions in clear and, for each

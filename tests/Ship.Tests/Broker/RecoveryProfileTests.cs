@@ -53,12 +53,13 @@ public class RecoveryProfileTests
     }
 
     private SecurityQuestions? _questions;
+    private Action<Ship.Broker.Core.Operations.BrokerOperationOptions>? _options;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, _floor, _policy, services =>
     {
         services.AddSingleton<IBrokerMailer>(_mailer);
         services.AddSingleton(_answerPepper ?? _pepper);
-    }, _logs, built: provider => _questions = provider.GetRequiredService<SecurityQuestions>());
+    }, _logs, built: provider => _questions = provider.GetRequiredService<SecurityQuestions>(), options: _options);
 
     private void Seed(string sam) =>
         _directory.Responses[_directory.Named(sam).Sid] =
@@ -554,14 +555,17 @@ public class RecoveryProfileTests
     }
 
     [Theory]
-    [InlineData("nobody.here")]
-    [InlineData("no.answers")]
-    [InlineData("switched.off")]
-    [InlineData("josh.lovelace")]
-    [InlineData("expensive")]
-    public async Task Every_refused_answer_check_does_the_same_work_whatever_the_account(string username)
+    [InlineData("nobody.here", 0)]
+    [InlineData("no.answers", 0)]
+    [InlineData("switched.off", 0)]
+    [InlineData("expensive", 0)]
+    [InlineData("paused", 0)]
+    [InlineData("josh.lovelace", 2 * TestBroker.AnswerHashIterations)]
+    public async Task Every_failed_answer_check_waits_as_long_as_the_costliest_check_and_only_real_answers_are_hashed(string username, long hashed)
     {
         QuestionsOnly();
+        // Checking 2 answers of the most allowed cost (2 x 5000 iterations) takes 1 s at this speed.
+        _options = options => options.AnswerCheckTimePerMillionIterations = TimeSpan.FromSeconds(100);
         // Answers costing more to check than allowed (3 x 2000 > 5000) aren't used, so this account has none usable.
         var expensive = _directory.Add("1220", "expensive", "expensive@personal.example");
         _directory.Responses[expensive.Sid] =
@@ -569,14 +573,52 @@ public class RecoveryProfileTests
             "<response adminDefined=\"false\"><challenge>One?</challenge><answer format=\"PBKDF2_SHA512\" hashcount=\"2000\" salt=\"abc\">AAAA</answer></response>" +
             "<response adminDefined=\"false\"><challenge>Two?</challenge><answer format=\"PBKDF2_SHA512\" hashcount=\"2000\" salt=\"abc\">AAAA</answer></response>" +
             "</ResponseSet>";
+        if (username == "paused")
+        {
+            _policy["SecurityQuestions:MaxWrongAnswers"] = "1";
+            username = "josh.lovelace";
+            var first = AnswerAsync(username, await QuestionsAsync(username), _ => "certainly wrong");
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await first.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        }
+
         var asked = await QuestionsAsync(username);
         var before = _questions!.WorkSpent;
 
-        var answered = await AnswerAsync(username, asked, _ => "certainly wrong");
+        var answered = AnswerAsync(username, asked, _ => "certainly wrong");
+        Assert.False(answered.IsCompleted);
+        _time.Advance(TimeSpan.FromSeconds(1) - TimeSpan.FromMilliseconds(1));
+        Assert.False(answered.IsCompleted);
+        _time.Advance(TimeSpan.FromMilliseconds(1));
 
-        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
-        Assert.Equal(2L * TestBroker.MaxAnswerCost, _questions.WorkSpent - before);
-        Assert.Equal(2L * TestBroker.MaxAnswerCost, _questions.CheckBudget);
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await answered.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Equal(hashed, _questions.WorkSpent - before);
+    }
+
+    [Fact]
+    public async Task Answers_the_broker_has_no_slot_to_check_are_refused_without_counting_as_wrong()
+    {
+        QuestionsOnly();
+        _policy["SecurityQuestions:MaxWrongAnswers"] = "1";
+        _options = options => options.MaxConcurrentAnswerChecks = 1;
+        var asked = await QuestionsAsync("josh.lovelace");
+        var before = _questions!.WorkSpent;
+
+        _questions.CheckSlots.Wait(TestContext.Current.CancellationToken);
+        BrokerResponse busy;
+        try
+        {
+            busy = await AnswerAsync("josh.lovelace", asked);
+        }
+        finally
+        {
+            _questions.CheckSlots.Release();
+        }
+
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, busy.ErrorCode);
+        Assert.Equal(0, _questions.WorkSpent - before);
+        // Not a wrong try: with one allowed, the right answers still work.
+        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", asked)).ResetToken);
     }
 
     [Fact]

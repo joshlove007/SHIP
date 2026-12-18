@@ -59,6 +59,18 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
         }
     }
 
+    /// <summary>Gives back a reserved try that was never checked (the broker was too busy), so it doesn't count as wrong.</summary>
+    public void Release(string sid)
+    {
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(sid, out var entry) && entry.LockedUntil is null && entry.Count > 0)
+            {
+                _entries[sid] = entry with { Count = entry.Count - 1 };
+            }
+        }
+    }
+
     /// <summary>Forgets the count after correct answers (or new ones).</summary>
     public void Reset(string sid)
     {

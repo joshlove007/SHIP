@@ -36,6 +36,7 @@ internal static class TestBroker
     /// <param name="policyFile">The policy as a file Settings saves to and a test can edit by hand; replaces <paramref name="policy"/>.</param>
     /// <param name="policies">Extra policy sections, bound from the broker's live policy (for example a test class for Settings).</param>
     /// <param name="built">Sees the broker's services once they're built, for tests that look inside.</param>
+    /// <param name="options">Changes the broker's operation options after the test defaults.</param>
     public static IBrokerRequestHandler Create(
         IAccountDirectory directory,
         TimeProvider timeProvider,
@@ -45,7 +46,8 @@ internal static class TestBroker
         FakeLogCollector? logs = null,
         IPolicyFile? policyFile = null,
         Action<IServiceCollection, IConfiguration>? policies = null,
-        Action<IServiceProvider>? built = null)
+        Action<IServiceProvider>? built = null,
+        Action<Ship.Broker.Core.Operations.BrokerOperationOptions>? options = null)
     {
         var collection = new ServiceCollection();
         collection.AddSingleton(timeProvider);
@@ -67,11 +69,14 @@ internal static class TestBroker
         }
 
         services?.Invoke(collection);
-        void Configure(Ship.Broker.Core.Operations.BrokerOperationOptions options)
+        void Configure(Ship.Broker.Core.Operations.BrokerOperationOptions defaults)
         {
-            options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
-            options.AnswerHashIterations = AnswerHashIterations;
-            options.MaxAnswerCost = MaxAnswerCost;
+            defaults.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
+            defaults.AnswerHashIterations = AnswerHashIterations;
+            defaults.MaxAnswerCost = MaxAnswerCost;
+            // No measuring: failed answer checks wait only for the floor, on the test's clock.
+            defaults.AnswerCheckTimePerMillionIterations = TimeSpan.Zero;
+            options?.Invoke(defaults);
         }
 
         if (policyFile is null)
