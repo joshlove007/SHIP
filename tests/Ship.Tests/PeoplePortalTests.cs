@@ -252,7 +252,12 @@ public class PeoplePortalTests
 
     [Theory]
     [InlineData("+1 (555) 010-4", "tel:+15550104")]
-    [InlineData("555 0100 ext. 12", "tel:555010012")]
+    [InlineData("555 0100 ext. 12", "tel:5550100;ext=12")]
+    [InlineData("+1 555 0100 extension 12", "tel:+15550100;ext=12")]
+    [InlineData("555-0100 x12", "tel:5550100;ext=12")]
+    [InlineData("555.0100 #12", "tel:5550100;ext=12")]
+    [InlineData("555 0100, Ext: 12", "tel:5550100;ext=12")]
+    [InlineData("555 0100 ask for Bob", null)]
     [InlineData("javascript:alert(1)", null)]
     [InlineData("12", null)]
     [InlineData("1+555", null)]
