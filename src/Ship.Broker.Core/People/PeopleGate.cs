@@ -31,6 +31,7 @@ public sealed partial class PeopleGate(
         }
 
         var groups = new List<string>();
+        var primaryGroupIds = new List<int>();
         foreach (var group in current.ExcludeGroups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()))
         {
             if (await directory.FindGroupAsync(account, group, cancellationToken) is not { } dn)
@@ -40,10 +41,20 @@ public sealed partial class PeopleGate(
                     "People search isn't available right now. An administrator needs to check its settings."));
             }
 
+            // AD leaves the primary group (Domain Users, usually) out of memberOf, so the in-chain filter alone would still
+            // show those members. If that can't be worked out, refuse rather than show them.
+            if (await directory.FindPrimaryGroupIdsAsync(account, dn, cancellationToken) is not { } ids)
+            {
+                LogPrimaryGroupsUnknown(logger, group, account.SamAccountName);
+                return (null, BrokerResponse.Fail(request.Id, PeopleErrorCodes.Misconfigured,
+                    "People search isn't available right now. An administrator needs to check its settings."));
+            }
+
             groups.Add(dn);
+            primaryGroupIds.AddRange(ids);
         }
 
-        return (new PeopleSession(account, new PeopleScope(current, groups)), null);
+        return (new PeopleSession(account, new PeopleScope(current, groups, primaryGroupIds)), null);
     }
 
     [LoggerMessage(EventId = 9003, Level = LogLevel.Warning, Message = "People search refused for {Account} ({Operation}): {Reason}.")]
@@ -52,4 +63,8 @@ public sealed partial class PeopleGate(
     [LoggerMessage(EventId = 9004, Level = LogLevel.Warning,
         Message = "The group '{Group}' in the People ExcludeGroups policy wasn't found (or {Account} can't read it), so people search was refused rather than show its members.")]
     private static partial void LogExcludedGroupMissing(ILogger logger, string group, string account);
+
+    [LoggerMessage(EventId = 9006, Level = LogLevel.Warning,
+        Message = "People search refused for {Account}: it couldn't work out which primary groups put accounts in the excluded group '{Group}' (a group's SID can't be read, or too many groups are nested in it).")]
+    private static partial void LogPrimaryGroupsUnknown(ILogger logger, string group, string account);
 }

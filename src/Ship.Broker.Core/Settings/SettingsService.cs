@@ -496,8 +496,7 @@ public sealed partial class SettingsService : IDisposable
                 continue;
             }
 
-            problems.AddRange(SettingValidation.Validate(section.Settings, policy)
-                .Select(error => $"{section.Name}{(error.Field.Length == 0 ? string.Empty : ":" + error.Field)}: {error.Message}"));
+            problems.AddRange(SettingValidation.Describe(section.Name, SettingValidation.Validate(section.Settings, policy)));
         }
 
         return problems;
@@ -581,7 +580,10 @@ public sealed partial class SettingsService : IDisposable
     private string? Unusable(IConfiguration configuration) =>
         BrokerPolicy.Unusable(configuration, _sections.Select(section => section.Name));
 
-    /// <summary>The section as it applies now; when it can't be read, its defaults (and why).</summary>
+    /// <summary>
+    /// The section as it applies now; when it can't be read, or breaks its rules (only possible for what the service started
+    /// with: reloads and saves never apply such values), its defaults and why. Its features refuse it the same way.
+    /// </summary>
     private object BindOrDefault(Section section, out string? problem)
     {
         problem = Unusable(_document.Configuration);
@@ -592,7 +594,9 @@ public sealed partial class SettingsService : IDisposable
 
         try
         {
-            return Bind(section, _document.Configuration);
+            var policy = Bind(section, _document.Configuration);
+            problem = SettingValidation.Problem(section.Name, section.Settings, policy);
+            return problem is null ? policy : Activator.CreateInstance(section.PolicyType)!;
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or TargetInvocationException)
         {

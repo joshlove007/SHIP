@@ -77,7 +77,7 @@ public sealed partial class QuestionsSaveOperation(
         var answersSeen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < answers.Count; i++)
         {
-            var question = AnswerText.Normalize(answers[i].Question, caseInsensitive: false);
+            var question = SecurityQuestionsPolicy.QuestionText(answers[i].Question);
             var fromPool = pool.Any(known => string.Equals(known, question, StringComparison.OrdinalIgnoreCase));
             if (!fromPool && !policy.AllowCustomQuestions)
             {
@@ -119,7 +119,7 @@ public sealed partial class QuestionsSaveOperation(
         var pool = policy.Pool;
         return [.. answers.Select(answer =>
         {
-            var question = AnswerText.Normalize(answer.Question, caseInsensitive: false);
+            var question = SecurityQuestionsPolicy.QuestionText(answer.Question);
             var known = pool.FirstOrDefault(text => string.Equals(text, question, StringComparison.OrdinalIgnoreCase));
             return (known ?? question, known is not null, answer.Answer);
         })];

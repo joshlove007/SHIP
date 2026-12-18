@@ -21,11 +21,20 @@ internal sealed partial class LdapDirectory : IRegistrationDirectory
             var sam = LdapFilter.Escape(names.SamAccountName);
             var upn = LdapFilter.Escape(names.UserPrincipalName);
             var mail = LdapFilter.Escape(names.Mail);
-            // A principal name of login@<any suffix lookups drop> counts too: otherwise "login@suffix" would match two accounts.
-            var principalsOfLogin = string.Concat((await UpnSuffixesAsync(session, cancellationToken)).Select(suffix => $"({PrincipalAttribute}={sam}@{LdapFilter.Escape(suffix)})"));
+            // Every account also answers to login@<any suffix the directory knows as its own> at sign-in, so the new login name
+            // must not equal another account's principal name at one of them, and a new principal name at one of them must
+            // not have another account's login name before the @.
+            var suffixes = await UpnSuffixesAsync(session, cancellationToken);
+            var terms = string.Concat(suffixes.Select(suffix => $"({PrincipalAttribute}={sam}@{LdapFilter.Escape(suffix)})"));
+            var at = names.UserPrincipalName.LastIndexOf('@');
+            if (at > 0 && suffixes.Contains(names.UserPrincipalName[(at + 1)..], StringComparer.OrdinalIgnoreCase))
+            {
+                terms += $"({LoginAttribute}={LdapFilter.Escape(names.UserPrincipalName[..at])})";
+            }
+
             var filter = _ad
-                ? $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}){principalsOfLogin})"
-                : $"(|(uid={sam})(mail={upn})(mail={mail}){principalsOfLogin})";
+                ? $"(|(sAMAccountName={sam})(userPrincipalName={upn})(mail={mail})(proxyAddresses=smtp:{mail}){terms})"
+                : $"(|(uid={sam})(mail={upn})(mail={mail}){terms})";
             if ((await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, ["cn"], 1, cancellationToken)).Count > 0)
             {
                 return true;

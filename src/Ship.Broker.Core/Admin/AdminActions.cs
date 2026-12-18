@@ -126,7 +126,8 @@ public sealed partial class AdminActions(
         }
 
         user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
-        if (authenticators.Policy.Enabled)
+        // Extras on the details page: an Authenticator or SecurityQuestions section that can't be used mustn't stop it loading.
+        if (authenticators.PolicyOrNull is { Enabled: true })
         {
             try
             {
@@ -140,7 +141,7 @@ public sealed partial class AdminActions(
             }
         }
 
-        if (!questions.Policy.Enabled)
+        if (questions.PolicyOrNull is not { Enabled: true })
         {
             return user;
         }
@@ -148,7 +149,7 @@ public sealed partial class AdminActions(
         try
         {
             var (set, _) = await questions.ReadAsync(ToAccount(user), cancellationToken);
-            return user with { SecurityQuestionsSet = set?.Usable.Count > 0 };
+            return user with { SecurityQuestionsSet = set is not null && questions.Usable(set).Count > 0 };
         }
 #pragma warning disable CA1031 // The flag is a nicety; the details page must still load if the store can't be read.
         catch (Exception ex) when (ex is not OperationCanceledException)

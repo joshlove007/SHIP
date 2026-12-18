@@ -1,7 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
@@ -39,6 +43,7 @@ public class RegistrationTests
             (await TestBroker.Create(_directory, _time, policy: policy).SendAsync(_time, RegistrationOperations.GetSettings, null)).PayloadAs<RegistrationSettings>();
 
         var off = await SettingsWith([]);
+        // Half set up, the section breaks its rules and isn't used; to the sign-in page that's just registration off.
         var noOu = await SettingsWith(new(_policy) { ["Registration:CreateIn"] = "" });
         var on = await SettingsWith(new(_policy) { ["Registration:UpnSuffix"] = "@Example.TEST", ["Registration:RequireApproval"] = "true" });
 
@@ -46,6 +51,51 @@ public class RegistrationTests
         Assert.Equal(new RegistrationSettings(false, null, false), noOu);
         Assert.Equal(new RegistrationSettings(true, "example.test", true), on);
     }
+    [Fact]
+    public async Task Registration_turned_on_but_not_set_up_stays_hidden_and_never_stops_name_at_domain_sign_in()
+    {
+        var halfSetUp = new Dictionary<string, string?> { ["Registration:Enabled"] = "true" };
+        var broker = TestBroker.Create(_directory, _time, policy: halfSetUp);
+
+        var signIn = await broker.SendAsync(_time, BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("josh.lovelace@example.test", FakeDirectory.Password, TestBroker.PortalSession));
+        var settings = (await broker.SendAsync(_time, RegistrationOperations.GetSettings, null)).PayloadAs<RegistrationSettings>();
+
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        Assert.Equal(new RegistrationSettings(false, null, false), settings);
+
+        // How the broker on a DC matches name@suffix: the refused section adds no suffix and doesn't throw.
+        var refused = Monitor(halfSetUp);
+        Assert.Throws<InvalidOperationException>(() => refused.CurrentValue);
+        var suffixes = DirectorySuffixes.Known("example.test", refused, ["corp.example"]);
+        Assert.Equal(["example.test", "corp.example"], suffixes);
+        Assert.Equal("josh.lovelace", LoginName.LookupKey("josh.lovelace@corp.example", suffixes));
+        Assert.Equal(["example.test", "reg.example", "corp.example"],
+            DirectorySuffixes.Known("example.test", Monitor(new(_policy) { ["Registration:UpnSuffix"] = "@Reg.Example" }), ["corp.example"]));
+
+        static IOptionsMonitor<RegistrationPolicy> Monitor(Dictionary<string, string?> policy) =>
+            new ServiceCollection().AddShipBrokerCore(new ConfigurationBuilder().AddInMemoryCollection(policy).Build())
+                .BuildServiceProvider().GetRequiredService<IOptionsMonitor<RegistrationPolicy>>();
+    }
+
+    [Fact]
+    public async Task An_enabled_registered_account_can_sign_in_with_its_password_in_the_fake_directory()
+    {
+        Assert.True((await RegisterAsync(Ann)).Success);
+
+        var signIn = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("ann.smith@example.test", GoodPassword, TestBroker.PortalSession));
+        var wrong = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("ann.smith", FakeDirectory.Password, TestBroker.PortalSession));
+        var profile = await SendAsync(BrokerOperations.GetMyProfile, new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, TestBroker.PortalSession));
+
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        var account = signIn.PayloadAs<SignInResult>()!.Account;
+        Assert.Equal("ann.smith", account.SamAccountName);
+        Assert.StartsWith("S-1-5-21-", account.Sid, StringComparison.Ordinal);
+        Assert.NotEqual(FakeDirectory.Josh.Sid, account.Sid);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
+        Assert.True(profile.Success, profile.ErrorMessage);
+    }
+
     [Theory]
     [InlineData(false, Ou, "example.test")]
     [InlineData(true, "", "example.test")]
@@ -57,9 +107,16 @@ public class RegistrationTests
         _policy["Registration:CreateIn"] = createIn;
         _policy["Registration:UpnSuffix"] = upnSuffix;
 
-        var response = await RegisterAsync(Ann);
+        if (enabled)
+        {
+            // Turned on without a usable OU and domain, the section breaks its rules and isn't used at all.
+            await TestBroker.RefusedForBrokenRulesAsync(() => RegisterAsync(Ann));
+        }
+        else
+        {
+            Assert.Equal(RegistrationErrorCodes.Disabled, (await RegisterAsync(Ann)).ErrorCode);
+        }
 
-        Assert.Equal(RegistrationErrorCodes.Disabled, response.ErrorCode);
         Assert.Empty(_directory.CreateRequests);
     }
 

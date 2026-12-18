@@ -89,7 +89,38 @@ public sealed class RecoveryProfile : IValidatableObject
         {
             yield return new ValidationResult("Name the groups or OUs of the protected accounts this profile is for.", [nameof(AllowProtectedAccounts)]);
         }
+
+        if (OptionalMethodsProblem(EmailCode, SecurityQuestions, Authenticator, MinimumOptionalMethods) is { } problem)
+        {
+            yield return problem;
+        }
     }
+
+    /// <summary>
+    /// Why <paramref name="minimum"/> optional methods can never be met with these settings (more than are set to Optional),
+    /// or null. Every method off is a different problem (or, for everyone no profile matches, a way of turning recovery off).
+    /// </summary>
+    internal static ValidationResult? OptionalMethodsProblem(
+        RecoveryMethodUse emailCode, RecoveryMethodUse securityQuestions, RecoveryMethodUse authenticator, int minimum)
+    {
+        RecoveryMethodUse[] uses = [emailCode, securityQuestions, authenticator];
+        var optional = uses.Count(use => use == RecoveryMethodUse.Optional);
+        var required = uses.Count(use => use == RecoveryMethodUse.Required);
+        if (required + optional == 0 || minimum <= optional)
+        {
+            return null;
+        }
+
+        return new ValidationResult(
+            optional == 0 ? "No method is set to Optional, so no optional methods can be asked for. Set this to 0." : $"Only {optional} method is set to Optional, so ask for at most {optional}.",
+            [nameof(MinimumOptionalMethods)]);
+    }
+
+    /// <summary>How many right answers this profile needs when <paramref name="asked"/> questions are asked: at least one, at most all.</summary>
+    public int CorrectAnswersNeeded(int asked) => Math.Clamp(CorrectAnswersRequired, 1, Math.Max(1, asked));
+
+    /// <summary>Whether <paramref name="correctAnswers"/> right answers (with <paramref name="asked"/> asked now) are enough for this profile.</summary>
+    public bool AnswersSuffice(int correctAnswers, int asked) => correctAnswers > 0 && correctAnswers >= CorrectAnswersNeeded(asked);
 
     /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
     public RecoveryStep Next(
@@ -103,8 +134,10 @@ public sealed class RecoveryProfile : IValidatableObject
         };
         var required = methods.Where(method => method.Use == RecoveryMethodUse.Required).ToList();
         var optional = methods.Where(method => method.Use == RecoveryMethodUse.Optional).ToList();
-        var neededOptional = Math.Min(required.Count == 0 ? Math.Max(1, MinimumOptionalMethods) : MinimumOptionalMethods, optional.Count);
-        if (required.Count == 0 && optional.Count == 0)
+        // Never lowered to what's available: asking for more optional methods than are turned on can't be met (the Settings
+        // area refuses that, and a hand-written policy that does it lets nobody through rather than fewer proofs).
+        var neededOptional = required.Count == 0 ? Math.Max(1, MinimumOptionalMethods) : MinimumOptionalMethods;
+        if ((required.Count == 0 && optional.Count == 0) || neededOptional > optional.Count)
         {
             return RecoveryStep.Impossible;
         }

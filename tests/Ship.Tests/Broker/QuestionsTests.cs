@@ -187,6 +187,23 @@ public class QuestionsTests
     }
 
     [Fact]
+    public async Task A_list_question_with_extra_spaces_can_be_picked_as_written_or_as_shown()
+    {
+        _policy["SecurityQuestions:Questions:3"] = " What  was your   first car? ";
+        var session = await Broker.SignInAsync(_time);
+
+        Assert.Contains("What was your first car?", (await MineAsync(session)).Rules!.Pool);
+        var verbatim = await SaveAsync(session, new SecurityAnswer(" What  was your   first car? ", "A red Mini"), Good[1], Good[2]);
+        var shown = await SaveAsync(session, new SecurityAnswer("What was your first car?", "A red Mini"), Good[1], Good[2]);
+
+        Assert.True(verbatim.Success, verbatim.ErrorMessage);
+        Assert.True(shown.Success, shown.ErrorMessage);
+        var set = StoredResponseSet.Parse(_directory.Responses[FakeDirectory.Josh.Sid])!;
+        Assert.Equal("What was your first car?", set.Responses[0].Question);
+        Assert.True(set.Responses[0].AdminDefined);
+    }
+
+    [Fact]
     public async Task Nothing_works_while_security_questions_are_off()
     {
         _policy.Remove("SecurityQuestions:Enabled");
@@ -200,6 +217,7 @@ public class QuestionsTests
     public async Task Answers_saved_by_PWM_count_and_are_offered_an_upgrade()
     {
         _policy["SecurityQuestions:QuestionsToSet"] = "1";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "1";
         _directory.Responses[FakeDirectory.Josh.Sid] =
             "0002#.#.#<ResponseSet caseInsensitive=\"true\"><response adminDefined=\"true\"><challenge>What street did you grow up on?</challenge>" +
             "<answer format=\"SHA1_SALT\" hashcount=\"3\" salt=\"Qx7GmT2pVbN9cLs4WkZ1hY8rJd3FeA6u\">B:4lqO9rymTx70qx2WtvC3bGEOrQM=</answer></response></ResponseSet>";

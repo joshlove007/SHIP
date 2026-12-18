@@ -9,8 +9,10 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>
 /// <see cref="RecoveryOperations.Authenticator"/>: checks a code from the account's authenticator app (or one of its recovery
 /// codes), then continues like a verified emailed code (a reset token, or the next method the profile asks for). Wrong codes
-/// count against the account's recovery budget, separate from sign-in. Every refusal (unknown account, a profile without
-/// authenticator apps, none set up, paused, wrong code) gets the same answer after the same time.
+/// count against the account's recovery budget, separate from sign-in (a try is reserved before the check and given back
+/// only when nothing was decided). Every refusal (unknown account, a profile without authenticator apps, none set up,
+/// paused, wrong code) gets the same answer, no sooner than the recovery floor. Codes are cheap to check (an HMAC, or PWM's
+/// recovery code hash at a fixed 1,000 rounds), so unlike security answers they don't wait for an answer-check slot.
 /// </summary>
 public sealed partial class RecoveryAuthenticatorOperation(
     RecoveryCoordinator recovery,
@@ -80,7 +82,8 @@ public sealed partial class RecoveryAuthenticatorOperation(
 
         var account = candidate!.Account;
         var policy = authenticators.Policy;
-        if (!throttle.TryReserve(AuthenticatorUse.Recovery, account.Sid, policy))
+        // Reserved before checking, so parallel requests can't all slip under the limit.
+        if (!throttle.TryReserve(AuthenticatorUse.Recovery, account.Sid, policy, out var reservation))
         {
             record.Wipe();
             return "codes are paused after too many wrong ones";
@@ -104,6 +107,8 @@ public sealed partial class RecoveryAuthenticatorOperation(
 
         if (check == AuthenticatorCheck.NotSaved)
         {
+            // Not a wrong code, so the try isn't counted against the account.
+            throttle.Release(AuthenticatorUse.Recovery, account.Sid, reservation);
             return "a right recovery code couldn't be marked used";
         }
 

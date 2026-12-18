@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -16,15 +17,31 @@ public sealed partial class SecurityQuestions(
     IAnswerPepper pepper,
     IOptionsMonitor<SecurityQuestionsPolicy> policy,
     BrokerOperationOptions options,
-    ILogger<SecurityQuestions> logger)
+    ILogger<SecurityQuestions> logger) : IDisposable
 {
-    // Hashing for decoy work only needs to cost the same, not to be secret, so it never depends on the real pepper.
-    private static readonly IAnswerPepper DecoyPepper = new EphemeralAnswerPepper();
+    // How much slower than measured a check may run before its failure answer is late: other work on the DC, a cold cache.
+    private const double CalibrationMargin = 1.5;
+
+    // Only for decoys, after the admin's questions and SHIP's defaults: together there are always more than the most
+    // questions recovery can ask (QuestionsToAsk is at most 10), so a decoy set is never shorter than a real one.
+    private static readonly string[] ExtraDecoys =
+    [
+        "What was the name of your first teacher?",
+        "What was your childhood nickname?",
+        "In what town did your parents meet?",
+        "What was the name of the street you lived on in third grade?",
+    ];
 
     private readonly Lock _gate = new();
     private byte[]? _selectionKey;
+    private long _workSpent;
+    private readonly Lazy<TimeSpan> _measuredPerMillion = new(MeasurePerMillion);
+    private readonly SemaphoreSlim _checkSlots = new(Math.Max(1, options.MaxConcurrentAnswerChecks), Math.Max(1, options.MaxConcurrentAnswerChecks));
 
     public SecurityQuestionsPolicy Policy => policy.CurrentValue;
+
+    /// <summary><see cref="Policy"/>, or null while the section can't be used, for features that only show it as an extra.</summary>
+    public SecurityQuestionsPolicy? PolicyOrNull => policy.CurrentOrNull();
 
     public IResponseStore Store => stores.Current;
 
@@ -57,7 +74,7 @@ public sealed partial class SecurityQuestions(
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(set);
         ArgumentNullException.ThrowIfNull(raw);
-        var usable = set.Usable;
+        var usable = Usable(set);
         var count = Policy.EffectiveQuestionsToAsk;
         if (usable.Count < count)
         {
@@ -67,6 +84,36 @@ public sealed partial class SecurityQuestions(
         var seed = $"real\n{account.Sid.ToUpperInvariant()}\n{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))}";
         return [.. Shuffle(usable, seed).Take(count)];
     }
+
+    /// <summary>
+    /// The answers SHIP can check: in a format it knows, and costing no more than
+    /// <see cref="BrokerOperationOptions.MaxAnswerCost"/> to check.
+    /// </summary>
+    public IReadOnlyList<StoredResponse> Usable(StoredResponseSet set)
+    {
+        ArgumentNullException.ThrowIfNull(set);
+        return [.. set.Usable.Where(response => response.Answer.Cost <= options.MaxAnswerCost)];
+    }
+
+    /// <summary>
+    /// What checking one set of recovery answers costs, whatever the account: <see cref="SecurityQuestionsPolicy.QuestionsToAsk"/>
+    /// answers at the most an answer may cost.
+    /// </summary>
+    public long CheckBudget => (long)Policy.EffectiveQuestionsToAsk * options.MaxAnswerCost;
+
+    /// <summary>
+    /// How long checking <see cref="CheckBudget"/> takes on this machine (measured once, with a margin, unless
+    /// <see cref="BrokerOperationOptions.AnswerCheckTimePerMillionIterations"/> says). Every failed recovery answer check is
+    /// answered no sooner than this after it started, so the time never tells whose answers were checked, and refusals
+    /// don't hash anything to get there.
+    /// </summary>
+    public TimeSpan CheckBudgetTime => WorkTime(CheckBudget);
+
+    /// <summary>Work spent checking answers, for tests.</summary>
+    internal long WorkSpent => Interlocked.Read(ref _workSpent);
+
+    /// <summary>The slots for checking answers, for tests.</summary>
+    internal SemaphoreSlim CheckSlots => _checkSlots;
 
     /// <summary>
     /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
@@ -80,23 +127,54 @@ public sealed partial class SecurityQuestions(
     {
         ArgumentNullException.ThrowIfNull(login);
         var seed = "decoy\n" + DirectoryText.LoginName.LookupKey(login, knownSuffixes).ToUpperInvariant();
-        var pool = Policy.Pool.Count >= Policy.EffectiveQuestionsToAsk ? Policy.Pool : new SecurityQuestionsPolicy().Pool;
+        // Always exactly as many as a real account is asked. When users may write their own questions the admin's list can
+        // be shorter than that, so it's topped up from SHIP's defaults and a few more.
+        var count = Policy.EffectiveQuestionsToAsk;
+        var pool = Policy.Pool.Count >= count
+            ? Policy.Pool
+            : [.. Policy.Pool.Concat(new SecurityQuestionsPolicy().Pool).Concat(ExtraDecoys).Distinct(StringComparer.OrdinalIgnoreCase)];
         try
         {
-            return [.. Shuffle(pool, seed).Take(Policy.EffectiveQuestionsToAsk)];
+            return [.. Shuffle(pool, seed).Take(count)];
         }
 #pragma warning disable CA1031 // Without the pepper every account gets these, real or not, so it stays uniform.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             LogPepperUnavailable(logger, ex);
-            return [.. pool.Take(Policy.EffectiveQuestionsToAsk)];
+            return [.. pool.Take(count)];
+        }
+    }
+
+    /// <summary>
+    /// <see cref="CountCorrect"/> in one of <see cref="BrokerOperationOptions.MaxConcurrentAnswerChecks"/> slots, so a flood of
+    /// answers can't keep the DC's processors busy. Null, without checking anything, when no slot frees up early enough for
+    /// the check to finish within <paramref name="available"/>.
+    /// </summary>
+    public async Task<int?> TryCountCorrectAsync(
+        IReadOnlyList<StoredResponse> asked, IReadOnlyDictionary<string, string> answers, TimeSpan available, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(asked);
+        var wait = available - WorkTime(asked.Sum(response => response.Answer.Cost));
+        if (!await _checkSlots.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, cancellationToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            return CountCorrect(asked, answers);
+        }
+        finally
+        {
+            _checkSlots.Release();
         }
     }
 
     /// <summary>
     /// How many of the <paramref name="asked"/> questions were answered right. Every answer is checked, even after a wrong
-    /// one, so the time taken doesn't say which was wrong.
+    /// one, so the time taken doesn't say which was wrong. <paramref name="answers"/> are keyed by
+    /// <see cref="SecurityQuestionsPolicy.QuestionText"/>.
     /// </summary>
     public int CountCorrect(IReadOnlyList<StoredResponse> asked, IReadOnlyDictionary<string, string> answers)
     {
@@ -105,29 +183,54 @@ public sealed partial class SecurityQuestions(
         var correct = 0;
         foreach (var response in asked)
         {
-            var typed = answers.TryGetValue(response.Question, out var answer) ? answer : string.Empty;
+            var typed = answers.TryGetValue(SecurityQuestionsPolicy.QuestionText(response.Question), out var answer) ? answer : string.Empty;
             if (response.Answer.Matches(typed, pepper))
             {
                 correct++;
             }
+
+            Interlocked.Add(ref _workSpent, response.Answer.Cost);
         }
 
         return correct;
     }
 
-    /// <summary>Hashes the answers like a real check would, for requests that are refused anyway, so they take as long.</summary>
-    public void SpendDecoyWork(int answers)
+    public void Dispose() => _checkSlots.Dispose();
+
+    private TimeSpan WorkTime(long units)
     {
+        var perMillion = options.AnswerCheckTimePerMillionIterations ?? _measuredPerMillion.Value;
+        return TimeSpan.FromTicks((long)Math.Ceiling(perMillion.Ticks * (units / 1_000_000.0)));
+    }
+
+    // The slowest of a few short runs of the hash StoredAnswer.Cost counts in, scaled to a million iterations, plus a margin.
+    private static TimeSpan MeasurePerMillion()
+    {
+        const int iterations = 20_000;
         var salt = new byte[ShipResponseSet.SaltBytes];
-        for (var i = 0; i < Math.Clamp(answers, 1, 10); i++)
+        var slowest = TimeSpan.Zero;
+        for (var run = 0; run < 3; run++)
         {
-            _ = ShipResponseSet.Hash("decoy", salt, options.AnswerHashIterations, DecoyPepper);
+            var started = Stopwatch.GetTimestamp();
+            _ = Rfc2898DeriveBytes.Pbkdf2("calibration"u8, salt, iterations, HashAlgorithmName.SHA512, 64);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            slowest = elapsed > slowest ? elapsed : slowest;
         }
+
+        return slowest * (1_000_000.0 / iterations) * CalibrationMargin;
     }
 
     /// <summary>The value to store for these answers, in SHIP's format. The answers must already have passed the policy.</summary>
-    public string Hash(IReadOnlyList<(string Question, bool AdminDefined, string Answer)> answers, DateTimeOffset now) =>
-        ShipResponseSet.Create(answers, Policy.CaseInsensitive, now, pepper, options.AnswerHashIterations);
+    public string Hash(IReadOnlyList<(string Question, bool AdminDefined, string Answer)> answers, DateTimeOffset now)
+    {
+        // Answers that cost more to check than recovery allows would never be usable.
+        if (options.AnswerHashIterations > options.MaxAnswerCost)
+        {
+            throw new InvalidOperationException($"AnswerHashIterations ({options.AnswerHashIterations}) can't be more than MaxAnswerCost ({options.MaxAnswerCost}).");
+        }
+
+        return ShipResponseSet.Create(answers, Policy.CaseInsensitive, now, pepper, options.AnswerHashIterations);
+    }
 
     // A Fisher-Yates shuffle driven by HMAC(selection key, seed), so it's stable for a seed and unpredictable without the pepper.
     private T[] Shuffle<T>(IReadOnlyList<T> items, string seed)

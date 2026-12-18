@@ -45,7 +45,7 @@ public sealed partial class RecoveryProfileCheckAction(
         }
 
         var (set, _) = await questions.ReadAsync(candidate.Account, cancellationToken);
-        var answers = questions.Policy.Enabled ? set?.Usable.Count ?? 0 : 0;
+        var answers = questions.Policy.Enabled && set is not null ? questions.Usable(set).Count : 0;
         var canUseEmail = flow.CanUseEmail(candidate, profile);
         var canUseQuestions = await flow.QuestionsAsync(candidate, profile, cancellationToken) is not null;
         var canUseAuthenticator = await flow.HasAuthenticatorAsync(candidate, profile, cancellationToken);

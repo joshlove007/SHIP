@@ -50,7 +50,8 @@ internal sealed partial class LdapDirectory : IEntraDirectory
                     FileTime(entry.Text("accountExpires")),
                     (computed & ComputedLockout) != 0,
                     (computed & ComputedPasswordExpired) != 0,
-                    entry.Text("pwdLastSet") == "0",
+                    // As for password sign-in: "password never expires" wins over pwdLastSet = 0, as it does in Windows.
+                    PasswordFlags.MustChange(entry.Text("pwdLastSet"), UserAccountControl(entry)),
                     adminCount,
                     groups?.Select(group => group.Sid).ToList());
             }

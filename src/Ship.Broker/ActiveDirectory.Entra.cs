@@ -16,7 +16,8 @@ internal sealed partial class ActiveDirectory : IEntraDirectory
     private const int ComputedLockout = 0x10;
     private const int ComputedPasswordExpired = 0x800000;
 
-    private static readonly string[] EntraStateAttributes = ["accountExpires", "msDS-User-Account-Control-Computed", "pwdLastSet", "adminCount"];
+    private static readonly string[] EntraStateAttributes =
+        ["accountExpires", "msDS-User-Account-Control-Computed", "pwdLastSet", "userAccountControl", "msDS-UserPasswordExpiryTimeComputed", "adminCount"];
 
     public Task<DirectoryAccount?> FindByUserPrincipalNameAsync(string userPrincipalName, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>
@@ -41,7 +42,8 @@ internal sealed partial class ActiveDirectory : IEntraDirectory
                     FileTime(Text(entry, "accountExpires")),
                     (computed & ComputedLockout) != 0,
                     (computed & ComputedPasswordExpired) != 0,
-                    Text(entry, "pwdLastSet") == "0",
+                    // As for password sign-in: "password never expires" wins over pwdLastSet = 0, as it does in Windows.
+                    PasswordState(entry).MustChange,
                     int.TryParse(Text(entry, "adminCount"), CultureInfo.InvariantCulture, out var adminCount) ? adminCount : 0,
                     TokenGroups(connection, entry.DistinguishedName));
             })

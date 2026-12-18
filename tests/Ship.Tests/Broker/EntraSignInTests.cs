@@ -254,6 +254,7 @@ public class EntraSignInTests
     [InlineData("nested in Domain Admins")]
     [InlineData("groups unreadable")]
     [InlineData("SHIP admin")]
+    [InlineData("Admin settings unusable")]
     public async Task Name_matching_never_reaches_an_account_that_can_administer_anything(string kind)
     {
         AllowNameMatching(EntraAccountMatching.OnPremisesSidOrUserPrincipalName);
@@ -264,6 +265,8 @@ public class EntraSignInTests
             case "nested in Domain Admins": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = [.. ordinary.GroupSids!, "S-1-5-21-100-200-300-512"] }; break;
             case "groups unreadable": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = null }; break;
             case "SHIP admin": _policy["Admin:Group"] = FakeDirectory.AdminGroup; break;
+            // Out of range, so the Admin section is refused and nobody can be shown not to be an admin.
+            case "Admin settings unusable": _policy["Admin:ProtectedActionMaxSignInAge"] = "7.00:00:00"; break;
         }
 
         var byName = await SignInAsync(ClaimsWithoutSid());
@@ -285,13 +288,13 @@ public class EntraSignInTests
         var errors = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
 
         var valid = System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), errors, validateAllProperties: true);
-        var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
 
         Assert.False(valid);
         Assert.Contains(nameof(EntraSignInPolicy.AllowedGroups), Assert.Single(errors).MemberNames);
-        Assert.False(settings.Enabled);
-        Assert.Equal(EntraErrorCodes.Disabled, (await SignInAsync(ClaimsWithoutSid())).ErrorCode);
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1105 && record.Message.Contains("AllowedGroups", StringComparison.Ordinal));
+        // Written into policy.json anyway, the section isn't used at all.
+        var refused = await TestBroker.RefusedForBrokenRulesAsync(() => Broker.SendAsync(_time, EntraOperations.GetSettings, null));
+        Assert.Contains("AllowedGroups", refused.Message, StringComparison.Ordinal);
+        await TestBroker.RefusedForBrokenRulesAsync(() => SignInAsync(ClaimsWithoutSid()));
     }
 
     [Theory]
@@ -374,6 +377,7 @@ public class EntraSignInTests
         // Single sign-on issues a fresh ticket for a sign-in Entra made long ago (a browser left open); only auth_time counts.
         _policy["SecurityQuestions:Enabled"] = "true";
         _policy["SecurityQuestions:QuestionsToSet"] = "1";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "1";
         _policy["SecurityQuestions:Questions:0"] = "What street did you grow up on?";
         var claims = Claims();
         if (authMinutesAgo is { } minutes)
@@ -418,6 +422,17 @@ public class EntraSignInTests
         Assert.Equal(challenged, result.Ticket.Length == 0);
     }
 
+    [Theory]
+    [InlineData("0", 0x200, true)]
+    [InlineData("0", 0x10200, false)]
+    [InlineData("133500000000000000", 0x200, false)]
+    [InlineData(null, 0x200, false)]
+    public void Password_never_expires_wins_over_must_change_as_in_Windows(string? pwdLastSet, int userAccountControl, bool mustChange)
+    {
+        // Entra sign-in reads the account state through the same rule as password sign-in.
+        Assert.Equal(mustChange, Ship.Broker.Core.DirectoryText.PasswordFlags.MustChange(pwdLastSet, userAccountControl));
+    }
+
     [Fact]
     public async Task Without_auth_time_the_session_never_counts_as_a_recent_sign_in()
     {
@@ -453,12 +468,20 @@ public class EntraSignInTests
         _policy["EntraSignIn:Enabled"] = enabled;
         _policy["EntraSignIn:TenantId"] = tenant;
 
-        var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
-        var response = await SignInAsync(Claims());
+        if (enabled == "true")
+        {
+            // Turned on with a tenant that isn't a GUID, the section breaks its rules and isn't used at all.
+            await TestBroker.RefusedForBrokenRulesAsync(() => Broker.SendAsync(_time, EntraOperations.GetSettings, null));
+            await TestBroker.RefusedForBrokenRulesAsync(() => SignInAsync(Claims()));
+        }
+        else
+        {
+            var settings = (await Broker.SendAsync(_time, EntraOperations.GetSettings, null)).PayloadAs<EntraSignInSettings>()!;
+            Assert.False(settings.Enabled);
+            Assert.Null(settings.ClientId);
+            Assert.Equal(EntraErrorCodes.Disabled, (await SignInAsync(Claims())).ErrorCode);
+        }
 
-        Assert.False(settings.Enabled);
-        Assert.Null(settings.ClientId);
-        Assert.Equal(EntraErrorCodes.Disabled, response.ErrorCode);
         Assert.Equal(0, _entra.MetadataFetches);
     }
 

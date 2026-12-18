@@ -22,7 +22,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
 {
     private const int AccountDisabled = 0x2;
     private const int NormalAccount = 0x200;
-    private const int DontExpirePassword = 0x10000;
+    private const int DontExpirePassword = PasswordFlags.DontExpirePassword;
     private const string UsersFilter = "(&(objectCategory=person)(objectClass=user))";
 
     private static readonly string[] AccountAttributes =
@@ -178,8 +178,9 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
 
     /// <summary>
     /// The AD DNS domain, the forest's alternate UPN suffixes (uPNSuffixes on CN=Partitions, read as the broker and kept for
-    /// an hour) and the registration suffix. If the forest's list can't be read, the rest is used and the read is retried
-    /// a few minutes later; the failure is logged once until a read works again.
+    /// an hour) and the registration suffix while registration is available (<see cref="DirectorySuffixes.Known"/>). If the
+    /// forest's list can't be read, the rest is used and the read is retried a few minutes later; the failure is logged once
+    /// until a read works again.
     /// </summary>
     private string[] UpnSuffixes(LdapConnection? connection)
     {
@@ -221,9 +222,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
 
         return Combine(forest);
 
-        string[] Combine(string[] fromForest) =>
-            [.. new[] { _dnsDomain, _registration.CurrentValue.NormalizedUpnSuffix }.Concat(fromForest)
-                .Where(suffix => !string.IsNullOrWhiteSpace(suffix)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        string[] Combine(string[] fromForest) => DirectorySuffixes.Known(_dnsDomain, _registration, fromForest);
     }
 
     private static string[] ReadForestUpnSuffixes(LdapConnection connection)
@@ -258,7 +257,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     {
         // Windows ignores pwdLastSet = 0 while "password never expires" is set, so that flag wins over "must change".
         var neverExpiresFlag = (UserAccountControl(entry) & DontExpirePassword) != 0;
-        var mustChange = Text(entry, "pwdLastSet") == "0" && !neverExpiresFlag;
+        var mustChange = PasswordFlags.MustChange(Text(entry, "pwdLastSet"), UserAccountControl(entry));
         var neverExpires = !mustChange && (neverExpiresFlag ||
             Text(entry, "msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
         return (mustChange, neverExpires);

@@ -71,6 +71,24 @@ public sealed class EnrollmentTests : IDisposable
     }
 
     [Fact]
+    public void A_new_setup_code_locks_pages_unlocked_with_the_old_one()
+    {
+        var logger = new FakeLogger<SetupCodeService>();
+        var setup = new SetupCodeService(_trust, _time, logger);
+        var code = System.Text.RegularExpressions.Regex.Match(logger.LatestRecord.Message, "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
+        var unlocked = setup.Unlock(code, "10.0.0.5");
+        Assert.True(setup.IsUnlocked(unlocked));
+
+        // An admin unpaired the broker, which makes a new code; a setup page left open with the old one is locked again.
+        var newCode = setup.Reopen();
+
+        Assert.False(setup.IsUnlocked(unlocked));
+        Assert.Null(setup.Unlock(code, "10.0.0.5"));
+        Assert.True(setup.IsUnlocked(setup.Unlock(newCode, "10.0.0.5")));
+        Assert.False(setup.IsUnlocked(null));
+    }
+
+    [Fact]
     public void Wrong_guesses_only_slow_down_the_address_making_them_and_only_for_a_while()
     {
         var logger = new FakeLogger<SetupCodeService>();

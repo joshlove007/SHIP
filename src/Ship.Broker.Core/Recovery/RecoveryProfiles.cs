@@ -81,6 +81,6 @@ public sealed partial class RecoveryProfiles(
     [LoggerMessage(EventId = 6115, Level = LogLevel.Error, Message = "Looking up the recovery profiles' groups for {Account} failed, so recovery was refused like any other.")]
     private static partial void LogGroupLookupFailed(ILogger logger, Exception exception, string account);
 
-    [LoggerMessage(EventId = 6107, Level = LogLevel.Warning, Message = "The group '{Group}' in the recovery profile '{Profile}' wasn't found, so the profile can't match anyone by it.")]
+    [LoggerMessage(EventId = 6107, Level = LogLevel.Warning, Message = "The group '{Group}' in the recovery profile '{Profile}' wasn't found, so recovery is refused for accounts that profile, or one listed before it, would decide on until it's fixed.")]
     private static partial void LogGroupMissing(ILogger logger, string group, string profile);
 }

@@ -11,6 +11,7 @@ namespace Ship.Broker.Core.Authenticator;
 /// </summary>
 public sealed partial class SignInSecondStep(
     Authenticators authenticators,
+    WrittenPolicy written,
     AuthenticatorRequirement requirement,
     SignInChallenges challenges,
     SessionTicketService tickets,
@@ -29,7 +30,19 @@ public sealed partial class SignInSecondStep(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(account);
-        var policy = authenticators.Policy;
+        if (authenticators.PolicyOrNull is not { } policy)
+        {
+            // The Authenticator section can't be used. Password (and Entra) sign-in carries on only when what's written there
+            // can't have asked for a code; otherwise nobody can be shown not to need one, so the sign-in is refused.
+            if (written.RulesOutSignInCodes)
+            {
+                return (Ticket(request, account, portalSessionId, method, signedInAt), true);
+            }
+
+            LogSectionUnusable(logger, account.SamAccountName);
+            return (Unavailable(request), false);
+        }
+
         if (!policy.Enabled || policy.SignIn == AuthenticatorSignIn.Off || (provenMfa && policy.TrustEntraMfa))
         {
             return (Ticket(request, account, portalSessionId, method, signedInAt), true);
@@ -109,6 +122,9 @@ public sealed partial class SignInSecondStep(
 
     [LoggerMessage(EventId = 1210, Level = LogLevel.Information, Message = "{Account} signed in without an authenticator app, which the policy requires after {Deadline}.")]
     private static partial void LogGrace(ILogger logger, string account, string? deadline);
+
+    [LoggerMessage(EventId = 1221, Level = LogLevel.Error, Message = "The sign-in of {Account} was refused: the Authenticator settings in policy.json can't be used (see event 3006 or 8007), and they may ask for a code at sign-in.")]
+    private static partial void LogSectionUnusable(ILogger logger, string account);
 
     [LoggerMessage(EventId = 1218, Level = LogLevel.Error, Message = "Reading the authenticator of {Account} failed, so the sign-in was refused.")]
     private static partial void LogReadFailed(ILogger logger, Exception exception, string account);

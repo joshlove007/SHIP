@@ -87,10 +87,14 @@ public class PeopleTests
     public async Task Only_the_policys_search_attributes_go_into_the_filter()
     {
         _policy["People:SearchAttributes:0"] = "sn";
-        _policy["People:SearchAttributes:1"] = "mail)(objectClass=*";
-        _policy["People:SearchAttributes:2"] = "memberOf";
-        _policy["People:SearchAttributes:3"] = "department";
+        _policy["People:SearchAttributes:1"] = "memberOf";
+        _policy["People:SearchAttributes:2"] = "department";
+        var injection = new Dictionary<string, string?>(_policy) { ["People:SearchAttributes:1"] = "mail)(objectClass=*" };
+        var injected = TestBroker.Create(_directory, _time, policy: injection);
 
+        await TestBroker.RefusedForBrokenRulesAsync(async () => await injected.SendAsync(_time, PeopleOperations.Search,
+            new PeopleSearchRequest(await injected.SignInAsync(_time), "turing", 0, PeopleSearchRequest.DefaultPageSize)));
+        Assert.Null(_directory.LastPeopleQuery);
         await SearchAsync("turing");
 
         var query = _directory.LastPeopleQuery!;
@@ -154,6 +158,33 @@ public class PeopleTests
         Assert.Contains($"(!(memberOf:1.2.840.113556.1.4.1941:={FakeDirectory.ServiceAccountsGroupDn}))", _directory.LastPeopleQuery!.LdapFilter, StringComparison.Ordinal);
         Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.BackupService)).ErrorCode);
         Assert.Contains($"group {FakeDirectory.ServiceAccountsGroup} by josh.lovelace", _directory.PeopleCalls);
+    }
+
+    [Fact]
+    public async Task Excluding_a_group_also_hides_the_accounts_whose_primary_group_puts_them_in_it()
+    {
+        // AD leaves the primary group out of memberOf, so excluding Domain Users must not leave everyone visible.
+        _policy["People:ExcludeGroups:0"] = "Domain Users";
+
+        var result = await SearchAsync("engineer");
+
+        Assert.Empty(result.People);
+        Assert.Contains($"(!(primaryGroupID={FakeDirectory.DomainUsersRid}))", _directory.LastPeopleQuery!.LdapFilter, StringComparison.Ordinal);
+        Assert.Equal(PeopleErrorCodes.NotFound, (await GetAsync(FakeDirectory.Alan)).ErrorCode);
+        Assert.Contains($"primary groups of {FakeDirectory.DomainUsersGroupDn} by josh.lovelace", _directory.PeopleCalls);
+    }
+
+    [Fact]
+    public async Task An_excluded_group_whose_primary_members_cant_be_worked_out_stops_the_search()
+    {
+        _policy["People:ExcludeGroups:0"] = "Domain Users";
+        _directory.PrimaryGroupIds.Remove(FakeDirectory.DomainUsersGroupDn);
+
+        var response = await SendAsync(PeopleOperations.Search, new PeopleSearchRequest(await Broker.SignInAsync(_time), "engineer"));
+
+        Assert.Equal(PeopleErrorCodes.Misconfigured, response.ErrorCode);
+        Assert.Null(_directory.LastPeopleQuery);
+        Assert.Contains(_logs.GetSnapshot(), log => log.Id.Id == 9006);
     }
 
     [Fact]
@@ -245,6 +276,49 @@ public class PeopleTests
         Assert.Equal(["Grace Hopper"], Names(second.People));
         Assert.False(second.HasMore);
         Assert.Empty(beyond.People);
+    }
+
+    [Fact]
+    public async Task People_hidden_by_an_excluded_ou_dont_use_up_the_result_limit()
+    {
+        // Josh (CN=Users) and Alan and Katherine (Staff) work in IT; with Staff excluded, Josh and Dana are the only ones shown.
+        _policy["People:MaxResults"] = "2";
+        _policy["People:ExcludeOus:0"] = FakeDirectory.StaffOu;
+        _directory.AddPerson(new PersonEntry(Guid.NewGuid(), "CN=Dana Scully,CN=Users,DC=example,DC=test", true, new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["displayName"] = ["Dana Scully"],
+            ["department"] = ["IT"],
+        }));
+
+        var result = await SearchAsync("IT");
+
+        Assert.Equal(["Dana Scully", "Josh Lovelace"], Names(result.People));
+        Assert.False(result.Truncated);
+    }
+
+    [Fact]
+    public async Task Direct_reports_hidden_by_an_excluded_ou_dont_use_up_the_report_limit()
+    {
+        // Ada has more hidden reports (in an excluded OU) than the limit, and one visible report after them.
+        _policy["People:ExcludeOus:0"] = FakeDirectory.ServiceAccountsOu;
+        for (var i = 0; i < PersonLookup.MaxDirectReports; i++)
+        {
+            _directory.AddPerson(new PersonEntry(Guid.NewGuid(), $"CN=Bot {i},{FakeDirectory.ServiceAccountsOu}", true, new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["displayName"] = [$"Bot {i}"],
+                ["manager"] = [FakeDirectory.Ada.DistinguishedName],
+            }));
+        }
+
+        _directory.AddPerson(new PersonEntry(Guid.NewGuid(), $"CN=Dana Scully,{FakeDirectory.StaffOu}", true, new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["displayName"] = ["Dana Scully"],
+            ["manager"] = [FakeDirectory.Ada.DistinguishedName],
+        }));
+
+        var details = (await GetAsync(FakeDirectory.Ada)).PayloadAs<PersonDetails>()!;
+
+        Assert.Equal(["Dana Scully", "Grace Hopper"], Names(details.DirectReports));
     }
 
     [Fact]

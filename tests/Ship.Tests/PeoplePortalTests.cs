@@ -26,6 +26,53 @@ public class PeoplePortalTests
     private static Uri Path(string path) => new(path, UriKind.Relative);
 
     [Fact]
+    public async Task A_slow_search_doesnt_land_after_going_back_to_results_already_shown()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        var people = services.GetRequiredService<PeopleClient>();
+        var page = new PeopleSearch();
+        Set(page, "People", people);
+        Set(page, "AuthenticationState", Task.FromResult(new AuthenticationState(user)));
+        Set(page, nameof(PeopleSearch.Options), (await people.GetOptionsAsync(user, ct)).Value!);
+
+        // Josh is shown; then a search for Turing is held back while the user goes back to Josh.
+        Set(page, nameof(PeopleSearch.Query), "lovelace");
+        await ParametersSetAsync(page);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        portal.Directory.BeforePeopleSearch = query =>
+        {
+            if (!query.Words.Contains("turing"))
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+        Set(page, nameof(PeopleSearch.Query), "turing");
+        var slow = ParametersSetAsync(page);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        Set(page, nameof(PeopleSearch.Query), "lovelace");
+        await ParametersSetAsync(page);
+        release.SetResult();
+        await slow;
+
+        Assert.Equal(["Josh Lovelace"], page.Results!.People.Select(person => person.Name));
+        Assert.False((bool)typeof(PeopleSearch).GetField("_loading", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!);
+
+        static void Set(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static Task ParametersSetAsync(PeopleSearch page) =>
+            (Task)typeof(PeopleSearch).GetMethod("OnParametersSetAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+    }
+
+    [Fact]
     public async Task A_slow_lookup_for_the_previous_person_doesnt_replace_the_one_now_shown()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy);
@@ -205,7 +252,12 @@ public class PeoplePortalTests
 
     [Theory]
     [InlineData("+1 (555) 010-4", "tel:+15550104")]
-    [InlineData("555 0100 ext. 12", "tel:555010012")]
+    [InlineData("555 0100 ext. 12", "tel:5550100;ext=12")]
+    [InlineData("+1 555 0100 extension 12", "tel:+15550100;ext=12")]
+    [InlineData("555-0100 x12", "tel:5550100;ext=12")]
+    [InlineData("555.0100 #12", "tel:5550100;ext=12")]
+    [InlineData("555 0100, Ext: 12", "tel:5550100;ext=12")]
+    [InlineData("555 0100 ask for Bob", null)]
     [InlineData("javascript:alert(1)", null)]
     [InlineData("12", null)]
     [InlineData("1+555", null)]

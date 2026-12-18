@@ -297,6 +297,28 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_recovery_profile_group_that_isnt_in_the_directory_is_refused_and_check_a_user_says_why()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true, "Profiles": [ { "Name": "Staff", "Groups": [ "Domain Userz" ], "SecurityQuestions": "Required" } ] } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        var saved = await SaveAsync(session, "Recovery", new Dictionary<string, object?>
+        {
+            ["Enabled"] = true,
+            ["Profiles"] = new object[] { new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Domain Users", "Domain Userz" } } },
+        });
+        var check = (await SendAsync(SettingsOperations.RunAction, new SettingsActionRequest(session, "Recovery", RecoveryProfileCheckAction.Key, "josh.lovelace")))
+            .PayloadAs<SettingsActionResult>()!;
+
+        Assert.False(saved.Saved);
+        var error = Assert.Single(saved.Errors);
+        Assert.Equal("Profiles[0].Groups", error.Field);
+        Assert.Contains("Domain Userz", error.Message, StringComparison.Ordinal);
+        Assert.False(check.Succeeded);
+        Assert.Contains("the group 'Domain Userz' in the recovery profile 'Staff' wasn't found", check.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Check_a_user_shows_the_profile_or_why_there_is_none_and_the_answer_key_status()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true, "EmailCode": "Off", "SecurityQuestions": "Required" }, "SecurityQuestions": { "Enabled": true } }""");
@@ -345,6 +367,31 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_section_that_breaks_its_rules_at_startup_is_not_used_shows_the_problem_and_can_be_reset()
+    {
+        // Saved by hand while the broker was stopped: an OU that isn't a distinguished name would hide nobody.
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "People": { "Enabled": true, "ExcludeOus": [ "Service Accounts" ] } }""");
+        var session = await Broker.SignInAsync(_time);
+
+        var people = await SectionAsync(session, "People");
+        var refused = await UpdateAsync(session, "People", new Dictionary<string, object?> { ["Enabled"] = false });
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(Ship.Channel.PeopleOperations.Search, new PeopleSearchRequest(session, "ann", 0, PeopleSearchRequest.DefaultPageSize)));
+
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8007 && record.Message.Contains("People:ExcludeOus", StringComparison.Ordinal));
+        Assert.False(people.CanSave);
+        Assert.Contains("People:ExcludeOus", people.Problem, StringComparison.Ordinal);
+        Assert.All(people.Fields, field => Assert.Null(field.Value));
+        Assert.Equal(SettingsErrorCodes.Unreadable, refused.ErrorCode);
+        Assert.Equal("Service Accounts", File(_file)["People"]!["ExcludeOus"]![0]!.GetValue<string>());
+
+        var reset = (await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "People", people.Version))).PayloadAs<SettingsUpdateResult>()!;
+
+        Assert.True(reset.Saved);
+        Assert.True(reset.Section!.CanSave);
+        Assert.False(File(_file).ContainsKey("People"));
+    }
+
+    [Fact]
     public async Task Resetting_a_section_policy_json_refuses_removes_it_and_makes_it_editable_again()
     {
         // A password typed into the file and an unknown name both make the section unreadable.
@@ -389,7 +436,7 @@ public class SettingsTests
         {
             ["Profiles"] = new object[]
             {
-                new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Staff", " " }, ["Methods"] = 2 },
+                new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Staff" }, ["Methods"] = 2 },
                 new Dictionary<string, object?> { ["Name"] = "Family" },
             },
         });
@@ -562,7 +609,7 @@ public class SettingsTests
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RegistrationOperations.GetSettings, null!));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(EntraOperations.GetSettings, null!));
         _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
         var fixedFile = await SendAsync(RegistrationOperations.GetSettings, null!);
 
@@ -571,10 +618,24 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_policy_file_locked_at_startup_counts_as_unreadable_and_applies_once_it_can_be_read()
+    {
+        var file = new LockablePolicyFile("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
+        var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: file);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, EntraOperations.GetSettings, null!));
+        file.Unlock();
+        var settings = await broker.SendAsync(_time, RegistrationOperations.GetSettings, null!);
+
+        Assert.Contains("couldn't be read", refused.Message, StringComparison.Ordinal);
+        Assert.True(settings.PayloadAs<RegistrationSettings>()!.Enabled);
+    }
+
+    [Fact]
     public async Task Deleting_a_policy_file_that_couldnt_be_read_at_startup_applies_the_defaults()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RegistrationOperations.GetSettings, null!));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(EntraOperations.GetSettings, null!));
 
         _file.Edit(null);
         var settings = await SendAsync(RegistrationOperations.GetSettings, null!);
@@ -582,6 +643,19 @@ public class SettingsTests
         Assert.True(settings.Success, settings.ErrorMessage);
         Assert.False(settings.PayloadAs<RegistrationSettings>()!.Enabled);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8004);
+    }
+
+    [Fact]
+    public async Task A_blank_list_entry_is_refused_rather_than_dropped()
+    {
+        // [" "] matches no one; dropping the blank would save [], which means the whole domain.
+        var session = await Broker.SignInAsync(_time);
+        var before = _file.Read();
+
+        var result = await SaveAsync(session, "Recovery", new Dictionary<string, object?> { ["Enabled"] = true, ["AllowedOus"] = new List<string> { " " } });
+
+        Assert.Equal("AllowedOus[0]", Assert.Single(result.Errors).Field);
+        Assert.Equal(before, _file.Read());
     }
 
     [Fact]
@@ -738,6 +812,26 @@ public class SettingsTests
         Assert.Equal("Staff", Assert.Single(groups.Entries).Value);
         Assert.Equal(@"(&(objectClass=attributeSchema)(lDAPDisplayName=*\2a\29\28cn=\2a*))", _directory.LastSettingsSearch!.LdapFilter);
         Assert.All(_directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+}
+
+/// <summary>A policy file another program holds open (reads fail) until <see cref="Unlock"/>.</summary>
+internal sealed class LockablePolicyFile(string text) : IPolicyFile
+{
+    private readonly InMemoryPolicyFile _inner = new(text);
+    private bool _locked = true;
+
+    public string? Read() => _locked ? throw new IOException("The process cannot access the file because it is being used by another process.") : _inner.Read();
+
+    public void Write(string text) => _inner.Write(text);
+
+    public Microsoft.Extensions.Primitives.IChangeToken Watch() => _inner.Watch();
+
+    /// <summary>The other program lets go of the file, which the watcher notices.</summary>
+    public void Unlock()
+    {
+        _locked = false;
+        _inner.Edit(_inner.Read());
     }
 }
 

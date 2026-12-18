@@ -110,13 +110,17 @@ internal sealed partial class BrokerRelease
             return BrokerVersionStatus.Current;
         }
 
-        if (TryParse(reported, out var brokerCore, out var brokerIsPrerelease) && TryParse(Version, out var expectedCore, out var expectedIsPrerelease))
+        if (TryParse(reported, out var brokerCore, out var brokerPrerelease) && TryParse(Version, out var expectedCore, out var expectedPrerelease))
         {
-            // A release sorts after its own prereleases (1.2.3 is newer than 1.2.3-rc.1).
             var order = brokerCore.CompareTo(expectedCore);
             if (order == 0)
             {
-                order = expectedIsPrerelease.CompareTo(brokerIsPrerelease);
+                order = ComparePrerelease(brokerPrerelease, expectedPrerelease);
+            }
+
+            if (order == 0)
+            {
+                return BrokerVersionStatus.Current;
             }
 
             if (order > 0)
@@ -128,11 +132,56 @@ internal sealed partial class BrokerRelease
         return BrokerVersionStatus.UpdateAvailable;
     }
 
-    private static bool TryParse(string text, [NotNullWhen(true)] out System.Version? core, out bool isPrerelease)
+    private static bool TryParse(string text, [NotNullWhen(true)] out System.Version? core, out string[] prerelease)
     {
+        prerelease = [];
+        core = null;
+        if (!VersionPattern().IsMatch(text))
+        {
+            return false;
+        }
+
         var dash = text.IndexOf('-', StringComparison.Ordinal);
-        isPrerelease = dash >= 0;
-        return System.Version.TryParse(isPrerelease ? text[..dash] : text, out core);
+        if (dash >= 0)
+        {
+            prerelease = text[(dash + 1)..].Split('.');
+        }
+
+        return System.Version.TryParse(dash >= 0 ? text[..dash] : text, out core);
+    }
+
+    /// <summary>
+    /// SemVer 2.0 precedence of two prerelease tags: a release (no tag) sorts after its prereleases, identifiers are compared
+    /// left to right, numeric ones by value and below alphanumeric ones, others in ASCII order, and a longer tag whose start
+    /// is equal sorts after the shorter one (1.2.3-rc.1 &lt; 1.2.3-rc.2 &lt; 1.2.3-rc.10 &lt; 1.2.3).
+    /// </summary>
+    internal static int ComparePrerelease(string[] left, string[] right)
+    {
+        if (left.Length == 0 || right.Length == 0)
+        {
+            return right.Length.CompareTo(left.Length);
+        }
+
+        for (var i = 0; i < Math.Min(left.Length, right.Length); i++)
+        {
+            var leftNumeric = left[i].All(char.IsAsciiDigit);
+            var rightNumeric = right[i].All(char.IsAsciiDigit);
+            var order = (leftNumeric, rightNumeric) switch
+            {
+                (true, true) => left[i].TrimStart('0').Length != right[i].TrimStart('0').Length
+                    ? left[i].TrimStart('0').Length.CompareTo(right[i].TrimStart('0').Length)
+                    : string.CompareOrdinal(left[i].TrimStart('0'), right[i].TrimStart('0')),
+                (true, false) => -1,
+                (false, true) => 1,
+                _ => string.CompareOrdinal(left[i], right[i]),
+            };
+            if (order != 0)
+            {
+                return Math.Sign(order);
+            }
+        }
+
+        return left.Length.CompareTo(right.Length);
     }
 
     [GeneratedRegex(@"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant)]

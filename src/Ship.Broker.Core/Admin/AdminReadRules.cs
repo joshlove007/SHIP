@@ -10,7 +10,10 @@ namespace Ship.Broker.Core.Admin;
 /// sheet goes through <see cref="Without"/>, so these values never reach the broker's memory.
 /// </summary>
 public sealed class AdminReadRules(
-    IOptionsMonitor<AdminPolicy> policy, IOptionsMonitor<SecurityQuestionsPolicy> questions, IOptionsMonitor<AuthenticatorPolicy> authenticators)
+    IOptionsMonitor<AdminPolicy> policy,
+    IOptionsMonitor<SecurityQuestionsPolicy> questions,
+    IOptionsMonitor<AuthenticatorPolicy> authenticators,
+    WrittenPolicy written)
 {
     /// <summary>As the policy is now; a change saved in Settings applies to the next read.</summary>
     public IReadOnlySet<string> NeverRead
@@ -20,15 +23,19 @@ public sealed class AdminReadRules(
             var set = new HashSet<string>(AdminAttributeRules.NeverRead, StringComparer.OrdinalIgnoreCase);
             // The policy can't hide what decisions rest on (it refuses to), and this never drops them either.
             set.UnionWith(policy.CurrentValue.Hidden.Where(name => !AdminPolicy.DecisionAttributes.Contains(name)));
-            if (!string.IsNullOrWhiteSpace(questions.CurrentValue.Attribute))
+            // Those sections may not be usable right now (they break their rules); the console doesn't depend on them, so
+            // what's written in policy.json names the attribute then. The authenticator attribute counts whether or not
+            // authenticators are kept there now: PWM may have left secrets in it.
+            foreach (var attribute in new[]
+                     {
+                         questions.CurrentOrNull()?.Attribute ?? written.Value(SecurityQuestionsPolicy.SectionName, nameof(SecurityQuestionsPolicy.Attribute)),
+                         authenticators.CurrentOrNull()?.Attribute ?? written.Value(AuthenticatorPolicy.SectionName, nameof(AuthenticatorPolicy.Attribute)),
+                     })
             {
-                set.Add(questions.CurrentValue.Attribute.Trim());
-            }
-
-            // Whether or not authenticators are kept there now: PWM may have left secrets in it.
-            if (!string.IsNullOrWhiteSpace(authenticators.CurrentValue.Attribute))
-            {
-                set.Add(authenticators.CurrentValue.Attribute.Trim());
+                if (!string.IsNullOrWhiteSpace(attribute))
+                {
+                    set.Add(attribute.Trim());
+                }
             }
 
             return set;

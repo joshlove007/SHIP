@@ -55,6 +55,8 @@ public class RecoveryProfileTests
 
     private readonly FakeAuthenticatorFiles _authenticators = new();
     private readonly FixedAuthenticatorKey _authenticatorKey = new(5);
+    private SecurityQuestions? _questions;
+    private Action<Ship.Broker.Core.Operations.BrokerOperationOptions>? _options;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, _floor, _policy, services =>
     {
@@ -62,7 +64,7 @@ public class RecoveryProfileTests
         services.AddSingleton(_answerPepper ?? _pepper);
         services.AddSingleton<IAuthenticatorStore>(_authenticators);
         services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
-    }, _logs);
+    }, _logs, built: provider => _questions = provider.GetRequiredService<SecurityQuestions>(), options: _options);
 
     /// <summary>Gives an account an authenticator, as if set up in My profile, and returns its secret.</summary>
     private byte[] Enroll(string sam)
@@ -227,6 +229,28 @@ public class RecoveryProfileTests
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unknown_accounts_get_as_many_questions_as_a_real_account_at_the_highest_settings(bool pepperFails)
+    {
+        // Users write their own questions, so the admin's list can be empty while recovery asks the most it can: 10.
+        QuestionsOnly();
+        _policy["SecurityQuestions:AllowCustomQuestions"] = "true";
+        _policy["SecurityQuestions:QuestionsToSet"] = "10";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "10";
+        _policy["SecurityQuestions:Questions"] = BrokerPolicy.EmptyList;
+        if (pepperFails)
+        {
+            _answerPepper = new FlakyPepper(_pepper);
+        }
+
+        var decoys = await QuestionsAsync("nobody.here");
+
+        Assert.Equal(10, decoys.Count);
+        Assert.Equal(10, decoys.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
     [Fact]
     public async Task A_pepper_that_fails_once_is_tried_again_and_the_failure_looks_like_any_other_account()
     {
@@ -254,11 +278,11 @@ public class RecoveryProfileTests
     public async Task A_profile_asking_for_zero_right_answers_still_needs_one()
     {
         QuestionsOnly();
+
+        Assert.Equal(1, new RecoveryProfile { CorrectAnswersRequired = 0 }.CorrectAnswersNeeded(2));
+        // Written into policy.json, it breaks the section's rules, so recovery isn't offered at all.
         _policy["Recovery:CorrectAnswersRequired"] = "0";
-
-        var answered = await AnswerAsync("josh.lovelace", await QuestionsAsync("josh.lovelace"), _ => "wrong");
-
-        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, answered.ErrorCode);
+        await TestBroker.RefusedForBrokenRulesAsync(() => QuestionsAsync("josh.lovelace"));
     }
 
     [Fact]
@@ -267,15 +291,41 @@ public class RecoveryProfileTests
         var throttle = new QuestionsThrottle(_time);
         var sid = FakeDirectory.Josh.Sid;
 
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
-        Assert.False(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+        Assert.False(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
         Assert.True(throttle.RecordFailure(sid, 3, TimeSpan.FromMinutes(30)));
         Assert.False(throttle.RecordFailure(sid, 3, TimeSpan.FromMinutes(30)));
 
         _time.Advance(TimeSpan.FromMinutes(30));
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+    }
+
+    [Fact]
+    public void A_try_given_back_after_its_window_ended_does_not_cancel_a_wrong_try_in_the_next()
+    {
+        var throttle = new QuestionsThrottle(_time);
+        var sid = FakeDirectory.Josh.Sid;
+        var lockout = TimeSpan.FromMinutes(30);
+
+        // Reserved in the first window, given back (the broker was busy) only after it ended.
+        Assert.True(throttle.TryReserve(sid, 2, lockout, out var old));
+        _time.Advance(lockout);
+        Assert.True(throttle.TryReserve(sid, 2, lockout, out var current));
+        throttle.Release(sid, old);
+
+        // The new window's wrong try still counts: one more, and answers pause.
+        Assert.NotEqual(old, current);
+        Assert.True(throttle.TryReserve(sid, 2, lockout, out _));
+        Assert.True(throttle.RecordFailure(sid, 2, lockout));
+        Assert.False(throttle.TryReserve(sid, 2, lockout, out _));
+
+        // Given back in the window it came from, it does free a try.
+        _time.Advance(lockout);
+        Assert.True(throttle.TryReserve(sid, 1, lockout, out var fresh));
+        throttle.Release(sid, fresh);
+        Assert.True(throttle.TryReserve(sid, 1, lockout, out _));
     }
 
     [Fact]
@@ -413,6 +463,50 @@ public class RecoveryProfileTests
     }
 
     [Fact]
+    public async Task A_reset_token_isnt_enough_once_the_account_needs_more_than_it_proved()
+    {
+        _policy["Recovery:Profiles:0:Name"] = "Kids";
+        _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        var token = Step(await VerifyAsync("josh.lovelace")).ResetToken!;
+
+        // The account moves to an OU whose profile also asks for security answers before the token is used.
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        var reset = await ResetAsync(token);
+        var again = await ResetAsync(token);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
+        Assert.Equal(RecoveryResetOperation.InvalidTokenMessage, reset.ErrorMessage);
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6007 && record.Message.Contains("'Kids' now asks for more", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_reset_token_earned_with_fewer_right_answers_than_the_profile_now_needs_is_refused()
+    {
+        QuestionsOnly();
+        _policy["SecurityQuestions:QuestionsToAsk"] = "3";
+        _policy["Recovery:CorrectAnswersRequired"] = "1";
+        _policy["Recovery:Profiles:0:Name"] = "Kids";
+        _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Off";
+        _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        _policy["Recovery:Profiles:0:CorrectAnswersRequired"] = "3";
+        var asked = await QuestionsAsync("josh.lovelace");
+        var first = asked[0];
+        var token = Step(await AnswerAsync("josh.lovelace", asked, question => question == first ? OwnAnswers[question] : "no idea")).ResetToken!;
+
+        // One right answer was enough where Josh was; the profile he's under now needs all three.
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        var reset = await ResetAsync(token);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
     public async Task An_admin_profile_lets_protected_accounts_recover_with_a_code_and_their_answers()
     {
         AdminProfile(allowProtected: true);
@@ -428,7 +522,6 @@ public class RecoveryProfileTests
 
     [Theory]
     [InlineData("nested.admin", false, "Domain Admins")]
-    [InlineData("nested.admin", true, null)]
     [InlineData("domain.admin", true, "Domain Admins")]
     [InlineData("Administrator", true, "Domain Admins")]
     public async Task Protected_accounts_need_a_profile_that_names_them_and_allows_it(string username, bool allowProtected, string? group)
@@ -439,6 +532,30 @@ public class RecoveryProfileTests
 
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("josh.lovelace")]
+    [InlineData("nobody.here")]
+    public async Task A_security_questions_section_that_cant_be_used_fails_every_recovery_request_alike(string username)
+    {
+        // More questions asked than set up breaks the section's rules; recovery depends on it, so it refuses for anyone.
+        _policy["SecurityQuestions:QuestionsToAsk"] = "5";
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => StartAsync(username));
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(RecoveryOperations.Questions, new RecoveryQuestionsRequest(username, PortalSession)));
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
+    public async Task A_profile_allowing_protected_accounts_without_naming_them_is_not_used_at_all()
+    {
+        AdminProfile(allowProtected: true, group: null);
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => StartAsync("nested.admin"));
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
     }
 
     [Fact]
@@ -513,6 +630,73 @@ public class RecoveryProfileTests
         Assert.Equal(RecoveryErrorCodes.MethodUnavailable, verify.ErrorCode);
     }
 
+    [Theory]
+    [InlineData("nobody.here", 0)]
+    [InlineData("no.answers", 0)]
+    [InlineData("switched.off", 0)]
+    [InlineData("expensive", 0)]
+    [InlineData("paused", 0)]
+    [InlineData("josh.lovelace", 2 * TestBroker.AnswerHashIterations)]
+    public async Task Every_failed_answer_check_waits_as_long_as_the_costliest_check_and_only_real_answers_are_hashed(string username, long hashed)
+    {
+        QuestionsOnly();
+        // Checking 2 answers of the most allowed cost (2 x 5000 iterations) takes 1 s at this speed.
+        _options = options => options.AnswerCheckTimePerMillionIterations = TimeSpan.FromSeconds(100);
+        // Answers costing more to check than allowed (3 x 2000 > 5000) aren't used, so this account has none usable.
+        var expensive = _directory.Add("1220", "expensive", "expensive@personal.example");
+        _directory.Responses[expensive.Sid] =
+            "0002#.#.#<ResponseSet caseInsensitive=\"true\" minRandomRequired=\"2\">" +
+            "<response adminDefined=\"false\"><challenge>One?</challenge><answer format=\"PBKDF2_SHA512\" hashcount=\"2000\" salt=\"abc\">AAAA</answer></response>" +
+            "<response adminDefined=\"false\"><challenge>Two?</challenge><answer format=\"PBKDF2_SHA512\" hashcount=\"2000\" salt=\"abc\">AAAA</answer></response>" +
+            "</ResponseSet>";
+        if (username == "paused")
+        {
+            _policy["SecurityQuestions:MaxWrongAnswers"] = "1";
+            username = "josh.lovelace";
+            var first = AnswerAsync(username, await QuestionsAsync(username), _ => "certainly wrong");
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await first.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        }
+
+        var asked = await QuestionsAsync(username);
+        var before = _questions!.WorkSpent;
+
+        var answered = AnswerAsync(username, asked, _ => "certainly wrong");
+        Assert.False(answered.IsCompleted);
+        _time.Advance(TimeSpan.FromSeconds(1) - TimeSpan.FromMilliseconds(1));
+        Assert.False(answered.IsCompleted);
+        _time.Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await answered.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.Equal(hashed, _questions.WorkSpent - before);
+    }
+
+    [Fact]
+    public async Task Answers_the_broker_has_no_slot_to_check_are_refused_without_counting_as_wrong()
+    {
+        QuestionsOnly();
+        _policy["SecurityQuestions:MaxWrongAnswers"] = "1";
+        _options = options => options.MaxConcurrentAnswerChecks = 1;
+        var asked = await QuestionsAsync("josh.lovelace");
+        var before = _questions!.WorkSpent;
+
+        _questions.CheckSlots.Wait(TestContext.Current.CancellationToken);
+        BrokerResponse busy;
+        try
+        {
+            busy = await AnswerAsync("josh.lovelace", asked);
+        }
+        finally
+        {
+            _questions.CheckSlots.Release();
+        }
+
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, busy.ErrorCode);
+        Assert.Equal(0, _questions.WorkSpent - before);
+        // Not a wrong try: with one allowed, the right answers still work.
+        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", asked)).ResetToken);
+    }
+
     [Fact]
     public async Task Answers_saved_by_PWM_work_and_the_user_is_told_to_save_them_again()
     {
@@ -557,6 +741,35 @@ public class RecoveryProfileTests
         Assert.Equal(1, _directory.GroupLookups);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_profile_group_that_isnt_found_refuses_recovery_rather_than_falling_through_to_a_weaker_profile(bool typoFirst)
+    {
+        // A stricter profile for staff, with the group misspelled; everyone else gets the default (a code by email).
+        var (typo, good) = typoFirst ? (0, 1) : (1, 0);
+        _policy[$"Recovery:Profiles:{typo}:Name"] = "Staff";
+        _policy[$"Recovery:Profiles:{typo}:Groups:0"] = "Domain Userz";
+        _policy[$"Recovery:Profiles:{typo}:SecurityQuestions"] = "Required";
+        _policy[$"Recovery:Profiles:{good}:Name"] = "Users";
+        _policy[$"Recovery:Profiles:{good}:Groups:0"] = "Domain Users";
+
+        var start = await StartAsync("josh.lovelace");
+
+        Assert.True(start.Success, start.ErrorMessage);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6107 && record.Message.Contains("Domain Userz", StringComparison.Ordinal));
+        if (typoFirst)
+        {
+            Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+            Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains("'Domain Userz'", StringComparison.Ordinal));
+        }
+        else
+        {
+            // A profile after the one that matched can't change the outcome.
+            Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        }
+    }
+
     [Fact]
     public async Task Answers_never_reach_the_log_or_ToString()
     {
@@ -594,6 +807,9 @@ public class RecoveryProfileTests
         { RecoveryMethodUse.Required, RecoveryMethodUse.Optional, 1, true, false, true, true, RecoveryStep.Questions },
         { RecoveryMethodUse.Required, RecoveryMethodUse.Optional, 0, true, false, true, true, RecoveryStep.Done },
         { RecoveryMethodUse.Off, RecoveryMethodUse.Off, 0, false, false, true, true, RecoveryStep.Impossible },
+        // Asking for more optional methods than are turned on is never lowered to what's there.
+        { RecoveryMethodUse.Required, RecoveryMethodUse.Off, 1, true, false, true, true, RecoveryStep.Impossible },
+        { RecoveryMethodUse.Required, RecoveryMethodUse.Optional, 2, true, true, true, true, RecoveryStep.Impossible },
     };
 
     [Theory]
@@ -604,6 +820,21 @@ public class RecoveryProfileTests
         var profile = new RecoveryProfile { EmailCode = email, SecurityQuestions = questions, MinimumOptionalMethods = minimumOptional };
 
         Assert.Equal(expected, profile.Next(emailProven, questionsProven, emailPossible, questionsPossible));
+    }
+
+    [Fact]
+    public void Asking_for_more_optional_methods_than_are_turned_on_is_refused_by_the_policy()
+    {
+        var profile = new RecoveryProfile { EmailCode = RecoveryMethodUse.Required, SecurityQuestions = RecoveryMethodUse.Off, MinimumOptionalMethods = 1 };
+        var policy = new RecoveryPolicy { EmailCode = RecoveryMethodUse.Required, SecurityQuestions = RecoveryMethodUse.Optional, MinimumOptionalMethods = 2 };
+        var fine = new RecoveryProfile { EmailCode = RecoveryMethodUse.Required, SecurityQuestions = RecoveryMethodUse.Optional, MinimumOptionalMethods = 1 };
+
+        var profileErrors = profile.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(profile)).ToList();
+        var policyErrors = policy.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(policy)).ToList();
+
+        Assert.Equal([nameof(RecoveryProfile.MinimumOptionalMethods)], Assert.Single(profileErrors).MemberNames);
+        Assert.Equal([nameof(RecoveryPolicy.MinimumOptionalMethods)], Assert.Single(policyErrors).MemberNames);
+        Assert.Empty(fine.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(fine)));
     }
 
     [Fact]

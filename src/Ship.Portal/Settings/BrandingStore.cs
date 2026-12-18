@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ship.Channel;
@@ -32,10 +33,14 @@ internal sealed partial class BrandingStore
     private readonly string _path;
     private readonly string _logoFolder;
     private readonly Lock _gate = new();
+    private readonly Func<string> _newLogoId;
     private PortalBranding _current = new();
 
-    public BrandingStore(string dataPath)
+    /// <param name="newLogoId">Makes the digits of a new logo's file name; tests pass their own.</param>
+    public BrandingStore(string dataPath, Func<string>? newLogoId = null)
     {
+        // Random, so two uploads at the same moment never get the same name (and one never deletes the other's file).
+        _newLogoId = newLogoId ?? (() => RandomNumberGenerator.GetString("0123456789", 20));
         _path = Path.Combine(dataPath, "branding.json");
         _logoFolder = Path.Combine(dataPath, "branding");
         try
@@ -99,20 +104,13 @@ internal sealed partial class BrandingStore
         }
 
         Directory.CreateDirectory(_logoFolder);
-        var name = $"logo-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}{extension}";
+        var name = $"logo-{_newLogoId()}{extension}";
         File.WriteAllBytes(Path.Combine(_logoFolder, name), image);
-        var previous = Current.LogoFile;
-        Update(current => current with { LogoFile = name });
-        DeleteLogo(previous);
+        DeleteLogo(Update(current => current with { LogoFile = name }).LogoFile);
         return null;
     }
 
-    public void RemoveLogo()
-    {
-        var previous = Current.LogoFile;
-        Update(current => current with { LogoFile = null });
-        DeleteLogo(previous);
-    }
+    public void RemoveLogo() => DeleteLogo(Update(current => current with { LogoFile = null }).LogoFile);
 
     /// <summary>The uploaded logo and its content type, or null when SHIP's own logo is used.</summary>
     public (byte[] Bytes, string ContentType)? ReadLogo()
@@ -131,10 +129,13 @@ internal sealed partial class BrandingStore
         });
     }
 
-    private void Update(Func<PortalBranding, PortalBranding> change)
+    /// <returns>The branding as it was before, read in the same step as the change.</returns>
+    private PortalBranding Update(Func<PortalBranding, PortalBranding> change)
     {
+        PortalBranding previous;
         lock (_gate)
         {
+            previous = _current;
             var updated = change(_current) with { Version = _current.Version + 1 };
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var temp = _path + ".tmp";
@@ -144,11 +145,14 @@ internal sealed partial class BrandingStore
         }
 
         Changed?.Invoke();
+        return previous;
     }
 
+    // Never the logo in use: an old name can equal the current one (an upload that reused it), and deleting it then would
+    // leave the site without its logo.
     private void DeleteLogo(string? name)
     {
-        if (name is not null && IsLogoName(name))
+        if (name is not null && IsLogoName(name) && !string.Equals(name, Current.LogoFile, StringComparison.Ordinal))
         {
             File.Delete(Path.Combine(_logoFolder, name));
         }

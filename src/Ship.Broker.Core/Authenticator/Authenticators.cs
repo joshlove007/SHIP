@@ -27,6 +27,9 @@ public sealed partial class Authenticators(
     /// <summary>The policy as it is now; changes saved in Settings apply on the next request.</summary>
     public AuthenticatorPolicy Policy => policy.CurrentValue;
 
+    /// <summary><see cref="Policy"/>, or null while the section can't be used, for features that only show it as an extra.</summary>
+    public AuthenticatorPolicy? PolicyOrNull => policy.CurrentOrNull();
+
     public IAuthenticatorStore Store
     {
         get

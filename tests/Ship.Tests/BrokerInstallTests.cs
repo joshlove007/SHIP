@@ -96,6 +96,24 @@ public class BrokerInstallTests
         }
     }
 
+    [Theory]
+    [InlineData("1.2.3-rc.1", "1.2.3-rc.2", "Newer")]
+    [InlineData("1.2.3-rc.2", "1.2.3-rc.10", "Newer")]
+    [InlineData("1.2.3-beta", "1.2.3-rc.1", "Newer")]
+    [InlineData("1.2.3-alpha", "1.2.3-alpha.1", "Newer")]
+    [InlineData("1.2.3-alpha.1", "1.2.3-alpha.beta", "Newer")]
+    [InlineData("1.2.3-rc.1", "1.2.3", "Newer")]
+    [InlineData("1.2.3-rc.2", "1.2.3-rc.1", "UpdateAvailable")]
+    [InlineData("1.2.3-alpha.beta", "1.2.3-alpha.1", "UpdateAvailable")]
+    [InlineData("1.2.3", "1.2.3-rc.9", "UpdateAvailable")]
+    [InlineData("1.2.3-rc.1", "1.2.3-rc.1+abc123", "Current")]
+    public void A_broker_from_a_later_prerelease_is_newer_and_never_offered_a_downgrade(string portal, string broker, string expected)
+    {
+        var release = new Ship.Portal.Broker.BrokerRelease(portal, ExeHash, ScriptHash, null);
+
+        Assert.Equal(expected, release.Compare(broker).ToString());
+    }
+
     [Fact]
     public async Task No_update_is_suggested_by_a_portal_that_was_not_built_from_a_release()
     {
@@ -145,6 +163,7 @@ public class BrokerInstallTests
 
         Assert.True(exitCode == 0, output);
         Assert.Contains("SHA-256 matches", output, StringComparison.Ordinal);
+        Assert.Contains("Move the current folder aside, create a new one and copy", output, StringComparison.Ordinal);
         Assert.Contains("Pair with the SHIP portal", output, StringComparison.Ordinal);
         Assert.Contains("Start the service and wait until it connects", output, StringComparison.Ordinal);
         Assert.Contains("Dry run finished. Nothing was changed.", output, StringComparison.Ordinal);
@@ -184,6 +203,64 @@ public class BrokerInstallTests
         Assert.DoesNotContain("CLIXML", await error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_install_script_only_trusts_a_folder_that_nobody_but_administrators_owns_or_can_change()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        using var temp = new TempDirectory();
+        // Made by this (unprivileged) user: owned by them, like a folder someone created before the admin ran the installer.
+        var ours = Directory.CreateDirectory(Path.Combine(temp.Path, "SHIP Broker")).FullName;
+        File.WriteAllBytes(Path.Combine(ours, "ship-broker.exe"), [1]);
+        // Owned by TrustedInstaller, with only SYSTEM, Administrators and TrustedInstaller able to change it.
+        var system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+
+        var (exitCode, output) = await RunScriptFunctionAsync(
+            "Get-UntrustedReason",
+            $"'untrusted: ' + (Get-UntrustedReason '{ours}'); 'trusted: ' + (Get-UntrustedReason '{system}')");
+
+        Assert.True(exitCode == 0, output);
+        Assert.Contains($"untrusted: {ours} is owned by", output, StringComparison.Ordinal);
+        Assert.Contains("trusted: " + Environment.NewLine, output + Environment.NewLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_install_script_counts_a_folder_it_cannot_finish_checking_as_untrusted()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        var system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+
+        // Like a file that vanishes while the folder is walked.
+        var (exitCode, output) = await RunScriptFunctionAsync(
+            "Get-UntrustedReason",
+            $"function Get-Item {{ throw 'it vanished' }}; 'reason: ' + (Get-UntrustedReason '{system}')");
+
+        Assert.True(exitCode == 0, output);
+        Assert.Contains($"reason: {system} couldn't be checked (it vanished)", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("$null", "disabled: ")]
+    [InlineData("[pscustomobject]@{ Exists = $true; Reason = 'it is owned by someone' }", "disabled: ")]
+    [InlineData("[pscustomobject]@{ Exists = $true; Reason = $null }", "started")]
+    public async Task A_failed_install_restarts_the_broker_only_from_a_folder_known_to_be_trusted(string folder, string expected)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        using var temp = new TempDirectory();
+        var installDir = Directory.CreateDirectory(Path.Combine(temp.Path, "SHIP Broker")).FullName;
+        File.WriteAllBytes(Path.Combine(installDir, "ship-broker.exe"), [1]);
+
+        // The folder couldn't be moved aside (nothing was renamed or created) and the service was running.
+        var (exitCode, output) = await RunScriptFunctionAsync(
+            "Restore-PreviousInstall",
+            $"$InstallDir = '{installDir}'; $ExePath = '{installDir}\\ship-broker.exe'; " +
+            "function Start-Service { 'started' }; function Disable-BrokerStart($Why) { 'disabled: ' + $Why }; function Write-Info { }; " +
+            $"Restore-PreviousInstall -Aside $null -Folder ({folder}) -Created $false -WasRunning $true");
+
+        Assert.True(exitCode == 0, output);
+        Assert.Contains(expected, output, StringComparison.Ordinal);
+        Assert.DoesNotContain(expected == "started" ? "disabled" : "started", output, StringComparison.Ordinal);
+    }
+
     private static string InstallScriptPath
     {
         get
@@ -211,6 +288,34 @@ public class BrokerInstallTests
             UseShellExecute = false,
         };
         // A module path inherited from PowerShell 7 (when the tests are started from it) points 5.1 at modules it can't load.
+        start.Environment.Remove("PSModulePath");
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return (process.ExitCode, await output + await error);
+    }
+
+    // Loads one function of the install script (and the script-level settings it uses) without running the script.
+    private static async Task<(int ExitCode, string Output)> RunScriptFunctionAsync(string function, string command)
+    {
+        var script = $$"""
+            $ErrorActionPreference = 'Stop'
+            $ast = [Management.Automation.Language.Parser]::ParseFile('{{InstallScriptPath}}', [ref]$null, [ref]$null)
+            foreach ($assignment in $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] }) {
+                . ([scriptblock]::Create($assignment.Extent.Text))
+            }
+            foreach ($definition in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq '{{function}}' }, $true)) {
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+            {{command}}
+            """;
+        var start = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))}")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
         start.Environment.Remove("PSModulePath");
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);

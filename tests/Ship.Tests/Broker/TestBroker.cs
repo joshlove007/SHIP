@@ -24,6 +24,9 @@ internal static class TestBroker
     /// <summary>Security answers are hashed with far fewer iterations than on a DC, to keep tests fast.</summary>
     public const int AnswerHashIterations = 1000;
 
+    /// <summary>The most an answer may cost to check, lowered like <see cref="AnswerHashIterations"/>.</summary>
+    public const int MaxAnswerCost = 5000;
+
     /// <summary>A clock that only moves when the test says so, starting at the same moment in every test.</summary>
     public static FakeTimeProvider Clock() => new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
 
@@ -32,6 +35,8 @@ internal static class TestBroker
     /// <param name="logs">Collects the broker's log messages, for tests about the audit trail.</param>
     /// <param name="policyFile">The policy as a file Settings saves to and a test can edit by hand; replaces <paramref name="policy"/>.</param>
     /// <param name="policies">Extra policy sections, bound from the broker's live policy (for example a test class for Settings).</param>
+    /// <param name="built">Sees the broker's services once they're built, for tests that look inside.</param>
+    /// <param name="options">Changes the broker's operation options after the test defaults.</param>
     public static IBrokerRequestHandler Create(
         IAccountDirectory directory,
         TimeProvider timeProvider,
@@ -40,7 +45,9 @@ internal static class TestBroker
         Action<IServiceCollection>? services = null,
         FakeLogCollector? logs = null,
         IPolicyFile? policyFile = null,
-        Action<IServiceCollection, IConfiguration>? policies = null)
+        Action<IServiceCollection, IConfiguration>? policies = null,
+        Action<IServiceProvider>? built = null,
+        Action<Ship.Broker.Core.Operations.BrokerOperationOptions>? options = null)
     {
         var collection = new ServiceCollection();
         collection.AddSingleton(timeProvider);
@@ -62,10 +69,14 @@ internal static class TestBroker
         }
 
         services?.Invoke(collection);
-        void Configure(Ship.Broker.Core.Operations.BrokerOperationOptions options)
+        void Configure(Ship.Broker.Core.Operations.BrokerOperationOptions defaults)
         {
-            options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
-            options.AnswerHashIterations = AnswerHashIterations;
+            defaults.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero;
+            defaults.AnswerHashIterations = AnswerHashIterations;
+            defaults.MaxAnswerCost = MaxAnswerCost;
+            // No measuring: failed answer checks wait only for the floor, on the test's clock.
+            defaults.AnswerCheckTimePerMillionIterations = TimeSpan.Zero;
+            options?.Invoke(defaults);
         }
 
         if (policyFile is null)
@@ -84,7 +95,9 @@ internal static class TestBroker
             policies(collection, document.Configuration);
         }
 
-        return collection.BuildServiceProvider().GetRequiredService<IBrokerRequestHandler>();
+        var provider = collection.BuildServiceProvider();
+        built?.Invoke(provider);
+        return provider.GetRequiredService<IBrokerRequestHandler>();
     }
 
     /// <summary>Sends one request the way the portal does, issued now and valid for 30 seconds.</summary>
@@ -93,6 +106,17 @@ internal static class TestBroker
         var now = time.GetUtcNow();
         var element = payload is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions);
         return broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now.AddSeconds(30), element), TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
+    /// Runs a request the broker must refuse because the policy it started with breaks a section's rules (the host turns the
+    /// exception into a failed request, event 2006).
+    /// </summary>
+    public static async Task<InvalidOperationException> RefusedForBrokenRulesAsync(Func<Task> request)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(request);
+        Assert.Contains("break their rules", refused.Message, StringComparison.Ordinal);
+        return refused;
     }
 
     /// <summary>Signs in with the right password and returns the session the portal would keep.</summary>

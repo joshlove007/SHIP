@@ -35,18 +35,20 @@ internal sealed class PolicyFile(string path) : IPolicyFile, IDisposable
     {
         try
         {
-            return File.Exists(DefaultPath)
-                ? (BrokerPolicy.Parse(File.ReadAllText(DefaultPath)), null)
+            // Only a file that isn't there means "no policy"; access denied and the like are errors, not an empty policy.
+            return PolicyFileText.ReadIfPresent(DefaultPath) is { } text
+                ? (BrokerPolicy.Parse(text), null)
                 : (new ConfigurationBuilder().Build(), null);
         }
-        catch (FormatException exception)
+        catch (Exception exception) when (exception is FormatException or IOException or UnauthorizedAccessException)
         {
-            // Not the defaults: a broken file must not quietly bring back settings the admin had tightened.
+            // Not the defaults: a broken (or locked, or unreadable) file must not quietly bring back settings the admin
+            // had tightened, and it must not stop the service either: sign-in and password changes don't need the policy.
             return (BrokerPolicy.Unreadable(exception.Message), exception.Message);
         }
     }
 
-    public string? Read() => File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
+    public string? Read() => PolicyFileText.ReadIfPresent(path);
 
     public void Write(string text)
     {

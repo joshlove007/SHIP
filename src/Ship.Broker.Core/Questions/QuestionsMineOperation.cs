@@ -30,7 +30,7 @@ public sealed class QuestionsMineOperation(SessionResolver sessions, SecurityQue
         }
 
         var (set, _) = await questions.ReadAsync(session.Account, cancellationToken);
-        var usable = set?.Usable ?? [];
+        var usable = set is null ? [] : questions.Usable(set);
         var isSet = usable.Count >= policy.QuestionsToSet;
         var rules = new SecurityQuestionsRules(
             policy.Pool, policy.AllowCustomQuestions, policy.QuestionsToSet, policy.MinimumAnswerLength, policy.MaximumAnswerLength, SecurityQuestionsPolicy.MaxQuestionLength);

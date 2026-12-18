@@ -44,9 +44,23 @@ on a domain controller. Each portal image knows the broker release it was built 
 - The script downloads `ship-broker.exe` for that version over HTTPS and refuses to install it unless its SHA-256 matches
   `-Sha256` (also baked into the image). If the GitHub CLI (`gh`) is installed and signed in, it also verifies the file's
   [attestation](#checking-a-release-yourself).
-- It installs the broker to `C:\Program Files\SHIP Broker` (only SYSTEM and Administrators can change that folder),
-  creates the *SHIP Broker* service (automatic with delayed start, restarted 5, 30 and 60 seconds after a failure), pairs
-  it with `-Token`, starts it and waits until it has connected (event 2001).
+- Every install and upgrade gets a brand-new `C:\Program Files\SHIP Broker` folder: the script stops the service, moves
+  the current folder aside, creates a new one that only SYSTEM and Administrators can change (before anything is written
+  to it), downloads `ship-broker.exe` into it, checks it, then creates the *SHIP Broker* service (automatic with delayed
+  start, restarted 5, 30 and 60 seconds after a failure), pairs it with `-Token`, starts it and waits until it has
+  connected (event 2001). An existing folder is never reused, because no check of it can prove that nobody still holds a
+  handle that lets them change it later.
+- The old folder becomes `C:\Program Files\SHIP Broker.previous` (replacing an older one), for a rollback. If something
+  in it was owned by, or could be changed by, anyone other than SYSTEM, Administrators or TrustedInstaller (or it held a
+  link), it becomes `C:\Program Files\SHIP Broker.untrusted-<date and time>` instead, is never used again, and event 3106
+  records it: look at it, then delete it. Nothing is lost either way: the settings live in `C:\ProgramData\SHIP Broker`.
+- If the old folder can't be moved because something still has it open, or anything fails before the new exe is in
+  place, nothing is installed and the previous folder is put back. The service is started again (if it was running) only
+  when the folder it would run from is known to be SHIP's own. If that folder can't be trusted, couldn't be checked (the
+  check counts anything it can't read as untrusted) or couldn't be put back, the service is left stopped and set to
+  **Disabled**, so it doesn't start after a restart either, and event 3106 says why. Restart the server and run the
+  command again (or delete or rename the folder yourself first); a successful install sets the service back to automatic
+  (delayed) start.
 - It never prints the token, and running it again is safe. Add `-WhatIf` to the end to see what it would do without
   changing anything.
 
@@ -176,12 +190,13 @@ release (a development or CI build), because then it doesn't know which broker b
 
 The broker reports its version to the portal. When it isn't the version the portal image was released with, the broker
 status on the setup page and the directory admin console say **Broker update available** and show the same kind of
-command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, replaces
-`ship-broker.exe` (keeping the old one as `ship-broker.exe.previous`), starts it again and waits until it has reconnected.
-The pairing, `policy.json` and the mail password stay as they are.
+command without a token. Paste it into PowerShell (**Run as administrator**) on the DC. It stops the service, installs the
+new `ship-broker.exe` in a new folder (keeping the old folder as `SHIP Broker.previous`), starts it again and waits until
+it has reconnected. The pairing, `policy.json` and the mail password stay as they are.
 
 So the usual order is: update the portal container, then paste the update command on the DC. To go back, stop the service,
-rename `ship-broker.exe.previous` to `ship-broker.exe` and start it again.
+rename `C:\Program Files\SHIP Broker` to something else, rename `SHIP Broker.previous` to `SHIP Broker` and start the
+service again.
 
 ## 4. Uninstalling
 
@@ -193,7 +208,9 @@ PowerShell opened with **Run as administrator**:
 ```
 
 It stops and deletes the service, removes the *SHIP Broker channel* certificate and its key from `LocalMachine\My`, and
-deletes `C:\Program Files\SHIP Broker`. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
+deletes `C:\Program Files\SHIP Broker` and the `SHIP Broker.previous` folders earlier upgrades left behind. It leaves any
+`SHIP Broker.untrusted-<date and time>` folder (and an install folder that can't be trusted) for you to look at and delete,
+and lists them. It keeps `C:\ProgramData\SHIP Broker` (`policy.json` and the mail password) for a
 later reinstall; add `-RemoveData` to delete that too. A reinstalled broker has to be paired again. To pair a different
 broker with the portal, delete `broker.json` from the portal's config folder and restart the container.
 ## 5. Policy (`policy.json`)
@@ -233,7 +250,7 @@ A few rules apply to every section:
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
   (registration, recovery, the admin console, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
-  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]` or `{}` inside the array) is refused
+  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]`, `{}` or blank text inside the array) is refused
   rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
   groups of settings (such as recovery `Profiles`), each item must be an object with at least one setting.
 - A setting name the broker doesn't know (a typo such as `"AllowedOu"`), or a section name it doesn't know (such as
@@ -246,9 +263,16 @@ A few rules apply to every section:
   24 days.
 - A file that breaks any of these rules when you edit it by hand isn't applied: the broker keeps the last good settings
   and logs event 8003 naming the setting. Settings refuses to save such values too.
-- If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), requests that
-  need that section fail, and events 8007 and 2006 in the Application log name the setting; an unknown section name makes
-  every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
+- If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), or a section
+  breaks the rules Settings checks (a number out of range, an OU that isn't a distinguished name, settings that contradict
+  each other), that section isn't used: requests that need it fail, events 8007 and 2006 in the Application log name the
+  setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. Other features
+  keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
+  while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
+  mail not configured, and the admin console's user page leaves out whether security answers are set. Recovery needs
+  both `Recovery` and `SecurityQuestions`, so if either can't be used every recovery request fails the same way, before
+  any account is looked up; name-matched Entra sign-ins are refused while `Admin` can't be used, since nobody can be
+  shown not to be an admin. An unknown section name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
   or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
   you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
   Either way, saving the fixed file is enough.
@@ -368,7 +392,7 @@ emailed code, never for protected accounts. That's how recovery has always worke
 | `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
 | `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
 | `Authenticator` | `Off` | For everyone no profile matches: a code from an authenticator app (or a recovery code), `Off`, `Optional` or `Required`. Needs `Authenticator:Enabled` |
-| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 3). With no required method at least one is always needed |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 3). With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
 | `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
 | `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
@@ -466,7 +490,9 @@ How it's protected:
 - **Directory errors look like any other refusal.** If looking up the account, the groups the profiles name, or the
   stored answers or authenticator fails, the request gets the same answer after the same time as an ineligible account
   (decoy questions, no code), and events 6012, 6115, 6116 or 1219 record it. A failed group lookup refuses recovery rather
-  than falling through to another profile that might ask for less.
+  than falling through to another profile that might ask for less, and so does a group that isn't in the directory: while
+  a profile names one, accounts that profile (or one listed before it) would decide on can't recover, and event 6107 names
+  the group. Settings refuses to save a profile with such a group, and **Check a user** says which group is missing.
 
 ### SecurityQuestions: security questions
 
@@ -503,7 +529,17 @@ profiles decide who may use them. Answers are never shown again, and changing th
 exactly like PWM: the answer is trimmed and, for case-insensitive sets, lower-cased the way Java does it; then
 `PBKDF2_SHA512`, `PBKDF2_SHA256` and `PBKDF2` (PBKDF2 with HMAC-SHA512/256/1, the `salt` text as salt, `hashcount`
 iterations, 192/128/64 bytes, base64), the older `SHA512_SALT`, `SHA256_SALT`, `SHA1_SALT`, `SHA1` and `MD5` digests, and
-plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again. PWM's
+plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again.
+So can users whose answers take more work to check than 1,500,000 PBKDF2-SHA512 iterations (PWM's `PBKDF2_SHA512` at
+500,000 `hashcount` is the most; SHA-256 and SHA-1 count four iterations per `hashcount`).
+
+**Timing and load.** The first time it's needed, the broker measures how long that hash takes on the DC. Every failed recovery answer
+(unknown or ineligible account, answers paused, wrong answers) is then answered no sooner than checking `QuestionsToAsk`
+answers of the most allowed cost would take there (with a margin), or the usual 3.5 seconds if that's longer, so the time
+never tells an account that may use questions from one that can't. Refusals hash nothing; they just wait. Real answers
+are checked in at most half as many slots as the DC has processors; when none frees up in time, the answers get the same
+refusal at the same time and the try doesn't count against the account, so a flood of requests can neither keep the DC's
+processors busy nor lock real users out. PWM's
 own "required" and "random" rules are replaced by `QuestionsToAsk` and the profile's `CorrectAnswersRequired`.
 
 **Better than PWM.** SHIP never writes PWM's format. It writes `ship1#` followed by the questions in clear and, for each
@@ -768,7 +804,7 @@ details, photo, manager chain and direct reports. It replaces PWM's People Searc
 | `Enabled` | `false` | Turns people search on for every signed-in user |
 | `SearchBases` | `[]` (the whole domain) | Distinguished names of the OUs to search, sub-OUs included. People outside them are never shown, not even as someone's manager |
 | `ExcludeDisabled` | `true` | Leaves out disabled accounts |
-| `ExcludeGroups` | `[]` | Groups (sAMAccountName or distinguished name) whose members never appear, nested membership included, for example service accounts. If one can't be found, searches are refused (event 9004) rather than show its members |
+| `ExcludeGroups` | `[]` | Groups (sAMAccountName or distinguished name) whose members never appear, nested membership included, for example service accounts. Membership through the primary group (`primaryGroupID`, which AD leaves out of `memberOf`) counts too. If a group can't be found, or the primary groups nested in it can't be worked out, searches are refused (events 9004, 9006) rather than show its members |
 | `ExcludeOus` | `[]` | Distinguished names of OUs whose accounts never appear, sub-OUs included |
 | `SearchAttributes` | `displayName`, `givenName`, `sn`, `mail`, `sAMAccountName`, `title`, `department`, `telephoneNumber`, `mobile` | Attributes the search box matches, anywhere in the value. Every word typed has to match one of them |
 | `MinQueryLength` | `2` | The fewest characters a search needs (in its longest word), so nobody lists the whole directory |
@@ -1005,6 +1041,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
+| 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators, or it couldn't be checked) and moved it aside, or couldn't move it and installed nothing; or a failed install left the service stopped and disabled because the folder it would run from isn't known to be trusted |
 | **3200s** | | **Direct LDAP mode** (in the portal's container log; see [ldap.md](ldap.md)) |
 | 3201 | Information | Direct LDAP mode started: the kind of directory, server, port, encryption, service account and password file |
 | 3202 | Error | Direct LDAP mode can't start: its settings can't be used, or a broker is paired too |
@@ -1080,7 +1117,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6104 | Information | A user saved their security questions |
 | 6105 | Warning | Saving security questions refused, with the reason (old sign-in, a broken rule, the store refused) |
 | 6106 | Information | The user can't write the answers attribute, so the broker wrote it on their own entry |
-| 6107 | Warning | A group a recovery profile names wasn't found |
+| 6107 | Warning | A group a recovery profile names wasn't found, so recovery is refused for the accounts that profile (or an earlier one) would decide on |
 | 6108 | Error | A user's stored answers couldn't be read (damaged, or a format SHIP doesn't know) |
 | 6109 | Error | Sending the notice about wrong answers failed |
 | 6110 | Information | Security questions were shown during recovery: the account's own, or decoys and why |
@@ -1121,6 +1158,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 9003 | Warning | A people request was refused because people search is turned off |
 | 9004 | Warning | A group in `ExcludeGroups` wasn't found (or the user can't read it), so the search was refused |
 | 9005 | Warning | A `SearchBases` entry wasn't found or the user can't read it; it was skipped |
+| 9006 | Warning | People search was refused because it couldn't work out which primary groups put accounts in an `ExcludeGroups` group (a group's SID can't be read, or more than 200 groups are nested in it) |
 
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 

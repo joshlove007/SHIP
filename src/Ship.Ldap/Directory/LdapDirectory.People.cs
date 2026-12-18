@@ -15,11 +15,62 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
     public Task<string?> FindGroupAsync(DirectoryAccount user, string group, CancellationToken cancellationToken) =>
         AsServiceAccount(async session => (await FindGroupAsync(session, group, ["cn"], cancellationToken))?.DistinguishedName, cancellationToken);
 
-    public Task<IReadOnlyList<PersonEntry>> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken) =>
-        AsServiceAccount<IReadOnlyList<PersonEntry>>(async session =>
+    public Task<IReadOnlyList<int>?> FindPrimaryGroupIdsAsync(DirectoryAccount user, string groupDn, CancellationToken cancellationToken) =>
+        AsServiceAccount<IReadOnlyList<int>?>(async session =>
+        {
+            // OpenLDAP has no primary groups that memberOf leaves out (and no primaryGroupID to filter on).
+            if (!_ad)
+            {
+                return [];
+            }
+
+            // The group and every group nested in it, by objectSid: an account whose primaryGroupID is one of their RIDs is a
+            // member, though AD (and Samba) leave the primary group out of memberOf. Only groups of the account's own domain
+            // can be primary.
+            var escaped = LdapFilter.Escape(groupDn);
+            var filter = $"(&(objectCategory=group)(|(distinguishedName={escaped})(memberOf:1.2.840.113556.1.4.1941:={escaped})))";
+            IReadOnlyList<LdapEntry> groups;
+            try
+            {
+                groups = await session.SearchAsync(BaseDn, LdapScope.Subtree, filter, ["objectSid"], PeopleDirectoryText.MaxPrimaryGroups + 1, cancellationToken);
+            }
+            catch (LdapResultException)
+            {
+                // Can't tell who is in the group through their primary group, so the caller refuses.
+                return null;
+            }
+
+            if (groups.Count > PeopleDirectoryText.MaxPrimaryGroups)
+            {
+                return null;
+            }
+
+            var domain = DomainPart(user.Sid);
+            var ids = new List<int>();
+            foreach (var group in groups)
+            {
+                if (group.FirstBytes("objectSid") is not { } bytes || SidText.FromBytes(bytes) is not { } sid)
+                {
+                    return null;
+                }
+
+                if (domain is not null && string.Equals(DomainPart(sid), domain, StringComparison.OrdinalIgnoreCase) &&
+                    int.TryParse(sid[(sid.LastIndexOf('-') + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var rid))
+                {
+                    ids.Add(rid);
+                }
+            }
+
+            return ids;
+        }, cancellationToken);
+
+    public Task<PeopleSearchHits> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken) =>
+        AsServiceAccount(async session =>
         {
             var filter = await FilterAsync(session, query.LdapFilter, cancellationToken);
             var found = new List<PersonEntry>();
+            var seen = new HashSet<Guid>();
+            var scanned = 0;
             foreach (var searchBase in PeopleBases(query.SearchBases))
             {
                 if (found.Count >= query.SizeLimit)
@@ -27,10 +78,19 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
                     break;
                 }
 
-                found.AddRange(await SearchPeopleAsync(session, user, searchBase, filter, query.Attributes, query.SizeLimit - found.Count, cancellationToken));
+                // Overlapping search bases can return someone twice; only the first counts.
+                var (people, count, stoppedEarly) = await SearchPeopleAsync(
+                    session, user, searchBase, filter, query.Attributes, query.SizeLimit - found.Count, cancellationToken,
+                    accept: person => query.Accepts(person) && seen.Add(person.Id), maxScanned: PeopleQuery.MaxScanned - scanned);
+                found.AddRange(people);
+                scanned += count;
+                if (stoppedEarly)
+                {
+                    return new PeopleSearchHits(found, StoppedEarly: true);
+                }
             }
 
-            return found;
+            return new PeopleSearchHits(found, StoppedEarly: false);
         }, cancellationToken);
 
     public Task<PersonRecord?> GetAsync(DirectoryAccount user, PersonLookup lookup, CancellationToken cancellationToken) =>
@@ -67,8 +127,11 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
                 current = managerEntry;
             }
 
+            // Only visible reports, each once, count towards the limit (overlapping bases can return someone twice).
             var reportsFilter = await FilterAsync(session, PeopleDirectoryText.DirectReportsFilter(lookup.LdapFilter, entry.DistinguishedName), cancellationToken);
             var reports = new List<PersonEntry>();
+            var reportIds = new HashSet<Guid> { person.Id };
+            var scanned = 0;
             foreach (var searchBase in PeopleBases(lookup.SearchBases))
             {
                 if (reports.Count >= PersonLookup.MaxDirectReports)
@@ -76,7 +139,15 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
                     break;
                 }
 
-                reports.AddRange(await SearchPeopleAsync(session, user, searchBase, reportsFilter, lookup.Attributes, PersonLookup.MaxDirectReports - reports.Count, cancellationToken, orgChart: true));
+                var (found, count, stoppedEarly) = await SearchPeopleAsync(
+                    session, user, searchBase, reportsFilter, lookup.Attributes, PersonLookup.MaxDirectReports - reports.Count, cancellationToken, orgChart: true,
+                    accept: report => (lookup.AcceptsReport?.Invoke(report) ?? true) && reportIds.Add(report.Id), maxScanned: PeopleQuery.MaxScanned - scanned);
+                reports.AddRange(found);
+                scanned += count;
+                if (stoppedEarly)
+                {
+                    break;
+                }
             }
 
             return new PersonRecord(person, managers, reports);
@@ -91,6 +162,9 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
                 : null;
         }, cancellationToken);
 
+    /// <summary>A SID's domain part (all but its last part), or null when it isn't a SID.</summary>
+    private static string? DomainPart(string sid) => sid.LastIndexOf('-') is > 4 and var last ? sid[..last] : null;
+
     private IReadOnlyList<string> PeopleBases(IReadOnlyList<string> searchBases) => searchBases.Count > 0 ? searchBases : [BaseDn];
 
     private string[] PersonAttributes(IReadOnlyList<string> attributes, bool withOrgChart) =>
@@ -100,20 +174,58 @@ internal sealed partial class LdapDirectory : IPeopleDirectory
     private async Task<LdapEntry?> FindPersonAsync(ILdapSession session, Guid id, string filter, string[] attributes, CancellationToken cancellationToken) =>
         await FindOneAsync(session, $"(&{filter}{IdFilter(id)})", attributes, cancellationToken);
 
-    /// <summary>A paged subtree search that stops after <paramref name="limit"/> entries. A base that's missing or unreadable gives nothing.</summary>
-    private async Task<List<PersonEntry>> SearchPeopleAsync(
-        ILdapSession session, DirectoryAccount user, string searchBase, string filter, IReadOnlyList<string> textAttributes, int limit, CancellationToken cancellationToken, bool orgChart = false)
+    /// <summary>
+    /// A paged subtree search that stops after <paramref name="limit"/> entries that <paramref name="accept"/> lets through,
+    /// or after looking at <paramref name="maxScanned"/> entries (then StoppedEarly). A base that's missing or unreadable
+    /// gives nothing.
+    /// </summary>
+    private async Task<(List<PersonEntry> Found, int Scanned, bool StoppedEarly)> SearchPeopleAsync(
+        ILdapSession session, DirectoryAccount user, string searchBase, string filter, IReadOnlyList<string> textAttributes, int limit, CancellationToken cancellationToken,
+        bool orgChart = false, Func<PersonEntry, bool>? accept = null, int maxScanned = int.MaxValue)
     {
+        var found = new List<PersonEntry>();
+        if (limit <= 0 || maxScanned <= 0)
+        {
+            return (found, 0, maxScanned <= 0);
+        }
+
+        // Without a check of its own every entry counts, so the server can stop at the limit; with one, hidden entries don't
+        // count, so it reads up to the scan budget (one search: the session can't continue a search it stopped).
+        var sizeLimit = accept is null ? limit : Math.Min(maxScanned, PeopleQuery.MaxScanned);
+        IReadOnlyList<LdapEntry> entries;
         try
         {
-            var entries = await session.SearchAsync(searchBase, LdapScope.Subtree, filter, PersonAttributes(textAttributes, orgChart), limit, cancellationToken);
-            return [.. entries.Where(entry => !IsServiceAccount(entry.DistinguishedName)).Take(limit).Select(entry => ToPersonEntry(entry, textAttributes))];
+            entries = await session.SearchAsync(searchBase, LdapScope.Subtree, filter, PersonAttributes(textAttributes, orgChart), sizeLimit, cancellationToken);
         }
         catch (LdapResultException ex) when (ex.ResultCode is LdapResultCodes.NoSuchObject or LdapResultCodes.InvalidDnSyntax or LdapResultCodes.Referral)
         {
             LogPeopleBaseMissing(_logger, searchBase, user.SamAccountName, ex.ResultCode.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            return [];
+            return (found, 0, false);
         }
+
+        var scanned = 0;
+        foreach (var entry in entries)
+        {
+            if (found.Count >= limit)
+            {
+                return (found, scanned, false);
+            }
+
+            scanned++;
+            if (IsServiceAccount(entry.DistinguishedName))
+            {
+                continue;
+            }
+
+            var person = ToPersonEntry(entry, textAttributes);
+            if (accept?.Invoke(person) != false)
+            {
+                found.Add(person);
+            }
+        }
+
+        // Every entry the scan budget allowed was looked at without filling the limit: there may be more.
+        return (found, scanned, accept is not null && found.Count < limit && entries.Count >= sizeLimit);
     }
 
     private PersonEntry ToPersonEntry(LdapEntry entry, IReadOnlyList<string> textAttributes)

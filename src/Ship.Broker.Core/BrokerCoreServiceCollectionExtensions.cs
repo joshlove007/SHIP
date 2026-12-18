@@ -61,6 +61,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.TryAddSingleton<IBrokerMailer, UnconfiguredMailer>();
         services.AddSingleton(options);
         services.AddSingleton(document);
+        services.AddSingleton(new WrittenPolicy(policy));
 
         // Shared by every feature: routing requests to operations, session tickets and one-time codes.
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();

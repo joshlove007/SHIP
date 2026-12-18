@@ -27,7 +27,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 {
     private const int AccountDisabled = 0x2;
     private const int NormalAccount = 0x200;
-    private const int DontExpirePassword = 0x10000;
+    private const int DontExpirePassword = PasswordFlags.DontExpirePassword;
     private const int MaxGroupDepth = 10;
     private const int MaxGroups = 2000;
 
@@ -448,7 +448,14 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private async Task<bool> IsProtectedByPolicyAsync(ILdapSession session, IReadOnlyList<(string Sid, string? Dn)>? groups, CancellationToken cancellationToken)
     {
         var protectedGroups = _policy.CurrentValue.ProtectedGroups.Where(group => !string.IsNullOrWhiteSpace(group)).ToList();
-        if (_admin.CurrentValue.Group is { Length: > 0 } adminGroup)
+        // Members of the admin group count as protected. While the Admin settings can't be used, nobody can be shown not to
+        // be one, so everyone counts as protected (as when a protected group isn't found).
+        if (_admin.CurrentOrNull() is not { } admin)
+        {
+            return true;
+        }
+
+        if (admin.Group is { Length: > 0 } adminGroup)
         {
             protectedGroups.Add(adminGroup);
         }
@@ -485,8 +492,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     private async Task<string[]> UpnSuffixesAsync(ILdapSession session, CancellationToken cancellationToken)
     {
         var forest = _ad ? await ForestUpnSuffixesAsync(session, cancellationToken) : [];
-        return [.. new[] { _dnsDomain, _registration.CurrentValue.NormalizedUpnSuffix }.Concat(forest)
-            .Where(suffix => !string.IsNullOrWhiteSpace(suffix)).Distinct(StringComparer.OrdinalIgnoreCase)!];
+        // The registration suffix only while registration is available, so a Registration section that's off, half set up
+        // or refused never stops sign-in, password changes or recovery.
+        return DirectorySuffixes.Known(_dnsDomain, _registration, forest);
     }
 
     /// <summary>

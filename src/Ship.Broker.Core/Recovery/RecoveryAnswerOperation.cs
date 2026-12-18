@@ -9,7 +9,9 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>
 /// <see cref="RecoveryOperations.Answer"/>: checks answers to the questions recovery asked, then continues like a verified
 /// code (a reset token, or the emailed code still to enter). Wrong answers count against the account's own budget
-/// (<see cref="QuestionsThrottle"/>); every refusal, including a paused account, gets the same answer after the same time.
+/// (<see cref="QuestionsThrottle"/>); every refusal, including a paused account, gets the same answer after the same time:
+/// the floor, or how long checking the most expensive answers the policy allows would take, if that's longer. Refusals
+/// that check nothing just wait; real checks share a few slots (<see cref="SecurityQuestions.TryCountCorrectAsync"/>).
 /// </summary>
 public sealed partial class RecoveryAnswerOperation(
     RecoveryCoordinator recovery,
@@ -46,31 +48,33 @@ public sealed partial class RecoveryAnswerOperation(
         }
 
         var started = recovery.Now();
+        var hold = questions.CheckBudgetTime;
         var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
         var match = lookupFailure is null ? await profiles.MatchAsync(candidate, cancellationToken) : RecoveryMatch.Refused(lookupFailure);
+        // Keyed the way questions are compared everywhere, so spacing differences from the stored question don't matter.
         var typed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var answer in answers)
         {
-            typed.TryAdd(answer.Question, answer.Answer);
+            typed.TryAdd(SecurityQuestionsPolicy.QuestionText(answer.Question), answer.Answer);
         }
 
-        var (reason, format) = await CheckAsync(candidate, match, typed, input.PortalSessionId, cancellationToken);
+        var (reason, format, correct) = await CheckAsync(candidate, match, typed, input.PortalSessionId, started, hold, cancellationToken);
         if (reason is not null)
         {
             LogAnswersRefused(logger, candidate?.Account.SamAccountName ?? login, reason);
-            await recovery.HoldUntilFloorAsync(started, cancellationToken);
+            await recovery.HoldUntilFloorAsync(started, hold, cancellationToken);
             return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidAnswers, InvalidAnswersMessage);
         }
 
         var account = candidate!.Account;
-        var state = progress.Record(input.PortalSessionId, account.Sid, questions: true, usedPwmAnswers: format == ResponseFormat.Pwm);
+        var state = progress.Record(input.PortalSessionId, account.Sid, questions: true, usedPwmAnswers: format == ResponseFormat.Pwm, correctAnswers: correct);
         LogAnswersAccepted(logger, account.SamAccountName, match.Profile!.Name, format == ResponseFormat.Pwm ? "PWM" : "SHIP");
         return await flow.ContinueAsync(request, candidate, match.Profile, state, input.PortalSessionId, cancellationToken);
     }
 
-    /// <summary>Null when the answers are right, otherwise why not (for the event log).</summary>
-    private async Task<(string? Reason, ResponseFormat Format)> CheckAsync(
-        RecoveryAccount? candidate, RecoveryMatch match, Dictionary<string, string> typed, string portalSessionId, CancellationToken cancellationToken)
+    /// <summary>Null when the answers are right, otherwise why not (for the event log); and how many were right.</summary>
+    private async Task<(string? Reason, ResponseFormat Format, int Correct)> CheckAsync(
+        RecoveryAccount? candidate, RecoveryMatch match, Dictionary<string, string> typed, string portalSessionId, long started, TimeSpan hold, CancellationToken cancellationToken)
     {
         var policy = questions.Policy;
         string? reason = match.Refusal;
@@ -92,27 +96,33 @@ public sealed partial class RecoveryAnswerOperation(
         }
 
         // Reserved before checking, so parallel requests can't all slip under the limit.
-        if (reason is null && !throttle.TryReserve(candidate!.Account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
+        var reservation = 0L;
+        if (reason is null && !throttle.TryReserve(candidate!.Account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration, out reservation))
         {
             reason = "answers are paused after too many wrong ones";
         }
 
         if (reason is not null)
         {
-            // Hash as much as a real check would, so a refusal takes as long as wrong answers.
-            questions.SpendDecoyWork(typed.Count);
-            return (reason, ResponseFormat.Ship);
+            // Nothing is hashed: the answer waits as long as checking the costliest answers would take instead.
+            return (reason, ResponseFormat.Ship, 0);
         }
 
         var (questionsAsked, format) = asked!.Value;
-        var correct = questions.CountCorrect(questionsAsked, typed);
-        // At least one, whatever the policy says: zero would let any answers through.
-        var needed = Math.Clamp(profile!.CorrectAnswersRequired, 1, questionsAsked.Count);
         var account = candidate!.Account;
-        if (correct >= needed && questionsAsked.All(response => typed.ContainsKey(response.Question)))
+        if (await questions.TryCountCorrectAsync(questionsAsked, typed, recovery.TimeLeft(started, hold), cancellationToken) is not { } correct)
+        {
+            // Too busy to check them in time: the same refusal, and the try isn't counted against the account.
+            throttle.Release(account.Sid, reservation);
+            return ("the broker was busy checking other answers", format, 0);
+        }
+
+        // At least one, whatever the policy says: zero would let any answers through.
+        var needed = profile!.CorrectAnswersNeeded(questionsAsked.Count);
+        if (correct >= needed && questionsAsked.All(response => typed.ContainsKey(SecurityQuestionsPolicy.QuestionText(response.Question))))
         {
             throttle.Reset(account.Sid);
-            return (null, format);
+            return (null, format, correct);
         }
 
         if (throttle.RecordFailure(account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
@@ -124,7 +134,7 @@ public sealed partial class RecoveryAnswerOperation(
             }
         }
 
-        return ($"wrong answers ({correct} of {questionsAsked.Count} right, {needed} needed)", format);
+        return ($"wrong answers ({correct} of {questionsAsked.Count} right, {needed} needed)", format, 0);
     }
 
     [LoggerMessage(EventId = 6101, Level = LogLevel.Information, Message = "Security answers accepted for {Account} (recovery profile '{Profile}', stored in {Format} format).")]

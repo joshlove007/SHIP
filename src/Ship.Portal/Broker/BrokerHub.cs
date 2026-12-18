@@ -47,6 +47,9 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
     private LocalBroker? _local;
     private int _localInFlight;
 
+    // Bumped by Disconnect (unpairing), so a connection whose handshake started before can't take over the channel after.
+    private long _generation;
+
     public event Action? StatusChanged;
 
     public BrokerStatus Status
@@ -63,8 +66,18 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
     }
 
     /// <summary>Serves an authenticated broker connection until it closes. A newer connection replaces an older one.</summary>
-    public async Task RunConnectionAsync(WebSocket socket, CancellationToken cancellationToken)
+    /// <param name="isTrusted">
+    /// Checked again, together with whether the broker was disconnected (unpaired) since the connection arrived, at the
+    /// moment the connection would become the session; the certificate check before the hello isn't enough on its own.
+    /// </param>
+    public async Task RunConnectionAsync(WebSocket socket, CancellationToken cancellationToken, Func<bool>? isTrusted = null)
     {
+        long generation;
+        lock (_gate)
+        {
+            generation = _generation;
+        }
+
         using var connection = new ChannelConnection(socket);
         BrokerHello hello;
         try
@@ -95,21 +108,39 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         var session = new Session(connection, hello, timeProvider.GetUtcNow());
         Session? replaced = null;
         bool direct;
+        bool stale;
         lock (_gate)
         {
             direct = _local is not null;
-            if (!direct)
+            stale = generation != _generation || isTrusted?.Invoke() == false;
+            if (!direct && !stale)
             {
                 replaced = _session;
                 _session = session;
             }
         }
 
-        if (direct)
+        if (direct || stale)
         {
-            // Direct LDAP mode: no broker is trusted, so this can only be a leftover; never let it take over.
-            LogBrokerRefusedInDirectMode(logger, hello.MachineName);
-            await connection.CloseAsync(WebSocketCloseStatus.PolicyViolation, "This portal uses direct LDAP", cancellationToken);
+            if (direct)
+            {
+                // Direct LDAP mode: no broker is trusted, so this can only be a leftover; never let it take over.
+                LogBrokerRefusedInDirectMode(logger, hello.MachineName);
+            }
+            else
+            {
+                LogStaleHandshake(logger, hello.MachineName);
+            }
+
+            try
+            {
+                await connection.CloseAsync(WebSocketCloseStatus.PolicyViolation, direct ? "This portal uses direct LDAP" : "Not paired", cancellationToken);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
+            {
+                // It's dropped either way.
+            }
+
             return;
         }
 
@@ -151,12 +182,16 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         }
     }
 
-    /// <summary>Drops the current broker connection, for example after unpairing it.</summary>
+    /// <summary>
+    /// Drops the current broker connection, for example after unpairing it. Connections still waiting for their hello are
+    /// refused too when it arrives.
+    /// </summary>
     public void Disconnect()
     {
         Session? session;
         lock (_gate)
         {
+            _generation++;
             session = _session;
         }
 
@@ -334,6 +369,9 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Broker handshake failed: {Reason}")]
     private static partial void LogHandshakeFailed(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Refused broker {MachineName}: it was unpaired while its connection was being set up.")]
+    private static partial void LogStaleHandshake(ILogger logger, string machineName);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Broker speaks protocol version {BrokerVersion}; this portal needs {PortalVersion}. Update the broker.")]
     private static partial void LogProtocolMismatch(ILogger logger, int brokerVersion, int portalVersion);

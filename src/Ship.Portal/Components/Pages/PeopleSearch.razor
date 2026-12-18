@@ -179,6 +179,10 @@ else
 
         if (Results is not null && ResultsKey == Key)
         {
+            // Back to what's already shown: a search still running for something else mustn't land on top of it.
+            _searchVersion++;
+            _loading = false;
+            _error = null;
             return;
         }
 
@@ -220,8 +224,9 @@ else
         {
             var user = (await AuthenticationState).User;
             var result = await People.SearchAsync(user, Query?.Trim(), Math.Max(PageQuery ?? 0, 0), CancellationToken.None);
-            if (version != _searchVersion)
+            if (version != _searchVersion || key != Key)
             {
+                // The query changed while this search ran.
                 return;
             }
 

@@ -31,7 +31,9 @@ public static class RecoveryEligibility
     /// The recovery profile that applies to <paramref name="candidate"/>, or why none does (for the event log, never for the
     /// user). Built-in and disabled accounts and accounts outside <see cref="RecoveryPolicy.AllowedOus"/> never qualify.
     /// Protected accounts only qualify through a profile that names them (by group or OU) and allows protected accounts;
-    /// other profiles, and the default one, are skipped for them.
+    /// other profiles, and the default one, are skipped for them. A group that wasn't found, in the matching profile or one
+    /// checked before it, refuses recovery: matching without it could fall through to a later profile (or the default one)
+    /// that asks for less.
     /// </summary>
     /// <param name="groupSids">The SID of each group the profiles name, as configured; null for groups that weren't found.</param>
     public static RecoveryMatch Match(RecoveryAccount? candidate, RecoveryPolicy policy, IReadOnlyDictionary<string, string?> groupSids)
@@ -56,7 +58,14 @@ public static class RecoveryEligibility
         var isProtected = IsProtected(candidate);
         foreach (var profile in policy.Profiles.Where(profile => profile is not null))
         {
-            if (Matches(profile, candidate, groupSids) && (!isProtected || profile is { AllowProtectedAccounts: true, IsExplicit: true }))
+            // Profiles that skip protected accounts can't apply to this one, missing group or not.
+            var couldApply = !isProtected || profile is { AllowProtectedAccounts: true, IsExplicit: true };
+            if (couldApply && MissingGroup(profile, groupSids) is { } missing)
+            {
+                return RecoveryMatch.Refused($"the group '{missing}' in the recovery profile '{profile.Name}' wasn't found");
+            }
+
+            if (couldApply && Matches(profile, candidate, groupSids))
             {
                 return new RecoveryMatch(profile, null);
             }
@@ -81,6 +90,17 @@ public static class RecoveryEligibility
             memberOf.Contains(sid, StringComparer.OrdinalIgnoreCase)));
         return inGroup && IsInAllowedOus(candidate.Account.DistinguishedName, profile.Ous);
     }
+    /// <summary>The first group the profile names that wasn't found in the directory, or null.</summary>
+    public static string? MissingGroup(RecoveryProfile profile, IReadOnlyDictionary<string, string?> groupSids)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(groupSids);
+        return profile.Groups
+            .Where(group => !string.IsNullOrWhiteSpace(group))
+            .Select(group => group.Trim())
+            .FirstOrDefault(group => !groupSids.TryGetValue(group, out var sid) || sid is null);
+    }
+
     public static bool IsProtected(RecoveryAccount candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);

@@ -235,6 +235,9 @@
     private List<SettingsPanelContent> _panels = [];
     private bool _loading;
     private bool _saving;
+
+    // Bumped by every load and by moving to General or Broker, so a load that finishes after the admin moved on is dropped.
+    private int _loadGeneration;
     private bool _conflict;
 
     private string Key => string.IsNullOrEmpty(Section) ? GeneralKey : Section;
@@ -247,6 +250,9 @@
     private string BrokerTitle => LdapMode.IsConfigured ? "Directory connection" : "Broker";
 
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
+
+    /// <summary>Editors are read-only without a recent sign-in, while policy.json has a problem, and while a change is saved.</summary>
+    private bool EditorsLocked => _saving || !HasRecentSignIn || View?.Problem is not null;
 
     private bool IsDirty => _draft is not null && _original is not null && (!JsonNode.DeepEquals(_draft, _original) || _state.Secrets.Count > 0);
 
@@ -281,6 +287,13 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (!IsBrokerSection && View is not null)
+        {
+            // A broker section still loading mustn't land on General or Broker (or later, on another section).
+            _loadGeneration++;
+            _loading = false;
+        }
+
         if (View is null || (IsBrokerSection && !string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
         {
             await LoadAsync();
@@ -297,10 +310,17 @@
 
     private async Task LoadAsync()
     {
+        var generation = ++_loadGeneration;
+        var key = IsBrokerSection ? Key : null;
         _loading = true;
         try
         {
             var capabilities = await Admin.GetCapabilitiesAsync(_user, CancellationToken.None);
+            if (IsStale(generation, key))
+            {
+                return;
+            }
+
             if (capabilities.ErrorCode == BrokerErrorCodes.InvalidSession)
             {
                 ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
@@ -318,11 +338,18 @@
                 return;
             }
 
-            var result = await SettingsApi.GetAsync(_user, IsBrokerSection ? Key : null, CancellationToken.None);
+            var result = await SettingsApi.GetAsync(_user, key, CancellationToken.None);
+            if (IsStale(generation, key))
+            {
+                // The admin opened another section (or General, or Broker) while this one loaded, possibly going back
+                // to the section already shown, which starts no load of its own.
+                return;
+            }
+
             if (result.Value is { } overview)
             {
                 // Only the open section's details are kept, so the state handed to the interactive session stays small.
-                View = new SettingsView(Gate.Allowed, overview.Sections, IsBrokerSection ? overview.Details.FirstOrDefault() : null, overview.Problem, overview.RecentSignInUntil);
+                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil);
             }
             else if (!TryHandleSessionError(result.ErrorCode))
             {
@@ -334,9 +361,16 @@
         }
         finally
         {
-            _loading = false;
+            if (generation == _loadGeneration)
+            {
+                _loading = false;
+            }
         }
     }
+
+    /// <summary>A newer load started, or the page is no longer on the section this load asked for.</summary>
+    private bool IsStale(int generation, string? key) =>
+        generation != _loadGeneration || !string.Equals(key, IsBrokerSection ? Key : null, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A fresh editable copy of the open section, and its extras.</summary>
     private async Task PrepareSectionAsync()
@@ -357,9 +391,13 @@
         _draftFor = $"{details.Key}:{details.Version}";
         _state.Secrets.Clear();
         _state.ServerErrors.Clear();
-        _state.Disabled = !HasRecentSignIn || View?.Problem is not null;
+        _state.Disabled = EditorsLocked;
         _conflict = false;
-        _panels = await PanelsAsync(details);
+        var panels = await PanelsAsync(details);
+        if (ReferenceEquals(Details, details))
+        {
+            _panels = panels;
+        }
     }
 
     /// <summary>The section's actions from the broker (such as "Send test email") and whatever the portal adds for it.</summary>
@@ -457,11 +495,25 @@
             return;
         }
 
+        await SaveAsync(details);
+    }
+
+    /// <summary>Sends the draft. Editors are locked meanwhile, and an answer for a section the admin has left is dropped.</summary>
+    private async Task SaveAsync(SettingsSection details)
+    {
+        var generation = _loadGeneration;
         _saving = true;
+        _state.Disabled = true;
         try
         {
             var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
             var result = await SettingsApi.UpdateAsync(_user, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft), secrets, CancellationToken.None);
+            if (IsStale(generation, details.Key))
+            {
+                // The page shows another section now; its own load shows what was saved here.
+                return;
+            }
+
             switch (result.Value)
             {
                 case { Saved: true, Section: { } saved }:
@@ -505,6 +557,7 @@
         finally
         {
             _saving = false;
+            _state.Disabled = EditorsLocked;
         }
     }
 
@@ -530,10 +583,22 @@
             return;
         }
 
+        await ResetConfirmedAsync(details);
+    }
+
+    private async Task ResetConfirmedAsync(SettingsSection details)
+    {
+        var generation = _loadGeneration;
         _saving = true;
+        _state.Disabled = true;
         try
         {
             var result = await SettingsApi.ResetAsync(_user, details.Key, details.Version, CancellationToken.None);
+            if (IsStale(generation, details.Key))
+            {
+                return;
+            }
+
             switch (result.Value)
             {
                 case { Saved: true, Section: { } saved }:
@@ -571,6 +636,7 @@
         finally
         {
             _saving = false;
+            _state.Disabled = EditorsLocked;
         }
     }
 
@@ -602,6 +668,14 @@
 
     private async Task ConfirmLeavingAsync(LocationChangingContext context)
     {
+        if (_saving)
+        {
+            // Its answer would otherwise land on the next page; the editors are locked until it arrives.
+            context.PreventNavigation();
+            Snackbar.Add("Wait until the change is saved, then try again.", Severity.Info);
+            return;
+        }
+
         if (IsDirty && await Dialogs.ShowMessageBoxAsync("Discard your changes?", "You have changes on this page that aren't saved yet.",
                 yesText: "Discard", cancelText: "Keep editing") != true)
         {

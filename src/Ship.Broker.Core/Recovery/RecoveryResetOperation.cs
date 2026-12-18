@@ -16,6 +16,7 @@ public sealed partial class RecoveryResetOperation(
     RecoveryProgress progress,
     RecoveryThrottle throttle,
     ResetTokenService tokens,
+    Questions.SecurityQuestions questions,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
 {
     public const string InvalidTokenMessage = "This reset has expired or was already used. Start again to get a new code.";
@@ -57,6 +58,20 @@ public sealed partial class RecoveryResetOperation(
             }
 
             var account = candidate!.Account;
+            var profile = match.Profile!;
+
+            // The token says what was proven to get it; the profile may have changed since (another profile now matches, or
+            // its requirements were raised). Those proofs must still be enough on their own, or recovery starts over.
+            var answersSuffice = profile.AnswersSuffice(grant.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
+            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false, grant.AuthenticatorProven) != RecoveryStep.Done)
+            {
+                tokens.Spend(grant);
+                spent = true;
+                progress.Clear(input.PortalSessionId, account.Sid);
+                LogResetRefused(logger, name, $"recovery profile '{profile.Name}' now asks for more than was proven for this reset");
+                return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidToken, InvalidTokenMessage);
+            }
+
             if (!throttle.TryReserveAttempt(account.Sid))
             {
                 LogResetRefused(logger, name, "throttled after repeated attempts");
@@ -87,7 +102,6 @@ public sealed partial class RecoveryResetOperation(
             tokens.Spend(grant);
             spent = true;
             throttle.Reset(account.Sid);
-            var profile = match.Profile!;
             var proven = progress.Get(input.PortalSessionId, account.Sid);
             progress.Clear(input.PortalSessionId, account.Sid);
             var unlocked = false;
@@ -106,7 +120,7 @@ public sealed partial class RecoveryResetOperation(
                 }
             }
 
-            var how = HowProven(proven);
+            var how = HowProven(grant);
             LogPasswordReset(logger, name, how, profile.Name, unlocked ? " Any lockout was cleared." : string.Empty);
             if (profile.NotifyOnReset && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
             {
@@ -125,13 +139,13 @@ public sealed partial class RecoveryResetOperation(
     }
 
     /// <summary>"using a code sent to this address and the account's security questions", for the log and the notice.</summary>
-    internal static string HowProven(RecoveryProgress.State proven)
+    internal static string HowProven(ResetGrant proven)
     {
         var parts = new[]
         {
-            proven.Email ? "a code sent to this address" : null,
-            proven.Questions ? "the account's security questions" : null,
-            proven.Authenticator ? "a code from the account's authenticator app" : null,
+            proven.EmailProven ? "a code sent to this address" : null,
+            proven.QuestionsProven ? "the account's security questions" : null,
+            proven.AuthenticatorProven ? "a code from the account's authenticator app" : null,
         }.OfType<string>().ToList();
         return parts.Count switch
         {

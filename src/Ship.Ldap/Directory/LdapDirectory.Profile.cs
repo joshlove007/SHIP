@@ -102,7 +102,7 @@ internal sealed partial class LdapDirectory : IProfileDirectory
         if (_ad)
         {
             var neverExpiresFlag = (UserAccountControl(entry) & DontExpirePassword) != 0;
-            var mustChange = entry.Text("pwdLastSet") == "0" && !neverExpiresFlag;
+            var mustChange = PasswordFlags.MustChange(entry.Text("pwdLastSet"), UserAccountControl(entry));
             var neverExpires = !mustChange && (neverExpiresFlag ||
                 entry.Text("msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
             return (FileTime(entry.Text("pwdLastSet")), neverExpires ? null : FileTime(entry.Text("msDS-UserPasswordExpiryTimeComputed")), neverExpires, mustChange);

@@ -392,9 +392,9 @@ public class AdminObjectTests
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromMinutes(16));
 
-        // Settings refuses to hide it, and even a policy that does is ignored for it: Dana still counts as protected.
-        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
-            (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
+        // Settings refuses to hide it, and a policy.json that does is refused as a whole, so the console changes nothing.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"])));
+        Assert.Empty(Modifies());
         Assert.Contains(new AdminPolicy { HiddenAttributes = ["mail", " AdminCount "] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
             result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
     }

@@ -62,7 +62,9 @@ public sealed partial class RecoveryFlow(
     {
         ArgumentNullException.ThrowIfNull(candidate);
         ArgumentNullException.ThrowIfNull(profile);
-        if (profile.Authenticator == RecoveryMethodUse.Off || !authenticators.Policy.Enabled)
+        // Only reached for a profile that uses authenticator apps, and recovery refuses every request while their section
+        // can't be used (RecoveryCoordinator.RefuseIfUnavailable); should it break in between, it counts as none set up.
+        if (profile.Authenticator == RecoveryMethodUse.Off || authenticators.PolicyOrNull is not { Enabled: true })
         {
             return null;
         }
@@ -111,18 +113,20 @@ public sealed partial class RecoveryFlow(
         ArgumentNullException.ThrowIfNull(state);
         var account = candidate.Account;
         var canUseEmail = CanUseEmail(candidate, profile);
+        // Answers only count when enough of them were right for this profile (it may have changed since they were checked).
+        var questionsProven = state.Questions && profile.AnswersSuffice(state.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
         var canUseAuthenticator = !state.Authenticator && await HasAuthenticatorAsync(candidate, profile, cancellationToken);
-        var next = profile.Next(state.Email, state.Questions, canUseEmail, questionsPossible: true, state.Authenticator, canUseAuthenticator);
+        var next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: true, state.Authenticator, canUseAuthenticator);
         (IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)? asked = null;
         if (next == RecoveryStep.Questions && (asked = await QuestionsAsync(candidate, profile, cancellationToken)) is null)
         {
-            next = profile.Next(state.Email, state.Questions, canUseEmail, questionsPossible: false, state.Authenticator, canUseAuthenticator);
+            next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: false, state.Authenticator, canUseAuthenticator);
         }
 
         switch (next)
         {
             case RecoveryStep.Done:
-                var (token, expiresAt) = tokens.Issue(account, portalSessionId);
+                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0, state.Authenticator);
                 progress.Record(portalSessionId, account.Sid, keepUntil: expiresAt);
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
             case RecoveryStep.Questions:

@@ -14,6 +14,12 @@ public static partial class PeopleDirectoryText
     /// <summary>An LDAP attribute name (lDAPDisplayName): a letter, then letters, digits and hyphens.</summary>
     public const string AttributeNamePattern = "^[A-Za-z][A-Za-z0-9-]{0,63}$";
 
+    /// <summary>
+    /// An excluded group with more groups than this nested in it (all possible primary groups) is refused: the filter would
+    /// get too long to send.
+    /// </summary>
+    public const int MaxPrimaryGroups = 200;
+
     /// <summary>Search text is split into at most this many words; each one has to match.</summary>
     public const int MaxWords = 5;
 
@@ -53,9 +59,11 @@ public static partial class PeopleDirectoryText
 
     /// <summary>
     /// Who may appear at all: people (not built-in accounts), optionally not disabled, and not members (nested membership
-    /// included) of any of <paramref name="excludedGroupDns"/>.
+    /// included) of any of <paramref name="excludedGroupDns"/>. AD doesn't list an account's primary group in memberOf, so
+    /// accounts whose primaryGroupID is one of <paramref name="excludedPrimaryGroupIds"/> (an excluded group, or a group
+    /// nested in one) are left out too.
     /// </summary>
-    public static string VisibilityFilter(bool excludeDisabled, IEnumerable<string> excludedGroupDns)
+    public static string VisibilityFilter(bool excludeDisabled, IEnumerable<string> excludedGroupDns, IEnumerable<int>? excludedPrimaryGroupIds = null)
     {
         ArgumentNullException.ThrowIfNull(excludedGroupDns);
         var filter = new StringBuilder("(&").Append(PeopleFilter);
@@ -68,6 +76,11 @@ public static partial class PeopleDirectoryText
         {
             // LDAP_MATCHING_RULE_IN_CHAIN: members of the group and of every group nested in it.
             filter.Append("(!(memberOf:1.2.840.113556.1.4.1941:=").Append(LdapFilter.Escape(group)).Append("))");
+        }
+
+        foreach (var id in (excludedPrimaryGroupIds ?? []).Distinct().Order())
+        {
+            filter.Append("(!(primaryGroupID=").Append(id.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("))");
         }
 
         return filter.Append(')').ToString();

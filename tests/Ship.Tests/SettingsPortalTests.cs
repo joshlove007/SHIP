@@ -1,7 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
+using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
+using Ship.Portal.Auth;
 using Ship.Portal.Broker;
+using Ship.Portal.Components.Pages;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -123,6 +127,225 @@ public class SettingsPortalTests
 
         Assert.Contains("policy.json has a change the broker couldn't read", page, StringComparison.Ordinal);
         Assert.Contains("Profile:PhotoEnabld", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_section_that_finishes_loading_after_the_admin_opened_another_is_dropped()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        // The admin check is remembered per user, so the hold below lands on Registration's settings.get.
+        Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            if (Interlocked.Increment(ref held) != 1)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        // The page's own load, driven directly: Registration's answer is held back until the admin has opened Profile.
+        var page = new SettingsPage();
+        SetMember(page, "Admin", services.GetRequiredService<AdminClient>());
+        SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
+        typeof(SettingsPage).GetField("_user", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, user);
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        var first = LoadAsync(page);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        SetMember(page, nameof(SettingsPage.Section), "Profile");
+        await LoadAsync(page);
+        release.SetResult();
+        await first;
+
+        Assert.Equal("Profile", page.View?.Details?.Key);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static Task LoadAsync(SettingsPage page) =>
+            (Task)typeof(SettingsPage).GetMethod("LoadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+    }
+
+    [Fact]
+    public async Task Going_back_to_the_section_already_shown_drops_the_load_still_running_for_another()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checks = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            // The first settings.get (Registration) runs through; the second (Profile) is held.
+            if (Interlocked.Increment(ref checks) != 2)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        var page = new SettingsPage();
+        SetMember(page, "Admin", services.GetRequiredService<AdminClient>());
+        SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
+        typeof(SettingsPage).GetField("_user", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, user);
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        await LoadAsync(page);
+        Assert.Equal("Registration", page.View?.Details?.Key);
+
+        SetMember(page, nameof(SettingsPage.Section), "Profile");
+        var profile = LoadAsync(page);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        // Back to Registration: its details are already on screen, so no load starts.
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        release.SetResult();
+        await profile;
+
+        Assert.Equal("Registration", page.View?.Details?.Key);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static Task LoadAsync(SettingsPage page) =>
+            (Task)typeof(SettingsPage).GetMethod("LoadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+    }
+
+    [Fact]
+    public async Task A_save_locks_the_editors_and_its_answer_is_dropped_once_the_admin_opened_another_section()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+
+        var page = new SettingsPage();
+        SetMember(page, "Admin", services.GetRequiredService<AdminClient>());
+        SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
+        SetMember(page, "Time", services.GetRequiredService<TimeProvider>());
+        SetMember(page, "Panels", Array.Empty<ISettingsPanel>());
+        var state = new Ship.Portal.Components.Settings.SettingsEditState { SearchAsync = (_, _, _) => Task.FromResult<IReadOnlyList<Ship.Channel.SettingsDirectoryEntry>>([]) };
+        SetField(page, "_user", user);
+        SetField(page, "_state", state);
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        await Invoke(page, "LoadAsync");
+        await Invoke(page, "PrepareSectionAsync");
+        Assert.False(state.Disabled);
+
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            if (Interlocked.Increment(ref held) != 1)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        // Registration's save is held; meanwhile the editors are locked, and the admin opens Profile.
+        var save = Invoke(page, "SaveAsync", page.View!.Details!);
+        bool lockedWhileSaving;
+        try
+        {
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            lockedWhileSaving = state.Disabled;
+            SetMember(page, nameof(SettingsPage.Section), "Profile");
+            await Invoke(page, "LoadAsync");
+            await Invoke(page, "PrepareSectionAsync");
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await save;
+
+        Assert.True(lockedWhileSaving);
+
+        Assert.Equal("Profile", page.View?.Details?.Key);
+        Assert.StartsWith("Profile:", (string?)GetField(page, "_draftFor"), StringComparison.Ordinal);
+        Assert.False(state.Disabled);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static void SetField(object target, string name, object value) =>
+            target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
+
+        static object? GetField(object target, string name) =>
+            target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target);
+
+        static Task Invoke(SettingsPage page, string method, params object[] arguments) =>
+            (Task)typeof(SettingsPage).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, arguments)!;
+    }
+
+    [Fact]
+    public void A_logo_upload_never_deletes_the_logo_it_just_saved()
+    {
+        using var folder = new TempDirectory();
+        // Two uploads that end up with the same name (what millisecond timestamps used to give).
+        var sameName = new BrandingStore(folder.Path, () => "00000000000000000001");
+        Assert.Null(sameName.SaveLogo(Png));
+        Assert.Null(sameName.SaveLogo(Png));
+
+        var store = new BrandingStore(Path.Combine(folder.Path, "random"));
+        Assert.Null(store.SaveLogo(Png));
+        var first = store.Current.LogoFile!;
+        Assert.Null(store.SaveLogo(Png));
+
+        Assert.NotNull(sameName.ReadLogo());
+        Assert.Matches(@"\Alogo-[0-9]{20}\.png\z", store.Current.LogoFile);
+        Assert.NotEqual(first, store.Current.LogoFile);
+        Assert.False(File.Exists(Path.Combine(folder.Path, "random", "branding", first)));
+        Assert.NotNull(store.ReadLogo());
+    }
+
+    [Fact]
+    public async Task Authorizing_a_change_always_asks_the_broker_even_with_an_admin_answer_cached()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        var admin = services.GetRequiredService<AdminClient>();
+        Assert.True((await admin.GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+        Assert.True((await admin.AuthorizeChangeAsync(user, ct)).Allowed);
+
+        // Josh leaves the admin group; the cached answer still says admin, but a change is checked with the broker.
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        var checks = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            Interlocked.Increment(ref checks);
+            return Task.CompletedTask;
+        };
+
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(user, ct);
+
+        Assert.False(allowed);
+        Assert.Equal(Ship.Channel.AdminErrorCodes.NotAdmin, errorCode);
+        Assert.Equal(1, checks);
+        Assert.False((await admin.GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
     }
 
     [Fact]

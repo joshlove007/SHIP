@@ -26,7 +26,7 @@ public sealed partial class PeopleGetOperation(PeopleGate gate, IPeopleDirectory
         var orgChart = scope.Policy.ShowOrgChart;
         var found = await directory.GetAsync(
             session.Account,
-            new PersonLookup(input.Id, scope.VisibilityFilter, scope.SearchBases, scope.DetailAttributes, orgChart),
+            new PersonLookup(input.Id, scope.VisibilityFilter, scope.SearchBases, scope.DetailAttributes, orgChart, scope.IsVisible),
             cancellationToken);
         if (found is not { } record || record.Person.Id != input.Id || !scope.IsVisible(record.Person))
         {

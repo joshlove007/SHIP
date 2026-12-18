@@ -20,7 +20,8 @@ public sealed class PeopleScope
 
     private readonly IReadOnlyList<string> _excludeOus;
 
-    public PeopleScope(PeoplePolicy policy, IReadOnlyList<string> excludedGroupDns)
+    /// <param name="excludedPrimaryGroupIds">The primaryGroupID values that also put an account in an excluded group.</param>
+    public PeopleScope(PeoplePolicy policy, IReadOnlyList<string> excludedGroupDns, IReadOnlyList<int>? excludedPrimaryGroupIds = null)
     {
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(excludedGroupDns);
@@ -30,7 +31,7 @@ public sealed class PeopleScope
         SearchAttributes = [.. policy.SearchAttributes.Select(name => name?.Trim()).Where(PeopleDirectoryText.IsUsableAttribute).Distinct(StringComparer.OrdinalIgnoreCase)!];
         ResultFields = Usable(policy.ResultFields);
         DetailFields = Usable(policy.DetailFields);
-        VisibilityFilter = PeopleDirectoryText.VisibilityFilter(policy.ExcludeDisabled, excludedGroupDns);
+        VisibilityFilter = PeopleDirectoryText.VisibilityFilter(policy.ExcludeDisabled, excludedGroupDns, excludedPrimaryGroupIds);
     }
 
     public PeoplePolicy Policy { get; }
@@ -45,7 +46,10 @@ public sealed class PeopleScope
 
     public IReadOnlyList<PeopleField> DetailFields { get; }
 
-    /// <summary>The LDAP filter everyone shown has to match (people, not disabled, not in an excluded group).</summary>
+    /// <summary>
+    /// The LDAP filter everyone shown has to match (people, not disabled, not in an excluded group, whether through memberOf
+    /// or the primary group).
+    /// </summary>
     public string VisibilityFilter { get; }
 
     /// <summary>The attributes a card needs: the name and the result fields.</summary>

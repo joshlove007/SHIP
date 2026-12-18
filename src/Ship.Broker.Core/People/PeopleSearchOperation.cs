@@ -41,7 +41,9 @@ public sealed partial class PeopleSearchOperation(PeopleGate gate, IPeopleDirect
         }
 
         var limit = scope.Policy.MaxResults;
-        var found = await directory.SearchAsync(
+        // The directory applies the visibility check and drops repeats while it collects, so hidden or repeated matches
+        // don't use up the limit; it stops after one more than the limit, to know whether there are more.
+        var hits = await directory.SearchAsync(
             session.Account,
             new PeopleQuery(
                 words,
@@ -49,10 +51,12 @@ public sealed partial class PeopleSearchOperation(PeopleGate gate, IPeopleDirect
                 PeopleDirectoryText.SearchFilter(scope.VisibilityFilter, words, scope.SearchAttributes),
                 scope.SearchBases,
                 scope.CardAttributes,
-                limit + 1),
+                limit + 1,
+                scope.IsVisible),
             cancellationToken);
-        var visible = PeopleScope.Sorted(found.Where(scope.IsVisible).DistinctBy(entry => entry.Id)).Take(limit).ToList();
-        var truncated = found.Count > limit;
+        var distinct = hits.People.Where(scope.IsVisible).DistinctBy(entry => entry.Id).ToList();
+        var visible = PeopleScope.Sorted(distinct).Take(limit).ToList();
+        var truncated = distinct.Count > limit || hits.StoppedEarly;
         LogSearched(logger, session.Account.SamAccountName, visible.Count, truncated);
 
         var skip = (long)input.Page * pageSize;

@@ -53,23 +53,26 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
             return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt);
         }
 
-        if (!throttle.TryReserve(AuthenticatorUse.SignIn, account.Sid, policy))
+        if (!throttle.TryReserve(AuthenticatorUse.SignIn, account.Sid, policy, out var reservation))
         {
             LogRefused(logger, account.SamAccountName, "codes are paused after too many wrong ones");
             return InvalidCode(request);
         }
 
         return pending.Setup
-            ? await FinishSetupAsync(request, input, pending, account, policy, cancellationToken)
-            : await FinishCodeAsync(request, input, pending, account, policy, cancellationToken);
+            ? await FinishSetupAsync(request, input, pending, account, policy, reservation, cancellationToken)
+            : await FinishCodeAsync(request, input, pending, account, policy, reservation, cancellationToken);
     }
 
     private async Task<BrokerResponse> FinishCodeAsync(
-        BrokerRequest request, AuthenticatorSignInRequest input, SignInChallenges.Pending pending, DirectoryAccount account, AuthenticatorPolicy policy, CancellationToken cancellationToken)
+        BrokerRequest request, AuthenticatorSignInRequest input, SignInChallenges.Pending pending, DirectoryAccount account, AuthenticatorPolicy policy,
+        long reservation, CancellationToken cancellationToken)
     {
         var stored = await authenticators.ReadAsync(account, cancellationToken);
         if (stored.Record is not { } record)
         {
+            // Nothing was checked, so the try doesn't count.
+            throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
             // Removed (or damaged) while this sign-in waited: start over, which decides afresh.
             challenges.Complete(input.Challenge, pending);
             LogRefused(logger, account.SamAccountName, "the authenticator was removed or can't be read any more");
@@ -103,6 +106,8 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
 
                 return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt);
             case AuthenticatorCheck.NotSaved:
+                // A right code that couldn't be used isn't a wrong one.
+                throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
                 LogRefused(logger, account.SamAccountName, "a recovery code was right but couldn't be marked used, so it wasn't accepted");
                 return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "That recovery code couldn't be used right now. Try a code from your authenticator app, or ask your administrator.");
             default:
@@ -111,7 +116,8 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
     }
 
     private async Task<BrokerResponse> FinishSetupAsync(
-        BrokerRequest request, AuthenticatorSignInRequest input, SignInChallenges.Pending pending, DirectoryAccount account, AuthenticatorPolicy policy, CancellationToken cancellationToken)
+        BrokerRequest request, AuthenticatorSignInRequest input, SignInChallenges.Pending pending, DirectoryAccount account, AuthenticatorPolicy policy,
+        long reservation, CancellationToken cancellationToken)
     {
         if (pending.SetupSecret is not { } secret)
         {
@@ -130,6 +136,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         record.Wipe();
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
+            throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
             LogRefused(logger, account.SamAccountName, outcome == AuthenticatorWriteOutcome.Denied ? "the new authenticator couldn't be stored (access denied)" : "the new authenticator couldn't be stored");
             return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be saved. Ask your administrator to check the broker's event log.");
         }

@@ -25,7 +25,16 @@ public sealed partial class RecoveryCoordinator(
     public BrokerResponse? RefuseIfUnavailable(BrokerRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Recovery depends on both sections, so either one being refused fails every recovery request here, before any
+        // account is looked up: the same failure whoever asks. (Mail that can't be used counts as not configured.) So does
+        // the Authenticator section, but only while a profile takes authenticator codes; otherwise recovery never reads it.
         var current = policy.CurrentValue;
+        _ = questionsPolicy.CurrentValue;
+        if (UsesAuthenticator(current))
+        {
+            _ = authenticatorPolicy.CurrentValue;
+        }
+
         var reason = !current.Enabled ? "it is turned off in the broker policy"
             : !mailer.IsConfigured && !WorksWithoutMail(current) ? "mail isn't configured on the broker"
             : null;
@@ -46,22 +55,31 @@ public sealed partial class RecoveryCoordinator(
         policy.CurrentValue.AllProfiles.Any(profile => profile.SecurityQuestions != RecoveryMethodUse.Off && profile.EmailCode != RecoveryMethodUse.Required);
 
     /// <summary>Whether any profile takes a code from an authenticator app. Says nothing about any one account.</summary>
-    public bool AuthenticatorOffered => authenticatorPolicy.CurrentValue.Enabled &&
-        policy.CurrentValue.AllProfiles.Any(profile => profile.Authenticator != RecoveryMethodUse.Off);
+    public bool AuthenticatorOffered => UsesAuthenticator(policy.CurrentValue) && authenticatorPolicy.CurrentValue.Enabled;
+
+    private static bool UsesAuthenticator(RecoveryPolicy current) => current.AllProfiles.Any(profile => profile.Authenticator != RecoveryMethodUse.Off);
 
     public long Now() => timeProvider.GetTimestamp();
 
     public DateTimeOffset UtcNow() => timeProvider.GetUtcNow();
 
     /// <summary>Waits until <see cref="BrokerOperationOptions.MinimumFailureDuration"/> has passed since <paramref name="started"/>.</summary>
-    public async Task HoldUntilFloorAsync(long started, CancellationToken cancellationToken)
+    public Task HoldUntilFloorAsync(long started, CancellationToken cancellationToken) =>
+        HoldUntilFloorAsync(started, TimeSpan.Zero, cancellationToken);
+
+    /// <summary>Waits until the floor, or <paramref name="atLeast"/> if that's longer, has passed since <paramref name="started"/>.</summary>
+    public async Task HoldUntilFloorAsync(long started, TimeSpan atLeast, CancellationToken cancellationToken)
     {
-        var remaining = options.MinimumFailureDuration - timeProvider.GetElapsedTime(started);
+        var remaining = TimeLeft(started, atLeast);
         if (remaining > TimeSpan.Zero)
         {
             await Task.Delay(remaining, timeProvider, cancellationToken);
         }
     }
+
+    /// <summary>How long until the floor (or <paramref name="atLeast"/>, if longer) has passed since <paramref name="started"/>.</summary>
+    public TimeSpan TimeLeft(long started, TimeSpan atLeast) =>
+        (atLeast > options.MinimumFailureDuration ? atLeast : options.MinimumFailureDuration) - timeProvider.GetElapsedTime(started);
 
     /// <summary>
     /// Sends in the background, so how long the mail server takes never shows in the broker's answer (that would tell
@@ -78,7 +96,7 @@ public sealed partial class RecoveryCoordinator(
     private bool WorksWithoutMail(RecoveryPolicy current)
     {
         var questions = questionsPolicy.CurrentValue.Enabled;
-        var authenticator = authenticatorPolicy.CurrentValue.Enabled;
+        var authenticator = UsesAuthenticator(current) && authenticatorPolicy.CurrentValue.Enabled;
         return (questions || authenticator) && current.AllProfiles.Any(profile =>
             profile.Next(false, false, emailPossible: false, questionsPossible: questions, authenticatorPossible: authenticator) != RecoveryStep.Impossible);
     }

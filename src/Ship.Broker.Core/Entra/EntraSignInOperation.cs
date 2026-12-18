@@ -171,7 +171,12 @@ public sealed partial class EntraSignInOperation(
             return "protected (administrative) accounts";
         }
 
-        var admins = adminPolicy.CurrentValue;
+        // Without usable Admin settings, the account can't be shown not to be an admin, so a name match isn't trusted.
+        if (adminPolicy.CurrentOrNull() is not { } admins)
+        {
+            return "any account while the Admin settings in policy.json can't be used";
+        }
+
         return admins.ConsoleEnabled && await adminDirectory.IsMemberOfGroupAsync(account, admins.Group!.Trim(), cancellationToken)
             ? "members of the SHIP admin group"
             : null;

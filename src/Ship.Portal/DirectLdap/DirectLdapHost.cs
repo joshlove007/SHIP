@@ -87,7 +87,7 @@ internal sealed partial class DirectLdapHost(
         {
             var mail = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
             var credentials = provider.GetRequiredService<MailCredentials>();
-            return new SmtpBrokerMailer(() => mail.CurrentValue, credentials.PasswordFor, () => credentials.IsSet);
+            return new SmtpBrokerMailer(() => mail.CurrentOrNull(), credentials.PasswordFor, () => credentials.IsSet);
         });
         if (options.Connector is { } connector)
         {
