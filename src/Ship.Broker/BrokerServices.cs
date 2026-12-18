@@ -36,7 +36,7 @@ internal static class BrokerServices
     /// </summary>
     public static IServiceCollection AddSmtpMail(this IServiceCollection services)
     {
-        services.AddMailPasswordStore(new MailPasswordFile());
+        services.AddMailPasswordStore(MailPassword.Open());
         services.AddSingleton<IBrokerMailer>(provider =>
         {
             var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
