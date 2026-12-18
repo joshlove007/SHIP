@@ -11,8 +11,8 @@ namespace Ship.Broker.Core.Admin;
 /// </summary>
 public static class ChangePasswordRights
 {
-    /// <summary>The User-Change-Password extended right.</summary>
-    public static readonly Guid ChangePassword = new("ab721a53-1e2f-11d0-9819-00aa0040529f");
+    /// <summary>The User-Change-Password extended right (its rightsGuid in the schema's extended rights).</summary>
+    public static readonly Guid ChangePassword = new("ab721a53-1e2f-11d0-9819-00aa0040529b");
 
     /// <summary>ADS_RIGHT_DS_CONTROL_ACCESS: the right to perform an extended right.</summary>
     internal const int ControlAccess = 0x100;

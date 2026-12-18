@@ -800,6 +800,27 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public void A_default_user_dacl_allows_changing_the_password_and_aducs_deny_pair_stops_it()
+    {
+        // The User-Change-Password right as the schema names it, written out rather than taken from the code under test:
+        // (OA;;CR;ab721a53-1e2f-11d0-9819-00aa0040529b;;WD) and (OA;;CR;ab721a53-1e2f-11d0-9819-00aa0040529b;;PS).
+        var right = new Guid("ab721a53-1e2f-11d0-9819-00aa0040529b");
+        var owner = Sid(1, 5, 32, 544);
+        var everyoneAllow = Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, right, Sid(1, 1, 0));
+        var selfAllow = Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, right, Sid(1, 5, 10));
+        var everyoneDeny = Entry(ChangePasswordRights.AccessDeniedObject, 0, 0x100, right, Sid(1, 1, 0));
+        var selfDeny = Entry(ChangePasswordRights.AccessDeniedObject, 0, 0x100, right, Sid(1, 5, 10));
+
+        var byDefault = Descriptor(owner, everyoneAllow, selfAllow);
+        var aduc = Descriptor(owner, selfDeny, everyoneDeny, everyoneAllow, selfAllow);
+
+        Assert.False(ChangePasswordRights.IsDenied(byDefault));
+        Assert.True(ChangePasswordRights.IsDenied(aduc));
+        Assert.False(ChangePasswordRights.IsDenied(ChangePasswordRights.Change(aduc, deny: false)!));
+        Assert.True(ChangePasswordRights.IsDenied(ChangePasswordRights.Change(byDefault, deny: true)!));
+    }
+
+    [Fact]
     public async Task Changes_that_must_agree_wait_for_each_other_per_account_only()
     {
         var locks = new AdminAccountLocks();
