@@ -373,7 +373,9 @@ public sealed partial class SettingsService : IDisposable
             return;
         }
 
-        if (text == _document.Text)
+        // After a start with a file that couldn't be read nothing is applied yet (Text is null), so a file deleted since then
+        // also reads as null; it has to be applied (as the empty policy) rather than taken as unchanged.
+        if (text == _document.Text && !_document.IsUnreadable)
         {
             // Unchanged, or the broker's own write, or a broken edit that has been undone.
             _document.Problem = null;

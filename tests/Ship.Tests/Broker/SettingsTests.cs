@@ -571,6 +571,20 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task Deleting_a_policy_file_that_couldnt_be_read_at_startup_applies_the_defaults()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RegistrationOperations.GetSettings, null!));
+
+        _file.Edit(null);
+        var settings = await SendAsync(RegistrationOperations.GetSettings, null!);
+
+        Assert.True(settings.Success, settings.ErrorMessage);
+        Assert.False(settings.PayloadAs<RegistrationSettings>()!.Enabled);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8004);
+    }
+
+    [Fact]
     public async Task Settings_refuse_a_duration_that_isnt_longer_than_zero()
     {
         var session = await Broker.SignInAsync(_time);
