@@ -41,7 +41,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
       GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
 - [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
-- [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
+- [~] Import from PWM: question pool, recovery methods, registration OU, profile fields, mail, branding from PwmConfiguration.xml (preview, then saved through Settings; `import-pwm --dry-run` on the broker)
 - [ ] Verify a new recovery email or phone number with a code before saving it
 - [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
 - [ ] "Install the broker for me" over WinRM from the setup page
@@ -120,6 +120,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
+- [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
 
 ## Follow-ups
 

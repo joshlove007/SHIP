@@ -21,6 +21,7 @@ internal static class BrandingEndpoints
     {
         builder.Services.AddSingleton<SettingsClient>();
         builder.Services.AddSingleton(new BrandingStore(dataPath));
+        builder.Services.AddSingleton<PwmImportService>();
     }
 
     public static void MapShipBranding(this WebApplication app)

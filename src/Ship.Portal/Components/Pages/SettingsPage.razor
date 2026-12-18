@@ -56,6 +56,9 @@
                         <MudIcon Icon="@Icons.Material.Outlined.Tune" Size="Size.Small" /> @section.Title
                     </a>
                 }
+                <a href="/settings/import" class="ship-settings-link @(IsCurrent(ImportKey) ? "active" : null)" aria-current="@(IsCurrent(ImportKey) ? "page" : null)">
+                    <MudIcon Icon="@Icons.Material.Outlined.UploadFile" Size="Size.Small" /> Import from PWM
+                </a>
                 <a href="/settings/broker" class="ship-settings-link @(IsCurrent(BrokerKey) ? "active" : null)" aria-current="@(IsCurrent(BrokerKey) ? "page" : null)">
                     <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> Broker
                 </a>
@@ -69,6 +72,10 @@
                 else if (IsCurrent(BrokerKey))
                 {
                     <BrokerConnectionSettings User="_user" />
+                }
+                else if (IsCurrent(ImportKey))
+                {
+                    <PwmImportSettings User="_user" PreviewId="@PreviewId" />
                 }
                 else if (_loading)
                 {
@@ -179,6 +186,7 @@
 @code {
     private const string GeneralKey = "general";
     private const string BrokerKey = "broker";
+    private const string ImportKey = "import";
 
     public enum Gate
     {
@@ -199,6 +207,10 @@
 
     [Parameter]
     public string? Section { get; set; }
+
+    /// <summary>On Import from PWM, the preview to show after an upload.</summary>
+    [SupplyParameterFromQuery(Name = "preview")]
+    public string? PreviewId { get; set; }
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -225,7 +237,7 @@
     private SettingsSection? Details => View?.Details;
 
     private string? CurrentTitle =>
-        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? "Broker" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
+        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? "Broker" : IsCurrent(ImportKey) ? "Import from PWM" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
 
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
 
@@ -249,7 +261,7 @@
 
     private bool IsCurrent(string key) => string.Equals(Key, key, StringComparison.OrdinalIgnoreCase);
 
-    private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey);
+    private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey) && !IsCurrent(ImportKey);
 
     protected override async Task OnInitializedAsync()
     {

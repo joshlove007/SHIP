@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- A made-up PWM 2.0 configuration shaped like a small family setup. No real names, hosts or secrets: every ENC-PW value is filler. -->
+<PwmConfiguration createTime="2021-03-14T18:22:05Z" modifyTime="2025-11-02T09:41:12Z" pwmBuild="b5c2f1e" pwmVersion="2.0.6" xmlVersion="5">
+  <properties type="config">
+    <property key="configIsEditable">false</property>
+    <property key="configEpoch">41</property>
+    <property key="configPasswordHash">$2a$10$FILLERFILLERFILLERFILLERFILLERFILLERFILLERFILLERFILLE</property>
+  </properties>
+  <settings>
+    <setting key="ldap.serverUrls" modifyTime="2021-03-14T18:30:00Z" profile="default" syntax="STRING_ARRAY" syntaxVersion="0">
+      <label>LDAP ⇨ LDAP Directories ⇨ default ⇨ Connection ⇨ LDAP URLs</label>
+      <value>ldaps://dc01.example.test:636</value>
+    </setting>
+    <setting key="ldap.proxy.username" modifyTime="2021-03-14T18:30:00Z" profile="default" syntax="STRING" syntaxVersion="0">
+      <label>LDAP ⇨ LDAP Directories ⇨ default ⇨ Connection ⇨ LDAP Proxy User</label>
+      <value>CN=pwm-proxy,CN=Users,DC=example,DC=test</value>
+    </setting>
+    <setting key="ldap.proxy.password" modifyTime="2021-03-14T18:30:00Z" profile="default" syntax="PASSWORD" syntaxVersion="0">
+      <label>LDAP ⇨ LDAP Directories ⇨ default ⇨ Connection ⇨ LDAP Proxy Password</label>
+      <value>ENC-PW:FILLER-NOT-A-REAL-SECRET-0000000000000000000000000000</value>
+    </setting>
+    <setting key="pwm.securityKey" modifyTime="2021-03-14T18:30:00Z" syntax="PASSWORD" syntaxVersion="0">
+      <label>Settings ⇨ Application ⇨ Security ⇨ Security Key</label>
+      <value>ENC-PW:FILLER-NOT-A-REAL-SECRET-1111111111111111111111111111</value>
+    </setting>
+    <setting key="pwm.siteURL" modifyTime="2021-03-14T18:30:00Z" syntax="STRING" syntaxVersion="0">
+      <label>Settings ⇨ Application ⇨ Application ⇨ Site URL</label>
+      <value>https://passwords.example.test/pwm</value>
+    </setting>
+    <setting key="idleTimeoutSeconds" modifyTime="2021-03-14T18:30:00Z" syntax="DURATION" syntaxVersion="0">
+      <label>Settings ⇨ Application ⇨ Application ⇨ Idle Timeout Seconds</label>
+      <value>600</value>
+    </setting>
+    <setting key="interface.theme" modifyTime="2021-03-14T18:30:00Z" syntax="SELECT" syntaxVersion="0">
+      <label>Settings ⇨ User Interface ⇨ Look &amp; Feel ⇨ Interface Theme</label>
+      <value>water</value>
+    </setting>
+    <setting key="display.css.customStyle" modifyTime="2022-06-01T12:00:00Z" syntax="TEXT_AREA" syntaxVersion="0">
+      <label>Settings ⇨ User Interface ⇨ Look &amp; Feel ⇨ Embedded CSS</label>
+      <value><![CDATA[#header { background-color: #1F4E79; }
+#header-company-logo { background-image: url('https://www.example.test/images/family-logo.png'); width: 64px; }]]></value>
+    </setting>
+    <setting key="challenge.randomChallenges" modifyTime="2021-03-15T08:00:00Z" profile="default" syntax="CHALLENGE" syntaxVersion="0">
+      <label>Settings ⇨ Challenge Policy ⇨ default ⇨ Random Challenge Questions</label>
+      <value locale=""><![CDATA[{"text":"What was the name of your first pet?","minLength":3,"maxLength":100,"adminDefined":true,enforceWordlist:false,maxQuestionCharsInAnswer:3}]]></value>
+      <value locale=""><![CDATA[{"text":"What street did you grow up on?","minLength":3,"maxLength":100,"adminDefined":true,enforceWordlist:false,maxQuestionCharsInAnswer:3}]]></value>
+      <value locale=""><![CDATA[{"text":"What was the make of your first car?","minLength":3,"maxLength":100,"adminDefined":true,enforceWordlist:false,maxQuestionCharsInAnswer:3}]]></value>
+      <value locale=""><![CDATA[{text:'In what city did you meet your spouse?',minLength:4,maxLength:120,adminDefined:true}]]></value>
+      <value locale=""><![CDATA[{"text":"What is your favorite family recipe?","minLength":3,"maxLength":100,"adminDefined":true}]]></value>
+      <value locale=""><![CDATA[{"text":"What was your childhood nickname?","minLength":3,"maxLength":100,"adminDefined":true}]]></value>
+      <value locale=""><![CDATA[{"text":"","minLength":4,"maxLength":100,"adminDefined":false}]]></value>
+      <value locale="es"><![CDATA[{"text":"¿Cómo se llamaba tu primera mascota?","minLength":3,"maxLength":100,"adminDefined":true}]]></value>
+    </setting>
+    <setting key="challenge.minRandomsSetup" modifyTime="2021-03-15T08:00:00Z" profile="default" syntax="NUMERIC" syntaxVersion="0">
+      <label>Settings ⇨ Challenge Policy ⇨ default ⇨ Minimum Random Responses Required During Setup</label>
+      <value>3</value>
+    </setting>
+    <setting key="challenge.minRandomRequired" modifyTime="2021-03-15T08:00:00Z" profile="default" syntax="NUMERIC" syntaxVersion="0">
+      <label>Settings ⇨ Challenge Policy ⇨ default ⇨ Minimum Random Responses Required During Forgotten Password</label>
+      <value>2</value>
+    </setting>
+    <setting key="challenge.forceSetup" modifyTime="2021-03-15T08:00:00Z" syntax="BOOLEAN" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ Setup Security Questions ⇨ Force Response Setup</label>
+      <value>false</value>
+    </setting>
+    <setting key="recovery.verificationMethods" modifyTime="2021-03-15T08:10:00Z" profile="default" syntax="VERIFICATION_METHOD" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ Forgotten Password ⇨ Profiles ⇨ default ⇨ Verification Methods</label>
+      <value>{"methodSettings":{"CHALLENGE_RESPONSES":{"enabledState":"optional"},"TOKEN":{"enabledState":"optional"}},"minOptionalRequired":1}</value>
+    </setting>
+    <setting key="recovery.queryMatch" modifyTime="2021-03-15T08:10:00Z" profile="default" syntax="USER_PERMISSION" syntaxVersion="2">
+      <label>Modules ⇨ Public ⇨ Forgotten Password ⇨ Profiles ⇨ default ⇨ Forgotten Password Profile Match</label>
+      <value>{type:"ldapQuery","ldapProfileID":"all","ldapQuery":"(objectClass=*)","ldapBase":"OU=People,DC=example,DC=test"}</value>
+    </setting>
+    <setting key="challenge.token.sendMethod" modifyTime="2021-03-15T08:10:00Z" profile="default" syntax="SELECT" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ Forgotten Password ⇨ Profiles ⇨ default ⇨ Token Send Method</label>
+      <value>EMAILONLY</value>
+    </setting>
+    <setting key="recovery.action" modifyTime="2021-03-15T08:10:00Z" profile="default" syntax="SELECT" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ Forgotten Password ⇨ Profiles ⇨ default ⇨ Action</label>
+      <value>RESETPW</value>
+    </setting>
+    <setting key="token.lifetime" modifyTime="2021-03-15T08:10:00Z" syntax="DURATION" syntaxVersion="0">
+      <label>Settings ⇨ Tokens ⇨ Token Maximum Lifetime</label>
+      <value>900</value>
+    </setting>
+    <setting key="newUser.enable" modifyTime="2021-04-02T10:00:00Z" syntax="BOOLEAN" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ New User Registration ⇨ Settings ⇨ Enable New User Registration</label>
+      <value>true</value>
+    </setting>
+    <setting key="newUser.profile.list" modifyTime="2021-04-02T10:00:00Z" syntax="PROFILE" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ New User Registration ⇨ Profiles</label>
+      <value>default</value>
+    </setting>
+    <setting key="newUser.createContext" modifyTime="2021-04-02T10:00:00Z" profile="default" syntax="STRING" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ New User Registration ⇨ Profiles ⇨ default ⇨ Creation Context</label>
+      <value>OU=Registered,OU=People,DC=example,DC=test</value>
+    </setting>
+    <setting key="newUser.form" modifyTime="2021-04-02T10:00:00Z" profile="default" syntax="FORM" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ New User Registration ⇨ Profiles ⇨ default ⇨ New User Form</label>
+      <value>{"name":"givenName","minimumLength":1,"maximumLength":64,"type":"text","required":true,"confirmationRequired":false,"readonly":false,"unique":false,"multivalue":false,"labels":{"":"First Name"},"regexErrors":{"":""},"description":{"":""},"selectOptions":{},"placeholder":"","javascript":"","regex":""}</value>
+      <value>{"name":"initials","minimumLength":0,"maximumLength":6,"type":"text","required":false,"readonly":false,"labels":{"":"Middle Initial"}}</value>
+      <value>{"name":"sn","minimumLength":1,"maximumLength":64,"type":"text","required":true,"readonly":false,"labels":{"":"Last Name"}}</value>
+      <value>{"name":"otherMailbox","minimumLength":1,"maximumLength":254,"type":"email","required":true,"readonly":false,"labels":{"":"Personal Email"}}</value>
+      <value>{"name":"mobile","minimumLength":1,"maximumLength":25,"type":"tel","required":true,"readonly":false,"labels":{"":"Mobile Phone"}}</value>
+      <value>{"name":"streetAddress","minimumLength":1,"maximumLength":200,"type":"text","required":true,"readonly":false,"labels":{"":"Street Address"}}</value>
+      <value>{"name":"l","minimumLength":1,"maximumLength":128,"type":"text","required":true,"readonly":false,"labels":{"":"City"}}</value>
+      <value>{"name":"st","minimumLength":2,"maximumLength":2,"type":"select","required":true,"readonly":false,"labels":{"":"State"},"selectOptions":{"WA":"Washington","OR":"Oregon"}}</value>
+      <value>{"name":"postalCode","minimumLength":5,"maximumLength":10,"type":"text","required":true,"readonly":false,"labels":{"":"ZIP Code"}}</value>
+      <value>{"name":"c","minimumLength":2,"maximumLength":2,"type":"select","required":true,"readonly":false,"labels":{"":"Country"},"selectOptions":{"US":"United States","CA":"Canada"}}</value>
+    </setting>
+    <setting key="newUser.email.verification" modifyTime="2021-04-02T10:00:00Z" profile="default" syntax="BOOLEAN" syntaxVersion="0">
+      <label>Modules ⇨ Public ⇨ New User Registration ⇨ Profiles ⇨ default ⇨ Enable New User Email Verification</label>
+      <value>true</value>
+    </setting>
+    <setting key="updateAttributes.enable" modifyTime="2021-04-02T10:30:00Z" syntax="BOOLEAN" syntaxVersion="0">
+      <label>Modules ⇨ Authenticated ⇨ Update Profile ⇨ Settings ⇨ Enable Update Profile</label>
+      <value>true</value>
+    </setting>
+    <setting key="updateAttributes.form" modifyTime="2021-04-02T10:30:00Z" profile="default" syntax="FORM" syntaxVersion="0">
+      <label>Modules ⇨ Authenticated ⇨ Update Profile ⇨ Profiles ⇨ default ⇨ Update Profile Form</label>
+      <value>{"name":"otherMailbox","minimumLength":1,"maximumLength":254,"type":"email","required":true,"readonly":false,"labels":{"":"Personal Email"}}</value>
+      <value>{"name":"mobile","minimumLength":1,"maximumLength":25,"type":"tel","required":false,"readonly":false,"labels":{"":"Mobile Phone"}}</value>
+      <value>{"name":"jpegPhoto","minimumLength":0,"maximumLength":0,"type":"photo","required":false,"readonly":false,"labels":{"":"Photo"},"maximumSize":262144}</value>
+    </setting>
+    <setting key="email.smtp.address" modifyTime="2021-03-14T19:00:00Z" profile="default" syntax="STRING" syntaxVersion="0">
+      <label>Settings ⇨ Email ⇨ Email Servers ⇨ default ⇨ SMTP Server Address</label>
+      <value>mail.example</value>
+    </setting>
+    <setting key="email.smtp.port" modifyTime="2021-03-14T19:00:00Z" profile="default" syntax="NUMERIC" syntaxVersion="0">
+      <label>Settings ⇨ Email ⇨ Email Servers ⇨ default ⇨ SMTP Server Port</label>
+      <value>587</value>
+    </setting>
+    <setting key="email.smtp.type" modifyTime="2021-03-14T19:00:00Z" profile="default" syntax="SELECT" syntaxVersion="0">
+      <label>Settings ⇨ Email ⇨ Email Servers ⇨ default ⇨ SMTP Server Connection Type</label>
+      <value>START_TLS</value>
+    </setting>
+    <setting key="email.smtp.username" modifyTime="2021-03-14T19:00:00Z" profile="default" syntax="STRING" syntaxVersion="0">
+      <label>Settings ⇨ Email ⇨ Email Servers ⇨ default ⇨ SMTP Server User Name</label>
+      <value>noreply@example.test</value>
+    </setting>
+    <setting key="email.smtp.userpassword" modifyTime="2021-03-14T19:00:00Z" profile="default" syntax="PASSWORD" syntaxVersion="0">
+      <label>Settings ⇨ Email ⇨ Email Servers ⇨ default ⇨ SMTP Server Password</label>
+      <value>ENC-PW:FILLER-NOT-A-REAL-SECRET-2222222222222222222222222222</value>
+    </setting>
+    <setting key="email.default.fromAddress" modifyTime="2021-03-14T19:00:00Z" syntax="STRING" syntaxVersion="0">
+      <label>Settings ⇨ Email ⇨ Email Settings ⇨ Default From Address</label>
+      <value>Example Family Passwords &lt;noreply@example.test&gt;</value>
+    </setting>
+    <setting key="password.policy.source" modifyTime="2021-03-14T19:30:00Z" syntax="SELECT" syntaxVersion="0">
+      <label>Policies ⇨ Password Policies ⇨ Password Policy Source</label>
+      <value>MERGE</value>
+    </setting>
+    <setting key="password.policy.minimumLength" modifyTime="2021-03-14T19:30:00Z" profile="default" syntax="NUMERIC" syntaxVersion="0">
+      <label>Policies ⇨ Password Policies ⇨ default ⇨ Length ⇨ Minimum Length</label>
+      <value>12</value>
+    </setting>
+    <setting key="pwm.publishStats.enable" modifyTime="2021-03-14T18:30:00Z" syntax="BOOLEAN" syntaxVersion="0">
+      <label>Settings ⇨ Telemetry ⇨ Enable Telemetry</label>
+      <default/>
+    </setting>
+  </settings>
+  <localeBundle bundle="password.pwm.i18n.Display" key="Title_Application" modifyTime="2022-06-01T12:00:00Z">
+    <value locale="">Example Family Passwords</value>
+  </localeBundle>
+  <localeBundle bundle="password.pwm.i18n.Message" key="Success_PasswordChange" modifyTime="2022-06-01T12:00:00Z">
+    <value locale="">Your password was changed.</value>
+  </localeBundle>
+</PwmConfiguration>

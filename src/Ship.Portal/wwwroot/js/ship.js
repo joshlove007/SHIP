@@ -2,12 +2,12 @@ window.ship = {
   copyText: (text) => navigator.clipboard.writeText(text),
 
   // Posts the file chosen in a file input as a form upload, so images never travel over the Blazor connection.
-  // Returns { ok, status, message } for the page to act on.
+  // Returns { ok, status, message, id } for the page to act on (id: what the server stored, when it says).
   uploadFile: async (input, url, tokenField, token, field) => {
     const file = input.files && input.files[0];
     input.value = '';
     if (!file) {
-      return { ok: false, status: 0, message: null };
+      return { ok: false, status: 0, message: null, id: null };
     }
 
     const form = new FormData();
@@ -16,15 +16,18 @@ window.ship = {
     try {
       const response = await fetch(url, { method: 'POST', body: form, credentials: 'same-origin', headers: { Accept: 'application/json' } });
       let message = null;
+      let id = null;
       try {
-        message = (await response.json()).message || null;
+        const body = await response.json();
+        message = body.message || null;
+        id = typeof body.id === 'string' ? body.id : null;
       } catch {
         // Not JSON (for example a proxy error page).
       }
 
-      return { ok: response.ok, status: response.status, message };
+      return { ok: response.ok, status: response.status, message, id };
     } catch {
-      return { ok: false, status: 0, message: "The upload didn't reach SHIP. Check your connection and try again." };
+      return { ok: false, status: 0, message: "The upload didn't reach SHIP. Check your connection and try again.", id: null };
     }
   },
 

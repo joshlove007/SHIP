@@ -9,6 +9,7 @@ using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.PwmImport;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
@@ -78,6 +79,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdmin(policy);
         services.AddPeople(policy);
         services.AddSettings();
+        services.AddPwmImport();
         return services;
     }
 }

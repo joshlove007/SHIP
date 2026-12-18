@@ -39,6 +39,7 @@ Ship.Broker.Core/
   Admin/           the directory admin console
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
+  PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
 ```
 
@@ -105,7 +106,7 @@ Never log passwords, codes, tokens or attribute values.
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199 and the broker installer 3100 to 3199.
+Entra sign-in uses 1100 to 1199, the broker installer 3100 to 3199 and the PWM import 8100 to 8199.
 
 ## Settings
 

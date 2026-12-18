@@ -584,6 +584,69 @@ How it's protected:
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
+### Importing settings from PWM
+
+Settings has an **Import from PWM** page. Upload PWM's `PwmConfiguration.xml` (PWM 2.0; 1.9 files mostly work too, up to
+2 MB) and SHIP shows which of its settings the file would set, with the value SHIP has now, and every PWM setting it read
+but doesn't import, with the reason. Pick what you want and select **Import**: each section is saved through Settings like
+a change made by hand, with the same checks, the same refusal of a section changed meanwhile, and event 8001 for each
+section saved. The site name, accent color and logo are saved like the General page saves them. Nothing is saved by
+reading the file. It adds no settings to `policy.json`.
+
+| PWM | SHIP |
+|---|---|
+| `challenge.enable`, `challenge.randomChallenges`, `challenge.requiredChallenges` | `SecurityQuestions`: `Enabled`, `Questions` (the default language's admin-defined questions), `AllowCustomQuestions` (when PWM let users write their own) |
+| `challenge.minRandomsSetup`, `challenge.minRandomRequired` | `QuestionsToSet` and `QuestionsToAsk` (PWM's required questions plus that many random ones; PWM's defaults, 4 and 2, when the file doesn't set them), and `Recovery:CorrectAnswersRequired` (PWM needed every answer right) |
+| Each question's `minLength` and `maxLength` | `MinimumAnswerLength` (the longest minimum) and `MaximumAnswerLength` |
+| `challenge.caseInsensitive`, `challenge.forceSetup`, `challenge.userAttribute`, `recovery.response.readPreference` | `CaseInsensitive`, `PromptAfterSignIn`, `Storage` and `Attribute` (only when PWM read answers from LDAP) |
+| `recovery.enable`, `recovery.queryMatch` | `Recovery`: `Enabled` and `AllowedOus` (everyone, or the bases of match-all LDAP queries) |
+| `recovery.verificationMethods`, `challenge.token.sendMethod` | `EmailCode` (`TOKEN`, sent by email), `SecurityQuestions` (`CHALLENGE_RESPONSES`), `MinimumOptionalMethods` |
+| `challenge.allowUnlock` | `UnlockOnReset` |
+| `newUser.enable`, `newUser.createContext` | `Registration`: `Enabled`, `CreateIn`, and `UpnSuffix` guessed from the OU's domain |
+| `updateAttributes.enable`, `updateAttributes.form` | `Profile`: `EditableAttributes` (`otherMailbox`, `mobile`) and `PhotoEnabled` (a `jpegPhoto` photo field) |
+| `email.smtp.address`, `email.smtp.port`, `email.smtp.type`, `email.smtp.username`, `email.default.fromAddress` | `Mail`: `Host`, `Port`, `Security`, `Username`, `From` and `FromName` |
+| Display text `Title_Application`, a background color and a `data:` image in `display.css.customStyle` | General: site name, accent color and logo |
+
+The preview also says what doesn't carry over and why: password rules (SHIP uses the domain's password policy), the idle
+timeout (SHIP's is 30 minutes), code length and lifetime (SHIP's codes are 8 digits for 15 minutes), registration form
+fields SHIP's fixed form doesn't have, profile fields other than recovery email, mobile phone and photo, recovery methods
+SHIP can't check yet (SMS, authenticator apps, attributes, OAuth), extra PWM profiles (only the first is imported), other
+languages, and logos linked from other sites (SHIP never downloads them).
+
+How it's protected:
+
+- **The broker reads the file, not the portal.** The portal only passes it on, after its own size and antiforgery checks.
+  The broker needs an admin with a recent sign-in, like any change, and reads the XML with DTDs and external entities
+  refused, size and count limits, and PWM's lenient JSON values parsed strictly (a name written twice, or anything that
+  isn't JSON, is refused).
+- **Secrets never come across.** Settings that hold secrets (`PASSWORD`, keys, certificates, files, actions, web services)
+  are only ever known by name; their values are dropped as the file is read, and the file is wiped from memory afterwards.
+  The SMTP password in particular is never imported: enter it on the import page (or later under Mail). Changing the mail
+  server needs it entered again anyway. Values of PWM settings SHIP doesn't use are never sent back to the portal, only
+  their names.
+- **Nothing less careful is picked for you.** A change is offered but not picked when it would make SHIP ask for less than
+  PWM did (a recovery method SHIP can't check was required, which also leaves recovery itself unpicked; mail without
+  encryption; registration where PWM checked email addresses or phone numbers first, which is PWM's default; profile
+  editing PWM only allowed for some people; question counts when some of PWM's questions aren't imported or it used its own
+  sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain,
+  when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
+  save would refuse it (the reason is shown). Recovery isn't offered at all when PWM limited it to a group or an LDAP filter
+  that `AllowedOus` can't express.
+- **Only the first PWM profile.** For each kind of PWM profile (recovery, challenge, new user, update profile, email), only
+  the first in PWM's list is read, and a setting that profile doesn't have counts as PWM's default, never another
+  profile's value. The preview names the other profiles.
+- **Nothing newer is overwritten.** Each section is saved with the version it had when the file was read, so if someone
+  changed it since (in Settings or policy.json), that section is refused and nothing in it is saved; read the file again
+  to see the difference. The same goes for the site name, color and logo.
+- The preview is kept on the portal for 30 minutes, for the browser session that uploaded the file only.
+- Events 8101 and 8102 record each file read and each refusal, naming the admin. Saved changes are event 8001, as always.
+
+To see the same preview on the DC without the portal (nothing is saved):
+
+```powershell
+& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" import-pwm C:\path\to\PwmConfiguration.xml --dry-run
+```
+
 ## 6. Mail password
 
 The SMTP password is **not** in `policy.json`. Set it in Settings (Mail, Password: Set or Change), then use **Send test
@@ -716,6 +779,9 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 8006 | Warning | A test email failed, with the mail server's error |
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
+| **8100s** | | **Importing settings from PWM** |
+| 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
+| 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

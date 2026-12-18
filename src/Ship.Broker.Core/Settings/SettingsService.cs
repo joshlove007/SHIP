@@ -107,6 +107,64 @@ public sealed partial class SettingsService : IDisposable
         }
     }
 
+    /// <summary>
+    /// What saving <paramref name="values"/> (a JSON object of setting keys, as for a save) in a section would do, without
+    /// saving: each setting's value now and after, in words, and what the save would refuse. Checks that need the directory or
+    /// the admin (<see cref="ISettingsCheck"/>) only run when saving, which checks everything again anyway.
+    /// </summary>
+    /// <returns>Null when <paramref name="sectionKey"/> names no section.</returns>
+    public SettingsProposal? Propose(string sectionKey, JsonElement values)
+    {
+        if (Find(sectionKey) is not { } section)
+        {
+            return null;
+        }
+
+        _gate.Wait();
+        try
+        {
+            ReloadLocked();
+            var current = BindOrDefault(section, out var problem);
+            var proposed = BindOrDefault(section, out _);
+            var defaults = Activator.CreateInstance(section.PolicyType)!;
+            var errors = new List<SettingFieldError>();
+            if (problem is not null || _document.Problem is not null)
+            {
+                errors.Add(new SettingFieldError(string.Empty, $"These settings can't be saved until {BrokerPolicy.FileName} on the domain controller is fixed: {problem ?? _document.Problem}"));
+            }
+
+            SettingValues.Apply(section.Settings, proposed, values, string.Empty, errors);
+            if (errors.Count == 0)
+            {
+                errors.AddRange(SettingValidation.Validate(section.Settings, proposed));
+            }
+
+            var items = new List<SettingProposalItem>();
+            var proposedKeys = values.ValueKind == JsonValueKind.Object ? values.EnumerateObject().Select(property => property.Name).ToList() : [];
+            foreach (var key in proposedKeys)
+            {
+                if (section.Settings.FirstOrDefault(setting => setting.IsStored && string.Equals(setting.Key, key, StringComparison.OrdinalIgnoreCase)) is not { } setting)
+                {
+                    continue;
+                }
+
+                var now = SettingValues.ToJson(setting, setting.Property.GetValue(current));
+                var after = SettingValues.ToJson(setting, setting.Property.GetValue(proposed));
+                var unset = now is null || now is JsonArray { Count: 0 } || (now is JsonValue text && text.TryGetValue<string>(out var words) && words.Length == 0) ||
+                            JsonNode.DeepEquals(now, SettingValues.ToJson(setting, setting.Property.GetValue(defaults)));
+                items.Add(new SettingProposalItem(setting.Key, setting.Label, SettingValues.Describe(setting, now), SettingValues.Describe(setting, after), JsonNode.DeepEquals(now, after), unset));
+            }
+
+            var document = _document.Snapshot();
+            var stored = PolicyJson.FindKey(document, section.Name);
+            return new SettingsProposal(section.Name, section.Attribute!.Title, PolicyJson.Version(stored is null ? null : document[stored]), items, errors);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Checks and saves one section's new values. The admin's recent sign-in has already been checked.</summary>
     public async Task<BrokerResponse> UpdateAsync(BrokerRequest request, AdminSession admin, SettingsUpdateRequest input, CancellationToken cancellationToken)
     {
