@@ -1364,7 +1364,8 @@ own permissions decide; these settings and the rules below only narrow them. Non
   change which policies and delegated permissions apply to them.
 - **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside it)
   and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
-  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
+  name typed. When the Recycle Bin is on, the message after the delete says it can be restored and links to the
+  console's Deleted objects page, filtered to its name. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
   OU holding it). An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
   recent sign-in and is recorded on its own (event 7201). The preview lists every reason SHIP won't delete it, and offers
   to clear the protection only when that's the only one. Active Directory's tree delete removes everything inside an
@@ -1407,7 +1408,7 @@ right on the domain plus permission to create the object where it goes. None of 
 - **Restore** puts the object back where it was by default, with Active Directory's own restore (one modify of the deleted
   object that removes `isDeleted` and sets its new DN, with the Show Deleted control), so it comes back with its attributes,
   group memberships, SID and password as they were, enabled or disabled as it was; the page then shows its state and links to
-  it. If the OU it was in was deleted too, the admin can restore those OUs first (outermost first, up to 10 levels; only the ones the page showed, so if another admin deleted one more meanwhile the restore stops and asks to check again), or choose
+  it, and the console's directory tree reads its open levels again so a restored OU shows up. If the OU it was in was deleted too, the admin can restore those OUs first (outermost first, up to 10 levels; only the ones the page showed, so if another admin deleted one more meanwhile the restore stops and asks to check again), or choose
   another OU or container. If something there has its name now, it needs a new name. Objects that were inside a restored OU
   stay deleted until they're restored too.
 - SHIP never restores critical objects (krbtgt, domain controllers, objects Windows marks critical). Protected ones
