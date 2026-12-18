@@ -1,7 +1,7 @@
 using System.DirectoryServices.Protocols;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.DirectoryText;
@@ -9,8 +9,8 @@ using Ship.Channel;
 
 namespace Ship.Broker;
 
-// The directory admin console. Only the admin group check runs as the broker; every read and change runs as the signed-in
-// admin through S4U, so Active Directory's own permissions decide what each admin can see and do. Targets are always
+// The directory admin console. Only the admin group lookup runs as the broker; every read and change runs as the signed-in
+// admin (S4U), so Active Directory's own permissions decide what each admin can see and do. Targets are always
 // named by objectGUID or SID (<GUID=...> / <SID=...>), never by a DN from the portal.
 internal sealed partial class ActiveDirectory : IAdminDirectory
 {
@@ -40,12 +40,12 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             }
 
             // The S4U token lists every group the account belongs to as the DC computes them, nested groups included.
-            using var identity = new WindowsIdentity(S4UName(account));
+            using var identity = S4UIdentity(account);
             return identity.Groups?.Contains(groupSid) == true;
         }, cancellationToken);
 
     public Task<AdminUserSearchResult> SearchUsersAsync(DirectoryAccount admin, AdminUserSearch search, CancellationToken cancellationToken) =>
-        Task.Run(() => AsAdmin(admin, connection =>
+        Task.Run(() => AsUser(admin, connection =>
         {
             var request = new SearchRequest(_baseDn.Value, search.LdapFilter, SearchScope.Subtree, AdminSummaryAttributes);
             var paging = new PageResultRequestControl(250);
@@ -73,7 +73,7 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         }), cancellationToken);
 
     public Task<AdminUserDetails?> GetUserAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken) =>
-        Task.Run(() => AsAdmin(admin, connection =>
+        Task.Run(() => AsUser(admin, connection =>
         {
             var dn = target.ObjectGuid is { } guid ? GuidDn(guid) : $"<SID={target.Sid}>";
             try
@@ -91,8 +91,15 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         DirectoryAccount admin, Guid user, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
         Task.Run(() => Change(admin, user, "reset password", isPasswordChange: true, connection =>
         {
-            // unicodePwd takes the quoted password as UTF-16LE, and AD only accepts it over an encrypted (here: sealed) connection.
-            connection.SendRequest(new ModifyRequest(GuidDn(user), DirectoryAttributeOperation.Replace, "unicodePwd", new object[] { Encoding.Unicode.GetBytes($"\"{newPassword}\"") }));
+            var value = UnicodePwd(newPassword);
+            try
+            {
+                connection.SendRequest(new ModifyRequest(GuidDn(user), DirectoryAttributeOperation.Replace, "unicodePwd", value));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(value);
+            }
 
             var followUp = new List<DirectoryAttributeModification>();
             if (mustChangeAtNextSignIn)
@@ -147,22 +154,12 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             return AdminChangeOutcome.Done;
         }), cancellationToken);
 
-    /// <summary>Runs <paramref name="action"/> on an LDAP connection bound as <paramref name="admin"/> (S4U).</summary>
-    private T AsAdmin<T>(DirectoryAccount admin, Func<LdapConnection, T> action)
-    {
-        using var identity = new WindowsIdentity(S4UName(admin));
-        return WindowsIdentity.RunImpersonated(identity.AccessToken, () =>
-        {
-            using var connection = Open();
-            return action(connection);
-        });
-    }
 
     private AdminChangeOutcome Change(DirectoryAccount admin, Guid user, string action, bool isPasswordChange, Func<LdapConnection, AdminChangeOutcome> change)
     {
         try
         {
-            return AsAdmin(admin, change);
+            return AsUser(admin, change);
         }
         catch (DirectoryOperationException ex)
         {
@@ -184,9 +181,8 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
     }
 
     /// <summary>The admin group's SID, looked up as the broker. The group comes from the broker policy, not from the portal.</summary>
-    private SecurityIdentifier? FindGroupSid(string group)
+    private SecurityIdentifier? FindGroupSid(string group) => AsBroker(connection =>
     {
-        using var connection = Open();
         var isDn = group.Contains('=', StringComparison.Ordinal) && group.Contains(',', StringComparison.Ordinal);
         var request = isDn
             ? new SearchRequest(group, "(objectCategory=group)", SearchScope.Base, "objectSid")
@@ -200,18 +196,10 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         {
             return null;
         }
-    }
-
-    private string S4UName(DirectoryAccount account) => $"{account.SamAccountName}@{_dnsDomain}";
+    });
 
     private static string GuidDn(Guid id) => $"<GUID={id:D}>";
 
-    private static DirectoryAttributeModification Replace(string name, string value)
-    {
-        var modification = new DirectoryAttributeModification { Name = name, Operation = DirectoryAttributeOperation.Replace };
-        modification.Add(value);
-        return modification;
-    }
 
     private AdminUserSummary ToAdminSummary(SearchResultEntry entry)
     {
@@ -237,11 +225,7 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
     private AdminUserDetails ToAdminDetails(SearchResultEntry entry)
     {
         var summary = ToAdminSummary(entry);
-        var flags = int.TryParse(Text(entry, "userAccountControl"), CultureInfo.InvariantCulture, out var value) ? value : 0;
-        var pwdLastSet = Text(entry, "pwdLastSet");
-        var computedExpiry = Text(entry, "msDS-UserPasswordExpiryTimeComputed");
-        var mustChange = pwdLastSet == "0";
-        var neverExpires = !mustChange && ((flags & DontExpirePassword) != 0 || computedExpiry == long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        var (mustChange, neverExpires) = PasswordState(entry);
         return new AdminUserDetails(
             summary,
             entry.DistinguishedName,
@@ -258,8 +242,8 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             [.. Texts(entry, "memberOf")
                 .Select(dn => new AdminGroupMembership(DistinguishedNames.FirstValue(dn), dn))
                 .OrderBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)],
-            FileTime(pwdLastSet),
-            neverExpires ? null : FileTime(computedExpiry),
+            FileTime(Text(entry, "pwdLastSet")),
+            neverExpires ? null : FileTime(Text(entry, "msDS-UserPasswordExpiryTimeComputed")),
             neverExpires,
             mustChange,
             summary.LockedOut ? FileTime(Text(entry, "lockoutTime")) : null,
@@ -273,8 +257,8 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             ? time
             : null;
 
-    [LoggerMessage(EventId = 7005, Level = LogLevel.Warning, Message = "Active Directory refused {Action} on user {User} for admin {Admin}: {Result} ({Detail}).")]
-    private static partial void LogAdminChangeFailed(ILogger logger, string admin, string action, Guid user, string result, string detail);
+    [LoggerMessage(EventId = 7005, Level = LogLevel.Warning, Message = "Active Directory refused {Action} on user {User} for admin {Admin}: {Result} ({Reason}).")]
+    private static partial void LogAdminChangeFailed(ILogger logger, string admin, string action, Guid user, string result, string reason);
 
     [LoggerMessage(EventId = 7006, Level = LogLevel.Warning, Message = "The admin group '{Group}' from the broker policy wasn't found, so nobody can use the directory admin console.")]
     private static partial void LogAdminGroupMissing(ILogger logger, string group);

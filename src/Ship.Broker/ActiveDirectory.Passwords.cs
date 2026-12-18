@@ -1,17 +1,41 @@
+using System.ComponentModel;
 using System.DirectoryServices.Protocols;
 using System.Globalization;
-using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
-using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using Ship.Broker.Core;
 using Ship.Channel;
 
 namespace Ship.Broker;
 
-// Password changes and the domain's password policy.
+// Sign-in and passwords. Checking and changing a password go through the Windows logon and NetUserChangePassword APIs,
+// which take the user's own password as proof; reading the domain's password rules runs as the broker.
 internal sealed partial class ActiveDirectory
 {
+    public Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            if (NativeMethods.LogonUser(account.SamAccountName, _dnsDomain, password, NativeMethods.LogonNetwork, NativeMethods.ProviderDefault, out var token))
+            {
+                token.Dispose();
+                return PasswordCheck.Valid;
+            }
+
+            var error = Marshal.GetLastPInvokeError();
+            token.Dispose();
+            switch (error)
+            {
+                case NativeMethods.ErrorPasswordMustChange or NativeMethods.ErrorPasswordExpired:
+                    return PasswordCheck.ChangeRequired;
+                case NativeMethods.ErrorLogonFailure:
+                    return PasswordCheck.Invalid;
+                default:
+                    // Disabled, locked out, logon hours and so on. The user gets the generic message; the admin gets the reason.
+                    LogSignInRefused(_logger, account.SamAccountName, error, new Win32Exception(error).Message);
+                    return PasswordCheck.Invalid;
+            }
+        }, cancellationToken);
+
     public Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
@@ -29,15 +53,14 @@ internal sealed partial class ActiveDirectory
                 case NativeMethods.ErrorAccessDenied:
                     return PasswordChangeOutcome.Denied;
                 default:
-                    LogPasswordChangeFailed(_logger, account.SamAccountName, result, new System.ComponentModel.Win32Exception(result).Message);
+                    LogPasswordChangeRefused(_logger, account.SamAccountName, result, new Win32Exception(result).Message);
                     return PasswordChangeOutcome.WrongCurrentPassword;
             }
         }, cancellationToken);
 
     public Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken) =>
-        Task.Run(() =>
+        Task.Run(() => AsBroker(connection =>
         {
-            using var connection = Open();
             var response = (SearchResponse)connection.SendRequest(new SearchRequest(
                 _baseDn.Value, "(objectClass=*)", SearchScope.Base, "minPwdLength", "pwdProperties", "pwdHistoryLength", "minPwdAge", "maxPwdAge"));
             var entry = response.Entries[0];
@@ -54,17 +77,30 @@ internal sealed partial class ActiveDirectory
                 Number("pwdHistoryLength"),
                 Age("minPwdAge") ?? TimeSpan.Zero,
                 Age("maxPwdAge"));
-        }, cancellationToken);
+        }), cancellationToken);
+
+    [LoggerMessage(EventId = 1004, Level = LogLevel.Warning, Message = "Windows refused the sign-in for {Account}: error {Error} ({Reason}).")]
+    private static partial void LogSignInRefused(ILogger logger, string account, int error, string reason);
 
     [LoggerMessage(EventId = 1007, Level = LogLevel.Warning, Message = "Windows refused the password change for {Account}: error {Error} ({Reason}).")]
-    private static partial void LogPasswordChangeFailed(ILogger logger, string account, int error, string reason);
+    private static partial void LogPasswordChangeRefused(ILogger logger, string account, int error, string reason);
 
     private static partial class NativeMethods
     {
+        public const int LogonNetwork = 3;
+        public const int ProviderDefault = 0;
         public const int ErrorAccessDenied = 5;
         public const int ErrorInvalidPassword = 86;
+        public const int ErrorLogonFailure = 1326;
+        public const int ErrorPasswordExpired = 1330;
+        public const int ErrorPasswordMustChange = 1907;
         public const int NerrUserNotFound = 2221;
         public const int NerrPasswordTooShort = 2245;
+
+        [LibraryImport("advapi32.dll", EntryPoint = "LogonUserW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool LogonUser(string userName, string domain, string password, int logonType, int logonProvider, out SafeAccessTokenHandle token);
 
         [LibraryImport("netapi32.dll", StringMarshalling = StringMarshalling.Utf16)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

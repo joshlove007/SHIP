@@ -1,26 +1,23 @@
 using System.DirectoryServices.Protocols;
 using System.Globalization;
-using System.Text;
-using Ship.Broker.Core;
+using System.Security.Cryptography;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Registration;
 using Ship.Core.Naming;
 
 namespace Ship.Broker;
 
-// Self-registration. Registrants have no account yet, so these calls run as the broker itself, and the broker only ever
-// creates plain users in the OU from policy.json (the decisions are in RegistrationCreateOperation).
+// Self-registration. Registrants have no account yet, so these calls run as the broker, and the broker only ever creates
+// plain users in the OU from policy.json (the decisions are in RegistrationCreateOperation).
 internal sealed partial class ActiveDirectory : IRegistrationDirectory
 {
-    private const int NormalAccount = 0x200;
     // Windows error codes inside LDAP error messages.
     private const string ErrorPasswordRestriction = "0000052D";
     private const string ErrorUpnNotUnique = "000021C8";
 
     public Task<bool> IsNameTakenAsync(GeneratedAccountNames names, string container, CancellationToken cancellationToken) =>
-        Task.Run(() =>
+        Task.Run(() => AsBroker(connection =>
         {
-            using var connection = Open();
             var sam = LdapFilter.Escape(names.SamAccountName);
             var upn = LdapFilter.Escape(names.UserPrincipalName);
             var mail = LdapFilter.Escape(names.Mail);
@@ -42,7 +39,7 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             {
                 return false;
             }
-        }, cancellationToken);
+        }), cancellationToken);
 
     public Task<bool> CreateDisabledUserAsync(NewDirectoryUser user, CancellationToken cancellationToken) =>
         Task.Run(() =>
@@ -76,55 +73,53 @@ internal sealed partial class ActiveDirectory : IRegistrationDirectory
             // Disabled until it has a password (and, with approval on, until an administrator enables it).
             Set("userAccountControl", (NormalAccount | AccountDisabled).ToString(CultureInfo.InvariantCulture));
 
-            using var connection = Open();
-            try
+            return AsBroker(connection =>
             {
-                connection.SendRequest(request);
-                return true;
-            }
-            catch (DirectoryOperationException ex) when (
-                ex.Response?.ResultCode == ResultCode.EntryAlreadyExists ||
-                (ex.Response?.ResultCode == ResultCode.ConstraintViolation && ex.Response.ErrorMessage?.Contains(ErrorUpnNotUnique, StringComparison.OrdinalIgnoreCase) == true))
-            {
-                return false;
-            }
+                try
+                {
+                    connection.SendRequest(request);
+                    return true;
+                }
+                catch (DirectoryOperationException ex) when (
+                    ex.Response?.ResultCode == ResultCode.EntryAlreadyExists ||
+                    (ex.Response?.ResultCode == ResultCode.ConstraintViolation && ex.Response.ErrorMessage?.Contains(ErrorUpnNotUnique, StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    return false;
+                }
+            });
         }, cancellationToken);
 
     public Task<InitialPasswordOutcome> SetInitialPasswordAsync(string distinguishedName, string password, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
-            // AD takes a new password only over an encrypted connection (Open() seals it), as the quoted UTF-16LE string.
-            var value = Encoding.Unicode.GetBytes($"\"{password}\"");
-            using var connection = Open();
+            var value = UnicodePwd(password);
             try
             {
-                connection.SendRequest(new ModifyRequest(distinguishedName, DirectoryAttributeOperation.Replace, "unicodePwd", value));
-                return InitialPasswordOutcome.Set;
-            }
-            catch (DirectoryOperationException ex) when (
-                ex.Response?.ResultCode is ResultCode.UnwillingToPerform or ResultCode.ConstraintViolation &&
-                ex.Response.ErrorMessage?.Contains(ErrorPasswordRestriction, StringComparison.OrdinalIgnoreCase) == true)
-            {
-                return InitialPasswordOutcome.Rejected;
+                return AsBroker(connection =>
+                {
+                    try
+                    {
+                        connection.SendRequest(new ModifyRequest(distinguishedName, DirectoryAttributeOperation.Replace, "unicodePwd", value));
+                        return InitialPasswordOutcome.Set;
+                    }
+                    catch (DirectoryOperationException ex) when (
+                        ex.Response?.ResultCode is ResultCode.UnwillingToPerform or ResultCode.ConstraintViolation &&
+                        ex.Response.ErrorMessage?.Contains(ErrorPasswordRestriction, StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        return InitialPasswordOutcome.Rejected;
+                    }
+                });
             }
             finally
             {
-                Array.Clear(value);
+                CryptographicOperations.ZeroMemory(value);
             }
         }, cancellationToken);
 
     public Task EnableAsync(string distinguishedName, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            using var connection = Open();
-            connection.SendRequest(new ModifyRequest(
-                distinguishedName, DirectoryAttributeOperation.Replace, "userAccountControl", NormalAccount.ToString(CultureInfo.InvariantCulture)));
-        }, cancellationToken);
+        Task.Run(() => AsBroker(connection => connection.SendRequest(new ModifyRequest(
+            distinguishedName, DirectoryAttributeOperation.Replace, "userAccountControl", NormalAccount.ToString(CultureInfo.InvariantCulture)))), cancellationToken);
 
     public Task DeleteAsync(string distinguishedName, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            using var connection = Open();
-            connection.SendRequest(new DeleteRequest(distinguishedName));
-        }, cancellationToken);
+        Task.Run(() => AsBroker(connection => connection.SendRequest(new DeleteRequest(distinguishedName))), cancellationToken);
 }

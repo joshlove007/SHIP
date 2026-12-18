@@ -2,14 +2,13 @@ using System.DirectoryServices.Protocols;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Recovery;
 
 namespace Ship.Broker;
 
-// Forgotten passwords. These run with the broker's own rights (not as the user, who can't prove who they are yet), so
-// RecoveryEligibility in Ship.Broker.Core decides first which accounts may be touched; this file only reads and writes.
+// Forgotten passwords. These run as the broker (the user can't prove who they are yet), so RecoveryEligibility in
+// Ship.Broker.Core decides first which accounts may be touched; this file only reads and writes.
 internal sealed partial class ActiveDirectory : IRecoveryDirectory
 {
     // LDAP_SERVER_POLICY_HINTS: makes a reset honour password history too, like a change does (Windows Server 2012 and later).
@@ -19,55 +18,32 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
     private static readonly string[] RecoveryAttributes = [.. AccountAttributes, "otherMailbox", "adminCount"];
 
     public Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            using var connection = Open();
-            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(login), SearchScope.Subtree, RecoveryAttributes));
-            return response.Entries.Count == 1 ? ToRecoveryAccount(connection, response.Entries[0]) : null;
-        }, cancellationToken);
+        Task.Run(() => AsBroker(connection =>
+            FindUserByLogin(connection, login, RecoveryAttributes) is { } entry ? ToRecoveryAccount(connection, entry) : null), cancellationToken);
 
     public Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            try
-            {
-                sid = new SecurityIdentifier(sid).Value;
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
-
-            using var connection = Open();
-            try
-            {
-                var response = (SearchResponse)connection.SendRequest(new SearchRequest(
-                    $"<SID={sid}>", "(&(objectCategory=person)(objectClass=user))", SearchScope.Base, RecoveryAttributes));
-                return response.Entries.Count == 1 ? ToRecoveryAccount(connection, response.Entries[0]) : null;
-            }
-            catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
-            {
-                return null;
-            }
-        }, cancellationToken);
+        Task.Run(() => NormalizeSid(sid) is { } normalized
+            ? AsBroker(connection => FindUserBySid(connection, normalized, RecoveryAttributes) is { } entry ? ToRecoveryAccount(connection, entry) : null)
+            : null, cancellationToken);
 
     public Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
-            // unicodePwd takes the password in quotes, as UTF-16LE, and only over an encrypted connection (Open() seals it).
-            var value = Encoding.Unicode.GetBytes($"\"{newPassword}\"");
+            var value = UnicodePwd(newPassword);
             try
             {
-                using var connection = Open();
-                var request = new ModifyRequest(account.DistinguishedName, DirectoryAttributeOperation.Replace, "unicodePwd", value);
-                request.Controls.Add(new DirectoryControl(PolicyHintsOid, PolicyHintsOn, isCritical: false, serverSide: true));
-                connection.SendRequest(request);
-                return PasswordResetOutcome.Reset;
+                return AsBroker(connection =>
+                {
+                    var request = new ModifyRequest(account.DistinguishedName, DirectoryAttributeOperation.Replace, "unicodePwd", value);
+                    request.Controls.Add(new DirectoryControl(PolicyHintsOid, PolicyHintsOn, isCritical: false, serverSide: true));
+                    connection.SendRequest(request);
+                    return PasswordResetOutcome.Reset;
+                });
             }
             catch (DirectoryOperationException ex) when (ex.Response?.ResultCode is ResultCode.ConstraintViolation or ResultCode.UnwillingToPerform)
             {
                 // 0000052D is the domain's password policy (length, complexity, history). The server's message never contains the password.
-                LogResetRejected(_logger, account.SamAccountName, ex.Response.ResultCode.ToString(), ex.Response.ErrorMessage ?? ex.Message);
+                LogResetRefused(_logger, account.SamAccountName, ex.Response.ResultCode.ToString(), ex.Response.ErrorMessage ?? ex.Message);
                 return PasswordResetOutcome.Rejected;
             }
             finally
@@ -77,11 +53,8 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
         }, cancellationToken);
 
     public Task UnlockAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            using var connection = Open();
-            connection.SendRequest(new ModifyRequest(account.DistinguishedName, DirectoryAttributeOperation.Replace, "lockoutTime", "0"));
-        }, cancellationToken);
+        Task.Run(() => AsBroker(connection =>
+            connection.SendRequest(new ModifyRequest(account.DistinguishedName, DirectoryAttributeOperation.Replace, "lockoutTime", "0"))), cancellationToken);
 
     private RecoveryAccount ToRecoveryAccount(LdapConnection connection, SearchResultEntry entry)
     {
@@ -99,6 +72,6 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
             groupSids);
     }
 
-    [LoggerMessage(EventId = 6011, Level = LogLevel.Warning, Message = "The domain refused the new password for {Account}: {Result} ({Reason}).")]
-    private static partial void LogResetRejected(ILogger logger, string account, string result, string reason);
+    [LoggerMessage(EventId = 6011, Level = LogLevel.Warning, Message = "Active Directory refused the new password for {Account}: {Result} ({Reason}).")]
+    private static partial void LogResetRefused(ILogger logger, string account, string result, string reason);
 }
