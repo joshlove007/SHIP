@@ -64,4 +64,22 @@ public sealed class PortalHostingOptions
 
     internal IEnumerable<IPNetwork> GetTrustedProxyNetworks() =>
         (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(IPNetwork.Parse);
+
+    /// <summary>
+    /// Trusts X-Forwarded-For, -Proto and -Host from the proxy networks only. Behind a TLS-terminating reverse proxy (for
+    /// example the Synology login portal) the app has to trust X-Forwarded-Proto so redirects and cookies use https.
+    /// </summary>
+    internal void ConfigureForwardedHeaders(Microsoft.AspNetCore.Builder.ForwardedHeadersOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                                   Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto |
+                                   Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+        foreach (var network in GetTrustedProxyNetworks())
+        {
+            options.KnownIPNetworks.Add(network);
+        }
+    }
 }

@@ -217,7 +217,7 @@ internal sealed class AdminClient(
     private static string Target(Guid id) => id.ToString("D");
 
     /// <summary>The session to send, with the browser's address when the portal is sure of it.</summary>
-    private SessionRequest Session(ClaimsPrincipal user) => ShipClaims.ToSessionRequest(user, address.Verified);
+    private SessionRequest Session(ClaimsPrincipal user) => ShipClaims.ToSessionRequest(user, address);
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).
     private async Task<BrokerResult<AdminCapabilities>> FetchAsync(ClaimsPrincipal user, string key, CancellationToken cancellationToken)

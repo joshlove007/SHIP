@@ -38,7 +38,7 @@ internal sealed class PwmImportService(
         }
 
         var result = await broker.CallAsync<PwmImportPreview>(
-            PwmImportOperations.Preview, new PwmImportRequest(ShipClaims.ToSessionRequest(user, address.Verified), file), cancellationToken, ReadTimeout);
+            PwmImportOperations.Preview, new PwmImportRequest(ShipClaims.ToSessionRequest(user, address), file), cancellationToken, ReadTimeout);
         if (result.Value is not { } preview)
         {
             return new BrokerResult<string>(null, result.ErrorCode, result.ErrorMessage);

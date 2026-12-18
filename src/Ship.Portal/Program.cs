@@ -29,18 +29,11 @@ builder.Configuration.GetSection(PortalHostingOptions.SectionName).Bind(hosting)
 var channel = new BrokerChannelOptions();
 builder.Configuration.GetSection(BrokerChannelOptions.SectionName).Bind(channel);
 
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    // Behind a TLS-terminating reverse proxy (for example the Synology login portal) the app has to trust
-    // X-Forwarded-Proto so redirects and cookies use https, but only from the proxy's network.
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
-    foreach (var network in hosting.GetTrustedProxyNetworks())
-    {
-        options.KnownIPNetworks.Add(network);
-    }
-});
+builder.Services.Configure<ForwardedHeadersOptions>(hosting.ConfigureForwardedHeaders);
+
+// Only an explicit TrustedProxyNetworks lets SHIP vouch for a browser's address in admin checks (see ProxyTrust).
+var proxyTrust = new ProxyTrust(hosting);
+builder.Services.AddSingleton(proxyTrust);
 
 builder.Services.AddDataProtection()
     .SetApplicationName("SHIP")
@@ -76,6 +69,7 @@ var app = builder.Build();
 _ = app.Services.GetRequiredService<SetupCodeService>();
 
 app.UseShipChannelPortIsolation(channel);
+proxyTrust.UsePeerCapture(app, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger<ProxyTrust>());
 app.UseForwardedHeaders();
 app.UseShipHostRedirects(hosting);
 if (!app.Environment.IsDevelopment())

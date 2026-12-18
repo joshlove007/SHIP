@@ -487,6 +487,19 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task Allowed_networks_cant_be_turned_on_while_the_portal_trusts_no_proxy_explicitly()
+    {
+        var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20", NoTrustedProxies = true };
+
+        var refused = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24" } });
+        var cleared = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string>() });
+
+        Assert.Contains("Ship__Hosting__TrustedProxyNetworks", Assert.Single(refused.Errors).Message, StringComparison.Ordinal);
+        Assert.Empty(cleared.Errors);
+        Assert.Null(File(_file)["Admin"]!["AllowedNetworks"]);
+    }
+
+    [Fact]
     public async Task A_hand_edit_applies_at_once_and_a_broken_one_keeps_the_last_good_settings()
     {
         var session = await Broker.SignInAsync(_time);

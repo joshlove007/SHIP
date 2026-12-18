@@ -53,6 +53,12 @@ public sealed record SessionRequest(string Ticket, string PortalSessionId)
     /// </summary>
     public string? ClientAddress { get; init; }
 
+    /// <summary>
+    /// The portal has no explicit list of trusted reverse proxies (<c>Ship:Hosting:TrustedProxyNetworks</c>), so it never
+    /// vouches for a client address: with <c>Admin:AllowedNetworks</c> set, every admin request counts as outside.
+    /// </summary>
+    public bool NoTrustedProxies { get; init; }
+
     public override string ToString() => nameof(SessionRequest);
 }
 

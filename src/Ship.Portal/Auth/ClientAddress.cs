@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Components.Server.Circuits;
-using Microsoft.AspNetCore.HttpOverrides;
+using Ship.Portal.Hosting;
 
 namespace Ship.Portal.Auth;
 
@@ -9,7 +9,7 @@ namespace Ship.Portal.Auth;
 /// navigation have no HttpContext of their own, so the address is captured when the circuit's connection comes up (again
 /// on every reconnect) and kept for the life of the circuit.
 /// </summary>
-internal sealed class ClientAddress(IHttpContextAccessor accessor)
+internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust trust)
 {
     private string? _captured;
     private string? _verified;
@@ -18,34 +18,26 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor)
     public string? Value => _captured ?? Current();
 
     /// <summary>
-    /// The address only when SHIP is sure of it, for deciding who may use the admin console: null when there's none, or when an
-    /// X-Forwarded-For header is left over after the trusted proxies' were read (it came through a proxy SHIP doesn't trust, or
-    /// through more proxies than it reads), since the address is then a proxy's rather than the browser's.
+    /// The address only when SHIP can vouch for it, for deciding who may use the admin console (<see cref="ProxyTrust.Verify"/>):
+    /// null without an explicit TrustedProxyNetworks, or when the address could have come from a forwarded header SHIP doesn't
+    /// trust.
     /// </summary>
-    public string? Verified => _verifiedCaptured ? _verified : Verify(accessor.HttpContext);
+    public string? Verified => _verifiedCaptured ? _verified : trust.Verify(accessor.HttpContext);
+
+    /// <summary>Whether TrustedProxyNetworks was set explicitly; without it <see cref="Verified"/> is always null.</summary>
+    public bool ProxiesConfigured => trust.IsExplicit;
 
     internal void Capture()
     {
         _captured = Current() ?? _captured;
         if (accessor.HttpContext is { } context)
         {
-            _verified = Verify(context);
+            _verified = trust.Verify(context);
             _verifiedCaptured = true;
         }
     }
 
     private string? Current() => accessor.HttpContext?.Connection.RemoteIpAddress?.ToString();
-
-    internal static string? Verify(HttpContext? context)
-    {
-        if (context?.Connection.RemoteIpAddress is not { } address ||
-            context.Request.Headers[ForwardedHeadersDefaults.XForwardedForHeaderName].Count > 0)
-        {
-            return null;
-        }
-
-        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
-    }
 }
 
 internal sealed class ClientAddressCircuitHandler(ClientAddress address) : CircuitHandler

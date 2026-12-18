@@ -58,10 +58,15 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 (`chown 1654:1654 config`). Put it behind a reverse proxy that terminates TLS and **passes WebSocket connections through**
 (on Synology: Login Portal › Reverse Proxy › Custom Header › Create › WebSocket).
 
+To limit the admin console to your own network (`Admin:AllowedNetworks` in Settings), SHIP has to know exactly which
+proxy to believe: publish the website port on the NAS only (`"127.0.0.1:8091:8080"` instead of `"8091:8080"`), open SHIP
+through the proxy once, find the address its requests come from in `docker logs ship` (event 7603), and set
+`Ship__Hosting__TrustedProxyNetworks__0` to that single address, such as `172.17.0.1/32`.
+
 | Setting | Default | Purpose |
 |---|---|---|
 | `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame |
-| `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling |
+| `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling. Set it to your reverse proxy's exact address (for example `172.17.0.1/32`) to use `Admin:AllowedNetworks`: only an explicit list lets SHIP vouch for a visitor's address. See [docs/broker.md](docs/broker.md#admin-the-directory-admin-console) ("Only from your network") |
 | `Ship__Hosting__PublicUrl` | none | SHIP's canonical address, such as `https://ship.example.com`, which extra host names redirect to |
 | `Ship__Hosting__HostRedirects__<host>` | none | An extra host name and the path on `PublicUrl` it redirects to, for example `Ship__Hosting__HostRedirects__ad.example.com=/admin`. See [Extra host names](#extra-host-names) |
 | `Ship__Hosting__ListenAddress` | all interfaces in Docker, `127.0.0.1` elsewhere | Address the website and broker channel listen on |

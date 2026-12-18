@@ -95,6 +95,18 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task With_allowed_networks_a_portal_without_explicit_proxies_gets_no_admin_requests_through()
+    {
+        _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";
+        var session = await SignInAsync() with { ClientAddress = "192.168.1.20", NoTrustedProxies = true };
+
+        var search = await SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(session, null));
+
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, search.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7600 && record.Message.Contains("TrustedProxyNetworks", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Allowed_networks_dont_change_what_people_who_arent_admins_are_told()
     {
         _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";

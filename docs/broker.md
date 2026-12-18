@@ -890,7 +890,7 @@ The console is off until you name the AD group whose members may use it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
-| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console and Settings may be used from. See "Only from your network" below |
+| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
@@ -1021,24 +1021,35 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 
 **Only from your network.** With `AllowedNetworks` set, the directory admin console, Settings (and the portal's own settings
 pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
-forgotten passwords, registration, My profile and People keep working from anywhere. It's checked twice:
+forgotten passwords, registration, My profile and People keep working from anywhere. It needs the portal's
+`Ship__Hosting__TrustedProxyNetworks` set explicitly to your reverse proxy's exact address, and it's checked twice:
 
-- The portal works out the browser's address the way it does for its rate limits: the connection's address, or what a
-  trusted reverse proxy put in X-Forwarded-For (`Ship__Hosting__TrustedProxyNetworks`). When an X-Forwarded-For header is
-  left over (it came through a proxy the portal doesn't trust, or more proxies than it reads) or there's no address, the
-  portal doesn't send one. In a Blazor connection the address is the one seen when it connected, and again on every reconnect.
-  Pages of the console and Settings show "The admin console is only available from your network" and nothing else.
-- The broker checks the address the portal sends with every admin and Settings request (`SessionRequest.ClientAddress`)
-  and refuses with `admin_outside_allowed_networks` when it's missing or outside, after checking the user is an admin (so
-  other people's errors don't change). It can only check what the portal reports: a portal someone took over could claim
-  any address, so this narrows who can reach the console through a working portal rather than replacing the admin group
-  and a recent sign-in. Refusals are event 7600.
+- The portal only vouches for a browser's address when it can be sure of it. Without an explicit
+  `TrustedProxyNetworks` it vouches for none: the default trusts every private range, which is fine for per-visitor limits
+  but would let any computer on the LAN claim any address in X-Forwarded-For. With an explicit list, an address counts
+  when the connection comes straight from the browser (not from a listed proxy, and with no X-Forwarded-For), or from a
+  listed proxy that forwarded exactly one address. The connection's own address is recorded before the forwarded headers
+  are read, so a header from anywhere else never counts. In a Blazor connection the address is the one seen when it
+  connected, and again on every reconnect. Pages of the console and Settings show "The admin console is only available
+  from your network" and nothing else.
+- The broker checks what the portal sends with every admin and Settings request (`SessionRequest.ClientAddress`, and
+  `NoTrustedProxies` when the portal has no explicit list) and refuses with `admin_outside_allowed_networks` when the
+  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin (so other
+  people's errors don't change). It can only check what the portal reports: a portal someone took over could claim any
+  address, so this narrows who can reach the console through a working portal rather than replacing the admin group and a
+  recent sign-in. Refusals are event 7600, with the reason.
 
-Settings refuses a list that leaves out the address the admin saving it is using, or any list when the portal couldn't
-report an address (event 7601). If a list ever does lock everyone out, edit `Admin:AllowedNetworks` in policy.json on the
-domain controller. Don't list the reverse proxy's own network unless admins really are on it: a proxy that doesn't send
-X-Forwarded-For makes every request look like it comes from the proxy.
+Settings refuses any list while the portal has no explicit `TrustedProxyNetworks` ("set Ship__Hosting__TrustedProxyNetworks
+to your reverse proxy's exact address first"), a list that leaves out the address the admin saving it is using, and any
+list when the portal couldn't vouch for that address (event 7601). If a list ever does lock everyone out, edit
+`Admin:AllowedNetworks` in policy.json on the domain controller.
 
+On Synology, publish the container's website port on the NAS itself only (`127.0.0.1:8091:8080` in the compose file), so
+nothing reaches the container except through the reverse proxy, and set `Ship__Hosting__TrustedProxyNetworks__0` to the
+exact address the proxy's requests come from, as a single address (`/32`, or `/128` for IPv6). To find it, open SHIP
+through the proxy once and look in the container's log (`docker logs ship`) for event 7603, which names the address
+requests with X-Forwarded-For arrive from while it isn't trusted; on Docker's default bridge it's usually `172.17.0.1`.
+Don't list a whole network: everything in it could then claim any address.
 What the console never does, whatever AD would allow:
 
 - **Leave the domain.** Everything it shows, lists and changes is in the domain's own naming context. An object found by
@@ -1667,9 +1678,10 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
-| 7600 | Warning | An admin's request to the console or Settings came from outside `Admin:AllowedNetworks` (or the portal couldn't report the address), with the account, the address and the operation; it was refused |
-| 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list that leaves out the address of the admin saving it (or when the portal couldn't report one) |
+| 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
+| 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
+| 7603 | Warning | (Portal log) Requests with X-Forwarded-For arrive from an address that isn't in an explicit `Ship__Hosting__TrustedProxyNetworks`, so the admin console can't use what they forward; written once per address, to find the proxy's address |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

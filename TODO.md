@@ -193,8 +193,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
       Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
       confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required
-- [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy: the address the portal sees (X-Forwarded-For from the proxy,
-      IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
+- [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy, with the port published on 127.0.0.1 and
+      TrustedProxyNetworks set to the proxy's exact address from event 7603: the address the portal sees (IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
       after changing networks
 - [ ] Extra host names on the NAS: ad.josh-nas.com and passwordreset.josh-nas.com as reverse proxy rules to the same
       container, redirecting to ship.josh-nas.com; the env names with dots accepted by Container Manager

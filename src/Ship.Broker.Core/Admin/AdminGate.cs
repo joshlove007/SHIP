@@ -41,9 +41,18 @@ public sealed partial class AdminGate(
         }
 
         // Checked for admins only, so people who couldn't use the console anyway aren't told about the networks (or logged).
+        // A portal without an explicit list of trusted proxies can't vouch for any address, whatever it sends.
+        if (current.AllowedNetworks.Count > 0 && session!.NoTrustedProxies)
+        {
+            LogOutsideNetworks(logger, resolved.Account.SamAccountName, Describe(session.ClientAddress), operation ?? "console",
+                "the portal has no explicit Ship__Hosting__TrustedProxyNetworks, so it can't vouch for any address");
+            return (AdminAccess.OutsideNetwork, resolved);
+        }
+
         if (!current.AllowsAddress(session!.ClientAddress))
         {
-            LogOutsideNetworks(logger, resolved.Account.SamAccountName, Describe(session.ClientAddress), operation ?? "console");
+            LogOutsideNetworks(logger, resolved.Account.SamAccountName, Describe(session.ClientAddress), operation ?? "console",
+                session.ClientAddress is null ? "the portal couldn't vouch for the address" : "not in Admin:AllowedNetworks");
             return (AdminAccess.OutsideNetwork, resolved);
         }
 
@@ -58,7 +67,7 @@ public sealed partial class AdminGate(
         switch (access)
         {
             case AdminAccess.Admin:
-                return (new AdminSession(resolved!.Account, resolved.Ticket, AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString()), null);
+                return (new AdminSession(resolved!.Account, resolved.Ticket, AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString(), session.NoTrustedProxies), null);
             case AdminAccess.OutsideNetwork:
                 return (null, BrokerResponse.Fail(request.Id, AdminErrorCodes.OutsideAllowedNetworks,
                     "The directory admin console is only available from your network."));
@@ -90,8 +99,8 @@ public sealed partial class AdminGate(
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]
     private static partial void LogConsoleRefused(ILogger logger, string account, string operation, string reason);
 
-    [LoggerMessage(EventId = 7600, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} from {Address} ({Operation}): not in Admin:AllowedNetworks.")]
-    private static partial void LogOutsideNetworks(ILogger logger, string account, string address, string operation);
+    [LoggerMessage(EventId = 7600, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} from {Address} ({Operation}) under Admin:AllowedNetworks: {Reason}.")]
+    private static partial void LogOutsideNetworks(ILogger logger, string account, string address, string operation, string reason);
 
     // The address for the log: only what parses as an address, never other text the request carried.
     private static string Describe(string? address) => AdminNetworks.ParseAddress(address)?.ToString() ?? "an unknown address";
