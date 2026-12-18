@@ -56,8 +56,16 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
                 filter = $"(&{filter}(!{AdminObjectText.GuidFilter([except])}))";
             }
 
-            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, filter, SearchScope.Subtree, "objectGUID") { SizeLimit = 1 });
-            return response.Entries.Count > 0;
+            // Two objects can match (one has the name, another the sign-in name); AD then stops at the size limit with an error.
+            try
+            {
+                var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, filter, SearchScope.Subtree, "objectGUID") { SizeLimit = 1 });
+                return response.Entries.Count > 0;
+            }
+            catch (DirectoryOperationException ex) when (ex.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded })
+            {
+                return true;
+            }
         }), cancellationToken);
 
     public Task<AdminCreateResult> CreateUserAsync(

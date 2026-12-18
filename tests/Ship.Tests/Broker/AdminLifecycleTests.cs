@@ -48,6 +48,7 @@ public class AdminLifecycleTests
         AnnObject.Values["department"] = ["IT"];
         AnnObject.Values["l"] = ["Springfield"];
         AnnObject.Values["profilePath"] = [@"\\files\profiles\ann.example"];
+        AnnObject.Values["homeDirectory"] = [@"\\ann.example-files\home\ann.example\"];
         AnnObject.Values["manager"] = [FakeDirectory.JoshAsTarget.DistinguishedName];
         AnnObject.Values["mail"] = ["ann@example.test"];
         AnnObject.Values["otherMailbox"] = ["ann@personal.example"];
@@ -106,7 +107,9 @@ public class AdminLifecycleTests
         var template = await OkAsync<AdminUserCopyTemplate>(AdminLifecycleOperations.CopyTemplate, new AdminObjectRequest(session, Id(Ann)));
 
         var attributes = template.Attributes.ToDictionary(attribute => attribute.Name, StringComparer.OrdinalIgnoreCase);
-        Assert.Equal(["department", "title", "l", "manager", "profilePath"], template.Attributes.Select(attribute => attribute.Name));
+        Assert.Equal(["department", "title", "l", "manager", "profilePath", "homeDirectory"], template.Attributes.Select(attribute => attribute.Name));
+        // Only the user's own folder is the username, not a server name that happens to contain it.
+        Assert.Equal(@"\\ann.example-files\home\%username%\", Assert.Single(attributes["homeDirectory"].Values).Text);
         Assert.Equal("Job title", attributes["title"].Label);
         Assert.Equal(@"\\files\profiles\%username%", Assert.Single(attributes["profilePath"].Values).Text);
         var manager = Assert.Single(attributes["manager"].Values);
@@ -150,6 +153,7 @@ public class AdminLifecycleTests
         Assert.Equal(("Long-enough-1", true), _directory.InitialPasswords[result.Id]);
         Assert.Equal("carl.copy@example.test", created.Text("userPrincipalName"));
         Assert.Equal(@"\\files\profiles\carl.copy", created.Text("profilePath"));
+        Assert.Equal(@"\\ann.example-files\home\carl.copy\", created.Text("homeDirectory"));
         Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, created.Text("manager"));
         Assert.Equal("Engineer", created.Text("title"));
         Assert.Null(created.Text("mail"));

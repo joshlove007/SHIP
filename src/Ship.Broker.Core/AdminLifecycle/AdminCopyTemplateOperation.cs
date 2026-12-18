@@ -97,9 +97,19 @@ public sealed class AdminCopyTemplateOperation(AdminLifecycleActions actions, Ad
         return link.Id is { } id ? new AdminAttributeValue(link.Name, id) : null;
     }
 
-    // ADUC shows the original's username in profile and home folder paths as %username%, so the copy gets its own.
-    private static string Placeholder(string name, string text, string? sam) =>
-        sam is { Length: > 0 } && AdminLifecycleText.UsernamePaths.Contains(name)
-            ? text.Replace(sam, AdminLifecycleText.UsernamePlaceholder, StringComparison.OrdinalIgnoreCase)
+    // ADUC shows the original's username in profile and home folder paths as %username%, so the copy gets its own. Only the
+    // user's own folder (the last part of the path) is the username; a server or share name that happens to contain it stays.
+    private static string Placeholder(string name, string text, string? sam)
+    {
+        if (sam is not { Length: > 0 } || !AdminLifecycleText.UsernamePaths.Contains(name))
+        {
+            return text;
+        }
+
+        var trimmed = text.TrimEnd('\\', '/');
+        var cut = trimmed.LastIndexOfAny(['\\', '/']) + 1;
+        return cut > 0 && string.Equals(trimmed[cut..], sam, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[..cut] + AdminLifecycleText.UsernamePlaceholder + text[trimmed.Length..]
             : text;
+    }
 }
