@@ -14,6 +14,14 @@ security model there is not optional.
 | `src/Ship.Portal` | The website. Feature pages in `Components/Pages`, feature-specific broker calls in a small client class that wraps `BrokerClient.CallAsync` |
 | `tests/Ship.Tests` | Tests. `TestBroker.Create` gives the real broker logic over a fake directory; `FakeDirectory` is partial, add `FakeDirectory.<Feature>.cs`; `PortalWithBroker` runs the real portal against it |
 
+## Shared seams
+
+- **Broker policy:** settings an admin controls on the DC (registration OU, admin group, editable attributes) go in
+  `C:\ProgramData\SHIP Broker\policy.json`. Each feature has its own section and options class, bound in `AddShipBrokerCore`.
+  Tests pass policy values to `TestBroker.Create(..., policy: ...)`.
+- **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
+  user the feature isn't available. Tests register a fake mailer through `TestBroker.Create(..., services: ...)`.
+
 ## Rules every change follows
 
 1. **The broker decides.** Anything that changes the directory, or reads something the user couldn't read themselves, is a

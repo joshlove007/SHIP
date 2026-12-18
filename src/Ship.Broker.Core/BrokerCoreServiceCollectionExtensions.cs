@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Operations;
@@ -9,14 +10,21 @@ public static class BrokerCoreServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the broker's decision logic and every operation. The host supplies the <see cref="IAccountDirectory"/>
-    /// (Active Directory on a DC, a fake in tests). New features add their operations and services here.
+    /// (Active Directory on a DC, a fake in tests) and, optionally, a real <see cref="IBrokerMailer"/>.
     /// </summary>
-    public static IServiceCollection AddShipBrokerCore(this IServiceCollection services, Action<BrokerOperationOptions>? configure = null)
+    /// <param name="policy">
+    /// The broker's policy (from <c>C:\ProgramData\SHIP Broker\policy.json</c> on a DC). Each feature binds its own section,
+    /// for example <c>services.Configure&lt;RegistrationPolicy&gt;(policy.GetSection("Registration"))</c>.
+    /// </param>
+    public static IServiceCollection AddShipBrokerCore(this IServiceCollection services, IConfiguration policy, Action<BrokerOperationOptions>? configure = null)
     {
+        ArgumentNullException.ThrowIfNull(policy);
         var options = new BrokerOperationOptions();
         configure?.Invoke(options);
 
+        services.AddOptions();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IBrokerMailer, UnconfiguredMailer>();
         services.AddSingleton(options);
         services.AddSingleton<ITicketKey, EphemeralTicketKey>();
         services.AddSingleton<SessionTicketService>();
@@ -24,6 +32,8 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<CredentialGate>();
         services.AddSingleton<SessionResolver>();
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
+
+        // Feature policy sections, one line per feature.
 
         // Operations, one line per feature.
         services.AddSingleton<IBrokerOperation, PingOperation>();

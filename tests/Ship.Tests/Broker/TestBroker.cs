@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -9,14 +10,23 @@ namespace Ship.Tests.Broker;
 /// <summary>The broker's real decision logic, wired exactly as the Windows service wires it, over a fake directory.</summary>
 internal static class TestBroker
 {
-    public static IBrokerRequestHandler Create(IAccountDirectory directory, TimeProvider timeProvider, TimeSpan? minimumFailureDuration = null)
+    /// <param name="policy">Broker policy settings, like policy.json on a DC, e.g. ["Registration:Enabled"] = "true".</param>
+    public static IBrokerRequestHandler Create(
+        IAccountDirectory directory,
+        TimeProvider timeProvider,
+        TimeSpan? minimumFailureDuration = null,
+        IDictionary<string, string?>? policy = null,
+        Action<IServiceCollection>? services = null)
     {
-        var services = new ServiceCollection();
-        services.AddSingleton(timeProvider);
-        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
-        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
-        services.AddSingleton(directory);
-        services.AddShipBrokerCore(options => options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero);
-        return services.BuildServiceProvider().GetRequiredService<IBrokerRequestHandler>();
+        var collection = new ServiceCollection();
+        collection.AddSingleton(timeProvider);
+        collection.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        collection.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        collection.AddSingleton(directory);
+        // Feature tests register their fake directory interfaces (and a fake mailer) here.
+        services?.Invoke(collection);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(policy ?? new Dictionary<string, string?>()).Build();
+        collection.AddShipBrokerCore(configuration, options => options.MinimumFailureDuration = minimumFailureDuration ?? TimeSpan.Zero);
+        return collection.BuildServiceProvider().GetRequiredService<IBrokerRequestHandler>();
     }
 }
