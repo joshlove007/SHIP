@@ -46,7 +46,8 @@ public static class DelegationTasks
                 new(ReadWrite, "set:User-Account-Restrictions", "computer"),
                 new(AccessRights.Self, "right:Validated-DNS-Host-Name", "computer"),
                 new(AccessRights.Self, "right:Validated-SPN", "computer"),
-            ]),
+            ],
+            "Writing account restrictions on computers in this OU (userAccountControl, resource-based delegation) can let them take those computers over."),
         new("read-laps", "Read LAPS passwords",
             "Read the local administrator passwords Windows LAPS and legacy LAPS keep on computers.",
             [

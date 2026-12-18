@@ -52,6 +52,28 @@ public static partial class DelegationRules
         "gPLink", "gPOptions", "msDS-AllowedToActOnBehalfOfOtherIdentity", "msDS-KeyCredentialLink",
     };
 
+    /// <summary>Attributes that decide who may read a secret: writing one hands out the secret, so custom permissions never do.</summary>
+    private static readonly HashSet<string> SecretGuards = new(StringComparer.OrdinalIgnoreCase) { "msDS-GroupMSAMembership" };
+
+    /// <summary>
+    /// What an entry lets someone write that can let them take over accounts or computers (an attribute such as
+    /// servicePrincipalName, or a property set holding one, such as Account Restrictions with resource-based delegation), or
+    /// null.
+    /// </summary>
+    public static string? TakeoverWrite(AccessEntry entry, AccessNameCatalog names)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(names);
+        if ((AccessRights.Map(entry.Mask) & AccessRights.WriteProperty) == 0 || entry.ObjectType is not { } type)
+        {
+            return null;
+        }
+
+        return (names.Attribute(type) is { } attribute && TakeoverAttributes.Contains(attribute.Name)) || names.InSet(type).Any(member => TakeoverAttributes.Contains(member.Name))
+            ? names.PropertyName(type)
+            : null;
+    }
+
     /// <summary>One entry the plan adds, who it's for and which choice it comes from.</summary>
     public sealed record PlannedEntry(AccessEntry Entry, AdminTrustee Trustee, string Source);
 
@@ -194,6 +216,12 @@ public static partial class DelegationRules
                     else
                     {
                         return Refuse($"There's no attribute or property set called {name} in this forest.", $"unknown attribute {name}");
+                    }
+
+                    if (kind == "write" && (SecretGuards.Contains(name) || names.InSet(id).Any(member => SecretGuards.Contains(member.Name))))
+                    {
+                        return Refuse($"SHIP doesn't give rights to write {name} this way: it decides who may read secrets such as gMSA passwords.",
+                            $"custom write of {name}, which guards a secret");
                     }
 
                     // A property set is as risky as the riskiest attribute in it (Public Information holds servicePrincipalName).

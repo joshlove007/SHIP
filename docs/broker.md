@@ -1216,11 +1216,11 @@ narrow that. None of it is offered in direct LDAP mode.
 | `AllowBroadTrustees` | `true` | Lets admins give permissions to Everyone, Authenticated Users, Domain Users, Domain Computers and similar groups, always with a strong warning to confirm and a recent sign-in. `false` refuses them |
 | `MaxEntriesPerChange` | `100` | The most permission entries one delegation adds (counted after duplicates are dropped), or one removal takes away; 1 to 200 |
 
-- **Permissions tab.** The owner and every entry of the object's DACL, read as the admin with the SD flags control (owner
-  and DACL only; auditing is never read), decoded the way ADUC's Advanced Security Settings shows them: who (SIDs named
-  from the domain as the admin can see it, and the well-known and Builtin names), allow or deny, the rights ("Full
-  control", "Read", "Reset Password", "Read and write pwdLastSet", "Create user objects"; property, property set, extended
-  right and class GUIDs named from the schema's schemaIDGUID and attributeSecurityGUID and the forest's
+- **Permissions tab.** The owner and every entry of the object's DACL, read as the admin with the SD flags control
+  (owner and DACL only; auditing is never read), decoded the way ADUC's Advanced Security Settings shows them: who (SIDs
+  named from the domain as the admin can see it, and the well-known and Builtin names), allow or deny, the rights ("Full
+  control", "Read", "Reset Password", "Read and write pwdLastSet", "Create user objects"; property, property set,
+  extended right and class GUIDs named from the schema's schemaIDGUID and attributeSecurityGUID and the forest's
   CN=Extended-Rights, read once an hour), which objects it applies to (this object, descendants, descendant user objects
   and so on), and whether it's inherited. Entries that give full control, change the permissions or the owner, or
   replicate directory changes (DCSync, or all extended rights on the domain) to an account that isn't an admin or the
@@ -1237,34 +1237,40 @@ narrow that. None of it is offered in direct LDAP mode.
   then common tasks: reset passwords and force a change at next sign-in, unlock accounts, read all user information,
   create, delete and manage user accounts or groups, modify group membership, join computers to the domain, read LAPS
   passwords (Windows LAPS and legacy LAPS, whichever the schema has) and read BitLocker recovery keys; or custom
-  permissions (which objects they apply to, general rights, reading and writing attributes or property sets, creating and
-  deleting objects of a class, extended rights and validated writes). Every name is resolved against the forest's schema
-  and extended rights; one that doesn't resolve refuses the task (for example LAPS when neither schema is there) instead
-  of granting something else. Custom permissions never give rights on secrets (passwords, LAPS and BitLocker attributes,
-  `pwm*`, the security answers and authenticator attributes and everything the console never reads, or a property set that includes one, such as Private Information); the LAPS and
-  BitLocker tasks do that on purpose.
+  permissions (which objects they apply to, general rights, reading and writing attributes or property sets, creating
+  and deleting objects of a class, extended rights and validated writes). Every name is resolved against the forest's
+  schema and extended rights; one that doesn't resolve refuses the task (for example LAPS when neither schema is there)
+  instead of granting something else. Custom permissions never give rights on secrets (passwords, LAPS and BitLocker
+  attributes, `pwm*`, the security answers and authenticator attributes and everything the console never reads, or a
+  property set that includes one, such as Private Information), nor write msDS-GroupMSAMembership, which decides who may
+  read gMSA passwords; the LAPS and BitLocker tasks do that on purpose.
 - **Review, then apply.** The wizard shows exactly the entries it would add (each inherited by everything below the OU,
   or only by descendant objects of one class) and the ones already there. Risky choices come with warnings to confirm:
   groups that hold everyone, full control, changing permissions or the owner, all extended rights, writing attributes
-  that let someone take over accounts (such as servicePrincipalName or msDS-KeyCredentialLink, or a property set holding one, such as Public Information), DCSync rights, and the
-  LAPS and BitLocker tasks. Applying needs a recent sign-in, the warnings confirmed and the same plan the admin reviewed:
-  the broker works it out again from a fresh read with every check, and refuses if it differs. The new entries go after
-  the OU's own entries and before inherited ones, as Windows orders them; an OU whose permissions aren't in that order is
-  refused (ADUC offers to fix it). The DACL is read, changed and written back as the admin only if it's still exactly what
-  was read; if someone changed it meanwhile, the broker reads and checks everything again (the OU, what's inside it, the
+  that let someone take over accounts (such as servicePrincipalName or msDS-KeyCredentialLink, or a property set holding
+  one, such as Public Information), DCSync rights, and the LAPS, BitLocker and joining computers tasks (joining writes
+  account restrictions, which include resource-based delegation). A task that writes such an attribute is warned about
+  the same way. Applying needs a recent sign-in, the warnings confirmed and the same plan the admin reviewed: the broker
+  works it out again from a fresh read with every check, and refuses if it differs. The new entries go after the OU's
+  own entries and before inherited ones, as Windows orders them; an OU whose permissions aren't in that order is refused
+  (ADUC offers to fix it). The DACL is read, changed and written back as the admin only if it's still exactly what was
+  read; if someone changed it meanwhile, the broker reads and checks everything again (the OU, what's inside it, the
   trustees, the plan) and tries again, up to three times, so their change is kept.
-- **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything Windows
-  marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's rights so
-  objects the admin can't see count too, is refused; protected accounts inside are mentioned, since AdminSDHolder keeps
-  them from inheriting. SHIP never gives permissions to krbtgt, domain controllers or their groups (Domain Controllers, Read-only Domain Controllers, Enterprise Read-only Domain Controllers, Cloneable Domain Controllers, ENTERPRISE DOMAIN CONTROLLERS), guests, anonymous or distribution groups (which never get into anyone's token).
+- **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything
+  Windows marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's
+  rights so objects the admin can't see count too, is refused; protected accounts inside are mentioned, since
+  AdminSDHolder keeps them from inheriting. SHIP never gives permissions to krbtgt, domain controllers or their groups
+  (Domain Controllers, Read-only Domain Controllers, Enterprise Read-only Domain Controllers, Cloneable Domain
+  Controllers, ENTERPRISE DOMAIN CONTROLLERS), guests, anonymous or distribution groups (which never get into anyone's
+  token).
 - **Taking it back.** The Permissions tab lists what was delegated on the OU: its own allow entries that what's below
   inherits, for accounts that aren't admins, the system or part of how Windows works (CREATOR OWNER, SELF, ENTERPRISE
   DOMAIN CONTROLLERS and the like), grouped by account and named after the common task when every entry of one is there.
   Removing them needs a recent sign-in and is refused if the permissions changed since the admin opened them; each entry
   must still match exactly. Deny entries, inherited entries and anything else are never removed here.
 - Events 7530 to 7535 record each delegation (with every entry added: who, rights, where it applies), removal, refusal
-  and risky grant. If this section can't be used (it breaks its rules), delegating and removing are refused (event 2006);
-  the Permissions tab and effective access keep working without the Delegate control button.
+  and risky grant. If this section can't be used (it breaks its rules), delegating and removing are refused (event
+  2006); the Permissions tab and effective access keep working without the Delegate control button.
 
 ### People: finding colleagues
 

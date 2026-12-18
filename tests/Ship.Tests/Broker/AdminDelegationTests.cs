@@ -308,7 +308,7 @@ public class AdminDelegationTests
         Assert.Equal(["Modify permissions", "Read and write telephoneNumber", "Reset Password", "Write Personal Information"], preview.Entries.Select(entry => string.Join(", ", entry.Rights)));
         Assert.All(preview.Entries, entry => Assert.Equal("Descendant user objects", entry.AppliesTo));
         Assert.Contains(preview.Warnings, warning => warning.Contains("Changing permissions", StringComparison.Ordinal));
-        foreach (var right in new[] { "read:unicodePwd", "write:Private-Information", "read:msLAPS-Password", "read:msFVE-RecoveryPassword", "read:pwmResponseSet", "read:noSuchAttribute", "right:Personal-Information", "create:noSuchClass", "bogus" })
+        foreach (var right in new[] { "read:unicodePwd", "write:Private-Information", "write:msDS-GroupMSAMembership", "read:msLAPS-Password", "read:msFVE-RecoveryPassword", "read:pwmResponseSet", "read:noSuchAttribute", "right:Personal-Information", "create:noSuchClass", "bogus" })
         {
             var refused = await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [], new AdminDelegationCustom("descendants", [right])));
             Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable, refused.ErrorCode);
@@ -321,6 +321,10 @@ public class AdminDelegationTests
         Assert.Equal(AdminDelegationErrorCodes.ConfirmationNeeded,
             (await SendAsync(AdminDelegationOperations.Apply, publicInformation with { Plan = risky.Plan })).ErrorCode);
         Assert.Empty(_directory.PermissionWrites);
+
+        // Tasks warn too: joining computers writes Account Restrictions, which holds userAccountControl.
+        var join = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], ["join-computers"]));
+        Assert.Contains(join.Warnings, warning => warning.Contains("can let them take those computers over", StringComparison.Ordinal));
 
         _policy["AdminDelegation:AllowCustomPermissions"] = "false";
         _broker = null;

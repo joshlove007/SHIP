@@ -111,6 +111,15 @@ public sealed class AdminDelegationPlanner(AdminDelegationActions actions)
                 {
                     warnings.Add($"{trustee.Name}: {warning}");
                 }
+
+                // Tasks get the same check as custom permissions for what they let someone write, unless they warn already.
+                foreach (var risky in entries.Select(entry => DelegationRules.TakeoverWrite(entry, catalog)).OfType<string>().Distinct(StringComparer.Ordinal))
+                {
+                    if (!trustee.IsPrivileged && task.Warning is null)
+                    {
+                        warnings.Add($"{trustee.Name}: \u201c{task.Name}\u201d lets them write {risky}, which can let them take over the objects it applies to (for example through resource-based delegation).");
+                    }
+                }
             }
 
             if (input.Custom is { } custom)
