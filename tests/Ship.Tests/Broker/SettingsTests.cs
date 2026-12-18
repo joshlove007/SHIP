@@ -389,7 +389,7 @@ public class SettingsTests
         {
             ["Profiles"] = new object[]
             {
-                new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Staff", " " }, ["Methods"] = 2 },
+                new Dictionary<string, object?> { ["Name"] = "Staff", ["Groups"] = new List<string> { "Staff" }, ["Methods"] = 2 },
                 new Dictionary<string, object?> { ["Name"] = "Family" },
             },
         });
@@ -596,6 +596,19 @@ public class SettingsTests
         Assert.True(settings.Success, settings.ErrorMessage);
         Assert.False(settings.PayloadAs<RegistrationSettings>()!.Enabled);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8004);
+    }
+
+    [Fact]
+    public async Task A_blank_list_entry_is_refused_rather_than_dropped()
+    {
+        // [" "] matches no one; dropping the blank would save [], which means the whole domain.
+        var session = await Broker.SignInAsync(_time);
+        var before = _file.Read();
+
+        var result = await SaveAsync(session, "Recovery", new Dictionary<string, object?> { ["Enabled"] = true, ["AllowedOus"] = new List<string> { " " } });
+
+        Assert.Equal("AllowedOus[0]", Assert.Single(result.Errors).Field);
+        Assert.Equal(before, _file.Read());
     }
 
     [Fact]

@@ -126,8 +126,14 @@ internal static class SettingValues
                     }
                     else if (TryReadScalar(setting, setting.ValueType, item, itemPath, errors, out var scalar))
                     {
-                        // Blank entries in a list of text are just dropped.
-                        if (scalar is not null)
+                        // A blank entry is refused, never dropped: in a list like AllowedOus [" "] matches no one, while
+                        // dropping it would leave [], which means everyone.
+                        if (scalar is null)
+                        {
+                            errors.Add(new SettingFieldError(itemPath, "This entry is empty. Fill it in or remove it."));
+                            failed = true;
+                        }
+                        else
                         {
                             items.Add(scalar);
                         }

@@ -172,7 +172,7 @@ A few rules apply to every section:
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
   (registration, recovery, the admin console, people search, Entra sign-in) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
-  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]` or `{}` inside the array) is refused
+  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]`, `{}` or blank text inside the array) is refused
   rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
   groups of settings (such as recovery `Profiles`), each item must be an object with at least one setting.
 - A setting name the broker doesn't know (a typo such as `"AllowedOu"`), or a section name it doesn't know (such as

@@ -253,6 +253,7 @@ public class BrokerPolicyTests
     [InlineData("""{ "Recovery": { "AllowedOus": "" } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", [] ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ {} ] } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ " " ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
     public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
     {

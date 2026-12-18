@@ -250,12 +250,14 @@ public static class BrokerPolicy
             return SettingTypes.CreateList(listType, itemType, new ArrayList());
         }
 
+        // Blank text is refused too: it would read as "matches nothing", and Settings refuses it, so a save can't quietly drop it.
         if (setting.Value is not null || children.Count == 0 || !children.All(child => isGroup
             ? child.Value is null && child.GetChildren().Any()
-            : child.Value is not null and not EmptyList and not EmptyObject && !child.GetChildren().Any()))
+            : child.Value is not null and not EmptyList and not EmptyObject && !child.GetChildren().Any() &&
+              (itemType != typeof(string) || !string.IsNullOrWhiteSpace(child.Value))))
         {
             throw new InvalidOperationException(itemType == typeof(string)
-                ? $"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ]."
+                ? $"{setting.Path} in {FileName} must be a list of text without empty entries, for example [ \"first\", \"second\" ]."
                 : isGroup
                     ? $"{setting.Path} in {FileName} must be a list of groups of settings, for example [ {{ ... }}, {{ ... }} ]."
                     : $"{setting.Path} in {FileName} must be a list of values, for example [ 1, 2 ].");
