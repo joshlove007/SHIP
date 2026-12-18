@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -363,7 +364,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         var users = "CN=Users," + DomainDn;
         var objects = new List<FakeObject>
         {
-            Make(DomainId, DomainDn, ["top", "domain", "domainDNS"], ("objectSid", DomainSid), ("isCriticalSystemObject", "TRUE"), ("maxPwdAge", "-36288000000000")),
+            Make(DomainId, DomainDn, ["top", "domain", "domainDNS"], ("objectSid", DomainSid), ("isCriticalSystemObject", "TRUE"), ("maxPwdAge", "-36288000000000"),
+                ("minPwdLength", "7"), ("pwdProperties", "1"), ("pwdHistoryLength", "24"), ("minPwdAge", "-864000000000"), ("lockoutThreshold", "0"),
+                ("lockoutDuration", "-18000000000"), ("lockOutObservationWindow", "-18000000000")),
             Container(StaffOuId, staff, "organizationalUnit"),
             Container(GroupsOuId, groups, "organizationalUnit"),
             Container(ComputersOuId, "OU=Computers," + DomainDn, "organizationalUnit"),
@@ -408,9 +411,13 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         Add(bob, "telephoneNumber", "+1 555 0102");
         Add(bob, "physicalDeliveryOfficeName", "Building 2");
         Add(bob, "accountExpires", "9223372036854775807");
+        objects.Add(Container(PasswordSettingsContainerId, PasswordSettingsContainerDn, PasswordSettingsText.ContainerClass, advanced: true));
         objects.Add(Make(AdminsPasswordPolicyId, AdminsPasswordPolicyDn, ["top", "msDS-PasswordSettings"],
-            ("msDS-MinimumPasswordLength", "16"), ("msDS-PasswordComplexityEnabled", "TRUE"), ("msDS-PasswordHistoryLength", "24"),
-            ("msDS-MinimumPasswordAge", "-864000000000"), ("msDS-MaximumPasswordAge", "-25920000000000"), ("showInAdvancedViewOnly", "TRUE")));
+            ("msDS-PasswordSettingsPrecedence", "10"), ("msDS-MinimumPasswordLength", "16"), ("msDS-PasswordComplexityEnabled", "TRUE"),
+            ("msDS-PasswordReversibleEncryptionEnabled", "FALSE"), ("msDS-PasswordHistoryLength", "24"),
+            ("msDS-MinimumPasswordAge", "-864000000000"), ("msDS-MaximumPasswordAge", "-25920000000000"), ("msDS-LockoutThreshold", "5"),
+            ("msDS-LockoutDuration", "-9223372036854775808"), ("msDS-LockoutObservationWindow", "-18000000000"),
+            ("msDS-PSOAppliesTo", "CN=Domain Admins," + users), ("showInAdvancedViewOnly", "TRUE")));
         Add(objects.Single(item => item.Id == ProtectedDana.Summary.Id), "msDS-ResultantPSO", AdminsPasswordPolicyDn);
         return objects;
     }
@@ -448,13 +455,28 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new ClassDefinition("container", "top", [], [], ["cn"]),
             new ClassDefinition("builtinDomain", "top", [], [], ["cn"]),
             new ClassDefinition("domain", "top", [], [], ["dc"]),
-            new ClassDefinition("domainDNS", "domain", [], ["maxPwdAge", "minPwdLength"], []),
+            new ClassDefinition("domainDNS", "domain", [], ["maxPwdAge", "minPwdLength", "minPwdAge", "pwdProperties", "pwdHistoryLength", "lockoutThreshold", "lockoutDuration", "lockOutObservationWindow"], []),
             new ClassDefinition("contact", "organizationalPerson", ["mailRecipient"], [], []),
             new ClassDefinition("msFVE-RecoveryInformation", "top", [], ["msFVE-VolumeGuid"], ["msFVE-RecoveryPassword", "msFVE-RecoveryGuid"]),
-            new ClassDefinition("msDS-PasswordSettings", "top", [],
-                ["msDS-MinimumPasswordLength", "msDS-PasswordComplexityEnabled", "msDS-PasswordHistoryLength", "msDS-MinimumPasswordAge", "msDS-MaximumPasswordAge"], []),
+            new ClassDefinition("msDS-PasswordSettingsContainer", "top", [], [], ["cn"]),
+            new ClassDefinition("msDS-PasswordSettings", "top", [], ["msDS-PSOAppliesTo"],
+                ["msDS-PasswordSettingsPrecedence", "msDS-PasswordReversibleEncryptionEnabled", "msDS-MinimumPasswordLength", "msDS-PasswordComplexityEnabled",
+                 "msDS-PasswordHistoryLength", "msDS-MinimumPasswordAge", "msDS-MaximumPasswordAge", "msDS-LockoutThreshold", "msDS-LockoutDuration",
+                 "msDS-LockoutObservationWindow"]),
         ],
         [
+            new AttributeDefinition("msDS-PasswordSettingsPrecedence", "2.5.5.9", 2, true),
+            new AttributeDefinition("msDS-PasswordReversibleEncryptionEnabled", "2.5.5.8", 1, true),
+            new AttributeDefinition("msDS-LockoutThreshold", "2.5.5.9", 2, true),
+            new AttributeDefinition("msDS-LockoutDuration", "2.5.5.16", 65, true),
+            new AttributeDefinition("msDS-LockoutObservationWindow", "2.5.5.16", 65, true),
+            new AttributeDefinition("msDS-PSOAppliesTo", "2.5.5.1", 127, false, LinkId: 2118),
+            new AttributeDefinition("minPwdAge", "2.5.5.16", 65, true),
+            new AttributeDefinition("pwdProperties", "2.5.5.9", 2, true),
+            new AttributeDefinition("pwdHistoryLength", "2.5.5.9", 2, true),
+            new AttributeDefinition("lockoutThreshold", "2.5.5.9", 2, true),
+            new AttributeDefinition("lockoutDuration", "2.5.5.16", 65, true),
+            new AttributeDefinition("lockOutObservationWindow", "2.5.5.16", 65, true),
             Text("otherTelephone", 64, single: false), Text("homePhone", 64), Text("otherHomePhone", 64, single: false), Text("pager", 64),
             Text("otherPager", 64, single: false), Text("otherMobile", 64, single: false), Text("facsimileTelephoneNumber", 64),
             Text("otherFacsimileTelephoneNumber", 64, single: false), Text("ipPhone", 64), Text("otherIpPhone", 64, single: false),
