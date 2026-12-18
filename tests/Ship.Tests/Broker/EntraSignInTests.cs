@@ -387,6 +387,17 @@ public class EntraSignInTests
         Assert.Empty(_directory.ResponseWrites);
     }
 
+    [Theory]
+    [InlineData("0", 0x200, true)]
+    [InlineData("0", 0x10200, false)]
+    [InlineData("133500000000000000", 0x200, false)]
+    [InlineData(null, 0x200, false)]
+    public void Password_never_expires_wins_over_must_change_as_in_Windows(string? pwdLastSet, int userAccountControl, bool mustChange)
+    {
+        // Entra sign-in reads the account state through the same rule as password sign-in.
+        Assert.Equal(mustChange, Ship.Broker.Core.DirectoryText.PasswordFlags.MustChange(pwdLastSet, userAccountControl));
+    }
+
     [Fact]
     public async Task Without_auth_time_the_session_never_counts_as_a_recent_sign_in()
     {

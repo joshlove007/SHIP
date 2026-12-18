@@ -22,7 +22,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
 {
     private const int AccountDisabled = 0x2;
     private const int NormalAccount = 0x200;
-    private const int DontExpirePassword = 0x10000;
+    private const int DontExpirePassword = PasswordFlags.DontExpirePassword;
     private const string UsersFilter = "(&(objectCategory=person)(objectClass=user))";
 
     private static readonly string[] AccountAttributes =
@@ -258,7 +258,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     {
         // Windows ignores pwdLastSet = 0 while "password never expires" is set, so that flag wins over "must change".
         var neverExpiresFlag = (UserAccountControl(entry) & DontExpirePassword) != 0;
-        var mustChange = Text(entry, "pwdLastSet") == "0" && !neverExpiresFlag;
+        var mustChange = PasswordFlags.MustChange(Text(entry, "pwdLastSet"), UserAccountControl(entry));
         var neverExpires = !mustChange && (neverExpiresFlag ||
             Text(entry, "msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
         return (mustChange, neverExpires);
