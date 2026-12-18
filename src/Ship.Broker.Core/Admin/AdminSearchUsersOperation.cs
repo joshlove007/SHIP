@@ -22,7 +22,7 @@ public sealed class AdminSearchUsersOperation(AdminGate gate, IAdminDirectory di
         }
 
         var pageSize = Math.Clamp(input.PageSize, 1, AdminUserSearchRequest.MaxPageSize);
-        if ((long)(input.Page + 1) * pageSize > MaxScannedResults)
+        if (((long)input.Page + 1) * pageSize > MaxScannedResults)
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -41,7 +41,7 @@ public sealed class AdminSearchUsersOperation(AdminGate gate, IAdminDirectory di
             Users = [.. result.Users.Take(pageSize)],
             Page = input.Page,
             PageSize = pageSize,
-            HasMore = (result.HasMore || result.Users.Count > pageSize) && (long)(input.Page + 2) * pageSize <= MaxScannedResults,
+            HasMore = (result.HasMore || result.Users.Count > pageSize) && ((long)input.Page + 2) * pageSize <= MaxScannedResults,
         });
     }
 }
