@@ -45,7 +45,7 @@ public sealed class PwnedPasswordsApi : IPwnedPasswordsRange
         {
             if (buffer.Length + read > MaxResponseBytes)
             {
-                throw new HttpRequestException("Have I Been Pwned's answer was far larger than expected");
+                throw new InvalidDataException("Have I Been Pwned's answer was far larger than expected.");
             }
 
             buffer.Write(chunk, 0, read);

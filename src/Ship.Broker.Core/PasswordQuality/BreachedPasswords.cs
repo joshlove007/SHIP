@@ -44,12 +44,39 @@ public sealed class BreachedPasswords(IPwnedPasswordsRange online) : IDisposable
         }
 
         var hash = new char[PwnedPasswordsFile.HashLength];
+        var releaseSlot = true;
         try
         {
             Sha1Hex(password, hash);
-            var count = rules.BreachCheck == BreachCheckMode.Online
-                ? FindInRange(await online.GetRangeAsync(new string(hash, 0, PwnedPasswordsFile.PrefixLength), timeout.Token), hash.AsSpan(PwnedPasswordsFile.PrefixLength))
-                : await Task.Run(() => PwnedPasswordsFile.Find(rules.OfflineFile ?? string.Empty, hash), timeout.Token);
+            long count;
+            if (rules.BreachCheck == BreachCheckMode.Online)
+            {
+                count = FindInRange(await online.GetRangeAsync(new string(hash, 0, PwnedPasswordsFile.PrefixLength), timeout.Token), hash.AsSpan(PwnedPasswordsFile.PrefixLength));
+            }
+            else
+            {
+                // File reads can't be cancelled, so the caller stops waiting at the timeout while the search finishes on its own
+                // copy of the hash; that copy and the slot are given back only when it does, so a hung share can't overrun the cap.
+                var owned = (char[])hash.Clone();
+                var search = Task.Run(() => PwnedPasswordsFile.Find(rules.OfflineFile ?? string.Empty, owned), CancellationToken.None);
+                try
+                {
+                    count = await search.WaitAsync(timeout.Token);
+                }
+                finally
+                {
+                    if (search.IsCompleted)
+                    {
+                        Array.Clear(owned);
+                    }
+                    else
+                    {
+                        releaseSlot = false;
+                        _ = search.ContinueWith(finished => FinishLate(finished, owned), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                    }
+                }
+            }
+
             return new BreachLookup(count, null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -58,16 +85,44 @@ public sealed class BreachedPasswords(IPwnedPasswordsRange online) : IDisposable
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
-            return new BreachLookup(null, ex.Message);
+            return new BreachLookup(null, Describe(ex));
         }
         finally
         {
             Array.Clear(hash);
-            _slots.Release();
+            if (releaseSlot)
+            {
+                _slots.Release();
+            }
         }
     }
 
     public void Dispose() => _slots.Dispose();
+
+    // Exception messages can name the range file, whose name is the start of the password's hash, so only fixed text is kept.
+    private static string Describe(Exception exception) => exception switch
+    {
+        HttpRequestException { StatusCode: { } status } => $"Have I Been Pwned answered {(int)status}",
+        HttpRequestException http => $"Have I Been Pwned couldn't be reached ({http.HttpRequestError})",
+        InvalidDataException invalid => invalid.Message,
+        FileNotFoundException or DirectoryNotFoundException => "the hash file, or the range file this password needs, doesn't exist",
+        UnauthorizedAccessException => "the broker isn't allowed to read the hash file",
+        IOException => "the hash file couldn't be read (it may be in use, or on a share that isn't answering)",
+        _ => "the hash file setting can't be used",
+    };
+
+    private void FinishLate(Task finished, char[] owned)
+    {
+        _ = finished.Exception;
+        Array.Clear(owned);
+        try
+        {
+            _slots.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     /// <summary>The count on the line for <paramref name="suffix"/> in a range answer; 0 when there's none (padding lines have 0 too).</summary>
     /// <exception cref="InvalidDataException">The answer isn't a list of <c>SUFFIX:COUNT</c> lines.</exception>

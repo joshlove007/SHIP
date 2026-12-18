@@ -69,6 +69,11 @@ public class PasswordQualityPortalTests
         Assert.True(changed.AllMet);
         Assert.Empty(changed.Refused);
         Assert.DoesNotContain("Breached", refusal.ToString(), StringComparison.Ordinal);
+
+        // A check that couldn't be done is about the moment, so the same password can be sent again.
+        var notChecked = refused with { Refusal = refusal with { Problems = [new PasswordProblem(PasswordProblemCodes.BreachCheckUnavailable, "Try again in a few minutes.")] } };
+        Assert.True(notChecked.AllMet);
+        Assert.Single(notChecked.Refused);
     }
 
     [Theory]

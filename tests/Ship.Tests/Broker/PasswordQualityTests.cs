@@ -287,6 +287,20 @@ public sealed class PasswordQualityTests : IDisposable
     }
 
     [Fact]
+    public async Task A_missing_range_file_is_logged_without_the_part_of_the_hash_that_names_it()
+    {
+        _policy["PasswordRules:BreachCheck"] = "Offline";
+        _policy["PasswordRules:OfflineFile"] = _files.Path;
+
+        Assert.True((await ChangeAsync(Good)).Success);
+
+        var logged = string.Join("\n", _logs.GetSnapshot().Select(record => record.Message));
+        Assert.Contains(1302, EventIds());
+        Assert.Contains("doesn't exist", logged, StringComparison.Ordinal);
+        Assert.DoesNotContain(FakePwnedPasswords.Sha1(Good)[..5], logged, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task The_broker_checks_an_offline_file_and_the_settings_test_shows_it_works()
     {
         _policy["PasswordRules:BreachCheck"] = "Offline";

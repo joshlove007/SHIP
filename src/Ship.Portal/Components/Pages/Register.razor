@@ -66,7 +66,7 @@
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
             }
 
-            <MudForm @ref="_form">
+            <MudForm @ref="_form" Disabled="@(_busy || _verifying)">
                 <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">About you</MudText>
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="4">
@@ -335,6 +335,7 @@
             return;
         }
 
+        var attempted = _password ?? string.Empty;
         await _form.ValidateAsync();
         var request = RegistrationForm.Normalize(Request());
         if (!_form.IsValid)
@@ -396,7 +397,7 @@
 
             if (result.ErrorCode == PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
             {
-                _refusal = new PasswordRefusal(_password ?? string.Empty, problems);
+                _refusal = new PasswordRefusal(attempted, problems);
                 _error = ShipText.PasswordNotAllowed;
                 return;
             }

@@ -114,11 +114,21 @@ public sealed record PasswordCheck(
         $"{nameof(PasswordCheck)} {{ AccountName = {AccountName}, ForSomeoneElse = {ForSomeoneElse}, AllMet = {AllMet} }}";
 
     /// <summary>
+    /// Whether a refusal for <paramref name="problem"/> keeps the same password from being sent again. A breach check that
+    /// couldn't be done is about the moment, not the password, so it can be tried again.
+    /// </summary>
+    public static bool Blocks(PasswordProblem problem)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+        return problem.Code != PasswordProblemCodes.BreachCheckUnavailable;
+    }
+
+    /// <summary>
     /// True once the policy is known, a password is entered and every rule is met (rules that only warn aside), and the
-    /// broker hasn't already refused this exact password.
+    /// broker hasn't already refused this exact password for something about the password itself.
     /// </summary>
     public bool AllMet =>
-        Policy is not null && !string.IsNullOrEmpty(Password) && PasswordRules.AllMet(Rules) && (QualityWarnsOnly || Refused.Count == 0);
+        Policy is not null && !string.IsNullOrEmpty(Password) && PasswordRules.AllMet(Rules) && (QualityWarnsOnly || !Refused.Any(Blocks));
 }
 
 /// <summary>A password the broker didn't accept, and why. Kept by the page so the checklist can say so until the password changes.</summary>
