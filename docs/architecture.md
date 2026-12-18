@@ -99,6 +99,41 @@ stored. The wizard then:
 - No automatic configuration backups are written. Export is an explicit admin action, and exports never contain keys.
 - Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC, in
   `C:\ProgramData\SHIP Broker\policy.json`. [broker.md](broker.md#5-policy-policyjson) documents every setting.
+- Portal settings that only change how the site looks (name, tagline, logo, accent color) live in `/config` too
+  (`branding.json` and a `branding` folder).
+
+## Settings
+
+Admins change both kinds of settings in the portal's Settings area, but they flow differently:
+
+`
+ Settings page ── settings.get / settings.update ──> broker: admin check, recent sign-in, validation
+      │                                                 │  writes policy.json (atomic, folder ACL kept)
+      │                                                 ▼  audit event (8000s), applies at once (IOptionsMonitor)
+      │                                              features read the new values on their next request
+      └── General: branding.json in /config, after the broker confirms the admin (admin.capabilities)
+`
+
+**Why the broker owns policy.** Policy decides who may do what to the directory: which OUs recovery reaches, which group
+runs the console, what the broker may write with its own rights. If the portal kept it, code execution in the portal could
+widen those rules and then use them, which is exactly what the design keeps out of the portal's reach. So the portal only
+*asks* the broker to change policy, with the admin's session ticket as proof; the broker checks membership of the admin
+group itself (the same `AdminGate` as the console), requires a recent sign-in, validates the values and records who
+changed what. A compromised portal can't change policy without an admin's live, recent session, and every change is in the
+DC's event log. Hand edits on the DC still work and are picked up automatically; an edit that can't be used keeps the last
+good settings.
+
+**How the screens are built.** Each feature's policy class is marked `[SettingsSection]` and its properties described with
+`[Display]`, DataAnnotations and `[SettingEditor]`. The broker turns those classes into a schema by reflection
+(`SettingsSchema`), so `settings.get` returns the sections, their fields (type, editor, rules, default, current value) and
+any actions, and the portal renders them generically. Nested groups and lists of groups work the same way. Secrets never
+go in policy.json: a write-only setting is stored by the host (the SMTP password in its DPAPI file) and the portal only ever
+learns whether one is set. Each saved section carries a version, so a change made from an older copy is refused instead of
+overwriting someone else's.
+
+**Portal settings.** Look and feel can't affect what anyone may do, so it stays in the portal's config folder. The portal
+still asks the broker (`admin.capabilities`, uncached) before saving, so only a current admin with a recent sign-in can
+change it.
 
 ## How the broker code is organized
 

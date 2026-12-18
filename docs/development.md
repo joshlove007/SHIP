@@ -34,6 +34,8 @@ Ship.Broker.Core/
   Recovery/        forgotten passwords
   Profile/         reading and editing your own profile and photo
   Admin/           the directory admin console
+  Mail/            the mail settings (the host supplies the mailer and stores the password)
+  Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -52,7 +54,7 @@ A feature folder holds everything that belongs to the feature and nothing else:
   `C:\ProgramData\SHIP Broker\policy.json`. Each feature has one section and one policy class: a `SectionName` constant, a
   `policy.json` example in its summary, defaults set as property initializers and stated as "Default: ..." in each
   property's summary, and lists typed `IReadOnlyList<string>`. Bind it with `services.AddBrokerPolicy<T>(policy, T.SectionName)`
-  so a configured list replaces the default. Document every setting in the feature's table in [broker.md](broker.md).
+  so a configured list replaces the default (lists of groups of settings too, at any depth). Document every setting in the feature's table in [broker.md](broker.md).
   Tests pass policy values as a dictionary, like `["Registration:Enabled"] = "true"`.
 - **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
@@ -109,6 +111,15 @@ classes, so a feature never builds its own settings page:
   "not set".
 - Read policy through `IOptionsMonitor<T>.CurrentValue` at the moment you need it (never cache it in a field or a
   constructor), so a change saved in Settings applies right away without restarting the broker.
+- Rules between settings ("CreateIn is needed when Enabled") go in `IValidatableObject.Validate` on the policy class.
+  Checks that need the directory or the admin (for example "don't lock yourself out") are an `ISettingsCheck`; buttons
+  such as "Send test email" are an `ISettingsAction` for the section; the host stores secrets through an `ISettingSecret`.
+  Register them in the feature's `Add<Feature>`.
+- Settings sends back field errors by path (`Profiles[0].Name`) and refuses a save made from an older copy. Hand edits to
+  policy.json are validated the same way; one that fails keeps the last good settings.
+- When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
+  `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
+  the section's settings. Don't build a separate settings page.
 - Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
   portal's `/config` folder; everything that decides who may do what stays in broker policy.
 
@@ -116,6 +127,7 @@ classes, so a feature never builds its own settings page:
 
 Pages look and read like one app. Before adding a page, look at `ChangePassword.razor`, `Forgot.razor` and `MyProfile.razor`.
 
+- **Title:** `<ShipPageTitle Text="My profile" />` (it adds the site name an admin chose in Settings), not `<PageTitle>`.
 - **Layout:** start with `<PageHeader Icon=... Title=... Color=...>explanation</PageHeader>` using the same icon and color as
   the feature's Home tile; put forms in `<MudPaper Class="pa-6" Outlined="true">` inside `ship-narrow` (or a wider container
   for dashboards and tables); put secondary links in `<div class="ship-page-footer">`. Success states are an outlined
@@ -128,8 +140,8 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
   ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
   Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
-- **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400`; add
-  your feature's policy there so it can be clicked through. Never listen on anything but 127.0.0.1 during development.
+- **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
+  `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 
