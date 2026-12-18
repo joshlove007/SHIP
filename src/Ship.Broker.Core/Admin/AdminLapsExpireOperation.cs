@@ -10,6 +10,7 @@ namespace Ship.Broker.Core.Admin;
 public sealed class AdminLapsExpireOperation(AdminSecretGate secrets, AdminLapsExpiry expiry) : IBrokerOperation
 {
     private const string Action = "expire LAPS password";
+    private const int Attempts = 3;
 
     public string Name => AdminSecretOperations.ExpireLaps;
 
@@ -20,21 +21,30 @@ public sealed class AdminLapsExpireOperation(AdminSecretGate secrets, AdminLapsE
             return BrokerRequests.InvalidRequest(request);
         }
 
-        var (admin, computer, refusal) = await secrets.EnterAsync(request, input.Session, target, Action, AdminSecretGate.Purpose.Change, cancellationToken);
-        if (refusal is not null)
+        for (var attempt = 1; ; attempt++)
         {
-            return refusal;
-        }
+            // Every attempt reads the computer and checks it again: after a conflict it may have become a domain controller.
+            var (admin, computer, refusal) = await secrets.EnterAsync(request, input.Session, target, Action, AdminSecretGate.Purpose.Change, cancellationToken);
+            if (refusal is not null)
+            {
+                return refusal;
+            }
 
-        var result = await secrets.ApplyAsync(admin!, Action, computer!, () => expiry.ExpireAsync(admin!.Account, computer!.Id, cancellationToken));
-        if (result.Outcome is not { } outcome)
-        {
-            return secrets.Refuse(request, admin!, Action, computer!.Label, AdminSecretErrorCodes.NotManaged,
-                "LAPS doesn't manage this computer's password (no expiry is set), or you can't read it, so there's nothing to expire.", "no LAPS expiry set or readable");
-        }
+            var result = await secrets.ApplyAsync(admin!, Action, computer!, () => expiry.ExpireAsync(admin!.Account, computer!.Id, cancellationToken));
+            if (result.Outcome is not { } outcome)
+            {
+                return secrets.Refuse(request, admin!, Action, computer!.Label, AdminSecretErrorCodes.NotManaged,
+                    "LAPS doesn't manage this computer's password (no expiry is set), or you can't read it, so there's nothing to expire.", "no LAPS expiry set or readable");
+            }
 
-        return outcome == AdminChangeOutcome.Done
-            ? BrokerResponse.Ok(request.Id, await secrets.LapsStatusAsync(admin!, computer!, cancellationToken))
-            : secrets.Failed(request, admin!, Action, computer!, outcome);
+            if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts)
+            {
+                continue;
+            }
+
+            return outcome == AdminChangeOutcome.Done
+                ? BrokerResponse.Ok(request.Id, await secrets.LapsStatusAsync(admin!, computer!, cancellationToken))
+                : secrets.Failed(request, admin!, Action, computer!, outcome);
+        }
     }
 }

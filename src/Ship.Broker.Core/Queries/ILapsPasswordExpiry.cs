@@ -13,7 +13,8 @@ public interface ILapsPasswordExpiry
 
     /// <summary>
     /// Makes LAPS set a new password for the computer at its next check, as the admin, and records it (event 7302).
-    /// <see cref="AdminChangeOutcome.Conflict"/> when it kept changing, or stopped being managed, since it was checked.
+    /// <see cref="AdminChangeOutcome.Conflict"/> when it changed, or stopped being managed, since it was read: the caller
+    /// reads it and checks it again before trying again.
     /// </summary>
     Task<AdminChangeOutcome> ExpireAsync(DirectoryAccount admin, Guid computer, CancellationToken cancellationToken);
 }

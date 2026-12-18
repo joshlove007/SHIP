@@ -238,6 +238,22 @@ public class AdminSecretTests
     }
 
     [Fact]
+    public async Task Expire_now_checks_the_computer_again_before_retrying_a_conflict()
+    {
+        _directory.SetWindowsLaps(Workstation, "Administrator", LapsPassword, Now, Now.AddDays(30));
+        var session = await SignInAsync();
+        // Promoted to a domain controller between SHIP's read and its write, which conflicts.
+        _directory.BeforeNextModify = () => _directory.Object(Workstation).Values["userAccountControl"] = ["8192"];
+        _directory.NextModifyOutcome = AdminChangeOutcome.Conflict;
+
+        var refused = await SendAsync(AdminSecretOperations.ExpireLaps, On(session, Workstation));
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, refused.ErrorCode);
+        Assert.Single(_directory.AdminCalls, call => call.StartsWith("modify", StringComparison.Ordinal));
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Id.Id == 7302);
+    }
+
+    [Fact]
     public async Task A_computers_recovery_keys_are_listed_newest_first_without_their_passwords()
     {
         var older = Guid.Parse("1a2b3c4d-0000-0000-0000-000000000001");

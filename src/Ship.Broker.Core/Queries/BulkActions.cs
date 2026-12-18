@@ -178,7 +178,7 @@ internal sealed partial class BulkActions(
                 }
 
                 var outcome = await ChangeAsync(admin, target, evaluation, cancellationToken);
-                if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts && target.Request.Action is AdminBulkAction.Enable or AdminBulkAction.Disable or AdminBulkAction.SetAttribute)
+                if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts && target.Request.Action is AdminBulkAction.Enable or AdminBulkAction.Disable or AdminBulkAction.SetAttribute or AdminBulkAction.ExpireLapsPassword)
                 {
                     continue;
                 }
