@@ -18,7 +18,11 @@ public sealed partial class SecurityQuestions(
     BrokerOperationOptions options,
     ILogger<SecurityQuestions> logger)
 {
-    private readonly Lazy<byte[]> _selectionKey = new(() => HMACSHA256.HashData(pepper.Value.Span, "SHIP question selection v1"u8));
+    // Hashing for decoy work only needs to cost the same, not to be secret, so it never depends on the real pepper.
+    private static readonly IAnswerPepper DecoyPepper = new EphemeralAnswerPepper();
+
+    private readonly Lock _gate = new();
+    private byte[]? _selectionKey;
 
     public SecurityQuestionsPolicy Policy => policy.CurrentValue;
 
@@ -66,17 +70,28 @@ public sealed partial class SecurityQuestions(
 
     /// <summary>
     /// Questions for a username that can't use security questions right now (unknown, not eligible, no answers), picked
-    /// from the admin's list the same way every time, so they look like a real account's. They depend only on the name
-    /// before any "@", never on whether an account was found, so comparing spellings (jdoe, jdoe@example.com,
-    /// jdoe@anything.else) says nothing about whether jdoe exists.
+    /// from the admin's list the same way every time, so they look like a real account's. They're seeded with the name the
+    /// way the directory resolves it (<see cref="DirectoryText.LoginName.LookupKey"/>): spellings the directory treats as
+    /// one account (jdoe, jdoe@&lt;AD domain&gt;) get the same decoys, and spellings it treats as different names
+    /// (jdoe@other.example) get different ones, exactly as they would for a real account.
     /// </summary>
-    public IReadOnlyList<string> Decoys(string login)
+    /// <param name="directoryDomain">The AD DNS domain, whose suffix the directory strips when looking names up.</param>
+    public IReadOnlyList<string> Decoys(string login, string? directoryDomain)
     {
         ArgumentNullException.ThrowIfNull(login);
-        var at = login.IndexOf('@', StringComparison.Ordinal);
-        var seed = "decoy\n" + (at > 0 ? login[..at] : login).ToUpperInvariant();
+        var seed = "decoy\n" + DirectoryText.LoginName.LookupKey(login, directoryDomain).ToUpperInvariant();
         var pool = Policy.Pool.Count >= Policy.EffectiveQuestionsToAsk ? Policy.Pool : new SecurityQuestionsPolicy().Pool;
-        return [.. Shuffle(pool, seed).Take(Policy.EffectiveQuestionsToAsk)];
+        try
+        {
+            return [.. Shuffle(pool, seed).Take(Policy.EffectiveQuestionsToAsk)];
+        }
+#pragma warning disable CA1031 // Without the pepper every account gets these, real or not, so it stays uniform.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogPepperUnavailable(logger, ex);
+            return [.. pool.Take(Policy.EffectiveQuestionsToAsk)];
+        }
     }
 
     /// <summary>
@@ -106,7 +121,7 @@ public sealed partial class SecurityQuestions(
         var salt = new byte[ShipResponseSet.SaltBytes];
         for (var i = 0; i < Math.Clamp(answers, 1, 10); i++)
         {
-            _ = ShipResponseSet.Hash("decoy", salt, options.AnswerHashIterations, pepper);
+            _ = ShipResponseSet.Hash("decoy", salt, options.AnswerHashIterations, DecoyPepper);
         }
     }
 
@@ -118,7 +133,7 @@ public sealed partial class SecurityQuestions(
     private T[] Shuffle<T>(IReadOnlyList<T> items, string seed)
     {
         var order = items.ToArray();
-        var key = HMACSHA256.HashData(_selectionKey.Value, Encoding.UTF8.GetBytes(seed));
+        var key = HMACSHA256.HashData(SelectionKey(), Encoding.UTF8.GetBytes(seed));
         Span<byte> counter = stackalloc byte[4];
         for (var i = order.Length - 1; i > 0; i--)
         {
@@ -130,6 +145,18 @@ public sealed partial class SecurityQuestions(
 
         return order;
     }
+
+    // Kept only once it worked: a pepper that couldn't be read this time (a transient DPAPI or file error) is tried again.
+    private byte[] SelectionKey()
+    {
+        lock (_gate)
+        {
+            return _selectionKey ??= HMACSHA256.HashData(pepper.Value.Span, "SHIP question selection v1"u8);
+        }
+    }
+
+    [LoggerMessage(EventId = 6117, Level = LogLevel.Error, Message = "The answer key couldn't be read, so recovery showed questions picked without it, for every account alike.")]
+    private static partial void LogPepperUnavailable(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 6108, Level = LogLevel.Error, Message = "The stored security answers of {Account} couldn't be read: the value is damaged or in a format SHIP doesn't know.")]
     private static partial void LogUnreadable(ILogger logger, string account);

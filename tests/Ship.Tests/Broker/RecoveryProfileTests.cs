@@ -35,6 +35,7 @@ public class RecoveryProfileTests
     };
 
     private TimeSpan _floor = TimeSpan.Zero;
+    private IAnswerPepper? _answerPepper;
     private IBrokerRequestHandler? _broker;
 
     public RecoveryProfileTests()
@@ -54,7 +55,7 @@ public class RecoveryProfileTests
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, _floor, _policy, services =>
     {
         services.AddSingleton<IBrokerMailer>(_mailer);
-        services.AddSingleton<IAnswerPepper>(_pepper);
+        services.AddSingleton(_answerPepper ?? _pepper);
     }, _logs);
 
     private void Seed(string sam) =>
@@ -158,18 +159,46 @@ public class RecoveryProfileTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6110 && record.Message.Contains("decoys", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task Decoys_dont_change_with_how_the_username_is_spelled()
+    [Theory]
+    [InlineData("example.test", true)]
+    [InlineData("bogus.invalid", false)]
+    public async Task Comparing_spellings_of_a_name_says_nothing_about_the_account(string suffix, bool sameAccount)
     {
         QuestionsOnly();
 
-        var unknown = await QuestionsAsync("nobody.here");
-        var known = await QuestionsAsync("no.answers");
+        // Each pair is the same name with and without a suffix: one account with its own questions, one with no answers,
+        // one that doesn't exist. The directory only treats name@<AD domain> as the same account, and the questions follow it.
+        var pairs = new List<bool>();
+        foreach (var name in new[] { "josh.lovelace", "no.answers", "nobody.here" })
+        {
+            pairs.Add((await QuestionsAsync(name)).SequenceEqual(await QuestionsAsync($"{name}@{suffix}")));
+        }
 
-        Assert.Equal(unknown, await QuestionsAsync("nobody.here@example.test"));
-        Assert.Equal(unknown, await QuestionsAsync(@"EXAMPLE\Nobody.Here"));
-        Assert.Equal(known, await QuestionsAsync("no.answers@example.test"));
-        Assert.Equal(known, await QuestionsAsync("no.answers@somewhere.else"));
+        Assert.All(pairs, same => Assert.Equal(sameAccount, same));
+        Assert.Equal(await QuestionsAsync("nobody.here"), await QuestionsAsync(@"EXAMPLE\Nobody.Here"));
+    }
+
+    [Fact]
+    public async Task A_pepper_that_fails_once_is_tried_again_and_the_failure_looks_like_any_other_account()
+    {
+        QuestionsOnly();
+        _answerPepper = new FlakyPepper(_pepper);
+
+        var duringFailure = await QuestionsAsync("josh.lovelace");
+        var afterwards = await QuestionsAsync("josh.lovelace");
+
+        Assert.All(duringFailure, question => Assert.DoesNotContain(question, OwnAnswers.Keys));
+        Assert.All(afterwards, question => Assert.Contains(question, OwnAnswers.Keys));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6116);
+        Assert.NotNull(Step(await AnswerAsync("josh.lovelace", afterwards)).ResetToken);
+    }
+
+    private sealed class FlakyPepper(IAnswerPepper inner) : IAnswerPepper
+    {
+        private int _reads;
+
+        public ReadOnlyMemory<byte> Value =>
+            Interlocked.Increment(ref _reads) == 1 ? throw new System.Security.Cryptography.CryptographicException("DPAPI said no.") : inner.Value;
     }
 
     [Fact]

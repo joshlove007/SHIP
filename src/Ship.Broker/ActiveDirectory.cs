@@ -125,10 +125,9 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         var escaped = LdapFilter.Escape(login);
         var terms = $"(sAMAccountName={escaped})(userPrincipalName={escaped})";
         // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix.
-        var at = login.LastIndexOf('@');
-        if (at > 0 && string.Equals(login[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
+        if (LoginName.LookupKey(login, _dnsDomain) is var name && name.Length != login.Length)
         {
-            terms += $"(sAMAccountName={LdapFilter.Escape(login[..at])})";
+            terms += $"(sAMAccountName={LdapFilter.Escape(name)})";
         }
 
         return $"(&(objectCategory=person)(objectClass=user)(|{terms}))";

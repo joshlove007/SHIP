@@ -3,6 +3,12 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>Directory calls for forgotten passwords. They run with the broker's own rights, so the caller checks eligibility first.</summary>
 public interface IRecoveryDirectory
 {
+    /// <summary>
+    /// The AD DNS domain, whose suffix the lookups below drop (<see cref="DirectoryText.LoginName.LookupKey"/>), so decoy
+    /// questions treat spellings of a name exactly as the lookup does.
+    /// </summary>
+    string? DomainName { get; }
+
     /// <summary>Finds a user by sAMAccountName or userPrincipalName, like <see cref="IAccountDirectory.FindByLoginAsync"/>.</summary>
     Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken);
 

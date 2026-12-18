@@ -23,7 +23,7 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
 
     /// <summary>
     /// The questions this account is asked under <paramref name="profile"/>, with the format they're stored in, or null when
-    /// it can't use questions. A store that can't be read counts as no answers, so the failure looks like any other account.
+    /// it can't use questions. A store or answer key that can't be read counts as no answers, so the failure looks like any other account.
     /// </summary>
     public async Task<(IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)?> QuestionsAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
     {
@@ -34,11 +34,10 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
             return null;
         }
 
-        StoredResponseSet? set;
-        string? raw;
         try
         {
-            (set, raw) = await questions.ReadAsync(candidate.Account, cancellationToken);
+            var (set, raw) = await questions.ReadAsync(candidate.Account, cancellationToken);
+            return set is not null && questions.Select(candidate.Account, set, raw!) is { } asked ? (asked, set.Format) : null;
         }
 #pragma warning disable CA1031 // Any store failure gets the same treatment as an account without answers.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -47,8 +46,6 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
             LogAnswersUnreadable(logger, ex, candidate.Account.SamAccountName);
             return null;
         }
-
-        return set is not null && questions.Select(candidate.Account, set, raw!) is { } asked ? (asked, set.Format) : null;
     }
 
     public async Task<BrokerResponse> ContinueAsync(
@@ -83,6 +80,6 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
         }
     }
 
-    [LoggerMessage(EventId = 6116, Level = LogLevel.Error, Message = "Reading the security answers of {Account} for recovery failed, so they were treated as not set up.")]
+    [LoggerMessage(EventId = 6116, Level = LogLevel.Error, Message = "Reading or using the security answers of {Account} for recovery failed (the store or the answer key), so they were treated as not set up.")]
     private static partial void LogAnswersUnreadable(ILogger logger, Exception exception, string account);
 }
