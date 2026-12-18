@@ -111,6 +111,22 @@ public class AdminCreateTests
         Assert.DoesNotContain(NewPassword, request.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_group_that_fails_with_an_error_after_the_user_exists_is_reported_and_the_user_still_returned()
+    {
+        var session = await SignInAsync();
+        // Adding to the group throws (an S4U failure, say): the user exists by then, so that must not fail the creation.
+        _directory.BeforeNextModify = () => throw new InvalidOperationException("The admin's logon token couldn't be made.");
+
+        var created = await CreateAsync(User(session, memberOf: [Id(FakeDirectory.StaffGroupId)]));
+
+        var group = Assert.Single(created.Groups);
+        Assert.False(group.Done);
+        Assert.Equal(BrokerErrorCodes.BrokerError, group.ErrorCode);
+        Assert.Equal("New Person", created.Created.Name);
+        Assert.Equal("512", _directory.Object(created.Created.Id).Text("userAccountControl"));
+    }
+
     [Theory]
     [InlineData(false, true, false, 0x10200)]
     [InlineData(false, false, true, 0x202)]

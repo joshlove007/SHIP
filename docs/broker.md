@@ -1571,6 +1571,8 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7256 | Warning | An object template can't be used (its OU or a group doesn't resolve, a value doesn't fit the schema, the suffix isn't the forest's), with what's wrong |
 | 7257 | Error | Creating an object got no clear answer from the directory; it may or may not exist, so it was left for the admin to check |
 | 7258 | Warning | A new OU is protected from accidental deletion, but Everyone couldn't be denied deleting children of its parent, with why; the admin is told |
+| 7259 | Warning | An object was created, but reading it back for the answer failed, with the exception; the answer describes it from the request |
+| 7260 | Error | An object was created, but adding it to a group failed with an error, with the exception; that group is reported as not joined and the rest go on |
 | **7300s** | | **LAPS and BitLocker** |
 | 7300 | Information | An admin was shown a computer's LAPS password: the admin, the computer and which kind (Windows LAPS, encrypted or not, or legacy LAPS). Never the password |
 | 7301 | Information | An admin was shown a BitLocker recovery password: the admin, the computer and the key ID. Never the recovery password |

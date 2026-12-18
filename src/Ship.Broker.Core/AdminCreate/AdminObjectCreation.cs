@@ -173,7 +173,10 @@ public sealed partial class AdminObjectCreation(
         }
     }
 
-    /// <summary>Adds the new object (by DN) to each group, as the admin, each in its own change (events 7101 and 7102).</summary>
+    /// <summary>
+    /// Adds the new object (by DN) to each group, as the admin, each in its own change (events 7101 and 7102). The object
+    /// exists by now, so a group that fails, even with an error, is reported on its own and never fails the creation.
+    /// </summary>
     public async Task<List<AdminMembershipOutcome>> JoinGroupsAsync(BrokerRequest request, AdminSession admin, string dn, string name, IReadOnlyList<AdminObjectState> groups)
     {
         ArgumentNullException.ThrowIfNull(groups);
@@ -182,8 +185,22 @@ public sealed partial class AdminObjectCreation(
         foreach (var group in groups)
         {
             var join = $"add to group ({name})";
-            var outcome = await actions.ApplyAsync(admin, join, group,
-                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], memberDn)], permissive: true, CancellationToken.None));
+            AdminChangeOutcome outcome;
+            try
+            {
+                outcome = await actions.ApplyAsync(admin, join, group,
+                    () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], memberDn)], permissive: true, CancellationToken.None));
+            }
+#pragma warning disable CA1031 // The object exists; one group's error (logged as event 7102 by ApplyAsync) is reported, not thrown.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                LogJoinFailed(logger, ex, admin.Account.SamAccountName, name, group.Label);
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, BrokerErrorCodes.BrokerError,
+                    "The directory couldn't add it to this group. The broker's event log has the details."));
+                continue;
+            }
+
             if (outcome == AdminChangeOutcome.Done)
             {
                 actions.Done(admin, join, group);
@@ -197,6 +214,26 @@ public sealed partial class AdminObjectCreation(
         }
 
         return outcomes;
+    }
+
+    /// <summary>
+    /// The new object as the admin sees it now, for the answer; null when it can't be read (the creation stands either way,
+    /// so an error here is logged rather than thrown).
+    /// </summary>
+    public async Task<AdminObjectSummary?> ReadCreatedAsync(AdminSession admin, Guid id)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        try
+        {
+            return (await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(id), CancellationToken.None))?.Details.Summary;
+        }
+#pragma warning disable CA1031 // Only for the answer's summary: the object was created and the caller describes it from what it sent.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogReadBackFailed(logger, ex, admin.Account.SamAccountName, id);
+            return null;
+        }
     }
 
     /// <summary>Records a finished creation (event 7250). <paramref name="details"/> is empty or starts with " (".</summary>
@@ -251,6 +288,12 @@ public sealed partial class AdminObjectCreation(
 
     [LoggerMessage(EventId = 7255, Level = LogLevel.Critical, Message = "Admin {Admin}: {DistinguishedName} was created but couldn't be finished or removed. Delete it by hand.")]
     private static partial void LogLeftBehind(ILogger logger, Exception? exception, string admin, string distinguishedName);
+
+    [LoggerMessage(EventId = 7259, Level = LogLevel.Warning, Message = "Admin {Admin}: object {Id} was created, but reading it back for the answer failed.")]
+    private static partial void LogReadBackFailed(ILogger logger, Exception exception, string admin, Guid id);
+
+    [LoggerMessage(EventId = 7260, Level = LogLevel.Error, Message = "Admin {Admin}: {Name} was created but adding it to {Group} failed with an error.")]
+    private static partial void LogJoinFailed(ILogger logger, Exception exception, string admin, string name, string group);
 
     [LoggerMessage(EventId = 7257, Level = LogLevel.Error, Message = "Admin {Admin}: creating {What} in {Container} got no clear answer from the directory; it may or may not exist.")]
     private static partial void LogAddFailed(ILogger logger, Exception exception, string admin, string what, string container);
