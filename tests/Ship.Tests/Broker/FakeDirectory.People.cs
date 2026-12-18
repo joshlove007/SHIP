@@ -76,7 +76,20 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
         return Task.FromResult<IReadOnlyList<int>?>(PrimaryGroupIds.TryGetValue(groupDn, out var ids) ? ids : null);
     }
 
-    public Task<PeopleSearchHits> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken)
+    /// <summary>Awaited before a search runs, so a test can hold one search back while others finish.</summary>
+    public Func<PeopleQuery, Task>? BeforePeopleSearch { get; set; }
+
+    public async Task<PeopleSearchHits> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken)
+    {
+        if (BeforePeopleSearch is { } wait)
+        {
+            await wait(query);
+        }
+
+        return Search(user, query);
+    }
+
+    private PeopleSearchHits Search(DirectoryAccount user, PeopleQuery query)
     {
         LastPeopleQuery = query;
         PeopleCalls.Add($"search by {user.SamAccountName}");
@@ -96,7 +109,7 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
 
             if (scanned++ >= PeopleQuery.MaxScanned)
             {
-                return Task.FromResult(new PeopleSearchHits(found, StoppedEarly: true));
+                return new PeopleSearchHits(found, StoppedEarly: true);
             }
 
             if (query.Accepts(person) && seen.Add(person.Id))
@@ -105,7 +118,7 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
             }
         }
 
-        return Task.FromResult(new PeopleSearchHits(found, StoppedEarly: false));
+        return new PeopleSearchHits(found, StoppedEarly: false);
     }
 
     /// <summary>Awaited before a person is looked up, so a test can hold one lookup back while another finishes.</summary>
