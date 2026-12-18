@@ -83,6 +83,24 @@ public class BrokerInstallTests
         }
     }
 
+    [Theory]
+    [InlineData("1.2.3-rc.1", "1.2.3-rc.2", "Newer")]
+    [InlineData("1.2.3-rc.2", "1.2.3-rc.10", "Newer")]
+    [InlineData("1.2.3-beta", "1.2.3-rc.1", "Newer")]
+    [InlineData("1.2.3-alpha", "1.2.3-alpha.1", "Newer")]
+    [InlineData("1.2.3-alpha.1", "1.2.3-alpha.beta", "Newer")]
+    [InlineData("1.2.3-rc.1", "1.2.3", "Newer")]
+    [InlineData("1.2.3-rc.2", "1.2.3-rc.1", "UpdateAvailable")]
+    [InlineData("1.2.3-alpha.beta", "1.2.3-alpha.1", "UpdateAvailable")]
+    [InlineData("1.2.3", "1.2.3-rc.9", "UpdateAvailable")]
+    [InlineData("1.2.3-rc.1", "1.2.3-rc.1+abc123", "Current")]
+    public void A_broker_from_a_later_prerelease_is_newer_and_never_offered_a_downgrade(string portal, string broker, string expected)
+    {
+        var release = new Ship.Portal.Broker.BrokerRelease(portal, ExeHash, ScriptHash, null);
+
+        Assert.Equal(expected, release.Compare(broker).ToString());
+    }
+
     [Fact]
     public async Task No_update_is_suggested_by_a_portal_that_was_not_built_from_a_release()
     {
