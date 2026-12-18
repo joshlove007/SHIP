@@ -728,6 +728,21 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public void Clearing_an_objects_protection_keeps_what_its_entry_passes_on_to_whats_below()
+    {
+        const int deleteBoth = 0x10000 | 0x40;
+        var both = Entry(ChangePasswordRights.AccessDenied, 0x02, deleteBoth, null, ChangePasswordRights.Everyone);
+
+        var cleared = DeletionProtection.Clear(Descriptor(Sid(1, 5, 32, 544), both), out var stillProtected)!;
+
+        Assert.False(stillProtected);
+        Assert.False(DeletionProtection.IsProtected(cleared));
+        var left = Assert.Single(ChangePasswordRights.Read(cleared).Dacl);
+        Assert.Equal(0x02 | ChangePasswordRights.InheritOnly, left.Flags);
+        Assert.Equal(deleteBoth, left.Mask);
+    }
+
+    [Fact]
     public void Deletion_protection_split_across_two_entries_still_counts()
     {
         var owner = Sid(1, 5, 32, 544);
