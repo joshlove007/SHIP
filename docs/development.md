@@ -36,7 +36,7 @@ Ship.Broker.Core/
   Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
   Recovery/        forgotten passwords and recovery profiles
   Profile/         reading and editing your own profile and photo
-  Admin/           the directory admin console
+  Admin/           the directory admin console: users, groups, computers, OUs, the tree and the attribute editor
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   People/          people search: finding colleagues, their cards and the org chart

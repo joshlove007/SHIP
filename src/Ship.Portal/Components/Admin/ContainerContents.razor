@@ -1,0 +1,137 @@
+@inherits AdminPageBase
+
+@* What's inside an OU or container (or the domain), containers first, a page at a time. *@
+
+<div class="ship-panel-tools">
+    <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Placeholder="Filter by name"
+                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+    <MudTooltip Text="Also show objects ADUC only shows with Advanced Features">
+        <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced" />
+    </MudTooltip>
+</div>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => GoToAsync(0)">Try again</MudButton>
+    </MudAlert>
+}
+
+<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
+          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary">
+    <HeaderContent>
+        <MudTh>Name</MudTh>
+        <MudTh>Type</MudTh>
+        <MudTh>Description</MudTh>
+        <MudTh>Status</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Name"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
+        <MudTd DataLabel="Type">@AdminObjectUi.Label(context.Kind)</MudTd>
+        <MudTd DataLabel="Description">@(context.Description ?? "–")</MudTd>
+        <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        @if (!_loading && _error is null && _list is not null)
+        {
+            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "Nothing here you can see." : $"Nothing here matches \u201c{_query}\u201d.")</MudText>
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (_list is { } list && (list.Page > 0 || list.HasMore))
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">
+                    @(list.Page * list.PageSize + 1)–@(list.Page * list.PageSize + list.Items.Count)@(list.Total is { } total ? $" of {total}" : string.Empty)
+                </MudText>
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(list.Page == 0 || _loading)" OnClick="() => GoToAsync(list.Page - 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!list.HasMore || _loading)" OnClick="() => GoToAsync(list.Page + 1)" />
+            </MudStack>
+        }
+    </PagerContent>
+</MudTable>
+
+@if (_list?.Truncated == true)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">There's more here than SHIP lists at once. Filter by name to find the rest.</MudText>
+}
+
+@code {
+    private const int PageSize = 50;
+
+    /// <summary>The container; null for the domain.</summary>
+    [Parameter]
+    public Guid? ParentId { get; set; }
+
+    /// <summary>Raised with the container itself once it's known (useful when it's the domain).</summary>
+    [Parameter]
+    public EventCallback<AdminObjectSummary> OnParent { get; set; }
+
+    private AdminObjectList? _list;
+    private string? _query;
+    private string? _error;
+    private bool _loading = true;
+    private bool _advanced;
+    private Guid? _loaded = Guid.Empty;
+    private int _version;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loaded != ParentId)
+        {
+            _loaded = ParentId;
+            _query = null;
+            await GoToAsync(0);
+            StateHasChanged();
+        }
+    }
+
+    private async Task GoToAsync(int page)
+    {
+        var version = ++_version;
+        _loading = true;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetChildrenAsync(user, ParentId, containersOnly: false, _advanced, _query?.Trim(), page, PageSize, CancellationToken.None);
+        if (version != _version)
+        {
+            return;
+        }
+
+        _loading = false;
+        if (result.Value is { } value)
+        {
+            var first = _list is null;
+            _list = value;
+            if (first && value.Parent is { } parent)
+            {
+                await OnParent.InvokeAsync(parent);
+            }
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private Task OnQueryChanged(string? value)
+    {
+        _query = value;
+        return GoToAsync(0);
+    }
+
+    private Task OnAdvancedChanged(bool value)
+    {
+        _advanced = value;
+        return GoToAsync(0);
+    }
+
+    private void OnRowClick(TableRowClickEventArgs<AdminObjectSummary> args)
+    {
+        if (args.Item is { } item)
+        {
+            Navigation.NavigateTo(AdminObjectUi.Href(item.Kind, item.Id));
+        }
+    }
+}

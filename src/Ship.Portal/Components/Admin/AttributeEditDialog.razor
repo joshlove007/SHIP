@@ -1,0 +1,266 @@
+@using System.Globalization
+@using Ship.Core.Directory
+@inherits AdminPageBase
+
+@* Edits one attribute's values with an editor that fits its syntax. Nothing is saved here: the values go back to the
+   attribute list as a pending change, reviewed and applied together with the others. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.Edit" Color="Color.Primary" />
+            <MudText Typo="Typo.h6"><code>@Attribute.Name</code></MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            @SyntaxText@(Attribute.IsSingleValued ? ", one value" : ", several values")@RangeText.
+            @if (Attribute.NeedsRecentSignIn)
+            {
+                <span> Changing it needs a recent sign-in.</span>
+            }
+        </MudText>
+
+        @switch (Attribute.Syntax)
+        {
+            case AdminAttributeSyntax.DistinguishedName:
+                @foreach (var value in _values.ToList())
+                {
+                    <div class="ship-edit-value">
+                        <MudIcon Icon="@Icons.Material.Outlined.Link" Size="Size.Small" />
+                        <span class="flex-grow-1">
+                            <span>@(value.Display ?? AdminObjectUi.DnName(value.Text))</span>
+                            @if (value.Display is null)
+                            {
+                                <span class="ship-admin-sub d-block">@value.Text</span>
+                            }
+                        </span>
+                        <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="@($"Remove {value.Display ?? AdminObjectUi.DnName(value.Text)}")"
+                                       OnClick="() => _values.Remove(value)" />
+                    </div>
+                }
+                @if (_values.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Not set.</MudText>
+                }
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search" OnClick="ChooseAsync" Class="mt-2">
+                    @(Attribute.IsSingleValued ? (_values.Count == 0 ? "Choose…" : "Choose another…") : "Add…")
+                </MudButton>
+                break;
+
+            case AdminAttributeSyntax.Boolean:
+                <MudRadioGroup T="string" @bind-Value="_single">
+                    <MudRadio T="string" Value="@("TRUE")" Color="Color.Primary">TRUE</MudRadio>
+                    <MudRadio T="string" Value="@("FALSE")" Color="Color.Primary">FALSE</MudRadio>
+                    @if (!Attribute.IsRequired)
+                    {
+                        <MudRadio T="string" Value="@string.Empty" Color="Color.Primary">Not set</MudRadio>
+                    }
+                </MudRadioGroup>
+                break;
+
+            default:
+                @if (Attribute.IsSingleValued)
+                {
+                    <MudTextField T="string" @bind-Value="_single" Label="Value" Variant="Variant.Outlined" Immediate="true" AutoFocus="true"
+                                  Lines="@(Multiline ? 4 : 1)" Sizing="@(Multiline ? InputSizing.Auto : InputSizing.Fixed)" Error="@(Problem(_single) is not null)" ErrorText="@Problem(_single)"
+                                  Clearable="true" HelperText="@(Attribute.IsRequired ? "Required." : "Leave it empty to clear the value.")"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["spellcheck"] = "false", ["autocomplete"] = "off" })" />
+                    @if (Flags is { } flags)
+                    {
+                        <div class="ship-edit-flags mt-3" role="group" aria-label="Flags">
+                            @foreach (var flag in flags)
+                            {
+                                <MudCheckBox T="bool" Value="@IsSet(flag)" ValueChanged="on => SetFlag(flag, on)" Dense="true" Color="Color.Primary"
+                                             Label="@($"{flag.Label} ({flag.Name})")" />
+                            }
+                        </div>
+                    }
+                    else if (Attribute.Format == AdminAttributeFormat.FileTime || Attribute.Syntax is AdminAttributeSyntax.GeneralizedTime or AdminAttributeSyntax.UtcTime)
+                    {
+                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mt-3" Wrap="Wrap.Wrap">
+                            <label class="ship-edit-date">
+                                <span class="ship-admin-sub d-block">Date and time (UTC)</span>
+                                <input type="datetime-local" @bind="_date" @bind:event="oninput" step="1" />
+                            </label>
+                            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@(_date is null)" OnClick="UseDate">Use this date</MudButton>
+                            @if (Attribute.Format == AdminAttributeFormat.FileTime)
+                            {
+                                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => _single = "0")">Never (0)</MudButton>
+                            }
+                        </MudStack>
+                    }
+                }
+                else
+                {
+                    @foreach (var value in _values.ToList())
+                    {
+                        <div class="ship-edit-value">
+                            <span class="flex-grow-1 ship-attr-text">@value.Text</span>
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="@($"Remove {value.Text}")" OnClick="() => _values.Remove(value)" />
+                        </div>
+                    }
+                    <form @onsubmit="AddTyped" class="ship-edit-add mt-2">
+                        <MudTextField T="string" @bind-Value="_input" Label="Add a value" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                      Error="@(Problem(_input) is not null)" ErrorText="@Problem(_input)" Class="flex-grow-1"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["spellcheck"] = "false", ["autocomplete"] = "off" })" />
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Color="Color.Primary" Disabled="@(string.IsNullOrEmpty(_input) || Problem(_input) is not null)">Add</MudButton>
+                    </form>
+                }
+                break;
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanSave)" OnClick="Save">Keep this change</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public AdminAttributeRow Attribute { get; set; } = default!;
+
+    /// <summary>The values to start from: the current ones, or an earlier pending change.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<DraftValue> Values { get; set; } = [];
+
+    private List<DraftValue> _values = [];
+    private string? _single;
+    private string? _input;
+    private DateTime? _date;
+
+    private bool Multiline => Attribute.Syntax == AdminAttributeSyntax.Text && Attribute.RangeUpper is null or > 256;
+
+    private IReadOnlyList<DirectoryFlag>? Flags =>
+        Attribute.Format == AdminAttributeFormat.Flags && !DirectoryFlags.IsEnumeration(Attribute.Name) ? DirectoryFlags.For(Attribute.Name) : null;
+
+    private string SyntaxText => Attribute.Syntax switch
+    {
+        AdminAttributeSyntax.Text => "Text",
+        AdminAttributeSyntax.Number => "A whole number",
+        AdminAttributeSyntax.LargeNumber => Attribute.Format switch
+        {
+            AdminAttributeFormat.FileTime => "A time, stored as a Windows FILETIME number",
+            AdminAttributeFormat.Interval => "A length of time in negative 100-nanosecond units",
+            _ => "A large whole number",
+        },
+        AdminAttributeSyntax.Boolean => "TRUE or FALSE",
+        AdminAttributeSyntax.GeneralizedTime or AdminAttributeSyntax.UtcTime => "A date and time",
+        AdminAttributeSyntax.DistinguishedName => "A link to another object",
+        AdminAttributeSyntax.ObjectIdentifier => "An OID or LDAP name",
+        _ => "A value",
+    };
+
+    private string RangeText => (Attribute.RangeLower, Attribute.RangeUpper) switch
+    {
+        (_, { } upper) when Attribute.Syntax == AdminAttributeSyntax.Text => $", up to {upper} characters",
+        ({ } lower, { } upper) => $", from {lower} to {upper}",
+        _ => string.Empty,
+    };
+
+    private bool CanSave => Attribute.IsSingleValued && Attribute.Syntax != AdminAttributeSyntax.DistinguishedName
+        ? Problem(_single) is null && (!Attribute.IsRequired || !string.IsNullOrEmpty(_single))
+        : !Attribute.IsRequired || _values.Count > 0;
+
+    protected override void OnInitialized()
+    {
+        _values = [.. Values];
+        _single = Values.FirstOrDefault()?.Text ?? (Attribute.Syntax == AdminAttributeSyntax.Boolean ? string.Empty : null);
+    }
+
+    /// <summary>A quick check of the value's form; the broker checks everything again.</summary>
+    private string? Problem(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        return Attribute.Syntax switch
+        {
+            AdminAttributeSyntax.Number when !int.TryParse(text.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _) => "Enter a whole number.",
+            AdminAttributeSyntax.LargeNumber when !long.TryParse(text.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _) => "Enter a whole number.",
+            AdminAttributeSyntax.Text when Attribute.RangeUpper is { } upper && text.Length > upper => $"At most {upper} characters.",
+            AdminAttributeSyntax.Text when text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')) => "Remove the control characters.",
+            _ => null,
+        };
+    }
+
+    private bool IsSet(DirectoryFlag flag) => long.TryParse(_single, CultureInfo.InvariantCulture, out var value) && (DirectoryFlags.Describe(Attribute.Name, value).Contains(flag.Name));
+
+    private void SetFlag(DirectoryFlag flag, bool on)
+    {
+        var current = long.TryParse(_single, CultureInfo.InvariantCulture, out var value) ? value : 0;
+        _single = DirectoryFlags.Combine(current, [(flag.Value, on)]).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void UseDate()
+    {
+        if (_date is not { } date)
+        {
+            return;
+        }
+
+        var utc = DateTime.SpecifyKind(date, DateTimeKind.Utc);
+        _single = Attribute.Format == AdminAttributeFormat.FileTime
+            ? utc.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture)
+            : Attribute.Syntax == AdminAttributeSyntax.UtcTime
+                ? utc.ToString("yyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
+                : utc.ToString("yyyyMMddHHmmss'.0Z'", CultureInfo.InvariantCulture);
+    }
+
+    private void AddTyped()
+    {
+        if (string.IsNullOrEmpty(_input) || Problem(_input) is not null)
+        {
+            return;
+        }
+
+        var value = Attribute.Syntax == AdminAttributeSyntax.Text ? _input : _input.Trim();
+        if (!_values.Any(existing => string.Equals(existing.Text, value, StringComparison.OrdinalIgnoreCase)))
+        {
+            _values.Add(new DraftValue(value));
+        }
+
+        _input = null;
+    }
+
+    private async Task ChooseAsync()
+    {
+        var picked = await PickAsync(
+            $"Choose a value for {Attribute.Name}", Attribute.IsSingleValued ? "Choose" : "Add",
+            [AdminObjectFilter.Any, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer, AdminObjectFilter.Contact, AdminObjectFilter.Container],
+            multiple: !Attribute.IsSingleValued, exclude: _values.Select(value => value.Link).OfType<Guid>().ToHashSet());
+        if (picked.Count == 0)
+        {
+            return;
+        }
+
+        if (Attribute.IsSingleValued)
+        {
+            _values.Clear();
+        }
+
+        _values.AddRange(picked.Select(item => new DraftValue(item.Id.ToString("D"), item.Id, $"{item.Name} ({AdminObjectUi.Label(item.Kind).ToLowerInvariant()}, {item.Location})")));
+    }
+
+    private void Save()
+    {
+        if (!CanSave)
+        {
+            return;
+        }
+
+        if (Attribute.IsSingleValued && Attribute.Syntax != AdminAttributeSyntax.DistinguishedName)
+        {
+            var text = Attribute.Syntax == AdminAttributeSyntax.Text ? _single : _single?.Trim();
+            var original = Values.FirstOrDefault();
+            _values = string.IsNullOrEmpty(text) ? [] : [original is not null && original.Text == text ? original : new DraftValue(text)];
+        }
+
+        Dialog.Close(DialogResult.Ok(_values));
+    }
+}

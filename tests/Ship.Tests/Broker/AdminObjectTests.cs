@@ -1,0 +1,568 @@
+using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Admin;
+using Ship.Channel;
+using Ship.Core.Directory;
+
+namespace Ship.Tests.Broker;
+
+public class AdminObjectTests
+{
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly FakeLogCollector _logs = new();
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private IBrokerRequestHandler? _broker;
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs);
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private Task<SessionRequest> SignInAsync() => Broker.SignInAsync(_time);
+
+    private static string Id(Guid id) => id.ToString("D");
+
+    private async Task<T> OkAsync<T>(string operation, object payload)
+        where T : class
+    {
+        var response = await SendAsync(operation, payload);
+        Assert.True(response.Success, response.ErrorMessage);
+        return response.PayloadAs<T>()!;
+    }
+
+    private Task<BrokerResponse> MembershipAsync(SessionRequest session, Guid group, Guid member, bool add) =>
+        SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(session, [Id(group)], [Id(member)], add));
+
+    private Task<BrokerResponse> EditAsync(SessionRequest session, Guid target, params AdminAttributeEdit[] edits) =>
+        SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, Id(target), edits));
+
+    private async Task<AdminAttributeSheet> SheetAsync(SessionRequest session, Guid target) =>
+        await OkAsync<AdminAttributeSheet>(AdminObjectOperations.Attributes, new AdminObjectRequest(session, Id(target)));
+
+    private List<string> Modifies() => [.. _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal))];
+
+    private static List<string> Values(FakeDirectory.FakeObject item, string name) => item.Values.GetValueOrDefault(name) ?? [];
+
+    [Fact]
+    public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
+    {
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+        var session = await SignInAsync();
+        var target = Id(FakeDirectory.StaffGroupId);
+
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(AdminObjectOperations.Children, new AdminChildrenRequest(session, null, true))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "staff", AdminObjectFilter.Group))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(AdminObjectOperations.Get, new AdminObjectRequest(session, target))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(AdminObjectOperations.Members, new AdminMembersRequest(session, target))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(AdminObjectOperations.Attributes, new AdminObjectRequest(session, target))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.ProtectedDana.Summary.Id, add: true)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("description", [], ["x"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.NotAdmin,
+            (await SendAsync(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(session, Id(FakeDirectory.WorkstationId), false))).ErrorCode);
+        Assert.Empty(_directory.AdminCalls);
+        Assert.Empty(_directory.RequestedAttributes);
+    }
+
+    [Theory]
+    [InlineData("CN=Staff,OU=Groups,DC=example,DC=test")]
+    [InlineData("Staff")]
+    [InlineData("<GUID=00000000-0000-0000-0000-000000000910>")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task Objects_are_only_named_by_object_guid_or_sid(string target)
+    {
+        var session = await SignInAsync();
+
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminObjectOperations.Get, new AdminObjectRequest(session, target))).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminObjectOperations.Children, new AdminChildrenRequest(session, target, true))).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest,
+            (await SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(session, [target], [Id(FakeDirectory.Ann.Summary.Id)], true))).ErrorCode);
+        Assert.Empty(_directory.RequestedAttributes);
+    }
+
+    [Fact]
+    public async Task The_tree_lists_containers_under_the_domain_and_hides_advanced_ones_unless_asked()
+    {
+        var session = await SignInAsync();
+
+        var root = await OkAsync<AdminObjectList>(AdminObjectOperations.Children, new AdminChildrenRequest(session, null, ContainersOnly: true));
+        var advanced = await OkAsync<AdminObjectList>(AdminObjectOperations.Children, new AdminChildrenRequest(session, null, ContainersOnly: true, Advanced: true));
+
+        Assert.Equal(FakeDirectory.DomainId, root.Parent!.Id);
+        Assert.Equal(AdminObjectKind.Domain, root.Parent.Kind);
+        Assert.Equal(["Computers", "Domain Controllers", "Groups", "Staff", "Users"], root.Items.Select(item => item.Name));
+        Assert.All(root.Items, item => Assert.True(AdminObjectText.IsContainer(item.Kind)));
+        Assert.Contains(advanced.Items, item => item.Name == "System");
+        Assert.All(_directory.ObjectSearches, search => Assert.False(search.Subtree));
+        Assert.Contains("(!(showInAdvancedViewOnly=TRUE))", _directory.ObjectSearches[0].LdapFilter, StringComparison.Ordinal);
+        Assert.DoesNotContain("showInAdvancedViewOnly", _directory.ObjectSearches[1].LdapFilter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_ou_lists_its_contents_with_containers_first_and_the_filter_escaped()
+    {
+        var session = await SignInAsync();
+
+        var staff = await OkAsync<AdminObjectList>(AdminObjectOperations.Children, new AdminChildrenRequest(session, Id(FakeDirectory.StaffOuId), ContainersOnly: false));
+        var filtered = await OkAsync<AdminObjectList>(AdminObjectOperations.Children, new AdminChildrenRequest(session, Id(FakeDirectory.StaffOuId), false, Query: "*)(ann"));
+
+        Assert.Equal("Staff", staff.Parent!.Name);
+        Assert.Contains(staff.Items, item => item is { Name: "Ann Example", Kind: AdminObjectKind.User, Enabled: true });
+        Assert.Contains(staff.Items, item => item is { Name: "Vendor Contact", Kind: AdminObjectKind.Contact });
+        Assert.Equal(staff.Items.Count, staff.Total);
+        Assert.Empty(filtered.Items);
+        Assert.Contains(@"(name=*\2a\29\28ann*)", _directory.ObjectSearches[^1].LdapFilter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Searches_find_groups_and_computers_by_name_with_a_page_size_cap()
+    {
+        var session = await SignInAsync();
+
+        var groups = await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "staff", AdminObjectFilter.Group, PageSize: 500));
+        var computers = await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, null, AdminObjectFilter.Computer));
+
+        Assert.Equal(["All Staff", "Staff"], groups.Items.Select(item => item.Name));
+        Assert.Equal("Universal distribution group", groups.Items[0].Detail);
+        Assert.Equal("Global security group", groups.Items[1].Detail);
+        Assert.Equal(AdminObjectSearchRequest.MaxPageSize, groups.PageSize);
+        Assert.StartsWith("(&(objectCategory=group)", _directory.ObjectSearches[0].LdapFilter, StringComparison.Ordinal);
+        Assert.Equal(["DC01", "WS-ANN"], computers.Items.Select(item => item.Name));
+        Assert.Equal("ws-ann.example.test", computers.Items[1].Detail);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest,
+            (await SendAsync(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "a\u0000b", AdminObjectFilter.Group))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Group_details_decode_scope_and_type_and_link_to_objects_by_guid()
+    {
+        var session = await SignInAsync();
+
+        var staff = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        var list = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.AllStaffListId)));
+
+        Assert.Equal(AdminObjectKind.Group, staff.Summary.Kind);
+        Assert.Equal(new AdminGroupInfo(AdminGroupScope.Global, true, unchecked((int)0x80000002), null, null, 3, false), staff.Group);
+        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id, staff.ManagedBy!.Id);
+        Assert.Equal("Josh Lovelace", staff.ManagedBy.Name);
+        Assert.Equal("All Staff", Assert.Single(staff.MemberOf).Name);
+        Assert.Equal(FakeDirectory.AllStaffListId, staff.MemberOf[0].Id);
+        Assert.False(staff.IsCritical);
+        Assert.Equal(new AdminGroupInfo(AdminGroupScope.Universal, false, 8, "all-staff@example.test", null, 1, false), list.Group);
+    }
+
+    [Fact]
+    public async Task User_and_computer_details_show_memberships_the_primary_group_and_what_is_critical()
+    {
+        var session = await SignInAsync();
+
+        var ann = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.Ann.Summary.Id)));
+        var workstation = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.WorkstationId)));
+        var dc = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.DomainControllerId)));
+        var staffOu = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.StaffOuId)));
+        var users = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.UsersContainerId)));
+        var domainAdmins = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.DomainAdminsGroupId)));
+
+        Assert.Equal(FakeDirectory.Ann.Summary.Sid, ann.Sid);
+        Assert.Equal(["Staff"], ann.MemberOf.Select(group => group.Name));
+        Assert.Equal(new AdminObjectLink(FakeDirectory.DomainUsersGroupId, "Domain Users", "CN=Domain Users,CN=Users,DC=example,DC=test"), ann.PrimaryGroup);
+        Assert.Equal("ws-ann.example.test", workstation.Computer!.DnsHostName);
+        Assert.Equal("Windows 11 Pro", workstation.Computer.OperatingSystem);
+        Assert.True(workstation.Summary.Enabled);
+        Assert.False(workstation.IsCritical);
+        Assert.True(dc.Computer!.IsDomainController);
+        Assert.True(dc.IsCritical);
+        Assert.True(staffOu.Container!.ProtectedFromAccidentalDeletion);
+        Assert.True(users.IsCritical);
+        Assert.False(domainAdmins.IsCritical);
+        Assert.True(domainAdmins.Summary.IsProtected);
+    }
+
+    [Fact]
+    public async Task Large_groups_are_paged_by_name_and_only_the_page_is_looked_up()
+    {
+        var big = _directory.AddBigGroup(120);
+        var session = await SignInAsync();
+
+        var first = await OkAsync<AdminObjectList>(AdminObjectOperations.Members, new AdminMembersRequest(session, Id(big)));
+        var lookup = _directory.ObjectSearches[^1];
+        var last = await OkAsync<AdminObjectList>(AdminObjectOperations.Members, new AdminMembersRequest(session, Id(big), Page: 2));
+        var filtered = await OkAsync<AdminObjectList>(AdminObjectOperations.Members, new AdminMembersRequest(session, Id(big), Query: "member 011"));
+
+        Assert.Equal(50, first.Items.Count);
+        Assert.Equal("Member 0001", first.Items[0].Name);
+        Assert.Equal(AdminObjectKind.User, first.Items[0].Kind);
+        Assert.True(first.HasMore);
+        Assert.Equal(120, first.Total);
+        Assert.Equal(50, lookup.Ids!.Count);
+        Assert.Equal(20, last.Items.Count);
+        Assert.False(last.HasMore);
+        Assert.Equal(10, filtered.Total);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await SendAsync(AdminObjectOperations.Members, new AdminMembersRequest(session, Id(FakeDirectory.StaffOuId)))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Members_are_added_and_removed_with_the_dns_the_directory_returned_and_each_group_is_audited()
+    {
+        var session = await SignInAsync();
+
+        var added = await OkAsync<AdminMembershipChangeResult>(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.AllStaffListId)], [Id(FakeDirectory.VendorContactId)], Add: true));
+        var removed = await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.LockedBob.Summary.Id, add: false);
+
+        Assert.All(added.Groups, group => Assert.True(group.Done));
+        Assert.True(removed.Success, removed.ErrorMessage);
+        Assert.Contains("CN=Vendor Contact,OU=Staff,DC=example,DC=test", Values(_directory.Object(FakeDirectory.AllStaffListId), "member"));
+        Assert.Equal([FakeDirectory.Ann.DistinguishedName, FakeDirectory.JoshAsTarget.DistinguishedName, "CN=Vendor Contact,OU=Staff,DC=example,DC=test"],
+            Values(_directory.Object(FakeDirectory.StaffGroupId), "member"));
+        var modification = Assert.Single(_directory.LastModifications!);
+        Assert.Equal("member", modification.Name);
+        Assert.Equal(FakeDirectory.LockedBob.DistinguishedName, Encoding.UTF8.GetString(Assert.Single(modification.Remove)));
+        Assert.Equal(3, Modifies().Count);
+        Assert.Equal(3, _logs.GetSnapshot().Count(record => record.Id.Id == 7101 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Protected_groups_need_a_recent_sign_in_and_can_be_turned_off()
+    {
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await MembershipAsync(session, FakeDirectory.DomainAdminsGroupId, FakeDirectory.Ann.Summary.Id, add: true)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.ProtectedDana.Summary.Id, add: true)).ErrorCode);
+        Assert.True((await MembershipAsync(await SignInAsync(), FakeDirectory.DomainAdminsGroupId, FakeDirectory.Ann.Summary.Id, add: true)).Success);
+
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        _broker = null;
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, (await MembershipAsync(await SignInAsync(), FakeDirectory.DomainAdminsGroupId, FakeDirectory.LockedBob.Summary.Id, add: true)).ErrorCode);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Membership_changes_refuse_critical_members_wrong_kinds_and_removing_yourself_from_the_admin_group()
+    {
+        var session = await SignInAsync();
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, (await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.Krbtgt.Summary.Id, add: true)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, (await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.DomainControllerId, add: true)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await MembershipAsync(session, FakeDirectory.StaffOuId, FakeDirectory.Ann.Summary.Id, add: true)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, (await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.StaffOuId, add: true)).ErrorCode);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.StaffGroupId, add: true)).ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, (await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, FakeDirectory.JoshAsTarget.Summary.Id, add: false)).ErrorCode);
+        // One bad group refuses the whole request before anything changes.
+        var mixed = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.WorkstationId)], [Id(FakeDirectory.VendorContactId)], true));
+        Assert.Equal(AdminErrorCodes.WrongKind, mixed.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task A_group_the_directory_refuses_is_reported_without_hiding_the_ones_that_worked()
+    {
+        var session = await SignInAsync();
+        _directory.Object(FakeDirectory.AllStaffListId).DenyWrite.Add("member");
+
+        var result = await OkAsync<AdminMembershipChangeResult>(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.AllStaffListId)], [Id(FakeDirectory.VendorContactId)], Add: true));
+
+        Assert.True(result.Groups.Single(group => group.Group == FakeDirectory.StaffGroupId).Done);
+        Assert.Equal(AdminErrorCodes.AccessDenied, result.Groups.Single(group => group.Group == FakeDirectory.AllStaffListId).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Computers_are_disabled_by_swapping_the_exact_value_read_and_retried_when_it_changed_meanwhile()
+    {
+        var session = await SignInAsync();
+        _directory.NextModifyOutcome = AdminChangeOutcome.Conflict;
+
+        var disabled = await OkAsync<AdminObjectDetails>(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(session, Id(FakeDirectory.WorkstationId), false));
+
+        Assert.False(disabled.Summary.Enabled);
+        Assert.Equal(["4098"], Values(_directory.Object(FakeDirectory.WorkstationId), "userAccountControl"));
+        var swap = Assert.Single(_directory.LastModifications!);
+        Assert.Equal("4096", Encoding.UTF8.GetString(Assert.Single(swap.Remove)));
+        Assert.Equal("4098", Encoding.UTF8.GetString(Assert.Single(swap.Add)));
+        Assert.Equal(2, Modifies().Count);
+
+        Assert.Equal(AdminErrorCodes.ProtectedAccount,
+            (await SendAsync(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(session, Id(FakeDirectory.DomainControllerId), false))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind,
+            (await SendAsync(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(session, Id(FakeDirectory.Ann.Summary.Id), false))).ErrorCode);
+        Assert.Equal(2, Modifies().Count);
+    }
+
+    [Fact]
+    public async Task The_attribute_sheet_lists_every_allowed_attribute_decoded_by_syntax()
+    {
+        var session = await SignInAsync();
+
+        var sheet = await SheetAsync(session, FakeDirectory.Ann.Summary.Id);
+        var attributes = sheet.Attributes.ToDictionary(attribute => attribute.Name, StringComparer.OrdinalIgnoreCase);
+
+        // From user, its superclasses and its auxiliary classes, set or not.
+        Assert.Contains("title", attributes.Keys);
+        Assert.Contains("thumbnailPhoto", attributes.Keys);
+        Assert.Contains("sIDHistory", attributes.Keys);
+        Assert.Empty(attributes["title"].Values);
+        Assert.True(attributes["title"].IsWritable);
+        Assert.Equal(FakeDirectory.Ann.Summary.Sid, Assert.Single(attributes["objectSid"].Values).Text);
+        Assert.Equal(AdminAttributeFormat.Sid, attributes["objectSid"].Format);
+        Assert.Equal(Id(FakeDirectory.Ann.Summary.Id), Assert.Single(attributes["objectGUID"].Values).Text);
+        Assert.Equal(AdminAttributeFormat.Flags, attributes["userAccountControl"].Format);
+        Assert.Equal(AdminAttributeFormat.FileTime, attributes["pwdLastSet"].Format);
+        Assert.True(attributes["userAccountControl"].NeedsRecentSignIn);
+        var memberOf = Assert.Single(attributes["memberOf"].Values);
+        Assert.Equal(new AdminAttributeValue("CN=Staff,OU=Groups,DC=example,DC=test", FakeDirectory.StaffGroupId), memberOf);
+        Assert.False(attributes["memberOf"].IsWritable);
+        Assert.Contains("back link", attributes["memberOf"].ReadOnlyReason, StringComparison.Ordinal);
+        Assert.False(attributes["objectSid"].IsWritable);
+        Assert.Contains("renaming", attributes["cn"].ReadOnlyReason, StringComparison.Ordinal);
+        Assert.True(attributes["canonicalName"].IsLoaded);
+        Assert.False(attributes["tokenGroups"].IsLoaded);
+        Assert.False(attributes["unicodePwd"].IsLoaded);
+        Assert.False(attributes["unicodePwd"].IsWritable);
+        Assert.Null(sheet.EditingNote);
+    }
+
+    [Fact]
+    public async Task Secrets_and_hidden_attributes_are_never_requested_from_the_directory()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "employeeNumber";
+        _policy["Admin:HiddenAttributes:1"] = "mail";
+        var session = await SignInAsync();
+
+        await SheetAsync(session, FakeDirectory.Ann.Summary.Id);
+        var computer = await SheetAsync(session, FakeDirectory.WorkstationId);
+        var list = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.AllStaffListId)));
+        await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "staff", AdminObjectFilter.Group));
+
+        Assert.Null(list.Group!.Mail);
+        Assert.DoesNotContain("(mail=", _directory.ObjectSearches[^1].LdapFilter, StringComparison.Ordinal);
+        Assert.All(_directory.ObjectSearches, search => Assert.DoesNotContain("mail", search.Attributes));
+
+        Assert.Contains("description", _directory.RequestedAttributes);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name =>
+            name is "unicodePwd" or "userPassword" or "pwmResponseSet" or "msLAPS-Password" or "ms-Mcs-AdmPwd" or "employeeNumber" or "mail" or "nTSecurityDescriptor" or "tokenGroups");
+        Assert.Contains("Hidden by the broker policy", computer.Attributes.Single(attribute => attribute.Name == "employeeNumber").ReadOnlyReason, StringComparison.Ordinal);
+        Assert.False(computer.Attributes.Single(attribute => attribute.Name == "msLAPS-Password").IsLoaded);
+    }
+
+    [Fact]
+    public async Task Group_members_change_only_through_the_membership_checks()
+    {
+        var session = await SignInAsync();
+
+        var sheet = await SheetAsync(session, FakeDirectory.StaffGroupId);
+        var member = sheet.Attributes.Single(attribute => attribute.Name == "member");
+
+        Assert.False(member.IsWritable);
+        Assert.Contains("Members tab", member.ReadOnlyReason, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.NotEditable,
+            (await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("member", [], [Id(FakeDirectory.DomainControllerId)]))).ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Attributes_the_safety_checks_rest_on_cannot_be_hidden()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "adminCount";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        // Settings refuses to hide it, and even a policy that does is ignored for it: Dana still counts as protected.
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
+            (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
+        Assert.Contains(new AdminPolicy { HiddenAttributes = ["mail", " AdminCount "] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
+            result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
+    }
+
+    [Fact]
+    public async Task The_schema_is_read_once_an_hour()
+    {
+        var session = await SignInAsync();
+
+        await SheetAsync(session, FakeDirectory.Ann.Summary.Id);
+        await SheetAsync(session, FakeDirectory.StaffGroupId);
+        Assert.Equal(1, _directory.SchemaReads);
+
+        _time.Advance(TimeSpan.FromMinutes(61));
+        await SheetAsync(await SignInAsync(), FakeDirectory.StaffGroupId);
+        Assert.Equal(2, _directory.SchemaReads);
+    }
+
+    [Fact]
+    public async Task Attribute_edits_apply_together_as_the_admin_and_the_audit_names_attributes_but_never_values()
+    {
+        var session = await SignInAsync();
+
+        var sheet = await OkAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(session, Id(FakeDirectory.Ann.Summary.Id),
+        [
+            new AdminAttributeEdit("description", ["Test account"], ["Sales lead"]),
+            new AdminAttributeEdit("title", [], ["Very Secret Title"]),
+            new AdminAttributeEdit("manager", [], [Id(FakeDirectory.JoshAsTarget.Summary.Id)]),
+        ]));
+
+        var ann = _directory.Object(FakeDirectory.Ann.Summary.Id);
+        Assert.Equal(["Sales lead"], Values(ann, "description"));
+        Assert.Equal(["Very Secret Title"], Values(ann, "title"));
+        Assert.Equal([FakeDirectory.JoshAsTarget.DistinguishedName], Values(ann, "manager"));
+        Assert.Equal(FakeDirectory.JoshAsTarget.Summary.Id, sheet.Attributes.Single(attribute => attribute.Name == "manager").Values[0].Link);
+        Assert.Equal($"modify {FakeDirectory.Ann.Summary.Id} description,title,manager by josh.lovelace", Assert.Single(Modifies()));
+        var done = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7101);
+        Assert.Contains("description, title, manager", done.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains("Very Secret", StringComparison.Ordinal) || record.Message.Contains("Sales lead", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("logonCount", "", "abc", AdminErrorCodes.InvalidValue)]
+    [InlineData("minPwdLength", "", "12", AdminErrorCodes.NotEditable)]
+    [InlineData("initials", "", "TOOLONGX", AdminErrorCodes.InvalidValue)]
+    [InlineData("title", "", "bad\u0001text", AdminErrorCodes.InvalidValue)]
+    [InlineData("description", "Test account", "", AdminErrorCodes.InvalidValue)]
+    [InlineData("displayName", "", "Second name", AdminErrorCodes.InvalidValue)]
+    [InlineData("description", "Not the current value", "x", AdminErrorCodes.ChangedMeanwhile)]
+    [InlineData("objectSid", "", "S-1-5-21-1-2-3-4", AdminErrorCodes.NotEditable)]
+    [InlineData("unicodePwd", "", "Pa55word!", AdminErrorCodes.NotEditable)]
+    [InlineData("memberOf", "", "00000000-0000-0000-0000-000000000910", AdminErrorCodes.NotEditable)]
+    [InlineData("cn", "", "Renamed", AdminErrorCodes.NotEditable)]
+    [InlineData("gPLink", "", "x", AdminErrorCodes.NotEditable)]
+    [InlineData("manager", "", "CN=Josh Lovelace,OU=Staff,DC=example,DC=test", AdminErrorCodes.InvalidValue)]
+    [InlineData("manager", "", "00000000-0000-0000-0000-000000099999", AdminErrorCodes.InvalidValue)]
+    public async Task Edits_that_do_not_fit_are_refused_before_anything_is_written(string name, string remove, string add, string expected)
+    {
+        var session = await SignInAsync();
+
+        var response = await EditAsync(session, FakeDirectory.Ann.Summary.Id,
+            new AdminAttributeEdit(name, remove.Length == 0 ? [] : [remove], [add]));
+
+        Assert.Equal(expected, response.ErrorCode);
+        Assert.Empty(Modifies());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7102);
+    }
+
+    [Fact]
+    public async Task Values_are_written_in_the_form_the_directory_stores()
+    {
+        var session = await SignInAsync();
+
+        var response = await EditAsync(session, FakeDirectory.Ann.Summary.Id,
+            new AdminAttributeEdit("userAccountControl", ["512"], [" 66048 "]),
+            new AdminAttributeEdit("accountExpires", [], ["133000000000000000"]),
+            new AdminAttributeEdit("otherMailbox", [], ["a@example.test", "b@example.test"]));
+
+        Assert.True(response.Success, response.ErrorMessage);
+        var ann = _directory.Object(FakeDirectory.Ann.Summary.Id);
+        Assert.Equal(["66048"], Values(ann, "userAccountControl"));
+        Assert.Equal(["a@example.test", "b@example.test"], Values(ann, "otherMailbox"));
+        Assert.Equal(AdminErrorCodes.InvalidValue,
+            (await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("otherMailbox", [], ["A@example.test"]))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Sensitive_attributes_and_protected_accounts_need_a_recent_sign_in()
+    {
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
+            (await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("servicePrincipalName", [], ["HTTP/web.example.test"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
+            (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
+        Assert.True((await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["Engineer"]))).Success);
+        Assert.Single(Modifies());
+        Assert.Equal(AdminErrorCodes.SelfAction,
+            (await EditAsync(await SignInAsync(), FakeDirectory.JoshAsTarget.Summary.Id, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction,
+            (await EditAsync(await SignInAsync(), FakeDirectory.JoshAsTarget.Summary.Id, new AdminAttributeEdit("accountExpires", [], ["1"]))).ErrorCode);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
+    public async Task Critical_objects_are_shown_but_never_edited()
+    {
+        var session = await SignInAsync();
+
+        var krbtgt = await SheetAsync(session, FakeDirectory.Krbtgt.Summary.Id);
+        var domain = await SheetAsync(session, FakeDirectory.DomainId);
+
+        Assert.True(krbtgt.IsCritical);
+        Assert.NotNull(krbtgt.EditingNote);
+        Assert.All(krbtgt.Attributes, attribute => Assert.False(attribute.IsWritable));
+        Assert.True(domain.IsCritical);
+        Assert.Contains(domain.Attributes, attribute => attribute is { Name: "maxPwdAge", Format: AdminAttributeFormat.Interval });
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, (await EditAsync(session, FakeDirectory.Krbtgt.Summary.Id, new AdminAttributeEdit("description", [], ["x"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, (await EditAsync(session, FakeDirectory.AdminSdHolderId, new AdminAttributeEdit("description", [], ["x"]))).ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Policy_can_turn_editing_off_or_make_attributes_read_only_and_ad_permissions_still_apply()
+    {
+        _policy["Admin:ReadOnlyAttributes:0"] = "title";
+        _directory.Object(FakeDirectory.Ann.Summary.Id).DenyWrite.Add("department");
+        var session = await SignInAsync();
+
+        var sheet = await SheetAsync(session, FakeDirectory.Ann.Summary.Id);
+        Assert.Equal("Read-only in the broker policy.", sheet.Attributes.Single(attribute => attribute.Name == "title").ReadOnlyReason);
+        Assert.Equal("Active Directory doesn't let you change it.", sheet.Attributes.Single(attribute => attribute.Name == "department").ReadOnlyReason);
+        Assert.Equal(AdminErrorCodes.NotEditable, (await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["x"]))).ErrorCode);
+
+        _policy["Admin:AllowAttributeEditing"] = "false";
+        _broker = null;
+        session = await SignInAsync();
+        Assert.NotNull((await SheetAsync(session, FakeDirectory.Ann.Summary.Id)).EditingNote);
+        Assert.Equal(AdminErrorCodes.EditingDisabled, (await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("company", [], ["x"]))).ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Theory]
+    [InlineData(-2147483646L, new[] { "ACCOUNT_GROUP", "SECURITY_ENABLED" })]
+    [InlineData(0x8L, new[] { "UNIVERSAL_GROUP" })]
+    [InlineData(-2147483643L, new[] { "BUILTIN_LOCAL_GROUP", "RESOURCE_GROUP", "SECURITY_ENABLED" })]
+    public void Group_types_decode_from_their_signed_form(long value, string[] expected)
+    {
+        Assert.Equal(expected, DirectoryFlags.Describe("groupType", value));
+        Assert.Equal(-2147483640L, DirectoryFlags.Combine(0x8, [(0x80000000, true)]));
+        Assert.Equal(0x8L, DirectoryFlags.Combine(-2147483640L, [(0x80000000, false)]));
+        Assert.Equal(["NORMAL_ACCOUNT", "DONT_EXPIRE_PASSWORD", "0x8000000000"], DirectoryFlags.Describe("userAccountControl", 0x8000010200));
+        Assert.Equal(["SAM_MACHINE_ACCOUNT"], DirectoryFlags.Describe("sAMAccountType", 805306369));
+    }
+
+    [Theory]
+    [InlineData("<GUID=00000000-0000-0000-0000-000000000910>;<SID=S-1-5-21-1-2-3-4>;CN=Smith\\, Ann,OU=Staff,DC=example,DC=test", true, "Smith, Ann")]
+    [InlineData("<GUID=00000000000000000000000000000000>;CN=Hex,DC=example,DC=test", true, "Hex")]
+    [InlineData("CN=Plain,DC=example,DC=test", false, "Plain")]
+    public void Extended_dns_give_the_guid_the_dn_and_the_name(string value, bool hasGuid, string name)
+    {
+        var link = AdminObjectText.ParseLink(value);
+
+        Assert.Equal(hasGuid, link.Id is not null);
+        Assert.Equal(name, link.Name);
+        Assert.StartsWith("CN=", link.DistinguishedName, StringComparison.Ordinal);
+        Assert.EndsWith("DC=example,DC=test", link.DistinguishedName, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sids_decode_and_guid_filters_use_ldap_byte_order()
+    {
+        Assert.Equal("S-1-5-21-100-200-300-1105",
+            AdminObjectText.SidText([1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 100, 0, 0, 0, 200, 0, 0, 0, 44, 1, 0, 0, 81, 4, 0, 0]));
+        Assert.Null(AdminObjectText.SidText([1, 5, 0]));
+        Assert.Equal(@"(objectGUID=\33\22\11\00\55\44\77\66\88\99\aa\bb\cc\dd\ee\ff)",
+            AdminObjectText.GuidFilter([Guid.Parse("00112233-4455-6677-8899-aabbccddeeff")]));
+    }
+
+    [Fact]
+    public void Allowed_attributes_follow_superclasses_and_auxiliary_classes()
+    {
+        var (allowed, required) = FakeDirectory.Schema.AllowedFor(["top", "person", "organizationalPerson", "user", "computer"]);
+
+        Assert.Contains("dNSHostName", allowed);
+        Assert.Contains("title", allowed);
+        Assert.Contains("thumbnailPhoto", allowed);
+        Assert.Contains("objectSid", required);
+        Assert.Contains("objectClass", required);
+        Assert.DoesNotContain("groupType", allowed);
+    }
+}

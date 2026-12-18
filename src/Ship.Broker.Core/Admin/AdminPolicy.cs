@@ -12,12 +12,15 @@ namespace Ship.Broker.Core.Admin;
 /// "Admin": {
 ///   "Group": "SHIP Admins",
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
-///   "AllowProtectedAccounts": true
+///   "AllowProtectedAccounts": true,
+///   "AllowAttributeEditing": true,
+///   "ReadOnlyAttributes": [],
+///   "HiddenAttributes": [ "employeeNumber" ]
 /// }
 /// </code>
 /// </example>
 [SettingsSection("Directory admin", Description = "Who may use the directory admin console and these settings, and how careful SHIP is with sensitive changes.", Order = 10)]
-public sealed class AdminPolicy
+public sealed class AdminPolicy : IValidatableObject
 {
     public const string SectionName = "Admin";
 
@@ -42,5 +45,56 @@ public sealed class AdminPolicy
     [Display(Name = "Allow changes to protected accounts", Description = "Accounts with adminCount=1, such as members of Domain Admins. Active Directory's own permissions still apply.", Order = 30)]
     public bool AllowProtectedAccounts { get; set; } = true;
 
+    /// <summary>
+    /// Lets admins change values in the All attributes tab. Active Directory's permissions still decide what each admin may
+    /// change. When off, the tab only shows values. Default: on.
+    /// </summary>
+    [Display(Name = "Edit attributes", Description = "Lets admins change values in the All attributes tab. Active Directory's own permissions still decide what each admin may change. When off, the tab only shows values.", GroupName = "All attributes", Order = 40)]
+    public bool AllowAttributeEditing { get; set; } = true;
+
+    /// <summary>
+    /// Attributes the All attributes tab shows but never changes, on top of the ones SHIP never edits (identifiers and what
+    /// Active Directory keeps itself). Default: none.
+    /// </summary>
+    [Display(Name = "Read-only attributes", Description = "Shown but never changed in the All attributes tab, on top of the ones SHIP never edits (identifiers and what Active Directory keeps itself).", GroupName = "All attributes", Order = 50)]
+    [SettingEditor(SettingEditor.LdapAttribute)]
+    [MaxLength(200)]
+    public IReadOnlyList<string> ReadOnlyAttributes { get; set; } = [];
+
+    /// <summary>
+    /// Attributes whose values the group, computer and OU pages and the All attributes tab never read or show, for example
+    /// ones holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.
+    /// Default: none.
+    /// </summary>
+    [Display(Name = "Hidden attributes", Description = "Never read or shown on the group, computer and OU pages or in the All attributes tab, for example attributes holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.", GroupName = "All attributes", Order = 60)]
+    [SettingEditor(SettingEditor.LdapAttribute)]
+    [MaxLength(200)]
+    public IReadOnlyList<string> HiddenAttributes { get; set; } = [];
+
+    /// <summary>
+    /// What the broker reads to decide what's allowed (protected, critical, which object it is). Hiding one would make
+    /// protected and critical objects look ordinary, so they can't be hidden.
+    /// </summary>
+    public static IReadOnlySet<string> DecisionAttributes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "objectGUID", "objectClass", "objectSid", "sAMAccountName", "userAccountControl", "adminCount", "isCriticalSystemObject",
+        "allowedAttributes", "allowedAttributesEffective",
+    };
+
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
+
+    public IReadOnlySet<string> ReadOnly => ToSet(ReadOnlyAttributes);
+
+    public IReadOnlySet<string> Hidden => ToSet(HiddenAttributes);
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (HiddenAttributes.FirstOrDefault(name => DecisionAttributes.Contains(name?.Trim() ?? string.Empty)) is { } needed)
+        {
+            yield return new ValidationResult($"{needed.Trim()} can't be hidden: SHIP reads it to decide what's allowed.", [nameof(HiddenAttributes)]);
+        }
+    }
+
+    private static HashSet<string> ToSet(IEnumerable<string> names) =>
+        new(names.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()), StringComparer.OrdinalIgnoreCase);
 }

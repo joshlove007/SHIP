@@ -34,9 +34,9 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 
 ## Wave 3 (building)
 
-- [ ] Directory admin: Groups, Computers and OUs, with a tree navigator (A3), full group membership (A11), computer
+- [~] Directory admin: Groups, Computers and OUs, with a tree navigator (A3), full group membership (A11), computer
       details (A25)
-- [ ] **All-attributes view and editor** for any object (A1): every attribute the class allows, set or not; editors by
+- [~] **All-attributes view and editor** for any object (A1): every attribute the class allows, set or not; editors by
       syntax (multi-valued, integers, large integers, booleans, timestamps as dates, DN pickers, binary as hex, SIDs and
       GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
@@ -120,6 +120,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
+- [ ] Admin objects: tree and contents as a delegated admin, ranged member/memberOf (5,000+), add/remove members with
+      permissive modify, computer enable/disable swap, protected-from-deletion read, schema read and allowedAttributes /
+      allowedAttributesEffective as the admin, extended DN links, attribute edits (strings, flags, FILETIME, DN by GUID)
 
 ## Follow-ups
 

@@ -17,5 +17,11 @@ public enum AdminChangeOutcome
     /// it. Nothing was changed.
     /// </summary>
     MustChangeNotPossible,
+
+    /// <summary>The object changed since it was read: a value to remove was gone, or a single-valued attribute was set meanwhile.</summary>
+    Conflict,
+
+    /// <summary>Active Directory refused a value (a constraint of the attribute or the object).</summary>
+    ValueRejected,
     Failed,
 }

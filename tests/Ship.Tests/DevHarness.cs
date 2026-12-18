@@ -12,7 +12,8 @@ namespace Ship.Tests.Hosting;
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
-/// chart around josh.lovelace.
+/// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
+/// attribute schema, and a "Big Group" with 2,500 members.
 /// </summary>
 public class DevHarness
 {
@@ -68,6 +69,8 @@ public class DevHarness
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
             },
             factory: factory);
+        // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
+        portal.Directory.AddBigGroup(2500);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));

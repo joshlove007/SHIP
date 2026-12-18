@@ -239,7 +239,10 @@ Here is a complete example with every section. Copy the parts you need:
   "Admin": {
     "Group": "SHIP Admins",
     "ProtectedActionMaxSignInAge": "00:15:00",
-    "AllowProtectedAccounts": true
+    "AllowProtectedAccounts": true,
+    "AllowAttributeEditing": true,
+    "ReadOnlyAttributes": [],
+    "HiddenAttributes": []
   },
   "People": {
     "Enabled": true,
@@ -502,11 +505,55 @@ The console is off until you name the AD group whose members may use it.
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
-| `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts (members of groups like Domain Admins) from the console |
+| `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
+| `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
+| `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
 change and refusal.
+
+Besides users, the console has:
+
+- **A tree of the domain** (OUs and containers, loaded a level at a time; Advanced shows what ADUC hides without Advanced
+  Features, such as System) and each container's contents, a page at a time.
+- **Groups:** search, details (scope and type decoded from `groupType`, email, notes, `managedBy`), members a page at a
+  time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
+  group's members, or the groups a user or computer is in). Each group changes in one LDAP modify that ignores members
+  already there or already gone. You can't remove yourself from the admin group here.
+- **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
+  enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
+- **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
+  permissions; shown as unknown when the admin can't read them).
+- **All attributes** for any object: every attribute its classes allow (from the schema, with superclasses and auxiliary
+  classes, plus `allowedAttributes`), set or not, decoded by syntax (SIDs, GUIDs, FILETIME and generalized times as dates,
+  intervals, `userAccountControl`, `groupType`, `msDS-SupportedEncryptionTypes` and `sAMAccountType` as named flags, DN
+  values as links, binary as hex). "Only ones I can change" uses `allowedAttributesEffective`, read as the admin. Edits wait
+  as pending changes, are shown old against new, and are applied together in one LDAP modify as the admin: values to
+  remove must still be there (otherwise nothing changes and the admin is asked to reload), and DN values to add are picked
+  by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour.
+
+What the console never does, whatever AD would allow:
+
+- **Read secrets.** `unicodePwd`, `userPassword`, `supplementalCredentials`, password history, trust and gMSA passwords,
+  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), TPM owner
+  information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
+  (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
+  attribute and `HiddenAttributes` are never requested from the directory. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
+- **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
+  RDN attribute (renaming isn't available yet), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
+  constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
+  Members tab, where every member is checked), and binary, SID and DN-with-data values (shown only).
+- **Change critical objects:** `krbtgt` accounts, domain controllers, the domain object, `AdminSDHolder`, and containers
+  Windows marks as critical (Users, Builtin, Domain Controllers, System). Critical users and groups such as Administrator
+  and Domain Admins are protected accounts instead: they follow `AllowProtectedAccounts` and need a recent sign-in.
+
+A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `servicePrincipalName`, delegation
+(`msDS-AllowedToDelegateTo`, `msDS-AllowedToActOnBehalfOfOtherIdentity`), `userAccountControl`, `sIDHistory`, `adminCount`,
+`msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
+`msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
+groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
 
 ### People: finding colleagues
 
@@ -707,6 +754,9 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
+| 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
+| 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

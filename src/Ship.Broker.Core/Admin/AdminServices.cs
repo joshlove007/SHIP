@@ -20,6 +20,19 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
         services.AddSingleton<IBrokerOperation, AdminClearQuestionsOperation>();
+        services.AddSingleton<AdminReadRules>();
+        services.AddSingleton<AdminObjects>();
+        services.AddSingleton<AdminObjectActions>();
+        services.AddSingleton<AdminSchemaCache>();
+        services.AddSingleton<AdminAttributeSheets>();
+        services.AddSingleton<IBrokerOperation, AdminChildrenOperation>();
+        services.AddSingleton<IBrokerOperation, AdminObjectSearchOperation>();
+        services.AddSingleton<IBrokerOperation, AdminGetObjectOperation>();
+        services.AddSingleton<IBrokerOperation, AdminGroupMembersOperation>();
+        services.AddSingleton<IBrokerOperation, AdminMembershipChangeOperation>();
+        services.AddSingleton<IBrokerOperation, AdminComputerSetEnabledOperation>();
+        services.AddSingleton<IBrokerOperation, AdminAttributesOperation>();
+        services.AddSingleton<IBrokerOperation, AdminAttributeChangeOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }

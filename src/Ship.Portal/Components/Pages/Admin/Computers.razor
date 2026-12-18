@@ -1,0 +1,23 @@
+@page "/admin/computers"
+
+<ShipPageTitle Text="Computers · Directory admin" />
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Computers</MudText>
+    <MudText Class="mud-text-secondary">Find a computer by name or DNS name, then open it to see its details, groups and attributes.</MudText>
+</div>
+
+<ObjectSearch Filter="AdminObjectFilter.Computer" Placeholder="Search computers" EmptyIcon="@Icons.Material.Outlined.Computer" Noun="computers">
+    <Header>
+        <MudTh>Name</MudTh>
+        <MudTh>Description</MudTh>
+        <MudTh>Location</MudTh>
+        <MudTh>Status</MudTh>
+    </Header>
+    <Row>
+        <MudTd DataLabel="Name"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
+        <MudTd DataLabel="Description">@(context.Description ?? "–")</MudTd>
+        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Location</span></MudTd>
+        <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
+    </Row>
+</ObjectSearch>
