@@ -14,6 +14,7 @@ public sealed partial class Authenticators(
     IEnumerable<IAuthenticatorStore> stores,
     IOptionsMonitor<AuthenticatorPolicy> policy,
     IAuthenticatorKey key,
+    IAuthenticatorDirectory directory,
     AuthenticatorReplay replay,
     TimeProvider timeProvider,
     ILogger<Authenticators> logger) : IDisposable
@@ -69,6 +70,32 @@ public sealed partial class Authenticators(
         }
 
         return AuthenticatorRead.Damaged;
+    }
+
+    /// <summary>
+    /// Whether the account could change its stored authenticator without SHIP: with
+    /// <see cref="AuthenticatorStorage.DirectoryAttribute"/>, when Active Directory lets it write the attribute itself, so
+    /// anyone with its password could have replaced or cleared it. Its authenticator can't be trusted then, for signing in or
+    /// for recovery. Logged, with <paramref name="consequence"/>, when true; a failed check throws.
+    /// </summary>
+    public async Task<bool> UserCanChangeItAsync(DirectoryAccount account, string consequence, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var current = Policy;
+        if (current.Storage != AuthenticatorStorage.DirectoryAttribute)
+        {
+            return false;
+        }
+
+        var attribute = current.ValidAttribute
+            ?? throw new InvalidOperationException($"{AuthenticatorPolicy.SectionName}:Attribute in {BrokerPolicy.FileName} isn't a valid attribute name.");
+        if (!await directory.CanWriteOwnAuthenticatorAsync(account, attribute, cancellationToken))
+        {
+            return false;
+        }
+
+        LogUserCanWrite(logger, account.SamAccountName, attribute, consequence);
+        return true;
     }
 
     /// <summary>Like <see cref="ReadAsync"/>, for checks that don't need the secret: it is wiped before this returns.</summary>
@@ -265,6 +292,9 @@ public sealed partial class Authenticators(
     {
         public void Dispose() => gate.Release();
     }
+
+    [LoggerMessage(EventId = 1212, Level = LogLevel.Error, Message = "The authenticator of {Account} can't be trusted because Active Directory lets the account write {Attribute} itself, so anyone with its password could replace it; {Consequence}. Remove that permission.")]
+    private static partial void LogUserCanWrite(ILogger logger, string account, string attribute, string consequence);
 
     [LoggerMessage(EventId = 1208, Level = LogLevel.Error, Message = "The authenticator stored for {Account} can't be used: {Reason}. An admin can reset it in the admin console.")]
     private static partial void LogUnreadable(ILogger logger, string account, string reason);

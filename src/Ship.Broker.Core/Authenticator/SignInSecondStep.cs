@@ -14,7 +14,6 @@ public sealed partial class SignInSecondStep(
     AuthenticatorRequirement requirement,
     SignInChallenges challenges,
     SessionTicketService tickets,
-    IAuthenticatorDirectory directory,
     TimeProvider timeProvider,
     ILogger<SignInSecondStep> logger)
 {
@@ -40,10 +39,8 @@ public sealed partial class SignInSecondStep(
         try
         {
             // In an attribute the user can write, anyone with the password could have swapped or cleared the second factor.
-            if (policy.Storage == AuthenticatorStorage.DirectoryAttribute && policy.ValidAttribute is { } attribute &&
-                await directory.CanWriteOwnAuthenticatorAsync(account, attribute, cancellationToken))
+            if (await authenticators.UserCanChangeItAsync(account, "the sign-in was refused", cancellationToken))
             {
-                LogUserCanWrite(logger, account.SamAccountName, attribute);
                 return (Unavailable(request), false);
             }
 
@@ -112,9 +109,6 @@ public sealed partial class SignInSecondStep(
 
     [LoggerMessage(EventId = 1210, Level = LogLevel.Information, Message = "{Account} signed in without an authenticator app, which the policy requires after {Deadline}.")]
     private static partial void LogGrace(ILogger logger, string account, string? deadline);
-
-    [LoggerMessage(EventId = 1212, Level = LogLevel.Error, Message = "Sign-in refused for {Account}: Active Directory lets the account write {Attribute} itself, so anyone with its password could replace its authenticator. Remove that permission.")]
-    private static partial void LogUserCanWrite(ILogger logger, string account, string attribute);
 
     [LoggerMessage(EventId = 1218, Level = LogLevel.Error, Message = "Reading the authenticator of {Account} failed, so the sign-in was refused.")]
     private static partial void LogReadFailed(ILogger logger, Exception exception, string account);

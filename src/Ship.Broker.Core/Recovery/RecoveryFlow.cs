@@ -53,7 +53,8 @@ public sealed partial class RecoveryFlow(
 
     /// <summary>
     /// The account's authenticator when <paramref name="profile"/> takes one and it can be used; otherwise null. A store or
-    /// key that can't be read counts as none, so the failure looks like any other account.
+    /// key that can't be read counts as none, so the failure looks like any other account, and so does an authenticator in
+    /// an attribute the account could have written itself (<see cref="Authenticators.UserCanChangeItAsync"/>).
     /// </summary>
     public async Task<AuthenticatorRecord?> AuthenticatorAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
     {
@@ -66,7 +67,9 @@ public sealed partial class RecoveryFlow(
 
         try
         {
-            return (await authenticators.ReadAsync(candidate.Account, cancellationToken)).Record;
+            return await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken)
+                ? null
+                : (await authenticators.ReadAsync(candidate.Account, cancellationToken)).Record;
         }
 #pragma warning disable CA1031 // Any store failure gets the same treatment as an account without an authenticator.
         catch (Exception ex) when (ex is not OperationCanceledException)

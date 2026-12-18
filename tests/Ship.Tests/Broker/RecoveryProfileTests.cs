@@ -744,6 +744,26 @@ public class RecoveryProfileTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1207);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_authenticator_the_user_could_have_written_themselves_is_never_used_for_recovery(bool userCanWrite)
+    {
+        AuthenticatorOnly();
+        _policy["Authenticator:Storage"] = "DirectoryAttribute";
+        // A bare PWM secret: what someone with the password could put there over LDAP if AD let the account write it.
+        _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] = "JBSWY3DPEHPK3PXP";
+        if (userCanWrite)
+        {
+            _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
+        }
+
+        var answer = await AuthenticatorAsync("josh.lovelace", CodeFor(Base32.Decode("JBSWY3DPEHPK3PXP")!));
+
+        Assert.Equal(userCanWrite ? RecoveryErrorCodes.InvalidAuthenticatorCode : null, answer.ErrorCode);
+        Assert.Equal(userCanWrite, _logs.GetSnapshot().Any(record => record.Id.Id == 1212));
+    }
+
     [Fact]
     public async Task Without_authenticator_apps_turned_on_the_method_is_never_offered_or_accepted()
     {

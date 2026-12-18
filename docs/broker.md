@@ -552,9 +552,10 @@ same way as `pwmResponseSet` above: `Set-ADObject "CN=pwmOtpSecret,$schema" -Rep
 **Users must not be able to write the attribute.** Anyone with a user's password could otherwise bind to LDAP as them and
 clear the attribute (so signing in stops asking for a code) or put in a secret of their own. So the broker writes a user's
 authenticator itself, only on their own entry and only after SHIP checked them (a recent sign-in and a code from the new
-secret, or a recovery code), and admins resetting one use their own rights. Whenever signing in can ask for codes
-(`SignIn` isn't `Off`), the broker first checks, as the user, whether Active Directory lets them write the attribute (`allowedAttributesEffective`); if it
-does, the sign-in is refused (event 1212) until you remove that permission. PWM's setup usually gives users (SELF) write
+secret, or a recovery code), and admins resetting one use their own rights. Before a sign-in that can ask for codes
+(`SignIn` isn't `Off`), and before password recovery uses an authenticator, the broker checks, as the user, whether
+Active Directory lets them write the attribute (`allowedAttributesEffective`). If it does, the sign-in is refused and
+recovery treats the account as having no authenticator (event 1212), until you remove that permission. PWM's setup usually gives users (SELF) write
 access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
@@ -748,7 +749,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1209 | Information | A sign-in finished with a recovery code, with how many are left |
 | 1210 | Information | Someone who must use an authenticator signed in without one, before `EnrollmentDeadline` |
 | 1211 | Information | A user set up an authenticator app while signing in, because the policy requires one |
-| 1212 | Error | A sign-in was refused because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace or clear it. Remove that permission |
+| 1212 | Error | An account's authenticator wasn't trusted because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace or clear it: the sign-in was refused, or recovery didn't use it. Remove that permission |
 | 1213 | Warning | Active Directory refused writing the authenticator attribute, with its result code |
 | 1214 | Information | A code from the authenticator app was accepted during password recovery, with the profile |
 | 1215 | Warning | A code from the authenticator app was refused during password recovery, with the reason (wrong or used code, none set up, profile without it, paused, unknown or ineligible account) |
