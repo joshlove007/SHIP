@@ -8,7 +8,7 @@ namespace Ship.Broker.Core.Admin;
 /// Groups and members are read from the directory by objectGUID first, and only the DNs read there are written. Each group
 /// changes in one LDAP modify; adding a member who's already there, or removing one who isn't, is fine.
 /// </summary>
-public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects) : IBrokerOperation
+public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminConsoleAccess access) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -97,7 +97,16 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             var modification = new AdminModification("member", input.Add ? [] : dns, input.Add ? dns : []);
             var outcome = await actions.ApplyAsync(admin, action, group,
                 () => objects.Directory.ModifyAsync(admin.Account, group.Id, [modification], permissive: true, cancellationToken));
-            if (outcome == AdminChangeOutcome.Done)
+            if (outcome == AdminChangeOutcome.Done && !input.Add &&
+                await access.AfterRemovalAsync(admin, () => objects.Directory.ModifyAsync(admin.Account, group.Id,
+                    [new AdminModification("member", [], dns)], permissive: true, cancellationToken), cancellationToken) is not AdminConsoleAccess.Kept.Yes and var kept)
+            {
+                var message = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
+                var refused = actions.Refuse(request, admin, $"{action} ({names})", group, AdminErrorCodes.SelfAction, message,
+                    kept == AdminConsoleAccess.Kept.PutBack ? "it would have removed the admin from the admin group, so it was put back" : "it removed the admin from the admin group and couldn't be put back");
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
+            }
+            else if (outcome == AdminChangeOutcome.Done)
             {
                 actions.Done(admin, $"{action} ({names})", group);
                 outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, true));

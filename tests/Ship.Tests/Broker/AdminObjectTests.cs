@@ -46,6 +46,23 @@ public class AdminObjectTests
     private static List<string> Values(FakeDirectory.FakeObject item, string name) => item.Values.GetValueOrDefault(name) ?? [];
 
     [Fact]
+    public async Task Removing_the_group_an_admin_is_in_the_admin_group_through_is_put_back()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        var session = await SignInAsync();
+
+        var response = await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, FakeDirectory.StaffGroupId, add: false);
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.False(outcome.Done);
+        Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains(staffDn, _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"]);
+        Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
+    }
+
+    [Fact]
     public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();

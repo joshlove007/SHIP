@@ -908,7 +908,9 @@ Besides users, the console has:
 - **Groups:** search, details (scope and type decoded from `groupType`, email, notes, `managedBy`), members a page at a
   time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
   group's members, or the groups a user or computer is in). Each group changes in one LDAP modify that ignores members
-  already there or already gone. You can't remove yourself from the admin group here.
+  already there or already gone. You can't remove yourself from the admin group here, and after any removal
+  (here or in a bulk action) SHIP checks you're still in the admin group the way the DC works it out; if the membership
+  you removed was how you were in it (a group you're in, nested in the admin group), SHIP puts it back and says so.
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the

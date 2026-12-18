@@ -229,8 +229,25 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             found.Values[name] = values;
         }
 
+        // The signed-in admin's membership of the admin group runs through this one membership (a group they're in).
+        if (AdminAccessThrough is { } edge && edge.Group == target && GroupMembers.TryGetValue(AdminGroup, out var admins))
+        {
+            var held = found.Values.GetValueOrDefault("member")?.Contains(edge.MemberDn, StringComparer.OrdinalIgnoreCase) == true;
+            if (held)
+            {
+                admins.Add(Josh.Sid);
+            }
+            else
+            {
+                admins.Remove(Josh.Sid);
+            }
+        }
+
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>A group and a member of it through which Josh is in the admin group: removing that membership takes him out.</summary>
+    public (Guid Group, string MemberDn)? AdminAccessThrough { get; set; }
 
     /// <summary>A value as this fake keeps it: binary (octet string) values as hex, everything else as text.</summary>
     private static string Stored(string name, byte[] raw) => Schema.Attribute(name)?.Syntax == "2.5.5.10" ? Convert.ToHexString(raw) : Encoding.UTF8.GetString(raw);

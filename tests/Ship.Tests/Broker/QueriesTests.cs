@@ -593,6 +593,24 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_removal_that_would_take_the_admin_out_of_the_admin_group_is_put_back()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [FakeDirectory.StaffGroupId], group: FakeDirectory.ShipAdminsGroupId);
+        var applied = (await ApplyAsync(session, plan, FakeDirectory.StaffGroupId)).PayloadAs<AdminBulkApplyResult>()!;
+
+        var outcome = Assert.Single(applied.Items);
+        Assert.Equal(AdminBulkOutcomeState.Failed, outcome.State);
+        Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
+        Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";

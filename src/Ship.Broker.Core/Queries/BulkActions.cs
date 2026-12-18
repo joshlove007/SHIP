@@ -21,6 +21,7 @@ internal sealed partial class BulkActions(
     AdminObjects objects,
     AdminAttributeSheets sheets,
     IAdminDirectory users,
+    AdminConsoleAccess consoleAccess,
     AdminMoves moves,
     IEnumerable<ILapsPasswordExpiry> laps,
     ILogger<BulkActions> logger)
@@ -190,6 +191,18 @@ internal sealed partial class BulkActions(
                 if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts && target.Request.Action is AdminBulkAction.Enable or AdminBulkAction.Disable or AdminBulkAction.SetAttribute or AdminBulkAction.ExpireLapsPassword)
                 {
                     continue;
+                }
+
+                if (outcome == AdminChangeOutcome.Done && target.Request.Action == AdminBulkAction.RemoveFromGroup &&
+                    await consoleAccess.AfterRemovalAsync(admin, () => objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
+                        [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, cancellationToken),
+                        cancellationToken) is not AdminConsoleAccess.Kept.Yes and var kept)
+                {
+                    var why = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
+                    LogFailed(logger, account, target.Description, label, planId, kept == AdminConsoleAccess.Kept.PutBack
+                        ? "it would have removed the admin from the admin group, so it was put back"
+                        : "it removed the admin from the admin group and couldn't be put back");
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.SelfAction);
                 }
 
                 if (outcome == AdminChangeOutcome.Done)
