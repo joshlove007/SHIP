@@ -118,6 +118,19 @@ public class QueriesTests
         Assert.Equal(1, plan.Remaining);
     }
 
+    [Theory]
+    [InlineData(3, false, "spn0, spn1, spn2")]
+    [InlineData(3, true, "spn0, spn1, spn2 and more")]
+    [InlineData(8, false, "spn0, spn1, spn2, spn3, spn4 and 3 more")]
+    [InlineData(8, true, "spn0, spn1, spn2, spn3, spn4 and at least 3 more")]
+    public void A_list_cell_says_when_the_directory_sent_only_part_of_the_values(int count, bool partial, string expected)
+    {
+        var values = new AdminEntryValues([.. Enumerable.Range(0, count).Select(i => System.Text.Encoding.UTF8.GetBytes($"spn{i}"))], partial);
+        var entry = new AdminEntry("CN=Svc,DC=example,DC=test", [new KeyValuePair<string, AdminEntryValues>("servicePrincipalName", values)]);
+
+        Assert.Equal(expected, QueryText.ListCell(entry, "servicePrincipalName"));
+    }
+
     [Fact]
     public void A_plan_being_applied_is_never_closed_by_expiry_or_a_newer_preview()
     {
