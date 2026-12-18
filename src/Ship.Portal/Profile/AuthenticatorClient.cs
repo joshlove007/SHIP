@@ -51,12 +51,15 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
         return result;
     }
 
-    /// <summary>A code checked out, so the account has an authenticator (one it had, or one it just set up).</summary>
+    /// <summary>
+    /// Remembers the account only when the broker says a code from its authenticator checked out (one it had, or one it
+    /// just set up); a ticket issued without one (authenticator apps turned off meanwhile) says nothing about it.
+    /// </summary>
     public async Task<BrokerResult<SignInResult>> SignInVerifyAsync(string challenge, string portalSessionId, string code, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<SignInResult>(
             AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, portalSessionId, code), cancellationToken);
-        if (result.Value is { Ticket.Length: > 0, Account: { } account })
+        if (result.Value is { Ticket.Length: > 0, AuthenticatorConfirmed: true, Account: { } account })
         {
             enrolled.Enrolled(account);
         }

@@ -105,7 +105,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
                     LogSignedIn(logger, account.SamAccountName);
                 }
 
-                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt);
+                return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, authenticatorConfirmed: true);
             case AuthenticatorCheck.NotSaved:
                 // A right code that couldn't be used isn't a wrong one.
                 throttle.Release(AuthenticatorUse.SignIn, account.Sid, reservation);
@@ -165,7 +165,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         challenges.ForgetSetupsFor(account.Sid);
         setups.RemoveAll(account.Sid);
         LogSetUpAtSignIn(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
-        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, codes);
+        return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, codes, authenticatorConfirmed: true);
     }
 
     private BrokerResponse Wrong(

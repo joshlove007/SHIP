@@ -120,13 +120,20 @@ public sealed partial class SignInSecondStep(
     }
 
     /// <summary>The finished sign-in's ticket, with any recovery codes of an authenticator just set up.</summary>
+    /// <param name="authenticatorConfirmed">A code from the account's authenticator (stored, or just set up) checked out.</param>
     public BrokerResponse Ticket(
-        BrokerRequest request, DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, IReadOnlyList<string>? recoveryCodes = null)
+        BrokerRequest request,
+        DirectoryAccount account,
+        string portalSessionId,
+        string method,
+        DateTimeOffset? signedInAt,
+        IReadOnlyList<string>? recoveryCodes = null,
+        bool authenticatorConfirmed = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(account);
         var (ticket, expiresAt) = tickets.Issue(account, portalSessionId, method, signedInAt);
-        return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary(), RecoveryCodes: recoveryCodes));
+        return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary(), RecoveryCodes: recoveryCodes, AuthenticatorConfirmed: authenticatorConfirmed));
     }
 
     public static BrokerResponse Unavailable(BrokerRequest request)

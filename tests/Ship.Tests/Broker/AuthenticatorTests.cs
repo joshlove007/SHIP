@@ -404,6 +404,7 @@ public class AuthenticatorTests
 
         Assert.Equal(setup.Secret, again.Secret);
         Assert.NotEmpty(finished.Ticket);
+        Assert.True(finished.AuthenticatorConfirmed);
         Assert.Equal(10, finished.RecoveryCodes!.Count);
         Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1211);
