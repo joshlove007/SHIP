@@ -27,12 +27,14 @@ public sealed class QueriesPolicy : IValidatableObject
 
     /// <summary>
     /// Attributes a bulk action never sets, on top of what the attribute editor never writes: links, what signs an account in
-    /// or could lock it out, and the recovery email, which would send many accounts' password resets elsewhere at once.
+    /// or could lock it out (a name, a group's type), and the recovery email, which would send many accounts' password resets elsewhere at once.
     /// </summary>
     private static readonly HashSet<string> NeverBulk = new(StringComparer.OrdinalIgnoreCase)
     {
         "member", "memberOf", "accountExpires", "userWorkstations", "logonHours", "lockoutTime", "pwdLastSet", "managedBy", "manager",
         "userPrincipalName", "homeDirectory", "homeDrive", "profilePath", Ship.Channel.ProfileAttributes.RecoveryEmail,
+        // What Admin:Group finds the admin group by, and whether a group counts in a token at all.
+        "sAMAccountName", "groupType",
     };
 
     /// <summary>Shows the Queries page in the admin console. Default: on.</summary>

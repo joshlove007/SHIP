@@ -1011,7 +1011,9 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
 - take themselves out of the admin group, directly (Members) or by changing their own `primaryGroupID` (refused outright:
   the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group), or through nested groups:
   removing a member from a group, removing a group from a group (on a group's page or as a bulk action), or deleting a
-  group or an OU holding one is refused when the admin would no longer reach the admin group by any route SHIP can see.
+  group or an OU holding one, or changing the `groupType` of a group on the route (only security groups go in a token), is
+  refused when the admin would no longer reach the admin group by any route SHIP can see. All attributes never changes the
+  admin group's own `sAMAccountName` or `groupType`, and bulk actions never set either attribute.
   SHIP follows the admin's memberOf and primary group, then each security group's memberOf (distribution groups are never
   in a token, so they never count), as the admin, reading at most 500 objects; a deleted group, or anything inside a deleted
   OU, is named by objectGUID, and moving groups or OUs, and saving the Admin section in Settings (a new `Group` is checked and

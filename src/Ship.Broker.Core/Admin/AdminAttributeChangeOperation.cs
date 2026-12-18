@@ -9,7 +9,8 @@ namespace Ship.Broker.Core.Admin;
 /// modify, as the admin, so Active Directory's permissions decide. Every value is checked against the attribute's syntax
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
-public sealed partial class AdminAttributeChangeOperation(AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminAccountLocks locks) : IBrokerOperation
+public sealed partial class AdminAttributeChangeOperation(
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminAccountLocks locks, AdminGroupRoutes routes) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -42,6 +43,25 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         {
             return actions.Refuse(request, admin!, action, state, AdminErrorCodes.SelfAction,
                 $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
+        }
+
+        // A group's name and type decide the admin's route into the admin group: Admin:Group finds it by sAMAccountName, and
+        // only security groups go in a token. Checked (and written) under the admin's routes lock, taken before the account's.
+        var isGroup = state.Details.Summary.Kind == AdminObjectKind.Group;
+        var changesType = isGroup && input.Changes.Any(change => string.Equals(change.Name, "groupType", StringComparison.OrdinalIgnoreCase));
+        using var routesHeld = changesType ? await locks.EnterRoutesAsync(admin!, cancellationToken) : null;
+        if (isGroup && IsAdminGroup(state) && input.Changes.FirstOrDefault(change => AdminGroupAttributes.Contains(change.Name)) is { } named)
+        {
+            return actions.Refuse(request, admin!, action, state, AdminErrorCodes.SelfAction,
+                $"The broker policy finds the admin group by it, so changing its {named.Name} could lock every admin out of the console. Change the admin group in Settings first.",
+                $"it would change the admin group's {named.Name}");
+        }
+
+        if (changesType && await routes.KeepsAdminAsync(admin!, [], new HashSet<Guid> { state.Id }, cancellationToken) != true)
+        {
+            return actions.Refuse(request, admin!, action, state, AdminErrorCodes.SelfAction,
+                "Changing this group's type could take you out of the group that runs the directory admin console (only security groups count), or SHIP can't tell that it wouldn't. Ask another admin.",
+                "a groupType change on a group the admin could depend on for the admin group, or that couldn't be told");
         }
 
         // The values the plan and the self guards check are read while holding the account's lock (see AdminAccountLocks).
@@ -92,6 +112,17 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         return await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
             ? BrokerResponse.Ok(request.Id, sheets.Build(updated, editor: admin))
             : AdminObjectActions.NotFound(request);
+    }
+
+    /// <summary>What Admin:Group or the token depends on, never changed on the admin group here.</summary>
+    private static readonly HashSet<string> AdminGroupAttributes = new(StringComparer.OrdinalIgnoreCase) { "sAMAccountName", "groupType" };
+
+    private bool IsAdminGroup(AdminObjectState group)
+    {
+        var configured = actions.Gate.Policy.Group?.Trim();
+        return !string.IsNullOrEmpty(configured) &&
+               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The shape of a list of edits from the portal: bounded, one edit per attribute, attribute names that look like LDAP names, no NULs.</summary>

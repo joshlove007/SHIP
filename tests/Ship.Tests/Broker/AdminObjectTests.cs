@@ -334,6 +334,28 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task The_admin_groups_name_and_the_type_of_groups_on_your_route_arent_changed_in_all_attributes()
+    {
+        var (it, _) = OnlyThroughIt();
+        var session = await SignInAsync();
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId);
+
+        var rename = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("sAMAccountName", [admins.Text("sAMAccountName")!], ["Former Admins"]));
+        var adminsType = await EditAsync(session, FakeDirectory.ShipAdminsGroupId, new AdminAttributeEdit("groupType", [admins.Text("groupType")!], ["2"]));
+        // IT turned into a distribution group would no longer put Josh in SHIP Admins.
+        var itType = await EditAsync(session, it.Id, new AdminAttributeEdit("groupType", [it.Text("groupType")!], ["2"]));
+        var otherType = await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("groupType", [_directory.Object(FakeDirectory.StaffGroupId).Text("groupType")!], ["-2147483644"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, rename.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, adminsType.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, itType.ErrorCode);
+        Assert.True(otherType.Success, otherType.ErrorMessage);
+        Assert.Single(Modifies());
+        Assert.False(Ship.Broker.Core.Queries.QueriesPolicy.MayBulkSet("groupType"));
+        Assert.False(Ship.Broker.Core.Queries.QueriesPolicy.MayBulkSet("sAMAccountName"));
+    }
+
+    [Fact]
     public async Task A_group_moved_while_its_delete_is_checked_still_counts_as_deleted()
     {
         var (it, admins) = OnlyThroughIt();
