@@ -397,7 +397,13 @@ else
         {
             { x => x.Principal, principal },
             { x => x.Target, item },
-            { x => x.Restored, () => restored = true },
+            // The tree reads its open levels again right away, so a restored OU is there while the dialog still shows the result.
+            { x => x.Restored, () =>
+                {
+                    restored = true;
+                    DirectoryChanges.Notify();
+                }
+            },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
         var closed = await dialog.Result;
         if (closed is { Canceled: false, Data: BrokerResult<AdminRestoreResult> { Value: null } failed })
@@ -408,11 +414,6 @@ else
             }
 
             Snackbar.Add(ShipText.Describe(failed.ErrorCode, failed.ErrorMessage), Severity.Error);
-        }
-
-        if (restored)
-        {
-            DirectoryChanges.Notify();
         }
 
         if (restored || closed is { Canceled: false })
