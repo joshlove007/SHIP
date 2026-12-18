@@ -75,7 +75,7 @@ public sealed class QueriesPolicy : IValidatableObject
     /// <summary>Whether bulk actions may set <paramref name="attribute"/> at all, whatever the list says.</summary>
     public static bool MayBulkSet(string attribute) =>
         !NeverBulk.Contains(attribute) && !AdminAttributeRules.NeverWrite.Contains(attribute) && !AdminAttributeRules.NeverRead.Contains(attribute) &&
-        !AdminAttributeRules.NeedRecentSignIn.Contains(attribute) && !AdminPolicy.DecisionAttributes.Contains(attribute);
+        !AdminAttributeRules.NeedRecentSignIn.Contains(attribute) && !AdminPolicy.NotForSecrets.Contains(attribute);
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

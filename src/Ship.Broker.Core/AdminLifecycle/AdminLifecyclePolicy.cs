@@ -90,7 +90,7 @@ public sealed class AdminLifecyclePolicy : IValidatableObject
     {
         ArgumentNullException.ThrowIfNull(name);
         return NeverCopy.Contains(name) || name.StartsWith("pwm", StringComparison.OrdinalIgnoreCase) ||
-               AdminAttributeRules.NeverRead.Contains(name) || AdminAttributeRules.NeverWrite.Contains(name);
+               AdminAttributeRules.NeverRead.Contains(name) || AdminAttributeRules.NeverWrite.Contains(name) || AdminPolicy.NotForSecrets.Contains(name);
     }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)

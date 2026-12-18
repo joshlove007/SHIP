@@ -513,7 +513,7 @@ public class QueriesTests
 
         Assert.Equal(AdminErrorCodes.NotEditable, (await PreviewAsync(session, AdminBulkAction.SetAttribute, [Ann], attribute: "description", value: "x")).ErrorCode);
 
-        foreach (var attribute in new[] { "userAccountControl", "userPrincipalName", "otherMailbox" })
+        foreach (var attribute in new[] { "userAccountControl", "userPrincipalName", "otherMailbox", "showInAdvancedViewOnly", "primaryGroupID" })
         {
             _broker = null;
             _policy["Queries:BulkAttributes:0"] = attribute;

@@ -272,6 +272,7 @@ public class AdminLifecycleTests
     [InlineData("unicodePwd")]
     [InlineData("pwmOtpSecret")]
     [InlineData("objectSid")]
+    [InlineData("showInAdvancedViewOnly")]
     public async Task A_policy_that_copies_identity_or_secret_attributes_is_refused(string attribute)
     {
         _policy["AdminLifecycle:CopyAttributes:0"] = "title";
