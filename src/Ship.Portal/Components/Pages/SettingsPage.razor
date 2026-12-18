@@ -13,6 +13,7 @@
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
 @inject IEnumerable<ISettingsPanel> Panels
+@inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -60,7 +61,7 @@
                     <MudIcon Icon="@Icons.Material.Outlined.UploadFile" Size="Size.Small" /> Import from PWM
                 </a>
                 <a href="/settings/broker" class="ship-settings-link @(IsCurrent(BrokerKey) ? "active" : null)" aria-current="@(IsCurrent(BrokerKey) ? "page" : null)">
-                    <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> Broker
+                    <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> @BrokerTitle
                 </a>
             </nav>
 
@@ -68,6 +69,10 @@
                 @if (IsCurrent(GeneralKey))
                 {
                     <GeneralSettings User="_user" />
+                }
+                else if (IsCurrent(BrokerKey) && LdapMode.IsConfigured)
+                {
+                    <DirectLdapConnectionSettings User="_user" />
                 }
                 else if (IsCurrent(BrokerKey))
                 {
@@ -237,7 +242,9 @@
     private SettingsSection? Details => View?.Details;
 
     private string? CurrentTitle =>
-        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? "Broker" : IsCurrent(ImportKey) ? "Import from PWM" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
+        IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? BrokerTitle : IsCurrent(ImportKey) ? "Import from PWM" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
+
+    private string BrokerTitle => LdapMode.IsConfigured ? "Directory connection" : "Broker";
 
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
 
@@ -254,7 +261,9 @@
 
     private string GateText => View?.Gate switch
     {
-        Gate.Disabled => "Settings open once an admin group is chosen. On the domain controller, set Admin:Group in the broker's policy.json.",
+        Gate.Disabled => LdapMode.IsConfigured
+            ? "Settings open once an admin group is chosen. Set Admin:Group in policy.json in the portal's config folder."
+            : "Settings open once an admin group is chosen. On the domain controller, set Admin:Group in the broker's policy.json.",
         Gate.Unavailable => "SHIP can't reach the domain controller right now, so Settings can't check your access or read them. Try again shortly.",
         _ => "Your account isn't in the group that may change SHIP's settings. Ask your administrator if you need access.",
     };

@@ -32,7 +32,7 @@
                 }
             </nav>
         </div>
-        <BrokerUpdateNotice Hello="@Hub.Status.Hello" Class="mb-4" />
+        <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
         <MudButton Class="ship-admin-tree-open mb-3" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AccountTree"
                    OnClick="() => _treeOpen = true" aria-controls="ship-admin-tree" aria-expanded="@(_treeOpen ? "true" : "false")">Browse the directory</MudButton>
         <div class="ship-admin-shell">

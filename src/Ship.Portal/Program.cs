@@ -4,6 +4,7 @@ using MudBlazor.Services;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
+using Ship.Portal.DirectLdap;
 using Ship.Portal.Hosting;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
@@ -51,6 +52,7 @@ builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader =
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.AddShipBrokerChannel(hosting, channel);
+builder.AddShipDirectLdap(hosting);
 builder.AddShipAuthentication();
 builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();

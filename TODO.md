@@ -44,7 +44,7 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 - [~] Verify a new recovery email with a code before saving it, in My profile and registration; notice to the old address
       (phone numbers wait for a text-message channel, B18)
 - [~] Import from PWM: question pool, recovery methods, registration OU, profile fields, mail, branding from PwmConfiguration.xml (preview, then saved through Settings; `import-pwm --dry-run` on the broker)
-- [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
+- [~] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
 - [~] "Install the broker for me" over WinRM from the setup page (HTTPS first with certificate confirmation, HTTP with
       message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
 
@@ -133,6 +133,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
       user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
       values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
+- [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
+      sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
+      Authorization Access Group, paging and referrals from the domain root
 
 ## Follow-ups
 

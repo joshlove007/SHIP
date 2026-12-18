@@ -80,7 +80,7 @@ internal static partial class BrokerChannelSetup
         string.Equals(path.Value?.TrimEnd('/'), ChannelProtocol.Path, StringComparison.OrdinalIgnoreCase);
 
     public static void MapShipBrokerChannel(this WebApplication app) =>
-        app.Map(ChannelProtocol.Path, async (HttpContext context, BrokerHub hub, BrokerTrustStore trust, EnrollmentService enrollment, BrokerChannelOptions channel, ILogger<BrokerHub> logger) =>
+        app.Map(ChannelProtocol.Path, async (HttpContext context, BrokerHub hub, BrokerTrustStore trust, EnrollmentService enrollment, BrokerChannelOptions channel, DirectLdap.LdapModeStore ldap, ILogger<BrokerHub> logger) =>
         {
             // Second line of defence behind UseShipChannelPortIsolation: never serve the channel on the website port.
             if (!IsOnChannelPort(context, channel))
@@ -109,7 +109,8 @@ internal static partial class BrokerChannelSetup
             if (!trust.IsTrusted(fingerprint))
             {
                 var code = context.Request.Headers[ChannelProtocol.EnrollmentHeader].ToString();
-                if (!enrollment.TryEnroll(code, fingerprint))
+                // In direct LDAP mode no broker may pair; setup has to be opened again first.
+                if (ldap.IsConfigured || !enrollment.TryEnroll(code, fingerprint))
                 {
                     LogRejectedBroker(logger, context.Connection.RemoteIpAddress?.ToString(), fingerprint);
                     return Results.StatusCode(StatusCodes.Status403Forbidden);

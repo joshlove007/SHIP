@@ -1,0 +1,169 @@
+using System.Reflection;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Questions;
+using Ship.Broker.Core.Settings;
+using Ship.Channel;
+using Ship.Ldap;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.DirectLdap;
+
+/// <summary>
+/// Direct LDAP mode: runs the broker's decision logic (Ship.Broker.Core, the same code a broker runs on a DC) inside the
+/// portal, over <see cref="DirectLdapServices"/>' LDAP directory, and hands it to <see cref="BrokerHub"/> so every page and
+/// client works unchanged. Its policy is <c>policy.json</c> in the config folder; the answer pepper and SMTP password live
+/// in the key folder. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
+/// </summary>
+internal sealed partial class DirectLdapHost(
+    LdapModeStore store,
+    BrokerTrustStore trust,
+    BrokerHub hub,
+    IDataProtectionProvider dataProtection,
+    ILoggerFactory loggers,
+    TimeProvider time,
+    DirectLdapOptions options,
+    ILogger<DirectLdapHost> logger) : IHostedService, IDisposable
+{
+    private readonly Lock _gate = new();
+    private ServiceProvider? _broker;
+    private PortalPolicyFile? _policyFile;
+
+    /// <summary>Why direct LDAP mode is configured but not running, or null.</summary>
+    public string? Problem { get; private set; }
+
+    public bool IsActive
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _broker is not null;
+            }
+        }
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (store.Problem is { } problem)
+        {
+            Fail(problem);
+        }
+        else if (store.Current is { } settings)
+        {
+            if (trust.Current is not null)
+            {
+                // Two ways in at once is never what anyone meant; keep the default (the broker) and say why.
+                Fail($"a broker is paired too (broker.json in the config folder). Unpair it or remove the direct LDAP settings ({(store.FromEnvironment ? LdapModeStore.SectionName : LdapModeStore.FileName)}).");
+            }
+            else
+            {
+                Activate(settings);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Starts serving requests with <paramref name="settings"/>, replacing whatever ran before.</summary>
+    public void Activate(LdapConnectionSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var password = options.PasswordFile;
+        var policyFile = PortalPolicyFile.In(options.DataPath);
+        var services = new ServiceCollection();
+        services.AddSingleton(loggers);
+        services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
+        services.AddSingleton(time);
+        services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
+        services.AddMailPasswordStore(new MailPasswordFile(Path.Combine(options.KeysPath, "mail-password.bin"), new DataProtectedMailPassword(dataProtection)));
+        services.AddSingleton<IBrokerMailer>(provider =>
+        {
+            var mail = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
+            var credentials = provider.GetRequiredService<MailCredentials>();
+            return new SmtpBrokerMailer(() => mail.CurrentValue, credentials.PasswordFor, () => credentials.IsSet);
+        });
+        if (options.Connector is { } connector)
+        {
+            services.AddSingleton(connector(settings, password));
+        }
+
+        var document = new BrokerPolicyDocument(policyFile);
+        services.AddShipBrokerCore(document);
+        services.AddDirectLdap(settings, password, document.Configuration);
+        var broker = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+
+        ServiceProvider? previous;
+        PortalPolicyFile? previousFile;
+        lock (_gate)
+        {
+            previous = _broker;
+            previousFile = _policyFile;
+            _broker = broker;
+            _policyFile = policyFile;
+            Problem = null;
+        }
+
+        hub.AttachLocal(broker.GetRequiredService<IBrokerRequestHandler>(), Hello(settings));
+        previous?.Dispose();
+        previousFile?.Dispose();
+        LogStarted(logger, settings.Flavor, settings.Server, settings.EffectivePort, settings.Security, settings.BindDn, password.Path);
+        if (document.Problem is { } policyProblem)
+        {
+            LogPolicyUnreadable(logger, policyFile.Path, policyProblem);
+        }
+
+        if (password.Problem() is { } passwordProblem)
+        {
+            LogPasswordUnreadable(logger, passwordProblem);
+        }
+    }
+
+    /// <summary>Stops serving requests (an admin turned direct LDAP off); nobody can sign in until setup is done again.</summary>
+    public void Deactivate()
+    {
+        ServiceProvider? previous;
+        PortalPolicyFile? previousFile;
+        lock (_gate)
+        {
+            previous = _broker;
+            previousFile = _policyFile;
+            _broker = null;
+            _policyFile = null;
+        }
+
+        hub.DetachLocal();
+        previous?.Dispose();
+        previousFile?.Dispose();
+    }
+
+    public void Dispose() => Deactivate();
+
+    private void Fail(string problem)
+    {
+        Problem = problem;
+        LogUnusable(logger, problem);
+    }
+
+    private static BrokerHello Hello(LdapConnectionSettings settings) => new(
+        ChannelProtocol.Version,
+        typeof(DirectLdapHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
+        settings.Server,
+        settings.DnsDomain);
+
+    [LoggerMessage(EventId = 3201, Level = LogLevel.Information, Message = "Direct LDAP mode: {Flavor} at {Server}:{Port} over {Security}, as {BindDn}, with the password from {PasswordFile}.")]
+    private static partial void LogStarted(ILogger logger, DirectoryFlavor flavor, string server, int port, LdapSecurity security, string bindDn, string passwordFile);
+
+    [LoggerMessage(EventId = 3202, Level = LogLevel.Error, Message = "Direct LDAP mode can't start: {Problem}")]
+    private static partial void LogUnusable(ILogger logger, string problem);
+
+    [LoggerMessage(EventId = 3208, Level = LogLevel.Error, Message = "The service account's password can't be read, so nothing works until it can: {Problem}")]
+    private static partial void LogPasswordUnreadable(ILogger logger, string problem);
+
+    [LoggerMessage(EventId = 3006, Level = LogLevel.Error, Message = "{PolicyPath} can't be read, so every feature that reads the policy refuses until it's fixed (saving the fixed file is enough): {Reason}")]
+    private static partial void LogPolicyUnreadable(ILogger logger, string policyPath, string reason);
+}

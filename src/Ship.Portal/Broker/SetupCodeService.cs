@@ -19,27 +19,30 @@ internal sealed partial class SetupCodeService
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private readonly BrokerTrustStore _trustStore;
+    private readonly DirectLdap.LdapModeStore? _ldap;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SetupCodeService> _logger;
     private byte[] _codeHash;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, FailureCount> _failures = new(StringComparer.Ordinal);
+    private bool _shownInWebsite;
 
-    public SetupCodeService(BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger)
+    public SetupCodeService(BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger, DirectLdap.LdapModeStore? ldap = null)
     {
         _trustStore = trustStore;
+        _ldap = ldap;
         _timeProvider = timeProvider;
         _logger = logger;
         var code = NewCode();
         _codeHash = Hash(code);
-        if (trustStore.Current is null)
+        if (IsSetupOpen)
         {
             LogSetupCode(logger, code);
         }
     }
 
     /// <summary>
-    /// After an admin unpaired the broker: a fresh setup code (also written to the log), so setup can be opened again. The
+    /// After an admin unpaired the broker (or turned direct LDAP off): a fresh setup code (also written to the log), so setup can be opened again. The
     /// admin who unpaired is shown it, since they just proved to the broker they may change settings.
     /// </summary>
     public string Reopen()
@@ -49,16 +52,47 @@ internal sealed partial class SetupCodeService
         {
             _codeHash = Hash(code);
             _failures.Clear();
+            _shownInWebsite = true;
         }
 
         LogSetupCode(_logger, code);
         return code;
     }
 
+    /// <summary>A fresh setup code that is only written to the log (direct LDAP was turned off).</summary>
+    public void ReopenInLogOnly()
+    {
+        var code = NewCode();
+        lock (_gate)
+        {
+            _codeHash = Hash(code);
+            _failures.Clear();
+            _shownInWebsite = false;
+        }
+
+        LogSetupCode(_logger, code);
+    }
+
+    /// <summary>
+    /// The current code was shown on the website (to an admin who unpaired the broker), not only written to the log. Such a
+    /// code can pair a broker but not turn on direct LDAP: that would let a website admin choose where the service
+    /// account's password is sent.
+    /// </summary>
+    public bool CodeShownInWebsite
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _shownInWebsite;
+            }
+        }
+    }
+
     private static string NewCode() => string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
 
-    /// <summary>True until a broker has been enrolled.</summary>
-    public bool IsSetupOpen => _trustStore.Current is null;
+    /// <summary>True until a broker has been enrolled or direct LDAP mode configured.</summary>
+    public bool IsSetupOpen => _trustStore.Current is null && _ldap?.IsConfigured != true;
 
     /// <summary>True while <paramref name="client"/> has used up its wrong attempts for the current window.</summary>
     public bool IsThrottled(string client)

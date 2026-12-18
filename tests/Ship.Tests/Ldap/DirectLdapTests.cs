@@ -1,0 +1,340 @@
+using Microsoft.Extensions.Logging.Testing;
+using Ship.Broker.Core;
+using Ship.Broker.Core.People;
+using Ship.Broker.Core.Profile;
+using Ship.Channel;
+using Ship.Ldap;
+using Ship.Ldap.Filters;
+using Ship.Tests.Broker;
+
+namespace Ship.Tests.Ldap;
+
+/// <summary>The broker's operations in direct LDAP mode, over Active Directory and OpenLDAP schemas.</summary>
+public class DirectLdapTests
+{
+    private const string NewPassword = "Brand-New-Pa55word";
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory, "josh.lovelace")]
+    [InlineData(DirectoryFlavor.ActiveDirectory, "josh.lovelace@example.test")]
+    [InlineData(DirectoryFlavor.OpenLdap, "josh.lovelace")]
+    [InlineData(DirectoryFlavor.OpenLdap, "josh@example.test")]
+    public async Task Signing_in_binds_as_the_user_and_issues_a_session(DirectoryFlavor flavor, string username)
+    {
+        var broker = LdapBroker.Create(LdapBroker.Sample(flavor));
+
+        var session = await broker.SignInAsync(username);
+        var profile = await broker.SendAsync(BrokerOperations.GetMyProfile, session);
+
+        Assert.True(profile.Success, profile.ErrorMessage);
+        Assert.Equal("Josh Lovelace", profile.PayloadAs<UserProfile>()!.Account.DisplayName);
+        Assert.Contains(LdapBroker.Josh(broker.Server), broker.Server.BoundAs);
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task Wrong_passwords_unknown_names_and_the_service_account_all_look_the_same(DirectoryFlavor flavor)
+    {
+        var broker = LdapBroker.Create(LdapBroker.Sample(flavor));
+
+        var wrong = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", "not-her-password", TestBroker.PortalSession));
+        var unknown = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("nobody", LdapBroker.Password, TestBroker.PortalSession));
+        var service = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("svc-ship", FakeLdapServer.ServicePassword, TestBroker.PortalSession));
+
+        Assert.All([wrong, unknown, service], response => Assert.Equal(BrokerErrorCodes.InvalidCredentials, response.ErrorCode));
+        Assert.Equal(wrong.ErrorMessage, unknown.ErrorMessage);
+        Assert.Equal(wrong.ErrorMessage, service.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task An_empty_password_never_reaches_the_server()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var broker = LdapBroker.Create(server);
+        var jane = await broker.Directory.FindByLoginAsync("jane.doe", TestContext.Current.CancellationToken);
+
+        var outcome = await broker.Directory.CheckPasswordAsync(jane!, string.Empty, TestContext.Current.CancellationToken);
+
+        Assert.Equal(PasswordCheckOutcome.Invalid, outcome);
+        Assert.DoesNotContain(LdapBroker.Jane(server), server.BoundAs);
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task A_password_that_must_be_changed_sends_the_user_to_change_it(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        server[LdapBroker.Jane(server)].Set(flavor == DirectoryFlavor.OpenLdap ? "pwdReset" : "pwdLastSet", flavor == DirectoryFlavor.OpenLdap ? "TRUE" : "0");
+        var broker = LdapBroker.Create(server);
+
+        var response = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, response.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory, "Delete CN=Jane Doe,OU=Staff,DC=example,DC=test unicodePwd")]
+    [InlineData(DirectoryFlavor.OpenLdap, "PasswordModify uid=jane.doe,OU=Staff,DC=example,DC=test self")]
+    public async Task Changing_a_password_proves_the_current_one_to_the_directory(DirectoryFlavor flavor, string expectedChange)
+    {
+        var server = LdapBroker.Sample(flavor);
+        var broker = LdapBroker.Create(server);
+
+        var wrong = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", "not-her-password", NewPassword));
+        var weak = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, "short"));
+        var changed = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword));
+
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
+        Assert.Equal(BrokerErrorCodes.PasswordRejected, weak.ErrorCode);
+        Assert.True(changed.Success, changed.ErrorMessage);
+        Assert.Equal(NewPassword, server[LdapBroker.Jane(server)].Password);
+        Assert.Contains(expectedChange, server.Changes);
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task Profile_changes_only_write_what_the_policy_lets_the_service_account_write(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?>
+        {
+            ["Profile:EditableAttributes:0"] = "mobile",
+            ["Profile:EditableAttributes:1"] = "otherMailbox",
+            ["Profile:BrokerWritableAttributes:0"] = "mobile",
+        });
+        var session = await broker.SignInAsync("jane.doe");
+
+        var mobile = await broker.SendAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { ["mobile"] = "+1 555 0100" }));
+        var email = await broker.SendAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { ["otherMailbox"] = "jane@personal.example" }));
+
+        Assert.True(mobile.Success, mobile.ErrorMessage);
+        Assert.Equal("+1 555 0100", server[LdapBroker.Jane(server)].Text("mobile"));
+        // Without a broker the user's own rights can't be used, so an attribute outside the allow-list isn't written at all.
+        Assert.False(email.Success);
+        Assert.Null(server[LdapBroker.Jane(server)].Text("otherMailbox"));
+        Assert.DoesNotContain(server.Changes, change => change.EndsWith("otherMailbox", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task Admins_only_change_accounts_in_the_admin_OUs(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:AdminOus:0"] = LdapBroker.Staff }, logs);
+        var admin = await broker.SignInAsync();
+        var jane = server.IdOf(LdapBroker.Jane(server)).ToString("D");
+        var ann = server.IdOf(LdapBroker.Ann(server)).ToString("D");
+
+        var outside = await broker.SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(admin, ann, NewPassword, MustChangeAtNextSignIn: false, Unlock: false));
+        var inside = await broker.SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(admin, jane, NewPassword, MustChangeAtNextSignIn: true, Unlock: false));
+
+        Assert.Equal(AdminErrorCodes.AccessDenied, outside.ErrorCode);
+        Assert.Equal(LdapBroker.Password, server[LdapBroker.Ann(server)].Password);
+        Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3207);
+        Assert.True(inside.Success, inside.ErrorMessage);
+        Assert.Equal(NewPassword, server[LdapBroker.Jane(server)].Password);
+        Assert.Equal(flavor == DirectoryFlavor.OpenLdap ? "TRUE" : "0", server[LdapBroker.Jane(server)].Text(flavor == DirectoryFlavor.OpenLdap ? "pwdReset" : "pwdLastSet"));
+    }
+
+    [Fact]
+    public async Task Without_admin_OUs_the_console_only_looks()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var broker = LdapBroker.Create(server);
+        var admin = await broker.SignInAsync();
+
+        var search = await broker.SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(admin, "doe"));
+        var disable = await broker.SendAsync(AdminOperations.SetEnabled, new AdminSetEnabledRequest(admin, server.IdOf(LdapBroker.Jane(server)).ToString("D"), false));
+
+        Assert.Equal(["jane.doe"], search.PayloadAs<AdminUserSearchResult>()!.Users.Select(user => user.SamAccountName));
+        Assert.Equal(AdminErrorCodes.AccessDenied, disable.ErrorCode);
+        Assert.Equal("512", server[LdapBroker.Jane(server)].Text("userAccountControl"));
+    }
+
+    [Fact]
+    public async Task OpenLDAP_disables_with_ppolicys_permanent_lock_and_enabling_never_clears_a_lockout()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:AdminOus:0"] = LdapBroker.Staff });
+        var admin = await broker.SignInAsync();
+        var jane = server.IdOf(LdapBroker.Jane(server)).ToString("D");
+
+        var disabled = await broker.SendAsync(AdminOperations.SetEnabled, new AdminSetEnabledRequest(admin, jane, false));
+        var lockedBySignIn = server[LdapBroker.Jane(server)].Text("pwdAccountLockedTime");
+        var enabled = await broker.SendAsync(AdminOperations.SetEnabled, new AdminSetEnabledRequest(admin, jane, true));
+        server[LdapBroker.Jane(server)].Set("pwdAccountLockedTime", "20261217110000Z");
+        var enabledAgain = await broker.SendAsync(AdminOperations.SetEnabled, new AdminSetEnabledRequest(admin, jane, true));
+
+        Assert.True(disabled.Success, disabled.ErrorMessage);
+        Assert.Equal(OpenLdapFilter.PermanentLock, lockedBySignIn);
+        Assert.True(enabled.Success, enabled.ErrorMessage);
+        Assert.True(enabledAgain.Success, enabledAgain.ErrorMessage);
+        Assert.Equal("20261217110000Z", server[LdapBroker.Jane(server)].Text("pwdAccountLockedTime"));
+        Assert.True(enabledAgain.PayloadAs<AdminUserDetails>()!.Summary.LockedOut);
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task Admins_and_protected_groups_count_as_protected_for_recovery(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        server.AddGroup("Family Admins", $"CN=Family Admins,{LdapBroker.Other}", 1301, LdapBroker.Jane(server));
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Family Admins" });
+        var ct = TestContext.Current.CancellationToken;
+
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+
+        Assert.Equal(1, josh!.AdminCount);
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Equal(0, ann!.AdminCount);
+        Assert.Contains(server.SidOf($"CN=Family Admins,{LdapBroker.Other}"), jane.GroupSids!);
+    }
+
+    [Fact]
+    public async Task A_protected_group_that_isnt_found_protects_everyone()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Famliy Admins" }, logs);
+
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, ann!.AdminCount);
+        Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3206);
+    }
+
+    [Fact]
+    public async Task Without_tokenGroups_rights_Active_Directory_groups_come_from_an_in_chain_search()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        server.TokenGroupsReadable = false;
+        server.AddGroup("Nested", $"CN=Nested,{LdapBroker.Other}", 1302, $"CN={LdapBroker.AdminGroup},{LdapBroker.Other}");
+        server[LdapBroker.Josh(server)].Set("primaryGroupID", "513");
+        var broker = LdapBroker.Create(server);
+        var admin = await broker.SignInAsync();
+
+        var capabilities = await broker.SendAsync(AdminOperations.Capabilities, admin);
+        var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", TestContext.Current.CancellationToken);
+
+        Assert.True(capabilities.PayloadAs<AdminCapabilities>()!.IsAdmin);
+        Assert.Contains(server.SidOf($"CN=Nested,{LdapBroker.Other}"), josh!.GroupSids!);
+        Assert.Contains($"{FakeLdapServer.DomainSid}-513", josh.GroupSids!);
+    }
+
+    [Fact]
+    public async Task Recovery_resets_OpenLDAP_passwords_with_the_password_modify_operation()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var jane = await broker.Directory.FindByLoginAsync("jane.doe", ct);
+
+        var weak = await broker.Directory.ResetPasswordAsync(jane!, "short", ct);
+        var reset = await broker.Directory.ResetPasswordAsync(jane!, NewPassword, ct);
+
+        Assert.Equal(Ship.Broker.Core.Recovery.PasswordResetOutcome.Rejected, weak);
+        Assert.Equal(Ship.Broker.Core.Recovery.PasswordResetOutcome.Reset, reset);
+        Assert.Contains($"PasswordModify {LdapBroker.Jane(server)} service", server.Changes);
+    }
+
+    [Fact]
+    public async Task OpenLDAP_people_search_leaves_out_disabled_people_and_excluded_groups()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.AddUser("old.timer", "Old Timer", $"uid=old.timer,{LdapBroker.Staff}", LdapBroker.Password, 1204, "old@example.test", disabled: true);
+        server.AddUser("svc-backup", "Backup Service", $"uid=svc-backup,{LdapBroker.Staff}", LdapBroker.Password, 1205, "backup@example.test");
+        server.AddGroup("Service Accounts", $"cn=Service Accounts,{LdapBroker.Other}", 1303);
+        server.AddGroup("Robots", $"cn=Robots,{LdapBroker.Other}", 1304, $"uid=svc-backup,{LdapBroker.Staff}");
+        server.AddUser("svc-daemon", "Daemon Service", $"uid=svc-daemon,{LdapBroker.Staff}", LdapBroker.Password, 1206, "daemon@example.test");
+        server.Add($"cn=Daemons,{LdapBroker.Other}", ("objectClass", ["top", "posixGroup"]), ("cn", ["Daemons"]), ("memberUid", ["svc-daemon"]));
+        // Nested two ways the memberOf overlay can't follow: a posixGroup by memberUid, and a groupOfNames inside.
+        server[$"cn=Service Accounts,{LdapBroker.Other}"].Set("member", $"cn=Robots,{LdapBroker.Other}", $"cn=Daemons,{LdapBroker.Other}");
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?>
+        {
+            ["People:Enabled"] = "true",
+            ["People:ExcludeGroups:0"] = "Service Accounts",
+        });
+        var session = await broker.SignInAsync("jane.doe");
+
+        var everyone = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "example"));
+        var byName = await broker.SendAsync(PeopleOperations.Search, new PeopleSearchRequest(session, "josh"));
+
+        Assert.True(everyone.Success, everyone.ErrorMessage);
+        Assert.Equal(["Ann Other", "Jane Doe", "Josh Lovelace"], everyone.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name).Order());
+        Assert.Equal(["Josh Lovelace"], byName.PayloadAs<PeopleSearchResult>()!.People.Select(person => person.Name));
+    }
+
+    [Fact]
+    public async Task An_OpenLDAP_entry_without_a_login_name_is_never_an_account()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Card,{LdapBroker.Staff}", ("objectClass", ["top", "person", "inetOrgPerson"]), ("cn", ["Card"]), ("sn", ["Card"]), ("mail", ["card@example.test"]));
+        server[$"cn=Card,{LdapBroker.Staff}"].Password = LdapBroker.Password;
+        var broker = LdapBroker.Create(server);
+        var admin = await broker.SignInAsync();
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("card@example.test", LdapBroker.Password, TestBroker.PortalSession));
+        var search = await broker.SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(admin, "example"));
+
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, signIn.ErrorCode);
+        Assert.True(search.Success, search.ErrorMessage);
+        Assert.DoesNotContain(search.PayloadAs<AdminUserSearchResult>()!.Users, user => user.DisplayName == "Card");
+    }
+
+    [Fact]
+    public async Task OpenLDAP_registration_creates_a_locked_inetOrgPerson_and_unlocks_it_with_its_password()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var names = new Ship.Core.Naming.GeneratedAccountNames("new.person", "new.person@example.test", "new.person@example.test", "New Person", "New Person");
+        var user = new Ship.Broker.Core.Registration.NewDirectoryUser(LdapBroker.Staff, names, "New", null, "Person", "new@personal.example", "+1 555 0101",
+            "1 Main St", "Springfield", "IL", "62701", Ship.Core.Registration.RegistrationForm.FindCountry("US")!, null);
+
+        var taken = await broker.Directory.IsNameTakenAsync(names, LdapBroker.Staff, ct);
+        var created = await broker.Directory.CreateDisabledUserAsync(user, ct);
+        var lockedAtFirst = server[user.DistinguishedName].Text("pwdAccountLockedTime");
+        var password = await broker.Directory.SetInitialPasswordAsync(user.DistinguishedName, NewPassword, ct);
+        await broker.Directory.EnableAsync(user.DistinguishedName, ct);
+        var entry = server[user.DistinguishedName];
+        var otherAttempt = await broker.Directory.DeleteIfCreatedAsync(user with { Marker = "SHIP self-registration someone else" }, ct);
+        var cleaned = await broker.Directory.DeleteIfCreatedAsync(user, ct);
+
+        Assert.False(taken);
+        Assert.True(created);
+        Assert.Equal(OpenLdapFilter.PermanentLock, lockedAtFirst);
+        Assert.Equal(Ship.Broker.Core.Registration.InitialPasswordOutcome.Set, password);
+        Assert.Equal("new.person", entry.Text("uid"));
+        Assert.Contains("inetOrgPerson", entry.Texts("objectClass"));
+        Assert.Null(entry.Text("pwdAccountLockedTime"));
+        Assert.False(otherAttempt);
+        Assert.True(cleaned);
+    }
+
+    [Fact]
+    public async Task Security_answers_are_written_by_the_service_account_only_on_the_users_own_entry()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var jane = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+        var josh = (await broker.Directory.FindByLoginAsync("josh.lovelace", ct))!;
+
+        var asUser = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", "answers", jane, WriteAs.User, ct);
+        var asBroker = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", "answers", jane, WriteAs.Broker, ct);
+        var adminOutsideOus = await broker.Directory.WriteResponsesAsync(jane, "pwmResponseSet", null, josh, WriteAs.User, ct);
+
+        Assert.Equal(DirectoryWriteOutcome.InsufficientRights, asUser);
+        Assert.Equal(DirectoryWriteOutcome.Written, asBroker);
+        Assert.Equal(DirectoryWriteOutcome.InsufficientRights, adminOutsideOus);
+        Assert.Equal("answers", server[LdapBroker.Jane(server)].Text("pwmResponseSet"));
+    }
+}
