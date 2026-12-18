@@ -59,6 +59,16 @@ public class PasswordStrengthTests
         Assert.DoesNotContain("w0rd", result.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Characters_past_the_examined_ones_add_no_strength()
+    {
+        var padded = PasswordStrength.Estimate("A1!" + new string('a', 120), referenceYear: 2026);
+        var examined = PasswordStrength.Estimate("A1!" + new string('a', PasswordStrength.MaxScoredLength - 3), referenceYear: 2026);
+
+        Assert.True(padded.Score < 3, $"scored {padded.Score}");
+        Assert.Equal(examined.Log10Guesses, padded.Log10Guesses);
+    }
+
     [Theory]
     [InlineData("C0nt0s0-rocks", "contoso", true)]
     [InlineData("I like WIDGET-pro", "widget pro", false)]

@@ -23,7 +23,11 @@ public sealed record PasswordStrengthResult(int Score, double Log10Guesses, stri
 /// </summary>
 public static class PasswordStrength
 {
-    /// <summary>Characters past this many count as random ones, which keeps the estimate quick for very long passwords.</summary>
+    /// <summary>
+    /// Only this many characters are examined, which keeps the estimate quick for very long passwords. The rest add nothing:
+    /// counting them as random would rate a short start followed by one character repeated as strong, and any password
+    /// whose first 100 characters aren't already strong is a pattern anyway.
+    /// </summary>
     public const int MaxScoredLength = 100;
 
     /// <summary>The labels for scores 0 to 4.</summary>
@@ -99,11 +103,6 @@ public static class PasswordStrength
         var scored = password.Length > MaxScoredLength ? password[..MaxScoredLength] : password;
         var inputs = BuildUserInputs(userInputs);
         var (log10, sequence) = MostGuessable(scored, inputs, year, depth: 0);
-        if (password.Length > scored.Length)
-        {
-            log10 += (password.Length - scored.Length) * Math.Log10(BruteforceCardinality);
-        }
-
         var score = Thresholds.Count(threshold => log10 >= threshold);
         var (warning, suggestion) = score >= 3 ? (null, null) : Feedback(sequence, password.Length);
         return new PasswordStrengthResult(score, log10, warning, suggestion);
