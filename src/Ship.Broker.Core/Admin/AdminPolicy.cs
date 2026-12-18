@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Ship.Core.Directory;
 using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Admin;
@@ -155,6 +156,22 @@ public sealed class AdminPolicy : IValidatableObject
     private static readonly string[] SecretFamilies = ["msLAPS-", "ms-Mcs-AdmPwd", "msFVE-", "msKds-", "msTPM-"];
 
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
+
+    /// <summary>
+    /// Whether <paramref name="configured"/> (an <see cref="Group"/> value) names this group: by sAMAccountName, or by DN compared
+    /// the way LDAP does (<see cref="LdapDn.AreEqual"/>, so <c>CN=Ops\2C East</c> and <c>CN=Ops\, East</c> are the same group).
+    /// </summary>
+    public static bool Names(string? configured, string? samAccountName, string distinguishedName)
+    {
+        ArgumentNullException.ThrowIfNull(distinguishedName);
+        var name = configured?.Trim();
+        return !string.IsNullOrEmpty(name) &&
+               (string.Equals(name, samAccountName, StringComparison.OrdinalIgnoreCase) ||
+                (name.Contains('=', StringComparison.Ordinal) && LdapDn.AreEqual(name, distinguishedName)));
+    }
+
+    /// <summary>Whether this policy's admin group is the one with this sAMAccountName or DN.</summary>
+    public bool IsAdminGroup(string? samAccountName, string distinguishedName) => Names(Group, samAccountName, distinguishedName);
 
     public IReadOnlySet<string> ReadOnly => ToSet(ReadOnlyAttributes);
 

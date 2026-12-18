@@ -130,13 +130,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         return BrokerResponse.Ok(request.Id, new AdminMembershipChangeResult(outcomes));
     }
 
-    private bool IsAdminGroup(AdminObjectState group)
-    {
-        var configured = actions.Gate.Policy.Group?.Trim();
-        return !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
-    }
+    private bool IsAdminGroup(AdminObjectState group) => actions.Gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
 
     private static List<AdminTarget>? Parse(IReadOnlyList<string> values)
     {

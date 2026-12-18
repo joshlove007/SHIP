@@ -173,8 +173,6 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
             return entry;
         }
 
-        private static bool IsAdminGroup(AdminEntry group, string configured) =>
-            string.Equals(configured, group.Text("sAMAccountName"), StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(configured, group.DistinguishedName, StringComparison.OrdinalIgnoreCase);
+        private static bool IsAdminGroup(AdminEntry group, string configured) => AdminPolicy.Names(configured, group.Text("sAMAccountName"), group.DistinguishedName);
     }
 }

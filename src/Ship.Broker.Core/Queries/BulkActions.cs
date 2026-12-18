@@ -461,13 +461,7 @@ internal sealed partial class BulkActions(
         _ => "this kind of object",
     };
 
-    private bool IsAdminGroup(AdminObjectState group)
-    {
-        var configured = gate.Policy.Group?.Trim();
-        return !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
-    }
+    private bool IsAdminGroup(AdminObjectState group) => gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
 
     private static bool IsPrimaryGroup(AdminObjectState group, string? memberSid, long? primaryGroupId) =>
         group.Details.Sid is { } groupSid && memberSid is not null && primaryGroupId is { } rid &&

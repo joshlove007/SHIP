@@ -120,13 +120,7 @@ public sealed partial class AdminAttributeChangeOperation(
     /// <summary>What Admin:Group or the token depends on, never changed on the admin group here.</summary>
     private static readonly HashSet<string> AdminGroupAttributes = new(StringComparer.OrdinalIgnoreCase) { "sAMAccountName", "groupType" };
 
-    private bool IsAdminGroup(AdminObjectState group)
-    {
-        var configured = actions.Gate.Policy.Group?.Trim();
-        return !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
-    }
+    private bool IsAdminGroup(AdminObjectState group) => actions.Gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
 
     /// <summary>The shape of a list of edits from the portal: bounded, one edit per attribute, attribute names that look like LDAP names, no NULs.</summary>
     internal static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)

@@ -394,6 +394,21 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task An_admin_group_named_by_a_differently_escaped_dn_is_still_found_on_the_route()
+    {
+        // The policy writes the comma as \2C; the directory returns it as \,.
+        const string configured = "CN=Ops\\2C East,OU=Groups," + FakeDirectory.DomainDn;
+        _policy["Admin:Group"] = configured;
+        _directory.GroupMembers[configured] = [FakeDirectory.Josh.Sid];
+        _directory.AddGroup(4979, "Ops\\, East", FakeDirectory.JoshAsTarget.DistinguishedName);
+        var session = await SignInAsync();
+
+        var leaveStaff = await MembershipAsync(session, FakeDirectory.StaffGroupId, FakeDirectory.JoshAsTarget.Summary.Id, add: false);
+
+        Assert.True(leaveStaff.Success, leaveStaff.ErrorMessage);
+    }
+
+    [Fact]
     public async Task A_route_into_the_admin_group_that_cant_be_read_refuses_removing_a_group()
     {
         _policy["Admin:HiddenAttributes:0"] = "memberOf";
