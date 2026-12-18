@@ -166,6 +166,14 @@ public class PasswordTests
     }
 
     [Fact]
+    public void The_portal_password_check_never_prints_the_passwords()
+    {
+        var check = new Ship.Portal.Components.Common.PasswordCheck(null, "Secret-1!", Confirm: "Secret-2!");
+
+        Assert.DoesNotContain("Secret", check.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Sign_in_requests_never_print_the_password()
     {
         Assert.DoesNotContain("Secret!", new PasswordSignInRequest("josh", "Secret!", PortalSession).ToString(), StringComparison.Ordinal);

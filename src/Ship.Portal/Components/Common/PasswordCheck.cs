@@ -53,6 +53,10 @@ public sealed record PasswordCheck(
         }
     }
 
+    /// <summary>Never prints the password or its confirmation.</summary>
+    public override string ToString() =>
+        $"{nameof(PasswordCheck)} {{ AccountName = {AccountName}, ForSomeoneElse = {ForSomeoneElse}, AllMet = {AllMet} }}";
+
     /// <summary>True once the policy is known, a password is entered and every rule is met.</summary>
     public bool AllMet => Policy is not null && !string.IsNullOrEmpty(Password) && PasswordRules.AllMet(Rules);
 }
