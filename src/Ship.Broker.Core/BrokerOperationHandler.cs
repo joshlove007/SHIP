@@ -39,6 +39,8 @@ public sealed partial class BrokerOperationHandler(
             BrokerOperations.Ping => Task.FromResult(BrokerResponse.Ok(request.Id, new PingResult(timeProvider.GetUtcNow()))),
             BrokerOperations.SignInWithPassword => SignInWithPasswordAsync(request, cancellationToken),
             BrokerOperations.GetMyProfile => GetMyProfileAsync(request, cancellationToken),
+            BrokerOperations.GetPasswordPolicy => GetPasswordPolicyAsync(request, cancellationToken),
+            BrokerOperations.ChangePassword => ChangePasswordAsync(request, cancellationToken),
             _ => Task.FromResult(BrokerResponse.Fail(request.Id, BrokerErrorCodes.UnknownOperation, $"This broker doesn't support '{request.Operation}'. Update the broker.")),
         };
     }
@@ -106,6 +108,60 @@ public sealed partial class BrokerOperationHandler(
         return BrokerResponse.Ok(request.Id, await directory.ReadProfileAsUserAsync(account, cancellationToken));
     }
 
+    private async Task<BrokerResponse> GetPasswordPolicyAsync(BrokerRequest request, CancellationToken cancellationToken) =>
+        BrokerResponse.Ok(request.Id, await directory.GetPasswordPolicyAsync(cancellationToken));
+
+    /// <summary>
+    /// Changing a password needs the current one, so it is treated like a sign-in attempt: same throttle, same generic
+    /// answer and timing floor for a wrong current password, unknown or disallowed account.
+    /// </summary>
+    private async Task<BrokerResponse> ChangePasswordAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!TryRead<PasswordChangeRequest>(request, out var input) ||
+            LoginName.Normalize(input.Username) is not { } login ||
+            string.IsNullOrEmpty(input.CurrentPassword) || input.CurrentPassword.Length > MaxPasswordLength ||
+            string.IsNullOrEmpty(input.NewPassword) || input.NewPassword.Length > MaxPasswordLength)
+        {
+            return InvalidRequest(request);
+        }
+
+        var started = timeProvider.GetTimestamp();
+        var account = await directory.FindByLoginAsync(login, cancellationToken);
+        if (account is not null && !throttle.TryReserveAttempt(account.Sid))
+        {
+            LogThrottled(logger, login);
+            return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
+        }
+
+        if (account is null || !AccountPolicy.CanSignIn(account))
+        {
+            LogPasswordChangeRefused(logger, login, account is null ? "no such user" : "account may not use SHIP");
+            return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
+        }
+
+        switch (await directory.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword, cancellationToken))
+        {
+            case PasswordChangeOutcome.Changed:
+                throttle.Reset(account.Sid);
+                LogPasswordChanged(logger, account.SamAccountName);
+                return BrokerResponse.Ok(request.Id, new PasswordChangeResult(account.ToSummary()));
+
+            case PasswordChangeOutcome.Rejected:
+                throttle.Reset(account.Sid);
+                LogPasswordChangeRefused(logger, account.SamAccountName, "new password breaks a domain rule");
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordRejected,
+                    "The new password doesn't meet the domain's rules. It may be too short or too simple, match a recent password, or your password may have been changed too recently.");
+
+            case PasswordChangeOutcome.Denied:
+                LogPasswordChangeRefused(logger, account.SamAccountName, "the directory doesn't allow this account to change its password");
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Denied, "This account isn't allowed to change its own password. Ask an administrator.");
+
+            default:
+                LogPasswordChangeRefused(logger, account.SamAccountName, "wrong current password or account unavailable");
+                return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
+        }
+    }
+
     /// <summary>The account behind a valid ticket, looked up again so a since-disabled account loses access at once.</summary>
     private async Task<DirectoryAccount?> ResolveSessionAsync(SessionRequest input, CancellationToken cancellationToken)
     {
@@ -160,6 +216,12 @@ public sealed partial class BrokerOperationHandler(
 
     [LoggerMessage(EventId = 1002, Level = LogLevel.Warning, Message = "Sign-in refused for '{Login}': {Reason}.")]
     private static partial void LogSignInRefused(ILogger logger, string login, string reason);
+
+    [LoggerMessage(EventId = 1005, Level = LogLevel.Information, Message = "Password changed by {Account}.")]
+    private static partial void LogPasswordChanged(ILogger logger, string account);
+
+    [LoggerMessage(EventId = 1006, Level = LogLevel.Warning, Message = "Password change refused for '{Login}': {Reason}.")]
+    private static partial void LogPasswordChangeRefused(ILogger logger, string login, string reason);
 
     [LoggerMessage(EventId = 1003, Level = LogLevel.Warning, Message = "Sign-in throttled for '{Login}' after repeated attempts.")]
     private static partial void LogThrottled(ILogger logger, string login);

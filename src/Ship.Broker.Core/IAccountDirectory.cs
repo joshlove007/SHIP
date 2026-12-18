@@ -14,6 +14,16 @@ public sealed record DirectoryAccount(
     public AccountSummary ToSummary() => new(Sid, SamAccountName, UserPrincipalName, DisplayName);
 }
 
+public enum PasswordChangeOutcome
+{
+    Changed,
+    WrongCurrentPassword,
+    /// <summary>The current password was right but the new one breaks a rule (length, complexity, history, minimum age).</summary>
+    Rejected,
+    /// <summary>The account may not change its password (for example "user cannot change password").</summary>
+    Denied,
+}
+
 public enum PasswordCheck
 {
     Invalid,
@@ -33,4 +43,9 @@ public interface IAccountDirectory
 
     /// <summary>Reads the account's own entry while acting as that user, so the directory's permissions apply.</summary>
     Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken);
+
+    /// <summary>Changes a password the way a user does at Ctrl+Alt+Del: it needs the current one, and the domain's rules apply.</summary>
+    Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken);
+
+    Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken);
 }

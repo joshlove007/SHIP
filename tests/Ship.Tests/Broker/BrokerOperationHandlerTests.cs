@@ -188,4 +188,64 @@ public class BrokerOperationHandlerTests
     {
         Assert.DoesNotContain("Secret!", new PasswordSignInRequest("josh", "Secret!", PortalSession).ToString(), StringComparison.Ordinal);
     }
+
+    private Task<BrokerResponse> ChangeAsync(string username, string current, string next) =>
+        SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, current, next));
+
+    [Fact]
+    public async Task Changing_a_password_needs_the_current_one_and_then_the_new_one_signs_in()
+    {
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("josh.lovelace", "wrong", "Brand-New-Pass-1")).ErrorCode);
+
+        var changed = await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1");
+
+        Assert.True(changed.Success, changed.ErrorMessage);
+        Assert.Equal(FakeDirectory.Josh.Sid, changed.PayloadAs<PasswordChangeResult>()!.Account.Sid);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await SignInAsync("josh.lovelace", FakeDirectory.Password)).ErrorCode);
+        Assert.True((await SignInAsync("josh.lovelace", "Brand-New-Pass-1")).Success);
+    }
+
+    [Fact]
+    public async Task An_expired_password_can_be_changed_with_the_current_one()
+    {
+        Assert.True((await ChangeAsync("old.timer", FakeDirectory.Password, "Brand-New-Pass-1")).Success);
+    }
+
+    [Fact]
+    public async Task A_new_password_that_breaks_the_rules_is_reported_as_rejected()
+    {
+        var response = await ChangeAsync("josh.lovelace", FakeDirectory.Password, "short");
+
+        Assert.Equal(BrokerErrorCodes.PasswordRejected, response.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Password_changes_share_the_sign_in_throttle_and_refuse_built_in_accounts()
+    {
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("Administrator", FakeDirectory.Password, "Brand-New-Pass-1")).ErrorCode);
+        Assert.Equal(0, _directory.PasswordChecks);
+
+        for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
+        {
+            await SignInAsync("josh.lovelace", "wrong");
+        }
+
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, (await ChangeAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Pass-1")).ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_password_policy_is_available_without_signing_in()
+    {
+        var response = await SendAsync(BrokerOperations.GetPasswordPolicy, null);
+
+        Assert.Equal(FakeDirectory.Policy, response.PayloadAs<PasswordPolicy>());
+    }
+
+    [Fact]
+    public void Password_change_requests_never_print_passwords()
+    {
+        var text = new PasswordChangeRequest("josh", "Old-Secret!", "New-Secret!").ToString();
+
+        Assert.DoesNotContain("Secret", text, StringComparison.Ordinal);
+    }
 }

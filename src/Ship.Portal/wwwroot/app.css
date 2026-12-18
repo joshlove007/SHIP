@@ -232,3 +232,33 @@ h1:focus {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* Change password */
+.ship-narrow {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.ship-checklist {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: .4rem;
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-checklist li {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.ship-checklist li.met {
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-auth-link + .ship-auth-link {
+  margin-left: 1rem;
+}

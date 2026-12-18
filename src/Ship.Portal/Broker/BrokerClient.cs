@@ -23,7 +23,13 @@ internal sealed class BrokerClient(BrokerHub hub)
     public Task<BrokerResult<UserProfile>> GetMyProfileAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         CallAsync<UserProfile>(BrokerOperations.GetMyProfile, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    private async Task<BrokerResult<T>> CallAsync<T>(string operation, object payload, CancellationToken cancellationToken)
+    public Task<BrokerResult<PasswordPolicy>> GetPasswordPolicyAsync(CancellationToken cancellationToken) =>
+        CallAsync<PasswordPolicy>(BrokerOperations.GetPasswordPolicy, null, cancellationToken);
+
+    public Task<BrokerResult<PasswordChangeResult>> ChangePasswordAsync(string username, string currentPassword, string newPassword, CancellationToken cancellationToken) =>
+        CallAsync<PasswordChangeResult>(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken);
+
+    private async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken)
         where T : class
     {
         try

@@ -10,7 +10,14 @@
         <h1>Sign in</h1>
         <p class="ship-auth-muted">Use your network account, for example <em>jane.doe</em> or <em>jane.doe@example.com</em>.</p>
 
-        @if (Message is not null)
+        @if (Error == BrokerErrorCodes.PasswordChangeRequired)
+        {
+            <div class="ship-auth-alert ship-auth-alert-info" role="alert">
+                Your password has expired and must be changed before you can sign in.
+                <a href="/password?user=@Uri.EscapeDataString(User ?? string.Empty)">Change it now</a>
+            </div>
+        }
+        else if (Message is not null)
         {
             <div class="ship-auth-alert" role="alert">@Message</div>
         }
@@ -34,6 +41,7 @@
             <button type="submit">Sign in</button>
         </form>
 
+        <a class="ship-auth-link" href="/password">Change password</a>
         <a class="ship-auth-link" href="/">Back to start</a>
     </div>
 </div>
@@ -41,6 +49,9 @@
 @code {
     [SupplyParameterFromQuery(Name = "error")]
     public string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "user")]
+    public string? User { get; set; }
 
     [SupplyParameterFromQuery(Name = "returnUrl")]
     public string? ReturnUrlQuery { get; set; }
@@ -51,7 +62,6 @@
     {
         null or "" => null,
         BrokerErrorCodes.InvalidCredentials => "That username and password didn't work. Check them and try again.",
-        BrokerErrorCodes.PasswordChangeRequired => "Your password has expired and must be changed before you can sign in. Changing it here is coming soon; for now, change it when signing in to a domain computer.",
         BrokerErrorCodes.Throttled => "Too many attempts. Wait a few minutes and try again.",
         BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
         BrokerErrorCodes.InvalidSession => "Your session has ended. Please sign in again.",

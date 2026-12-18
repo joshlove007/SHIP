@@ -4,4 +4,8 @@
     <RootNamespace>Ship.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Ship.Channel\Ship.Channel.csproj" />
+  </ItemGroup>
+
 </Project>

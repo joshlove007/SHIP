@@ -40,3 +40,17 @@ public sealed record UserProfile(
     bool PasswordNeverExpires,
     bool PasswordMustChange,
     string? PhotoDataUrl);
+
+/// <summary>The domain's password rules, as configured in the Default Domain Policy.</summary>
+public sealed record PasswordPolicy(int MinimumLength, bool ComplexityRequired, int HistoryLength, TimeSpan MinimumAge, TimeSpan? MaximumAge);
+
+/// <summary>
+/// Payload of <see cref="BrokerOperations.ChangePassword"/>. Works for signed-in users and for expired passwords alike,
+/// because the current password is the proof either way.
+/// </summary>
+public sealed record PasswordChangeRequest(string Username, string CurrentPassword, string NewPassword)
+{
+    public override string ToString() => $"{nameof(PasswordChangeRequest)} {{ Username = {Username} }}";
+}
+
+public sealed record PasswordChangeResult(AccountSummary Account);

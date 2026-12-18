@@ -176,7 +176,15 @@ internal static class ShipAuthentication
         var result = await broker.SignInWithPasswordAsync(username, password, portalSessionId, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
-            return Results.LocalRedirect(SignInPage(result.ErrorCode, target));
+            // The broker only says "must change" after the current password checked out, so offering the change page
+            // with the username filled in reveals nothing new.
+            var page = SignInPage(result.ErrorCode, target);
+            if (result.ErrorCode == BrokerErrorCodes.PasswordChangeRequired)
+            {
+                page += $"&user={Uri.EscapeDataString(username.Trim())}";
+            }
+
+            return Results.LocalRedirect(page);
         }
 
         var identity = new ClaimsIdentity(

@@ -54,10 +54,36 @@ internal sealed class FakeDirectory : IAccountDirectory
             await Task.Delay(CheckDelay, cancellationToken);
         }
 
-        return password != Password || !account.IsEnabled ? PasswordCheck.Invalid
-            : account.Sid == Expired.Sid ? PasswordCheck.ChangeRequired
+        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
+        return password != expected || !account.IsEnabled ? PasswordCheck.Invalid
+            : account.Sid == Expired.Sid && changed is null ? PasswordCheck.ChangeRequired
             : PasswordCheck.Valid;
     }
+
+    public static readonly PasswordPolicy Policy = new(10, true, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(90));
+
+    /// <summary>The password each account has after a successful change (accounts not listed use <see cref="Password"/>).</summary>
+    public Dictionary<string, string> ChangedPasswords { get; } = new(StringComparer.Ordinal);
+
+    public Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _passwordChecks);
+        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
+        if (currentPassword != expected || !account.IsEnabled)
+        {
+            return Task.FromResult(PasswordChangeOutcome.WrongCurrentPassword);
+        }
+
+        if (newPassword.Length < Policy.MinimumLength || newPassword == currentPassword)
+        {
+            return Task.FromResult(PasswordChangeOutcome.Rejected);
+        }
+
+        ChangedPasswords[account.Sid] = newPassword;
+        return Task.FromResult(PasswordChangeOutcome.Changed);
+    }
+
+    public Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken) => Task.FromResult(Policy);
 
     public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
         Task.FromResult(new UserProfile(

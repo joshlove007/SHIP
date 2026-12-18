@@ -76,6 +76,12 @@ public static class BrokerOperations
 
     /// <summary><see cref="SessionRequest"/> → <see cref="UserProfile"/>, read as the signed-in user.</summary>
     public const string GetMyProfile = "user.me";
+
+    /// <summary>No payload → <see cref="PasswordPolicy"/>.</summary>
+    public const string GetPasswordPolicy = "password.policy";
+
+    /// <summary><see cref="PasswordChangeRequest"/> → <see cref="PasswordChangeResult"/>.</summary>
+    public const string ChangePassword = "password.change";
 }
 
 public sealed record PingResult(DateTimeOffset BrokerTime);
@@ -96,6 +102,12 @@ public static class BrokerErrorCodes
     public const string PasswordChangeRequired = "password_change_required";
 
     public const string Throttled = "throttled";
+
+    /// <summary>The current password was right, but the new one breaks a domain rule (length, complexity, history, minimum age).</summary>
+    public const string PasswordRejected = "password_rejected";
+
+    /// <summary>The directory doesn't allow this account to change its password.</summary>
+    public const string Denied = "denied";
 
     /// <summary>The session ticket is missing, forged, expired or belongs to another portal session.</summary>
     public const string InvalidSession = "invalid_session";

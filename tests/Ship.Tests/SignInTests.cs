@@ -258,4 +258,22 @@ public class SignInTests
         Assert.Equal("image/png", photo.Content.Headers.ContentType?.MediaType);
         Assert.Equal(40_000, (await photo.Content.ReadAsByteArrayAsync(ct)).Length);
     }
+
+    [Fact]
+    public async Task An_expired_password_at_sign_in_leads_to_the_change_page_with_the_username_filled_in()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "old.timer", FakeDirectory.Password);
+        var location = signIn.Headers.Location?.OriginalString;
+        var signInPage = await browser.GetStringAsync(new Uri(location!, UriKind.Relative), ct);
+        var changePage = await browser.GetStringAsync(new Uri("/password?user=old.timer", UriKind.Relative), ct);
+
+        Assert.Equal("/signin?error=password_change_required&user=old.timer", location);
+        Assert.Contains("href=\"/password?user=old.timer\"", signInPage, StringComparison.Ordinal);
+        Assert.Contains("Current password", changePage, StringComparison.Ordinal);
+        Assert.Contains("Not one of your last 24 passwords", changePage, StringComparison.Ordinal);
+    }
 }
