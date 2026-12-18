@@ -563,6 +563,54 @@ public class DirectLdapTests
         Assert.False(byDefault!.PasswordExpired);
     }
 
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task Password_expiry_reminders_find_passwords_expiring_in_the_OUs_with_their_addresses(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        var now = TestBroker.Clock().GetUtcNow();
+        var jane = server[LdapBroker.Jane(server)];
+        var josh = server[LdapBroker.Josh(server)];
+        var ann = server[LdapBroker.Ann(server)];
+        if (server.IsAd)
+        {
+            // msDS-UserPasswordExpiryTimeComputed, so fine-grained policies count.
+            jane.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(2).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            jane.Set("otherMailbox", "jane@personal.example");
+            josh.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(30).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            ann.Set("msDS-UserPasswordExpiryTimeComputed", now.AddDays(1).ToFileTime().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            // ppolicy: three-day passwords; Josh's was never changed under it (no pwdChangedTime), which never expires.
+            server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["259200"]));
+            foreach (var entry in new[] { jane, josh, ann })
+            {
+                entry.Set("pwdPolicySubentry", $"cn=Strict,{LdapBroker.Other}");
+            }
+
+            jane.Set("pwdChangedTime", "20261216120000Z");
+            josh.Set("pwdChangedTime");
+            ann.Set("pwdChangedTime", "20261216120000Z");
+        }
+
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var scan = await broker.Directory.FindPasswordExpiriesAsync(
+            new Ship.Broker.Core.Notifications.ExpirySearch([LdapBroker.Staff], now.AddDays(7), WithGroups: true, MaxScanned: 100), ct);
+        var contact = await broker.Directory.FindContactAsync((await broker.Directory.FindByLoginAsync("jane.doe", ct))!.Sid, ct);
+
+        var found = Assert.Single(scan.Accounts);
+        Assert.Equal("jane.doe", found.Account.SamAccountName);
+        Assert.Equal(server.IsAd ? now.AddDays(2) : new DateTimeOffset(2026, 12, 19, 12, 0, 0, TimeSpan.Zero), found.PasswordExpires);
+        Assert.False(found.SmartcardRequired);
+        Assert.NotNull(found.GroupSids);
+        Assert.Equal((server.IsAd ? "jane@personal.example" : null, "jane@example.test"), (found.RecoveryEmail, found.Mail));
+        Assert.Equal("jane@example.test", contact?.Mail);
+        Assert.Equal(2, scan.Scanned);
+    }
+
     [Fact]
     public async Task OpenLDAP_expiry_and_validity_that_cant_be_read_refuse_Microsoft_sign_in()
     {

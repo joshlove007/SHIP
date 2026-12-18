@@ -10,6 +10,7 @@ using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.PasswordPolicies;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
@@ -68,6 +69,7 @@ public static class DirectLdapServices
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<INotificationDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();
         return services;
 

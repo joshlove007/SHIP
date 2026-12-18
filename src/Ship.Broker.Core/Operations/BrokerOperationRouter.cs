@@ -26,6 +26,12 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Refused for every operation alike, before anything else: the address only ever ends up in a notice, as text.
+        if (!BrokerRequests.IsValidClientAddress(request.ClientAddress))
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
         // A request without an operation name (it can arrive as JSON null) is just another unknown operation.
         if (request.Operation is null || !_operations.TryGetValue(request.Operation, out var operation))
         {

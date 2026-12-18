@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
@@ -13,7 +14,7 @@ namespace Ship.Broker.Core.Passwords;
 /// bind, so only someone who knows it learns what the rules say about the new one, and no extra bind is spent.
 /// </summary>
 public sealed partial class ChangePasswordOperation(
-    CredentialGate gate, IAccountDirectory directory, PasswordQualityChecker quality, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
+    CredentialGate gate, IAccountDirectory directory, PasswordQualityChecker quality, SecurityNotices notices, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
 {
     public string Name => BrokerOperations.ChangePassword;
 
@@ -62,6 +63,7 @@ public sealed partial class ChangePasswordOperation(
             case PasswordChangeOutcome.Changed:
                 gate.Succeeded(account);
                 LogPasswordChanged(logger, account.SamAccountName);
+                notices.ByOwner(SecurityEvent.PasswordChanged, account, request);
                 return BrokerResponse.Ok(request.Id, new PasswordChangeResult(account.ToSummary()));
 
             case PasswordChangeOutcome.Rejected:

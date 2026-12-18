@@ -85,14 +85,16 @@ PWM parity:
 - [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
       repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
 - [ ] B19 Recovery method matrix and unlock-only path (M)
-- [ ] B13 Password and account expiry reminder emails (M)
+- [~] B13 Password expiry reminder emails (M): daily and from Settings, per OU and group, once per threshold per password,
+      fine-grained policies counted, preview in Settings, editable templates (account expiry reminders are a follow-up)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
 
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
 - [~] C14 Helpdesk roles, basics: the Helpdesk section in Settings (groups, scope OUs, allowed actions, checks per action)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
-- [ ] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M)
+- [~] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M): sent in the
+      background with the IP address, a switch for each in Settings, a new browser told apart with a cookie
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
 - [ ] C15 Self-service groups: join/leave open groups, owners manage members (M)
 - [ ] C20 Joiner/mover/leaver wizards (M)
@@ -193,6 +195,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       a user that comes back with its groups, password and enabled state, of an OU and then a user in it, into another OU,
       with a new name after EntryAlreadyExists, a duplicate sAMAccountName or UPN, a restore without Reanimate Tombstones
       (event 7452), and a recycled object
+- [ ] Notifications: msDS-UserPasswordExpiryTimeComputed read in a paged subtree search under each ReminderOus (with a
+      fine-grained policy on some users), tokenGroups for ReminderGroups, reminders.json written in the data folder with its
+      owner and surviving a service restart (no second run that day), the daily run at ReminderTime in the DC's time zone,
+      Send reminders now and Preview reminders from Settings, retries when the mail server is down; security notices for a
+      password change, an admin unlock (single and bulk), an authenticator reset by an admin, a changed mobile phone, and a
+      sign-in from a new browser behind the reverse proxy (the IP address is the client's, not the proxy's)
 - [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
       msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without

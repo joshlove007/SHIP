@@ -53,6 +53,7 @@ Ship.Broker.Core/
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
   Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
+  Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -79,6 +80,13 @@ A feature folder holds everything that belongs to the feature and nothing else:
   empty list (a null value leaves the setting out).
 - **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
+- **Security notices:** after a change an account's owner should hear about has succeeded, call `SecurityNotices.ByOwner`
+  (with the request, so the notice can say which IP address it came from) or `ByAdmin` with a `SecurityEvent`, and add a
+  switch for it to `NotificationsPolicy`. It only queues the notice; `NotificationWorker` (run by the host in the
+  background) looks up the addresses and sends it, so a notice can never slow down or fail the change. Portal clients pass
+  the browser's address (`ClientAddress.Value`) with `BrokerClient.CallAsync(..., clientAddress:)` for such requests; it
+  travels as `BrokerRequest.ClientAddress`, which the broker refuses unless it's an IP address and only ever puts in a notice.
+  Tests that check what was sent start the worker themselves (`built:` in `TestBroker.Create`).
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
 - **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
@@ -135,7 +143,7 @@ recorded as something done to the object.
 | 3000s | Service |
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
-| 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
+| 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |

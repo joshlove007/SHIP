@@ -203,7 +203,10 @@ internal static class ShipAuthentication
         return await SecondFactorSignIn.FinishAsync(context, signIn, portalSessionId, target);
     }
 
-    /// <summary>Keeps the broker's ticket in the session cookie and starts tracking the session, however the user signed in.</summary>
+    /// <summary>
+    /// Keeps the broker's ticket in the session cookie and starts tracking the session, however the user signed in, and lets
+    /// the broker know when this browser is new for the account (<see cref="KnownBrowser"/>).
+    /// </summary>
     internal static async Task CompleteSignInAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId)
     {
         var identity = new ClaimsIdentity(
@@ -219,6 +222,7 @@ internal static class ShipAuthentication
             CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
         context.RequestServices.GetRequiredService<SessionActivity>().Start(portalSessionId);
+        await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
     }
 
     /// <summary>A new, unguessable id for the browser session a sign-in will create.</summary>
