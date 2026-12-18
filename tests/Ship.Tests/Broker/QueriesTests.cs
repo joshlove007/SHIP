@@ -475,6 +475,19 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_move_onto_a_name_already_there_says_so()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann], container: FakeDirectory.GroupsOuId);
+        _directory.NextLifecycleOutcome = AdminChangeOutcome.NameTaken;
+
+        var outcome = Assert.Single((await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!.Items);
+
+        Assert.Equal((AdminBulkOutcomeState.Failed, AdminLifecycleErrorCodes.NameTaken), (outcome.State, outcome.ErrorCode));
+        Assert.Contains("same name", outcome.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Bulk_attribute_changes_only_set_allowed_attributes_and_never_log_values()
     {
         var session = await SignInAsync();

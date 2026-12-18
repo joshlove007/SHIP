@@ -489,8 +489,8 @@ internal sealed partial class BulkActions(
     {
         AdminChangeOutcome.NotFound => (AdminErrorCodes.NotFound, "It doesn't exist anymore, or you can't see it.", "the object disappeared"),
         AdminChangeOutcome.AccessDenied => (AdminErrorCodes.AccessDenied, "Active Directory says you don't have permission to do that.", "Active Directory denied access"),
-        AdminChangeOutcome.Conflict when action == AdminBulkAction.Move =>
-            (AdminErrorCodes.ChangedMeanwhile, "Something with the same name is already there.", "an object with the same name is already in the destination"),
+        AdminChangeOutcome.NameTaken when action == AdminBulkAction.Move =>
+            (AdminLifecycleErrorCodes.NameTaken, "Something with the same name is already there.", "an object with the same name is already in the destination"),
         AdminChangeOutcome.Conflict => (AdminErrorCodes.ChangedMeanwhile, "It kept changing while SHIP was changing it. Preview again.", "the object changed meanwhile"),
         AdminChangeOutcome.ValueRejected => (AdminErrorCodes.ValueRejected, "Active Directory refused the change.", "Active Directory refused the change"),
         _ => (BrokerErrorCodes.BrokerError, "The directory couldn't make the change. The broker's event log has the details.", "the directory reported an error"),
