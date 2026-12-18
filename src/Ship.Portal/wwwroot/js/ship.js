@@ -83,3 +83,46 @@ if (document.readyState === 'loading') {
 } else {
   hideMissingPhotos();
 }
+// A revealed secret (a LAPS password, a BitLocker recovery key) is marked with data-ship-secret-for (milliseconds) and
+// data-ship-secret-mask. The server drops it after that time, but only while the page is still connected to it, so the
+// browser removes it from the page too: after that time, and at once when the page is hidden or left. The element's
+// content is replaced by the mask; the server renders a new element for the next secret it shows.
+const hideSecret = (element) => {
+  if (element.dataset.shipSecretGone) {
+    return;
+  }
+
+  element.dataset.shipSecretGone = 'true';
+  element.replaceChildren(document.createTextNode(element.dataset.shipSecretMask || ''));
+  element.classList.add('masked');
+};
+const timeSecret = (element) => {
+  if (element.dataset.shipSecretTimed) {
+    return;
+  }
+
+  element.dataset.shipSecretTimed = 'true';
+  setTimeout(() => hideSecret(element), Number(element.dataset.shipSecretFor) || 30000);
+};
+const timeSecretsIn = (root) => {
+  if (root.matches && root.matches('[data-ship-secret-for]')) {
+    timeSecret(root);
+  }
+
+  if (root.querySelectorAll) {
+    root.querySelectorAll('[data-ship-secret-for]').forEach(timeSecret);
+  }
+};
+const hideAllSecrets = () => document.querySelectorAll('[data-ship-secret-for]').forEach(hideSecret);
+new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => {
+  if (node.nodeType === 1) {
+    timeSecretsIn(node);
+  }
+}))).observe(document.documentElement, { childList: true, subtree: true });
+timeSecretsIn(document);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    hideAllSecrets();
+  }
+});
+window.addEventListener('pagehide', hideAllSecrets);

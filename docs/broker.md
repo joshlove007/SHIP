@@ -920,7 +920,9 @@ Besides users, the console has:
   the DC as the admin (DPAPI-NG, `NCryptUnprotectSecret` under S4U), so Windows only decrypts it for an authorized
   decryptor in the LAPS policy; otherwise SHIP shows the clear-text `msLAPS-Password`, otherwise legacy `ms-Mcs-AdmPwd`.
   When Windows won't decrypt it, the page says so and names `Get-LapsADPassword -Identity <computer> -AsPlainText`. The
-  portal shows it masked until asked, with a copy button, drops it after 30 seconds and never stores it; each reveal is
+  portal shows it masked until asked, with a copy button, drops it after 30 seconds and never stores it (the browser
+  also removes it from the page after 30 seconds, and at once when the tab is hidden or left, even if its connection to
+  the portal is gone; BitLocker recovery passwords work the same way); each reveal is
   event 7300 (who, which computer, which kind of LAPS). Expire now sets the expiry to the current time, like
   `Set-LapsADPasswordExpirationTime`, as the admin (`Set-LapsADResetPasswordPermission` decides), by removing the exact
   value read and adding the new one in one modify, so the computer sets a new password the next time it checks in

@@ -62,6 +62,34 @@ public class ShipScriptTests
             """);
     }
 
+    [Fact]
+    public void A_shown_secret_leaves_the_page_after_its_time_or_when_the_page_is_hidden_without_the_server()
+    {
+        RunInNode(Page + """
+            const timed = secret('first-secret');
+            observed([{ addedNodes: [timed] }]);
+            assert.strictEqual(timers.length, 1);
+            assert.strictEqual(timers[0].ms, 30000);
+            assert.strictEqual(timed.text, 'first-secret');
+            timers[0].run();
+            assert.strictEqual(timed.text, '****');
+            assert.ok(timed.classes.includes('masked'));
+
+            const hidden = secret('second-secret');
+            onPage.push(hidden);
+            observed([{ addedNodes: [hidden] }]);
+            document.visibilityState = 'hidden';
+            documentHandlers.visibilitychange();
+            assert.strictEqual(hidden.text, '****');
+
+            const left = secret('third-secret');
+            onPage.length = 0;
+            onPage.push(left);
+            windowHandlers.pagehide();
+            assert.strictEqual(left.text, '****');
+            """);
+    }
+
     private static void RunInNode(string script)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
