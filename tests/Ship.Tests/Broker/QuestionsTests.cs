@@ -120,6 +120,23 @@ public class QuestionsTests
     }
 
     [Fact]
+    public async Task Answers_kept_in_files_can_be_cleared_before_anyone_saved_any()
+    {
+        // Clearing someone's answers (the admin console) must work when the responses folder doesn't exist yet.
+        using var folder = new TempDirectory();
+        var store = new ResponseFileStore(Path.Combine(folder.Path, "responses"), path => File.Exists(path) ? File.ReadAllBytes(path) : null, File.WriteAllBytes);
+        var josh = FakeDirectory.Josh;
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal(ResponseWriteOutcome.Written, await store.WriteAsync(josh, null, josh, ct));
+        Assert.Equal(ResponseWriteOutcome.Written, await store.WriteAsync(josh, "stored", josh, ct));
+        Assert.Equal("stored", await store.ReadAsync(josh, ct));
+        Assert.Equal(ResponseWriteOutcome.Written, await store.WriteAsync(josh, null, josh, ct));
+        Assert.Equal(ResponseWriteOutcome.Written, await store.WriteAsync(josh, null, josh, ct));
+        Assert.Null(await store.ReadAsync(josh, ct));
+    }
+
+    [Fact]
     public async Task Saving_needs_a_recent_sign_in()
     {
         var session = await Broker.SignInAsync(_time);
