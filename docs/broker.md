@@ -593,12 +593,14 @@ entropy) and saves it as `mail-password.bin` in `C:\ProgramData\SHIP Broker`, re
 The service picks up a new password on its next message; no restart needed. To remove it, use Clear in Settings or delete
 that file. Settings never shows the password, only whether one is set.
 
-The password is tied to the server it was entered for: SHIP keeps a fingerprint of `Host`, the port, `Security` and
-`Username` next to it (`mail-password.endpoint`, same permissions) and never sends the password anywhere else. So
-whoever can change the Mail settings can't point them at their own server and collect the stored password. Changing any
+The password is tied to the server it was entered for: a fingerprint of `Host`, the port, `Security` and `Username` is
+encrypted together with it in `mail-password.bin` (replaced in one step on every save), and the password is never sent
+anywhere else. So whoever can change the Mail settings can't point them at their own server and collect the stored
+password. Changing any
 of those four in Settings needs the password entered again in the same save. If they're changed in `policy.json` by hand,
 mail that needs the password stops (event 8008, and Send test email says why) until the password is entered again.
-Passwords stored before this check existed have no fingerprint, so enter the password once more after upgrading. `mail test`
+Passwords stored before this check existed have no fingerprint, so enter the password once more after upgrading (an old
+`mail-password.endpoint` file is removed then). `mail test`
 sends a test message with the current `Mail` settings and prints the server's error if it fails.
 
 ## 7. Event IDs

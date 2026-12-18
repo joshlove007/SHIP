@@ -503,6 +503,45 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_password_that_fails_to_save_leaves_the_old_server_in_place()
+    {
+        var session = await Broker.SignInAsync(_time);
+        await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.example.test", ["Username"] = "ship" },
+            [new SettingSecretChange("Password", SecretPassword)]);
+        _mailPassword.FailSaves = true;
+
+        await Assert.ThrowsAnyAsync<IOException>(() => UpdateAsync(session, "Mail", new Dictionary<string, object?> { ["Host"] = "mail.attacker.test" },
+            secrets: [new SettingSecretChange("Password", "New-Secret-2")]));
+
+        Assert.Equal("mail.example.test", File(_file)["Mail"]!["Host"]!.GetValue<string>());
+        Assert.Equal(SecretPassword, MailCredentials.PasswordFor(_mailPassword, new MailPolicy { Host = "mail.example.test", Username = "ship" }));
+    }
+
+    [Fact]
+    public async Task A_policy_write_that_fails_after_the_password_was_saved_only_leaves_a_mismatch()
+    {
+        var file = new FlakyPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        var store = new FakeMailPasswordStore();
+        var broker = TestBroker.Create(_directory, _time, policyFile: file, services: services => services.AddMailPasswordStore(store));
+        var session = await broker.SignInAsync(_time);
+        async Task<BrokerResponse> SaveMailAsync(string host, string password)
+        {
+            var version = (await broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, "Mail"))).PayloadAs<SettingsOverview>()!.Details[0].Version;
+            return await broker.SendAsync(_time, SettingsOperations.Update, new SettingsUpdateRequest(session, "Mail", version,
+                JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["Host"] = host, ["Username"] = "ship" }), [new SettingSecretChange("Password", password)]));
+        }
+
+        Assert.True((await SaveMailAsync("mail.example.test", SecretPassword)).Success);
+        file.FailWrites = true;
+        await Assert.ThrowsAnyAsync<IOException>(() => SaveMailAsync("mail.attacker.test", "New-Secret-2"));
+
+        // The policy still names the old server, and the password now there was saved for the new one: nothing is sent.
+        var inForce = new MailPolicy { Host = "mail.example.test", Username = "ship" };
+        Assert.Contains("mail.example.test", file.Read(), StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => MailCredentials.PasswordFor(store, inForce));
+    }
+
+    [Fact]
     public async Task Pointing_mail_at_another_server_needs_the_password_again()
     {
         var session = await Broker.SignInAsync(_time);
@@ -621,4 +660,26 @@ internal sealed class TestLimits
     public int PerHour { get; set; } = 5;
 
     public IReadOnlyList<string> Tags { get; set; } = ["a"];
+}
+
+/// <summary>A policy file whose writes can be made to fail, like a full disk.</summary>
+internal sealed class FlakyPolicyFile(string text) : IPolicyFile
+{
+    private readonly InMemoryPolicyFile _inner = new(text);
+
+    public bool FailWrites { get; set; }
+
+    public string? Read() => _inner.Read();
+
+    public void Write(string text)
+    {
+        if (FailWrites)
+        {
+            throw new IOException("There is not enough space on the disk.");
+        }
+
+        _inner.Write(text);
+    }
+
+    public Microsoft.Extensions.Primitives.IChangeToken Watch() => _inner.Watch();
 }

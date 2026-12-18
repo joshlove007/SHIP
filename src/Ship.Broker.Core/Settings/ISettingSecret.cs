@@ -14,7 +14,10 @@ public interface ISettingSecret
 
     bool IsSet { get; }
 
-    void Save(string value);
+    /// <summary>Stores <paramref name="value"/>. Called before the section is written, with the section's new values.</summary>
+    /// <param name="policy">The section's policy object as it's about to be saved, for secrets tied to other settings (the SMTP
+    /// password is tied to the server it's for).</param>
+    void Save(string value, object policy);
 
     void Clear();
 }

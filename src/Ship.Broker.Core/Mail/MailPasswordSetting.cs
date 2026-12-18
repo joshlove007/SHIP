@@ -11,7 +11,7 @@ public sealed class MailPasswordSetting(MailCredentials credentials) : ISettingS
 
     public bool IsSet => credentials.IsSet;
 
-    public void Save(string value) => credentials.Save(value);
+    public void Save(string value, object policy) => credentials.Save(value, (MailPolicy)policy);
 
     public void Clear() => credentials.Clear();
 }

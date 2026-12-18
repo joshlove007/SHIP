@@ -169,6 +169,7 @@ public sealed partial class SettingsService : IDisposable
 
             var updated = WriteSection(section, policy, stored as JsonObject);
             var changed = !JsonNode.DeepEquals(stored ?? new JsonObject(), updated);
+            string? text = null;
             if (changed || _document.Problem is not null)
             {
                 if (key is not null)
@@ -187,12 +188,12 @@ public sealed partial class SettingsService : IDisposable
                     throw new InvalidOperationException($"The new {section.Name} settings wouldn't read back: {string.Join(" ", problems)}");
                 }
 
-                var text = PolicyJson.Serialize(document);
-                _document.File.Write(text);
-                _document.Apply(document, text);
-                _reportedProblem = null;
+                text = PolicyJson.Serialize(document);
             }
 
+            // Secrets first, saved for the new values: if the policy write below then fails, a secret tied to other settings
+            // (the SMTP password to its server) just doesn't match the policy in force and is held back. The other order
+            // could leave new settings paired with an old secret.
             foreach (var (secret, value) in secrets)
             {
                 if (value is null)
@@ -201,8 +202,15 @@ public sealed partial class SettingsService : IDisposable
                 }
                 else
                 {
-                    secret.Save(value);
+                    secret.Save(value, policy);
                 }
+            }
+
+            if (text is not null)
+            {
+                _document.File.Write(text);
+                _document.Apply(document, text);
+                _reportedProblem = null;
             }
 
             var changes = string.Join("; ", Changes(section, before, policy, secrets));
