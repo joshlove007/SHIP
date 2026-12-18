@@ -221,10 +221,17 @@ else
             return;
         }
 
+        var id = Id;
         User = null;
         _error = null;
         var principal = await GetUserAsync();
-        var result = await Admin.GetUserAsync(principal, Id, CancellationToken.None);
+        var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
+        if (id != Id)
+        {
+            // The page moved on to another user while this lookup ran.
+            return;
+        }
+
         if (result.Value is { } value)
         {
             User = value;
@@ -255,7 +262,7 @@ else
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is { Canceled: false, Data: BrokerResult<AdminUserDetails> result })
         {
-            await ApplyAsync(principal, result, $"The password for {user.Summary.DisplayName} has been reset.");
+            await ApplyAsync(principal, user.Summary.Id, result, $"The password for {user.Summary.DisplayName} has been reset.");
         }
     }
 
@@ -267,7 +274,7 @@ else
             return;
         }
 
-        await RunAsync(principal => Admin.UnlockAsync(principal, user.Summary.Id, CancellationToken.None), $"{user.Summary.DisplayName} is unlocked.");
+        await RunAsync(user.Summary.Id, principal => Admin.UnlockAsync(principal, user.Summary.Id, CancellationToken.None), $"{user.Summary.DisplayName} is unlocked.");
     }
 
     private async Task SetEnabledAsync(bool enabled)
@@ -285,7 +292,7 @@ else
             return;
         }
 
-        await RunAsync(principal => Admin.SetEnabledAsync(principal, user.Summary.Id, enabled, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => Admin.SetEnabledAsync(principal, user.Summary.Id, enabled, CancellationToken.None),
             enabled ? $"{user.Summary.DisplayName} is enabled." : $"{user.Summary.DisplayName} is disabled.");
     }
 
@@ -300,7 +307,7 @@ else
             return;
         }
 
-        await RunAsync(principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
+        await RunAsync(user.Summary.Id, principal => Admin.ClearQuestionsAsync(principal, user.Summary.Id, CancellationToken.None),
             $"{user.Summary.DisplayName}'s security questions were cleared.");
     }
 
@@ -323,13 +330,13 @@ else
         return false;
     }
 
-    private async Task RunAsync(Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
+    private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
     {
         _busy = true;
         try
         {
             var principal = await GetUserAsync();
-            await ApplyAsync(principal, await action(principal), success);
+            await ApplyAsync(principal, target, await action(principal), success);
         }
         finally
         {
@@ -337,11 +344,19 @@ else
         }
     }
 
-    private async Task ApplyAsync(System.Security.Claims.ClaimsPrincipal principal, BrokerResult<AdminUserDetails> result, string success)
+    /// <summary>
+    /// Reports an action on <paramref name="target"/>. The page only shows the result when it is still on that user,
+    /// so a slow answer never replaces another user's details after navigation.
+    /// </summary>
+    private async Task ApplyAsync(System.Security.Claims.ClaimsPrincipal principal, Guid target, BrokerResult<AdminUserDetails> result, string success)
     {
         if (result.Value is { } updated)
         {
-            User = updated;
+            if (target == Id)
+            {
+                User = updated;
+            }
+
             Snackbar.Add(success, Severity.Success);
             return;
         }
@@ -352,10 +367,15 @@ else
         }
 
         Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
-        if (result.ErrorCode is AdminErrorCodes.PartiallyApplied or AdminErrorCodes.NotFound)
+        if (target == Id && result.ErrorCode is AdminErrorCodes.PartiallyApplied or AdminErrorCodes.NotFound)
         {
             // Show the account as it is now.
-            var reread = await Admin.GetUserAsync(principal, Id, CancellationToken.None);
+            var reread = await Admin.GetUserAsync(principal, target, CancellationToken.None);
+            if (target != Id)
+            {
+                return;
+            }
+
             User = reread.Value;
             _error = reread.Value is null ? ShipText.Describe(reread.ErrorCode, reread.ErrorMessage) : null;
         }
