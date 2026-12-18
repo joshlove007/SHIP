@@ -4,7 +4,7 @@ using Ship.Channel;
 namespace Ship.Tests.Broker;
 
 /// <summary>An in-memory directory with a few known accounts, standing in for Active Directory.</summary>
-internal sealed class FakeDirectory : IAccountDirectory
+internal sealed partial class FakeDirectory : IAccountDirectory
 {
     public const string Password = "Correct-Horse-1";
 

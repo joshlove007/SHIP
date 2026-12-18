@@ -29,7 +29,8 @@ internal sealed class BrokerClient(BrokerHub hub)
     public Task<BrokerResult<PasswordChangeResult>> ChangePasswordAsync(string username, string currentPassword, string newPassword, CancellationToken cancellationToken) =>
         CallAsync<PasswordChangeResult>(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken);
 
-    private async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken)
+    /// <summary>For feature clients (registration, admin, ...) that wrap their own operations.</summary>
+    internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken)
         where T : class
     {
         try

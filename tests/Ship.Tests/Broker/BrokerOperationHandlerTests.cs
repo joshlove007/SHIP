@@ -12,18 +12,9 @@ public class BrokerOperationHandlerTests
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
     private readonly FakeDirectory _directory = new();
-    private readonly BrokerOperationHandler _handler;
+    private readonly IBrokerRequestHandler _handler;
 
-    public BrokerOperationHandlerTests()
-    {
-        _handler = new BrokerOperationHandler(
-            _directory,
-            new SessionTicketService(new EphemeralTicketKey(), _time),
-            new SignInThrottle(_time),
-            new BrokerOperationOptions { MinimumFailureDuration = TimeSpan.Zero },
-            _time,
-            NullLogger<BrokerOperationHandler>.Instance);
-    }
+    public BrokerOperationHandlerTests() => _handler = TestBroker.Create(_directory, _time);
 
     private Task<BrokerResponse> SendAsync(string operation, object? payload)
     {
@@ -171,9 +162,7 @@ public class BrokerOperationHandlerTests
     [Fact]
     public async Task Failed_sign_ins_take_at_least_the_minimum_time()
     {
-        var handler = new BrokerOperationHandler(
-            _directory, new SessionTicketService(new EphemeralTicketKey(), TimeProvider.System), new SignInThrottle(TimeProvider.System),
-            new BrokerOperationOptions { MinimumFailureDuration = TimeSpan.FromMilliseconds(300) }, TimeProvider.System, NullLogger<BrokerOperationHandler>.Instance);
+        var handler = TestBroker.Create(_directory, TimeProvider.System, TimeSpan.FromMilliseconds(300));
         var now = DateTimeOffset.UtcNow;
         var payload = JsonSerializer.SerializeToElement(new PasswordSignInRequest("nobody.here", "x", PortalSession), ChannelProtocol.JsonOptions);
         var started = System.Diagnostics.Stopwatch.StartNew();

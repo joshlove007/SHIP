@@ -23,12 +23,9 @@ builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
-builder.Services.AddSingleton<IAccountDirectory, ActiveDirectory>();
-builder.Services.AddSingleton<ITicketKey, EphemeralTicketKey>();
-builder.Services.AddSingleton<SessionTicketService>();
-builder.Services.AddSingleton<SignInThrottle>();
-builder.Services.AddSingleton(new BrokerOperationOptions());
-builder.Services.AddSingleton<IBrokerRequestHandler, BrokerOperationHandler>();
+builder.Services.AddSingleton<ActiveDirectory>();
+builder.Services.AddSingleton<IAccountDirectory>(services => services.GetRequiredService<ActiveDirectory>());
+builder.Services.AddShipBrokerCore();
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 

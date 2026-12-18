@@ -84,6 +84,9 @@ docker build -f docker/Dockerfile -t ship:dev .
 
 ## Contributing
 
+See [docs/development.md](docs/development.md) for the project layout and the rules every change follows.
+
+
 `main` only changes through pull requests. Every pull request is reviewed by Copilot and needs the `Build`, `Docker image`
 and `Owner approval` checks to pass. Please report security issues privately, as described in [SECURITY.md](SECURITY.md).
 
