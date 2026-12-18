@@ -170,9 +170,20 @@ public class DirectLdapTests
         Assert.Equal(AdminErrorCodes.AccessDenied, outside.ErrorCode);
         Assert.Equal(LdapBroker.Password, server[LdapBroker.Ann(server)].Password);
         Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3207);
+        if (flavor == DirectoryFlavor.ActiveDirectory)
+        {
+            // Direct LDAP can't read AD permissions as the admin, so it can't tell Jane may change her password: refused.
+            Assert.Equal(AdminErrorCodes.MustChangeNotPossible, inside.ErrorCode);
+            Assert.Equal(LdapBroker.Password, server[LdapBroker.Jane(server)].Password);
+            inside = await broker.SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(admin, jane, NewPassword, MustChangeAtNextSignIn: false, Unlock: false));
+        }
+
         Assert.True(inside.Success, inside.ErrorMessage);
         Assert.Equal(NewPassword, server[LdapBroker.Jane(server)].Password);
-        Assert.Equal(flavor == DirectoryFlavor.OpenLdap ? "TRUE" : "0", server[LdapBroker.Jane(server)].Text(flavor == DirectoryFlavor.OpenLdap ? "pwdReset" : "pwdLastSet"));
+        if (flavor == DirectoryFlavor.OpenLdap)
+        {
+            Assert.Equal("TRUE", server[LdapBroker.Jane(server)].Text("pwdReset"));
+        }
     }
 
     [Fact]

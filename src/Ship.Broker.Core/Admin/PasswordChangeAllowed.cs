@@ -7,8 +7,8 @@ namespace Ship.Broker.Core.Admin;
 public static class PasswordChangeAllowed
 {
     /// <summary>
-    /// True when the user may change it, false when their permissions deny it, null when SHIP can't tell. Direct LDAP mode
-    /// doesn't read permissions as the admin, so there it's true (nothing SHIP reads could say otherwise).
+    /// True when the user may change it, false when their permissions deny it, null when SHIP can't tell (including a
+    /// directory that doesn't say).
     /// </summary>
     public static async Task<bool?> MayChangeAsync(IAdminAccountDirectory accounts, DirectoryAccount admin, Guid user, CancellationToken cancellationToken)
     {
@@ -16,10 +16,6 @@ public static class PasswordChangeAllowed
         try
         {
             return await accounts.ReadCannotChangePasswordAsync(admin, user, cancellationToken) is { } denied ? !denied : null;
-        }
-        catch (NotSupportedException)
-        {
-            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
