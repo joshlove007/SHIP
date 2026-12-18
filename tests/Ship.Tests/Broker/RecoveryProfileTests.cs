@@ -745,14 +745,19 @@ public class RecoveryProfileTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task An_authenticator_the_user_could_have_written_themselves_is_never_used_for_recovery(bool userCanWrite)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task An_authenticator_in_pwms_format_the_user_could_have_written_themselves_is_never_used_for_recovery(bool userCanWrite, bool shipFormat)
     {
         AuthenticatorOnly();
         _policy["Authenticator:Storage"] = "DirectoryAttribute";
-        // A bare PWM secret: what someone with the password could put there over LDAP if AD let the account write it.
-        _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] = "JBSWY3DPEHPK3PXP";
+        var secret = Base32.Decode("JBSWY3DPEHPK3PXP")!;
+        // A bare PWM secret is what someone with the password could put there over LDAP if AD let the account write it; SHIP's
+        // own format can't be made without the broker's key.
+        _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] = shipFormat
+            ? ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), FakeDirectory.Josh.Sid, _authenticatorKey.Value.Span)
+            : "JBSWY3DPEHPK3PXP";
         if (userCanWrite)
         {
             _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
@@ -760,8 +765,9 @@ public class RecoveryProfileTests
 
         var answer = await AuthenticatorAsync("josh.lovelace", CodeFor(Base32.Decode("JBSWY3DPEHPK3PXP")!));
 
-        Assert.Equal(userCanWrite ? RecoveryErrorCodes.InvalidAuthenticatorCode : null, answer.ErrorCode);
-        Assert.Equal(userCanWrite, _logs.GetSnapshot().Any(record => record.Id.Id == 1212));
+        var trusted = !userCanWrite || shipFormat;
+        Assert.Equal(trusted ? null : RecoveryErrorCodes.InvalidAuthenticatorCode, answer.ErrorCode);
+        Assert.Equal(!trusted, _logs.GetSnapshot().Any(record => record.Id.Id == 1212));
     }
 
     [Fact]

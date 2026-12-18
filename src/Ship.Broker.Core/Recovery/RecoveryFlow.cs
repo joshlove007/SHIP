@@ -53,8 +53,10 @@ public sealed partial class RecoveryFlow(
 
     /// <summary>
     /// The account's authenticator when <paramref name="profile"/> takes one and it can be used; otherwise null. A store or
-    /// key that can't be read counts as none, so the failure looks like any other account, and so does an authenticator in
-    /// an attribute the account could have written itself (<see cref="Authenticators.UserCanChangeItAsync"/>).
+    /// key that can't be read counts as none, so the failure looks like any other account. One in PWM's format in an
+    /// attribute the account could have written itself counts as none too (<see cref="Authenticators.UserCanChangeItAsync"/>):
+    /// anyone who once had the password could have put it there. SHIP's own format can't be forged without the broker's key,
+    /// so it needs no such check, which would need a logon as the user (and fails for a locked-out account).
     /// </summary>
     public async Task<AuthenticatorRecord?> AuthenticatorAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
     {
@@ -65,16 +67,23 @@ public sealed partial class RecoveryFlow(
             return null;
         }
 
+        AuthenticatorRecord? record = null;
         try
         {
-            return await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken)
-                ? null
-                : (await authenticators.ReadAsync(candidate.Account, cancellationToken)).Record;
+            record = (await authenticators.ReadAsync(candidate.Account, cancellationToken)).Record;
+            if (record is { Format: OtpFormat.Pwm } && await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken))
+            {
+                record.Wipe();
+                return null;
+            }
+
+            return record;
         }
 #pragma warning disable CA1031 // Any store failure gets the same treatment as an account without an authenticator.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
+            record?.Wipe();
             LogAuthenticatorUnreadable(logger, ex, candidate.Account.SamAccountName);
             return null;
         }
