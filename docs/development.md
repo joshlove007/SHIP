@@ -163,6 +163,9 @@ feature's directory interface, and `TestBroker` serves it automatically. Pass `l
 
 ## Pull requests
 
+- **Review locally before every push.** Before opening a pull request or pushing new commits to one, run a local
+  code-review agent over the branch diff, fix what it finds, and repeat until a review comes back clean. Only then push.
+  Copilot's review on GitHub is the final check, not the first.
 - One feature per branch and pull request, against `main`.
 - Copilot reviews every push. Address each comment (fix it, or reply with the reason it doesn't apply) and resolve the
   thread. The `Build`, `Docker image` and `Owner approval` checks must pass.
