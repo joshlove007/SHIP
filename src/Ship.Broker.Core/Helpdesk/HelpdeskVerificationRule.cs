@@ -9,6 +9,6 @@ public enum HelpdeskVerificationRule
     /// <summary>A code by email or from the authenticator app; security answers alone aren't enough.</summary>
     CodeOrAuthenticator,
 
-    /// <summary>No check. Only sensible for low-risk actions where AD's own delegation is the real limit.</summary>
+    /// <summary>No check. Only allowed for unlocking, where AD's own delegation is the real limit.</summary>
     NotNeeded,
 }

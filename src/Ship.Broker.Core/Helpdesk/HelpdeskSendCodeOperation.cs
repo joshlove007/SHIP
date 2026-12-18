@@ -16,6 +16,12 @@ public sealed partial class HelpdeskSendCodeOperation(
 {
     public const string CodePurpose = "helpdesk-caller";
 
+    /// <summary>
+    /// Whose code it is: one per helpdesk user and account, so one helpdesk user's code (or wrong tries) never touches
+    /// another's for the same caller.
+    /// </summary>
+    public static string CodeKey(string targetSid, string helpdeskSid) => $"{targetSid}|{helpdeskSid}".ToUpperInvariant();
+
     public string Name => HelpdeskOperations.SendCode;
 
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
@@ -43,8 +49,8 @@ public sealed partial class HelpdeskSendCodeOperation(
             return callers.Failed(request, context, method, HelpdeskErrorCodes.MethodUnavailable, "They have no recovery email on file.", "no recovery email on file");
         }
 
-        var binding = helpdesk.Account.Sid.ToUpperInvariant();
-        if (codes.IsCoolingDown(CodePurpose, target.Sid, binding))
+        var key = CodeKey(target.Sid, helpdesk.Account.Sid);
+        if (codes.IsCoolingDown(CodePurpose, key))
         {
             return callers.Failed(request, context, method, BrokerErrorCodes.Throttled,
                 "A code went out less than a minute ago. Give it a moment to arrive before sending another.", "a code was sent less than a minute ago");
@@ -58,7 +64,7 @@ public sealed partial class HelpdeskSendCodeOperation(
                 "Too many codes or checks for now. Try again later, or check them another way.", "the hourly limit of checks or of mails to this account was reached");
         }
 
-        if (codes.Issue(CodePurpose, target.Sid, binding) is not { } code)
+        if (codes.Issue(CodePurpose, key) is not { } code)
         {
             return callers.Failed(request, context, method, BrokerErrorCodes.Throttled,
                 "A code went out less than a minute ago. Give it a moment to arrive before sending another.", "a code was sent less than a minute ago");
@@ -77,7 +83,7 @@ public sealed partial class HelpdeskSendCodeOperation(
             catch (Exception ex)
 #pragma warning restore CA1031
             {
-                codes.Revoke(CodePurpose, target.Sid, code);
+                codes.Revoke(CodePurpose, key, code);
                 LogSendFailed(logger, ex, name, label);
             }
         }, CancellationToken.None);

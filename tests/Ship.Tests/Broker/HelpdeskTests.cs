@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Questions;
@@ -42,6 +43,7 @@ public partial class HelpdeskTests
 
     private readonly DirectoryAccount _kim;
     private readonly DirectoryAccount _lee;
+    private TimeSpan _floor = TimeSpan.Zero;
     private IBrokerRequestHandler? _broker;
 
     public HelpdeskTests()
@@ -54,7 +56,7 @@ public partial class HelpdeskTests
         _directory.AddHelpdeskTarget(FakeDirectory.JoshAsTarget, FakeDirectory.JoshRecoveryEmail, groups: [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
     }
 
-    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs, services: services =>
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, _floor, policy: _policy, logs: _logs, services: services =>
     {
         services.AddSingleton<IBrokerMailer>(_mailer);
         services.AddSingleton<IAnswerPepper>(_pepper);
@@ -279,6 +281,54 @@ public partial class HelpdeskTests
         Assert.False(_directory.ResetPasswords.ContainsKey(FakeDirectory.Ann.Summary.Id));
         _directory.GroupMembers[FakeDirectory.HelpdeskGroup].Add(_kim.Sid);
         Assert.Equal(HelpdeskErrorCodes.LinkInvalid, (await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword))).ErrorCode);
+
+        // A new link stops working when the account becomes an admin's before it's used.
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var second = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        _directory.Recovery[FakeDirectory.Ann.Summary.Sid] = ("ann@personal.example", 0, [FakeDirectory.DomainUsers, FakeDirectory.AdminGroupSid]);
+        Assert.Equal(HelpdeskErrorCodes.LinkInvalid, (await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(second, GoodPassword))).ErrorCode);
+        Assert.False(_directory.ResetPasswords.ContainsKey(FakeDirectory.Ann.Summary.Id));
+    }
+
+    [Fact]
+    public async Task Links_that_dont_work_all_get_the_same_answer_after_the_same_wait()
+    {
+        _floor = TimeSpan.FromSeconds(3);
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var expired = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        _time.Advance(TimeSpan.FromMinutes(61));
+
+        Task<BrokerResponse>[] refused =
+        [
+            SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest("h1.not-a-real-token")),
+            SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest("h1.not-a-real-token", GoodPassword)),
+            SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(expired)),
+            SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(expired, GoodPassword)),
+        ];
+        var waited = await TestBroker.AdvanceUntilDoneAsync(_time, TimeSpan.FromSeconds(10), refused);
+
+        Assert.All(waited, wait => Assert.True(wait >= _floor, $"Answered after {wait}."));
+        var answers = await Task.WhenAll(refused);
+        Assert.Equal((HelpdeskErrorCodes.LinkInvalid, HelpdeskLinkCheckOperation.InvalidMessage), Assert.Single(answers.Select(answer => (answer.ErrorCode, answer.ErrorMessage)).Distinct()));
+    }
+
+    [Fact]
+    public async Task A_link_whose_mail_fails_is_ended()
+    {
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        _mailer.Failure = new IOException("The mail server refused it.");
+
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+
+        for (var i = 0; i < 100 && !_logs.GetSnapshot().Any(record => record.Id.Id == 7568); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7568 && record.Message.Contains("the link was ended", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -311,6 +361,51 @@ public partial class HelpdeskTests
 
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, (await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).ErrorCode);
         Assert.True((await UnlockAsync(kim, FakeDirectory.LockedBob)).Success);
+    }
+
+    [Fact]
+    public async Task One_helpdesk_users_code_and_wrong_tries_never_touch_anothers()
+    {
+        var kim = await SignInAsync();
+        var lee = await SignInAsync("lee.helpdesk");
+        Assert.True((await SendAsync(HelpdeskOperations.SendCode, new HelpdeskUserRequest(kim, Id(FakeDirectory.Ann)))).Success);
+        var kimsCode = FakeMailer.CodeIn(await _mailer.NextAsync());
+
+        Assert.True((await SendAsync(HelpdeskOperations.SendCode, new HelpdeskUserRequest(lee, Id(FakeDirectory.Ann)))).Success);
+        for (var i = 0; i < 6; i++)
+        {
+            await SendAsync(HelpdeskOperations.CheckCode, new HelpdeskCodeRequest(lee, Id(FakeDirectory.Ann), "00000000"));
+        }
+
+        Assert.True((await SendAsync(HelpdeskOperations.CheckCode, new HelpdeskCodeRequest(kim, Id(FakeDirectory.Ann), kimsCode))).Success);
+    }
+
+    [Fact]
+    public async Task A_change_that_meets_a_conflict_is_checked_again_before_it_is_tried_again()
+    {
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
+        _directory.NextChangeOutcome = AdminChangeOutcome.Conflict;
+        _directory.OnForcedChange = () => _directory.Recovery[FakeDirectory.LockedBob.Summary.Sid] =
+            ("bob@personal.example", 0, [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
+
+        var unlocked = await UnlockAsync(kim, FakeDirectory.LockedBob);
+
+        Assert.Equal(HelpdeskErrorCodes.Protected, unlocked.ErrorCode);
+        Assert.Single(Changes());
+    }
+
+    [Fact]
+    public async Task Actions_have_an_hourly_limit_per_helpdesk_user_and_only_unlocking_may_skip_the_check()
+    {
+        _policy["Helpdesk:MaxActionsPerHour"] = "1";
+        _policy["Helpdesk:UnlockVerification"] = "NotNeeded";
+        var kim = await SignInAsync();
+
+        Assert.True((await UnlockAsync(kim, FakeDirectory.LockedBob)).Success);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7560 && record.Message.Contains("no check of the caller is needed", StringComparison.Ordinal));
+        Assert.Equal(BrokerErrorCodes.Throttled, (await UnlockAsync(kim, FakeDirectory.LockedBob)).ErrorCode);
+        Assert.Equal(HelpdeskErrorCodes.VerificationRequired, (await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Generated)).ErrorCode);
     }
 
     [Fact]
@@ -347,6 +442,7 @@ public partial class HelpdeskTests
     [InlineData("Helpdesk:ProfileFields:0", "unicodePwd")]
     [InlineData("Helpdesk:SetPasswordLinkAddress", "http://passwords.example.test")]
     [InlineData("Helpdesk:VerifyByEmailCode", "false")]
+    [InlineData("Helpdesk:PasswordResetVerification", "NotNeeded")]
     public async Task Settings_that_break_the_rules_refuse_the_helpdesk(string key, string? value)
     {
         _policy[key] = value;

@@ -26,8 +26,8 @@ public sealed class HelpdeskCheckCodeOperation(HelpdeskCallers callers, OneTimeC
             return refusal!;
         }
 
-        var binding = context.Helpdesk.Account.Sid.ToUpperInvariant();
-        return codes.Verify(HelpdeskSendCodeOperation.CodePurpose, context.Target.Sid, input.Code, binding) == CodeCheckOutcome.Accepted
+        var key = HelpdeskSendCodeOperation.CodeKey(context.Target.Sid, context.Helpdesk.Account.Sid);
+        return codes.Verify(HelpdeskSendCodeOperation.CodePurpose, key, input.Code) == CodeCheckOutcome.Accepted
             ? await callers.PassedAsync(request, context, method, cancellationToken)
             : callers.Failed(request, context, method, HelpdeskErrorCodes.WrongCode,
                 "That code didn't work. Check it with the caller, or send a new one.", "wrong, expired or used-up code");

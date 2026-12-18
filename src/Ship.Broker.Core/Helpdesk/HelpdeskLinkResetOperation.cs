@@ -47,82 +47,98 @@ public sealed partial class HelpdeskLinkResetOperation(
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is busy. Try again in a moment.");
         }
 
+        BrokerResponse response;
+        bool refused;
         try
         {
-            if (links.Claim(input.Token) is not { } link)
-            {
-                return await InvalidAsync(request, "(unknown)", "the link is unknown, expired, used or being used", started, cancellationToken);
-            }
-
-            var spent = false;
-            var usedATry = false;
-            try
-            {
-                var (current, helpdesk, target, reason) = await CheckAsync(link, cancellationToken);
-                if (reason is not null)
-                {
-                    links.Spend(link);
-                    spent = true;
-                    return await InvalidAsync(request, link.SamAccountName, reason, started, cancellationToken);
-                }
-
-                var user = target!.User;
-                var owner = new PasswordOwner(user.Summary.SamAccountName, user.Summary.SamAccountName, user.Summary.DisplayName, user.GivenName, user.Surname);
-                var verdict = await quality.CheckAsync(input.NewPassword, owner, "set-password link from " + helpdesk!.SamAccountName, cancellationToken);
-                if (!verdict.IsAllowed)
-                {
-                    usedATry = !verdict.RulesUnavailable;
-                    LogRefused(logger, link.SamAccountName, "the new password breaks the password rules: " + verdict.Codes);
-                    return verdict.ToResponse(request);
-                }
-
-                AdminChangeOutcome outcome;
-                try
-                {
-                    outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false,
-                        unlock: current!.AllowUnlock && user.Summary.LockedOut, cancellationToken);
-                }
-                catch
-                {
-                    // The password may have been set even though the answer never came, so the link can't be trusted to be unused.
-                    links.Spend(link);
-                    spent = true;
-                    throw;
-                }
-
-                switch (outcome)
-                {
-                    case AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied:
-                        links.Spend(link);
-                        spent = true;
-                        LogReset(logger, target.Label, helpdesk.SamAccountName, outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.");
-                        return BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName));
-                    case AdminChangeOutcome.PasswordRejected:
-                        usedATry = true;
-                        LogRefused(logger, link.SamAccountName, "the new password breaks a domain rule");
-                        return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordRejected,
-                            "The new password doesn't meet the domain's rules. It may be too short or too simple, or match one of your recent passwords.");
-                    default:
-                        links.Spend(link);
-                        spent = true;
-                        return await InvalidAsync(request, link.SamAccountName, $"the directory refused the change as {helpdesk.SamAccountName} ({outcome})", started, cancellationToken);
-                }
-            }
-            finally
-            {
-                if (!spent)
-                {
-                    links.Release(link, usedATry);
-                }
-            }
+            (response, refused) = await ResetAsync(request, input, cancellationToken);
         }
         finally
         {
             _slots.Release();
         }
+
+        // The wait that makes refusals look alike isn't work, so it doesn't hold one of the few slots.
+        if (refused)
+        {
+            await HelpdeskLinkCheckOperation.HoldAsync(options, timeProvider, started, cancellationToken);
+        }
+
+        return response;
     }
 
     public void Dispose() => _slots.Dispose();
+
+    /// <summary>The answer, and whether it's the refusal every unusable link gets (which waits out the failure floor).</summary>
+    private async Task<(BrokerResponse Response, bool Refused)> ResetAsync(BrokerRequest request, HelpdeskLinkResetRequest input, CancellationToken cancellationToken)
+    {
+        if (links.Claim(input.Token) is not { } link)
+        {
+            return (Invalid(request, "(unknown)", "the link is unknown, expired, used or being used"), true);
+        }
+
+        var spent = false;
+        var usedATry = false;
+        try
+        {
+            var (current, helpdesk, target, reason) = await CheckAsync(link, cancellationToken);
+            if (reason is not null)
+            {
+                links.Spend(link);
+                spent = true;
+                return (Invalid(request, link.SamAccountName, reason), true);
+            }
+
+            var user = target!.User;
+            var owner = new PasswordOwner(user.Summary.SamAccountName, user.Summary.SamAccountName, user.Summary.DisplayName, user.GivenName, user.Surname);
+            var verdict = await quality.CheckAsync(input.NewPassword, owner, "set-password link from " + helpdesk!.SamAccountName, cancellationToken);
+            if (!verdict.IsAllowed)
+            {
+                usedATry = !verdict.RulesUnavailable;
+                LogRefused(logger, link.SamAccountName, "the new password breaks the password rules: " + verdict.Codes);
+                return (verdict.ToResponse(request), false);
+            }
+
+            AdminChangeOutcome outcome;
+            try
+            {
+                outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false,
+                    unlock: current!.AllowUnlock && user.Summary.LockedOut, cancellationToken);
+            }
+            catch
+            {
+                // The password may have been set even though the answer never came, so the link can't be trusted to be unused.
+                links.Spend(link);
+                spent = true;
+                throw;
+            }
+
+            switch (outcome)
+            {
+                case AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied:
+                    links.Spend(link);
+                    spent = true;
+                    LogReset(logger, target.Label, helpdesk.SamAccountName, outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.");
+                    return (BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName)), false);
+                case AdminChangeOutcome.PasswordRejected:
+                    usedATry = true;
+                    LogRefused(logger, link.SamAccountName, "the new password breaks a domain rule");
+                    return (BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordRejected,
+                        "The new password doesn't meet the domain's rules. It may be too short or too simple, or match one of your recent passwords."), false);
+                default:
+                    links.Spend(link);
+                    spent = true;
+                    return (Invalid(request, link.SamAccountName, $"the directory refused the change as {helpdesk.SamAccountName} ({outcome})"), true);
+            }
+        }
+        finally
+        {
+            if (!spent)
+            {
+                links.Release(link, usedATry);
+            }
+        }
+}
 
     /// <summary>Everything the link depends on, checked again now; a reason (for the event log) when it can't be used.</summary>
     private async Task<(HelpdeskPolicy? Policy, DirectoryAccount? Helpdesk, HelpdeskTarget? Target, string? Reason)> CheckAsync(HelpdeskLink link, CancellationToken cancellationToken)
@@ -158,10 +174,9 @@ public sealed partial class HelpdeskLinkResetOperation(
             : (current, helpdesk, target, null);
     }
 
-    private async Task<BrokerResponse> InvalidAsync(BrokerRequest request, string account, string reason, long started, CancellationToken cancellationToken)
+    private BrokerResponse Invalid(BrokerRequest request, string account, string reason)
     {
         LogRefused(logger, account, reason);
-        await HelpdeskLinkCheckOperation.HoldAsync(options, timeProvider, started, cancellationToken);
         return BrokerResponse.Fail(request.Id, HelpdeskErrorCodes.LinkInvalid, HelpdeskLinkCheckOperation.InvalidMessage);
     }
 

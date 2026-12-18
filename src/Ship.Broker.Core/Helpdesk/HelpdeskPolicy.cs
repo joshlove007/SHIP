@@ -187,15 +187,16 @@ public sealed class HelpdeskPolicy : IValidatableObject
         _ => false,
     };
 
-    public HelpdeskVerificationRule RuleFor(HelpdeskAction action) => action switch
+    /// <summary>
+    /// How the caller must be checked before <paramref name="action"/>. Only unlocking can do without a check; for the
+    /// others <see cref="HelpdeskVerificationRule.NotNeeded"/> is refused when saving, and counts as any check if it gets here.
+    /// </summary>
+    public HelpdeskVerificationRule RuleFor(HelpdeskAction action)
     {
-        HelpdeskAction.ResetPassword => PasswordResetVerification,
-        HelpdeskAction.Unlock => UnlockVerification,
-        HelpdeskAction.ClearQuestions => ClearQuestionsVerification,
-        HelpdeskAction.ResetAuthenticator => ResetAuthenticatorVerification,
         // An action SHIP doesn't know asks for the strictest check.
-        _ => HelpdeskVerificationRule.CodeOrAuthenticator,
-    };
+        var rule = Enum.IsDefined(action) ? VerificationSettingValue(action) : HelpdeskVerificationRule.CodeOrAuthenticator;
+        return rule == HelpdeskVerificationRule.NotNeeded && action != HelpdeskAction.Unlock ? HelpdeskVerificationRule.AnyMethod : rule;
+    }
 
     /// <summary>Unlocking is the one action that doesn't need a recent sign-in.</summary>
     public static bool NeedsRecentSignIn(HelpdeskAction action) => action != HelpdeskAction.Unlock;
@@ -244,6 +245,11 @@ public sealed class HelpdeskPolicy : IValidatableObject
             yield return new ValidationResult("Remove the empty field.", [nameof(ProfileFields)]);
         }
 
+        foreach (var action in Enum.GetValues<HelpdeskAction>().Where(action => action != HelpdeskAction.Unlock && VerificationSettingValue(action) == HelpdeskVerificationRule.NotNeeded))
+        {
+            yield return new ValidationResult("Only unlocking can be done without checking the caller.", [VerificationSetting(action)]);
+        }
+
         if (SetPasswordLinkAddress is { Length: > 0 } address && !IsSiteAddress(address))
         {
             yield return new ValidationResult(
@@ -285,6 +291,14 @@ public sealed class HelpdeskPolicy : IValidatableObject
                 "Password resets need a way to reach the user: a link address, generated passwords or typed passwords.", [nameof(AllowGeneratedPassword)]);
         }
     }
+
+    private HelpdeskVerificationRule VerificationSettingValue(HelpdeskAction action) => action switch
+    {
+        HelpdeskAction.ResetPassword => PasswordResetVerification,
+        HelpdeskAction.Unlock => UnlockVerification,
+        HelpdeskAction.ClearQuestions => ClearQuestionsVerification,
+        _ => ResetAuthenticatorVerification,
+    };
 
     private static string VerificationSetting(HelpdeskAction action) => action switch
     {

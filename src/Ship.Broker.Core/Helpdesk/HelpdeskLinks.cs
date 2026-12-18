@@ -27,7 +27,10 @@ public sealed class HelpdeskLinks(TimeProvider timeProvider)
     public (string Token, HelpdeskLink Link)? Issue(
         string helpdeskSid, string helpdeskName, Guid targetId, string targetSid, string samAccountName, string displayName, TimeSpan lifetime)
     {
-        var token = Prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        Span<byte> secret = stackalloc byte[32];
+        RandomNumberGenerator.Fill(secret);
+        var token = Prefix + Base64Url.EncodeToString(secret);
+        CryptographicOperations.ZeroMemory(secret);
         var link = new HelpdeskLink(Hash(token), helpdeskSid, helpdeskName, targetId, targetSid, samAccountName, displayName, timeProvider.GetUtcNow() + lifetime, MaxTries);
         lock (_gate)
         {
@@ -136,7 +139,18 @@ public sealed class HelpdeskLinks(TimeProvider timeProvider)
         token.StartsWith(Prefix, StringComparison.Ordinal) &&
         token.AsSpan(Prefix.Length).ContainsAnyExcept(Base64UrlCharacters) is false;
 
-    private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    private static string Hash(string token)
+    {
+        var bytes = Encoding.UTF8.GetBytes(token);
+        try
+        {
+            return Convert.ToHexString(SHA256.HashData(bytes));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
 
     /// <returns>True if room was made.</returns>
     private bool PruneExpired()
