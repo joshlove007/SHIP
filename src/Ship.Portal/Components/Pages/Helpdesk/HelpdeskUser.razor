@@ -236,13 +236,13 @@ else
 
                                 <MudCheckBox T="bool" @bind-Value="_mustChange" Color="Color.Primary" Dense="true" Disabled="@(_busy || reset.MustChangeRequired)"
                                              Label="They must change it at next sign-in" />
-                                @if (card.Summary.LockedOut && Action(card, HelpdeskAction.Unlock) is { Allowed: true })
+                                @if (WantsUnlock(card))
                                 {
                                     <MudCheckBox T="bool" @bind-Value="_unlock" Color="Color.Primary" Dense="true" Disabled="_busy" Label="Unlock the account too" />
                                 }
                             }
 
-                            <VerificationHint State="resetState" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock ? Action(card, HelpdeskAction.Unlock) : null)" />
+                            <VerificationHint State="resetState" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
                             <MudStack Row="true" Spacing="2" Class="mt-3">
                                 <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
                                 <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
@@ -500,7 +500,16 @@ else
 
     private async Task StartAsync(HelpdeskActionState state)
     {
-        if (Card is not { } card || (state.NeedsRecentSignIn && !await EnsureRecentSignInAsync()))
+        if (Card is not { } card || _busy)
+        {
+            return;
+        }
+
+        // The dialogs below wait for the helpdesk user; if the page moved on meanwhile, what they confirmed isn't on it any more.
+        var shown = card.Summary.Id;
+        var version = _loadVersion;
+        bool StillShown() => version == _loadVersion && Id == shown && Card?.Summary.Id == shown;
+        if ((state.NeedsRecentSignIn && !await EnsureRecentSignInAsync()) || !StillShown())
         {
             return;
         }
@@ -512,7 +521,7 @@ else
                 _linkSent = null;
                 _mode = card.Reset is { Link: true } ? HelpdeskResetMode.Link : card.Reset is { Generated: true } ? HelpdeskResetMode.Generated : HelpdeskResetMode.Typed;
                 _mustChange = true;
-                _unlock = card.Summary.LockedOut;
+                _unlock = WantsUnlock(card);
                 _typed = null;
                 _refusal = null;
                 if (_mode == HelpdeskResetMode.Typed)
@@ -528,6 +537,11 @@ else
                 $"{card.Summary.DisplayName}'s app and recovery codes stop working. They set up a new app in My profile, or while signing in if it's required.",
                 yesText: "Reset it", cancelText: "Cancel") != true:
                 return;
+        }
+
+        if (!StillShown())
+        {
+            return;
         }
 
         var action = state.Action;
@@ -573,7 +587,10 @@ else
     private bool CanReset(HelpdeskUserCard card) =>
         !_busy && Action(card, HelpdeskAction.ResetPassword) is { Verified: true } &&
         (_mode != HelpdeskResetMode.Typed || TypedCheck(card).AllMet) &&
-        (_mode == HelpdeskResetMode.Link || !_unlock || Action(card, HelpdeskAction.Unlock) is { Verified: true });
+        (_mode == HelpdeskResetMode.Link || !_unlock || !WantsUnlock(card) || Action(card, HelpdeskAction.Unlock) is { Verified: true });
+
+    // Unlocking along with a reset only where it's needed and the helpdesk may unlock.
+    private static bool WantsUnlock(HelpdeskUserCard card) => card.Summary.LockedOut && Action(card, HelpdeskAction.Unlock) is { Allowed: true };
 
     private async Task ResetAsync()
     {
@@ -591,7 +608,7 @@ else
         var mode = _mode;
         var typed = mode == HelpdeskResetMode.Typed ? _typed : null;
         var mustChange = _mustChange || card.Reset?.MustChangeRequired == true;
-        var unlock = mode != HelpdeskResetMode.Link && _unlock && card.Summary.LockedOut;
+        var unlock = mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card);
         var result = await RunAsync((user, id) => Helpdesk.ResetPasswordAsync(user, id, mode, typed, mustChange, unlock, CancellationToken.None), value => value.User);
         if (result is null)
         {
