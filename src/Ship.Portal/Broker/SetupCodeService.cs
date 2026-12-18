@@ -1,0 +1,100 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Ship.Portal.Broker;
+
+/// <summary>
+/// Gate for the first-run setup. Until a broker is enrolled nobody can sign in (sign-in goes through the broker), so
+/// the setup page asks for a code that is only written to the container log, where only the Docker admin can see it.
+/// </summary>
+/// <remarks>
+/// The code has about 60 bits of randomness, so guessing is hopeless. Wrong attempts are throttled per client address
+/// rather than locking setup for everyone, which would let any visitor block the real admin.
+/// </remarks>
+internal sealed partial class SetupCodeService
+{
+    public const int MaxFailuresPerWindow = 5;
+    public static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(10);
+    private const int MaxTrackedClients = 10_000;
+    private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+    private readonly BrokerTrustStore _trustStore;
+    private readonly TimeProvider _timeProvider;
+    private readonly byte[] _codeHash;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, FailureCount> _failures = new(StringComparer.Ordinal);
+
+    public SetupCodeService(BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger)
+    {
+        _trustStore = trustStore;
+        _timeProvider = timeProvider;
+        var code = string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
+        _codeHash = Hash(code);
+        if (trustStore.Current is null)
+        {
+            LogSetupCode(logger, code);
+        }
+    }
+
+    /// <summary>True until a broker has been enrolled.</summary>
+    public bool IsSetupOpen => _trustStore.Current is null;
+
+    /// <summary>True while <paramref name="client"/> has used up its wrong attempts for the current window.</summary>
+    public bool IsThrottled(string client)
+    {
+        lock (_gate)
+        {
+            return _failures.TryGetValue(client, out var failures) && failures.Count >= MaxFailuresPerWindow &&
+                   failures.WindowStart + FailureWindow > _timeProvider.GetUtcNow();
+        }
+    }
+
+    public bool Verify(string? code, string client)
+    {
+        if (!IsSetupOpen || string.IsNullOrWhiteSpace(code) || IsThrottled(client))
+        {
+            return false;
+        }
+
+        var normalized = code.Trim().ToUpperInvariant().Replace(" ", string.Empty, StringComparison.Ordinal);
+        if (CryptographicOperations.FixedTimeEquals(_codeHash, Hash(normalized)))
+        {
+            return true;
+        }
+
+        RecordFailure(client);
+        return false;
+    }
+
+    private void RecordFailure(string client)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (_failures.Count >= MaxTrackedClients)
+            {
+                foreach (var stale in _failures.Where(entry => entry.Value.WindowStart + FailureWindow <= now).Select(entry => entry.Key).ToList())
+                {
+                    _failures.Remove(stale);
+                }
+
+                // Still full: many addresses are failing at once. Forget the oldest rather than grow without bound.
+                if (_failures.Count >= MaxTrackedClients)
+                {
+                    _failures.Remove(_failures.MinBy(entry => entry.Value.WindowStart).Key);
+                }
+            }
+
+            _failures[client] = _failures.TryGetValue(client, out var failures) && failures.WindowStart + FailureWindow > now
+                ? failures with { Count = failures.Count + 1 }
+                : new FailureCount(1, now);
+        }
+    }
+
+    private static byte[] Hash(string code) => SHA256.HashData(Encoding.UTF8.GetBytes(code));
+
+    private sealed record FailureCount(int Count, DateTimeOffset WindowStart);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "SHIP isn't set up yet. Open /setup and enter this setup code: {SetupCode} (it changes when the container restarts)")]
+    private static partial void LogSetupCode(ILogger logger, string setupCode);
+}

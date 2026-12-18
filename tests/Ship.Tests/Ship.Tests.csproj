@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
@@ -16,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Ship.Channel\Ship.Channel.csproj" />
     <ProjectReference Include="..\..\src\Ship.Core\Ship.Core.csproj" />
     <ProjectReference Include="..\..\src\Ship.Portal\Ship.Portal.csproj" />
   </ItemGroup>

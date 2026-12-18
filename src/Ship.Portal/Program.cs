@@ -1,19 +1,23 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using MudBlazor.Services;
+using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Hosting;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
 {
-    return await HealthProbe.RunAsync(args.Length > 1 ? args[1] : "http://127.0.0.1:8080/healthz");
+    var port = Environment.GetEnvironmentVariable("Ship__Hosting__HttpPort") ?? "8080";
+    return await HealthProbe.RunAsync(args.Length > 1 ? args[1] : $"http://127.0.0.1:{port}/healthz");
 }
 
 var builder = WebApplication.CreateBuilder(args);
 
 var hosting = new PortalHostingOptions();
 builder.Configuration.GetSection(PortalHostingOptions.SectionName).Bind(hosting);
+var channel = new BrokerChannelOptions();
+builder.Configuration.GetSection(BrokerChannelOptions.SectionName).Bind(channel);
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -38,9 +42,14 @@ builder.Services.AddRazorComponents()
 builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader = true);
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
+builder.AddShipBrokerChannel(hosting, channel);
 
 var app = builder.Build();
 
+// Created now rather than on first use so the setup code is in the log before anyone opens /setup.
+_ = app.Services.GetRequiredService<SetupCodeService>();
+
+app.UseShipChannelPortIsolation(channel);
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
 {
@@ -51,8 +60,10 @@ if (!app.Environment.IsDevelopment())
 app.UseShipSecurityHeaders(hosting);
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(30) });
 
 app.MapHealthChecks("/healthz");
+app.MapShipBrokerChannel();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

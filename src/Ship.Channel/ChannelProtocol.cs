@@ -1,0 +1,84 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Ship.Channel;
+
+/// <summary>Version of the portal/broker protocol. Bumped on breaking changes to the messages below.</summary>
+public static class ChannelProtocol
+{
+    public const int Version = 1;
+
+    /// <summary>Path of the WebSocket endpoint on the portal's channel port.</summary>
+    public const string Path = "/broker/channel";
+
+    /// <summary>Header carrying the one-time enrollment code on a broker's first connection.</summary>
+    public const string EnrollmentHeader = "X-Ship-Enrollment";
+
+    /// <summary>Largest single message either side accepts (photos travel over the channel).</summary>
+    public const int MaxMessageBytes = 16 * 1024 * 1024;
+
+    public static JsonSerializerOptions JsonOptions { get; } = CreateJsonOptions();
+
+    private static JsonSerializerOptions CreateJsonOptions()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        };
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+        options.MakeReadOnly(populateMissingResolver: true);
+        return options;
+    }
+}
+
+public enum ChannelMessageType
+{
+    Hello,
+    Request,
+    Response,
+}
+
+/// <summary>One WebSocket text message. Exactly one of the payload properties is set, matching <see cref="Type"/>.</summary>
+public sealed record ChannelMessage
+{
+    public required ChannelMessageType Type { get; init; }
+
+    public BrokerHello? Hello { get; init; }
+
+    public BrokerRequest? Request { get; init; }
+
+    public BrokerResponse? Response { get; init; }
+}
+
+/// <summary>First message a broker sends after connecting.</summary>
+public sealed record BrokerHello(int ProtocolVersion, string BrokerVersion, string MachineName, string? DomainName);
+
+/// <summary>A request from the portal. The broker rejects it outside <see cref="IssuedAt"/>..<see cref="ExpiresAt"/> or when its id was already seen.</summary>
+public sealed record BrokerRequest(Guid Id, string Operation, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, JsonElement? Payload = null);
+
+public sealed record BrokerResponse(Guid Id, bool Success, JsonElement? Payload = null, string? ErrorCode = null, string? ErrorMessage = null)
+{
+    public static BrokerResponse Ok<T>(Guid id, T payload) =>
+        new(id, true, JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions));
+
+    public static BrokerResponse Fail(Guid id, string errorCode, string errorMessage) =>
+        new(id, false, ErrorCode: errorCode, ErrorMessage: errorMessage);
+
+    public T? PayloadAs<T>() => Payload is { } payload ? payload.Deserialize<T>(ChannelProtocol.JsonOptions) : default;
+}
+
+public static class BrokerOperations
+{
+    public const string Ping = "ping";
+}
+
+public sealed record PingResult(DateTimeOffset BrokerTime);
+
+/// <summary>Well-known <see cref="BrokerResponse.ErrorCode"/> values.</summary>
+public static class BrokerErrorCodes
+{
+    public const string Rejected = "rejected";
+    public const string UnknownOperation = "unknown_operation";
+    public const string BrokerError = "broker_error";
+    public const string Busy = "busy";
+}

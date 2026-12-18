@@ -7,10 +7,12 @@ ARG VCS_REF=unknown
 WORKDIR /src
 
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
+COPY src/Ship.Channel/Ship.Channel.csproj src/Ship.Channel/
 COPY src/Ship.Core/Ship.Core.csproj src/Ship.Core/
 COPY src/Ship.Portal/Ship.Portal.csproj src/Ship.Portal/
 RUN dotnet restore src/Ship.Portal/Ship.Portal.csproj -a "$TARGETARCH"
 
+COPY src/Ship.Channel/ src/Ship.Channel/
 COPY src/Ship.Core/ src/Ship.Core/
 COPY src/Ship.Portal/ src/Ship.Portal/
 RUN dotnet publish src/Ship.Portal/Ship.Portal.csproj -c Release -a "$TARGETARCH" --no-restore \
@@ -23,10 +25,12 @@ WORKDIR /app
 COPY --from=build /app ./
 COPY --from=build --chown=$APP_UID:$APP_UID /config /config
 
-ENV ASPNETCORE_HTTP_PORTS=8080 \
+# Ports come from Ship__Hosting__HttpPort and Ship__Broker__ChannelPort, not the base image's default.
+ENV ASPNETCORE_HTTP_PORTS= \
     DOTNET_gcServer=0 \
     Ship__Hosting__DataPath=/config
-EXPOSE 8080
+# 8080: website (behind the reverse proxy). 8443: broker channel (LAN only, never through the proxy).
+EXPOSE 8080 8443
 VOLUME ["/config"]
 USER $APP_UID
 
