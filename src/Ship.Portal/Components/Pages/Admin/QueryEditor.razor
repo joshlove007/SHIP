@@ -12,7 +12,7 @@
     </MudText>
 </div>
 
-@if (Catalog is null || _loadError is not null)
+@if (Catalog is null || _loadError is not null || _draftLoading)
 {
     @if (_loadError is not null)
     {
@@ -191,6 +191,10 @@ else
     [PersistentState]
     public AdminQueryCatalog? Catalog { get; set; }
 
+    // The saved query being edited, with its definition (the catalog lists them without), handed over the same way.
+    [PersistentState]
+    public AdminSavedQuery? Editing { get; set; }
+
     private List<DraftGroup> _groups = [new DraftGroup()];
     private List<BreadcrumbItem> _crumbs = [];
     private AdminQueryObjectKind _kind;
@@ -200,6 +204,7 @@ else
     private bool _shared;
     private bool _canUnshare = true;
     private bool _saving;
+    private bool _draftLoading;
     private string? _loadError;
     private string? _draftError;
     private string? _saveError;
@@ -240,6 +245,7 @@ else
 
         _loadedFor = Id;
         var version = ++_draftVersion;
+        _draftLoading = false;
         _runSpec = null;
         _loadError = null;
         if (Id is not { } id)
@@ -254,22 +260,39 @@ else
             return;
         }
 
-        // The catalog lists saved queries without their definitions; the editor asks for this one's.
-        var signedIn = await GetUserAsync();
-        var loaded = await QueryCalls.GetAsync(signedIn, id, CancellationToken.None);
-        if (version != _draftVersion)
+        // The catalog lists saved queries without their definitions; the editor asks for this one's (once: the prerendered
+        // page hands it over). Until it's here the form isn't shown, so nothing typed meanwhile is overwritten or saved.
+        if (Editing is not { Definition: not null } saved || saved.Id != id)
         {
-            return;
-        }
-
-        if (loaded.Value is not { Definition: not null } saved)
-        {
-            if (!TryHandleSessionError(signedIn, loaded.ErrorCode))
+            _draftLoading = true;
+            try
             {
-                _loadError = ShipText.Describe(loaded.ErrorCode, loaded.ErrorMessage);
-            }
+                var signedIn = await GetUserAsync();
+                var loaded = await QueryCalls.GetAsync(signedIn, id, CancellationToken.None);
+                if (version != _draftVersion)
+                {
+                    return;
+                }
 
-            return;
+                if (loaded.Value is not { Definition: not null } fetched)
+                {
+                    if (!TryHandleSessionError(signedIn, loaded.ErrorCode))
+                    {
+                        _loadError = ShipText.Describe(loaded.ErrorCode, loaded.ErrorMessage);
+                    }
+
+                    return;
+                }
+
+                Editing = saved = fetched;
+            }
+            finally
+            {
+                if (version == _draftVersion)
+                {
+                    _draftLoading = false;
+                }
+            }
         }
 
         ResetDraft(saved);
@@ -390,7 +413,7 @@ else
 
     private async Task SaveAsync()
     {
-        if (_saving || Definition() is not { } definition)
+        if (_saving || _draftLoading || Definition() is not { } definition)
         {
             return;
         }
@@ -417,6 +440,7 @@ else
 
             if (result.Value is { } saved)
             {
+                Editing = saved;
                 Snackbar.Add("Query saved.", Severity.Success);
                 Navigation.NavigateTo($"/admin/queries/saved/{saved.Id:D}");
             }

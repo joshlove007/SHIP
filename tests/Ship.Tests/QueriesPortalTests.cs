@@ -155,6 +155,29 @@ public class QueriesPortalTests
     }
 
     [Fact]
+    public async Task The_editor_shows_a_saved_query_it_asks_the_broker_for_since_the_catalog_lists_it_without()
+    {
+        var store = new Ship.Broker.Core.Queries.InMemorySavedQueryStore();
+        using (var saved = new Ship.Broker.Core.Queries.SavedQueries(store, TimeProvider.System))
+        {
+            await saved.SaveAsync(FakeDirectory.Josh, null, "Night shift", null, false, new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+                [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("description", AdminQueryOperator.Contains, "night-shift-marker")])]), TestContext.Current.CancellationToken);
+        }
+
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,
+            brokerServices: services => services.AddSingleton<Ship.Broker.Core.Queries.ISavedQueryStore>(store));
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var list = await browser.GetStringAsync(new Uri("/admin/queries", UriKind.Relative), ct);
+        var id = System.Text.RegularExpressions.Regex.Match(list, "/admin/queries/saved/([0-9a-f-]{36})").Groups[1].Value;
+
+        var editor = await browser.GetStringAsync(new Uri($"/admin/queries/edit/{id}", UriKind.Relative), ct);
+
+        Assert.Contains("night-shift-marker", editor, StringComparison.Ordinal);
+        Assert.Contains("Night shift", editor, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_large_export_is_written_from_the_brokers_parts_as_they_arrive()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,

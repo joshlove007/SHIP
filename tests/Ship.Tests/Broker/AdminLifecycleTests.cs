@@ -601,11 +601,13 @@ public class AdminLifecycleTests
         Assert.Equal(["unprotect", "delete"], _directory.LifecycleCalls.Select(call => call.Split(' ')[0]));
     }
 
-    [Fact]
-    public async Task Clearing_protection_that_is_inherited_from_above_says_so_instead_of_reporting_success()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Clearing_protection_that_is_inherited_from_above_says_so_instead_of_reporting_success(bool directoryTells)
     {
         var inner = _directory.AddOu($"OU=Inner,{Domain}", protectedFromDeletion: true);
-        _directory.InheritedProtection.Add(inner);
+        (directoryTells ? _directory.InheritedProtection : _directory.ProtectionSurvivesClearing).Add(inner);
         var session = await SignInAsync();
 
         var cleared = await SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(inner)));
