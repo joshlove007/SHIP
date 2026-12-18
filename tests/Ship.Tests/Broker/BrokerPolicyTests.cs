@@ -111,6 +111,48 @@ public class BrokerPolicyTests
             Bind<AdminPolicy>("""{ "Admin": { "Group": "SHIP Admins", "ProtectedActionMaxSignInAge": "00:20:00" } }""", AdminPolicy.SectionName).ProtectedActionMaxSignInAge);
     }
 
+    public enum Choice
+    {
+        Safe,
+        Unsafe,
+    }
+
+    public sealed class ChoicePolicy
+    {
+        public Choice Mode { get; set; }
+
+        public TimeSpan Age { get; set; } = TimeSpan.FromMinutes(15);
+    }
+
+    [Theory]
+    [InlineData("\"Safe, Unsafe\"")]
+    [InlineData("1")]
+    [InlineData("\"99\"")]
+    public void A_choice_must_be_one_of_its_names(string value)
+    {
+        Assert.Throws<InvalidOperationException>(() => Bind<ChoicePolicy>($$"""{ "Choices": { "Mode": {{value}} } }""", "Choices"));
+        Assert.Equal(Choice.Unsafe, Bind<ChoicePolicy>("""{ "Choices": { "Mode": "unsafe" } }""", "Choices").Mode);
+    }
+
+    [Fact]
+    public void A_duration_needs_hours_minutes_and_seconds()
+    {
+        // "15:00" would otherwise be 15 hours.
+        Assert.Throws<InvalidOperationException>(() => Bind<ChoicePolicy>("""{ "Choices": { "Age": "15:00" } }""", "Choices"));
+        Assert.Equal(TimeSpan.FromDays(1.5), Bind<ChoicePolicy>("""{ "Choices": { "Age": "1.12:00:00" } }""", "Choices").Age);
+    }
+
+    [Fact]
+    public void A_policy_file_that_cant_be_read_makes_every_section_refuse_rather_than_use_the_defaults()
+    {
+        using var services = new ServiceCollection()
+            .AddBrokerPolicy<ProfilePolicy>(BrokerPolicy.Unreadable("Profile:Enabled appears more than once"), ProfilePolicy.SectionName)
+            .BuildServiceProvider();
+
+        var error = Assert.Throws<InvalidOperationException>(() => services.GetRequiredService<IOptions<ProfilePolicy>>().Value);
+        Assert.Contains("couldn't be read", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_text_of_an_empty_list_is_refused_rather_than_read_as_one()
     {
@@ -151,6 +193,7 @@ public class BrokerPolicyTests
     [InlineData("""{ "Recovery": { "AllowedOus": {} } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": "" } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", [] ] } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ {} ] } }""")]
     [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
     public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
     {

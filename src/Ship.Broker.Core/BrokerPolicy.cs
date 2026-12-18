@@ -27,6 +27,17 @@ public static class BrokerPolicy
     /// </summary>
     public const string EmptyList = "[]";
 
+    // The key Unreadable() puts in place of a policy.json that couldn't be parsed. No JSON key can contain this character.
+    private const string UnreadableKey = "\u0001unreadable";
+
+    /// <summary>
+    /// Stands in for a policy.json that exists but couldn't be read: every section that is asked for refuses (event 2006),
+    /// so a broken file can't quietly put the defaults back. Profile's defaults are the permissive ones, so "use the
+    /// defaults" would fail open.
+    /// </summary>
+    public static IConfiguration Unreadable(string error) =>
+        new ConfigurationBuilder().AddInMemoryCollection([new KeyValuePair<string, string?>(UnreadableKey, error)]).Build();
+
     /// <summary>How <see cref="Parse"/> stores an empty JSON object, so <c>{}</c> stays distinct from <c>null</c>.</summary>
     public const string EmptyObject = "{}";
 
@@ -130,6 +141,11 @@ public static class BrokerPolicy
         var section = policy.GetSection(sectionName);
         services.AddOptions<TPolicy>().Configure(options =>
         {
+            if (policy[UnreadableKey] is { } unreadable)
+            {
+                throw new InvalidOperationException($"{FileName} couldn't be read, so no part of it is used: {unreadable}");
+            }
+
             // Every feature has registered its section by the time options are first read.
             if (policy.GetChildren().FirstOrDefault(child => !KnownSections.ContainsKey(child.Key)) is { } unknown)
             {
@@ -146,6 +162,11 @@ public static class BrokerPolicy
         where TPolicy : class, new()
     {
         ArgumentNullException.ThrowIfNull(policy);
+        if (policy[UnreadableKey] is { } unreadable)
+        {
+            throw new InvalidOperationException($"{FileName} couldn't be read: {unreadable}");
+        }
+
         var options = new TPolicy();
         Bind(policy, policy.GetSection(sectionName), options);
         return options;
@@ -186,12 +207,22 @@ public static class BrokerPolicy
                 throw new InvalidOperationException($"{setting.Path} in {FileName} must be a single value, not null, a list or an object.");
             }
 
-            // TimeSpan.Parse reads a bare number as days, so "15" (meant as minutes) would become 15 days.
-            if ((Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType) == typeof(TimeSpan) &&
-                (!setting.Value!.Contains(':', StringComparison.Ordinal) ||
+            var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+
+            // TimeSpan.Parse reads "15" as 15 days and "15:00" as 15 hours, so only the full hours:minutes:seconds form
+            // (optionally with days, d.hh:mm:ss) is accepted.
+            if (type == typeof(TimeSpan) &&
+                (setting.Value!.Count(c => c == ':') != 2 ||
                  !TimeSpan.TryParse(setting.Value, System.Globalization.CultureInfo.InvariantCulture, out var duration) || duration <= TimeSpan.Zero))
             {
                 throw new InvalidOperationException($"{setting.Path} in {FileName} must be a positive duration written as hours:minutes:seconds, for example \"00:15:00\".");
+            }
+
+            // The binder also takes numbers and comma lists for a choice ("StartTls, None" or 2 both become None, which
+            // would turn TLS off), so only one of the names is accepted.
+            if (type.IsEnum && !Enum.GetNames(type).Contains(setting.Value!.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"{setting.Path} in {FileName} must be one of: {string.Join(", ", Enum.GetNames(type))}.");
             }
         }
 
@@ -223,7 +254,7 @@ public static class BrokerPolicy
             return [];
         }
 
-        return setting.Value is null && items.Count > 0 && items.All(item => item.Value is not null and not EmptyList && !item.GetChildren().Any())
+        return setting.Value is null && items.Count > 0 && items.All(item => item.Value is not null and not EmptyList and not EmptyObject && !item.GetChildren().Any())
             ? [.. items.Select(item => item.Value!)]
             : throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ].");
     }

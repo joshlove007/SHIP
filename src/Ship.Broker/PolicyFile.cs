@@ -9,7 +9,8 @@ internal static class PolicyFile
 
     /// <summary>
     /// Reads the file. It's optional: without it every feature keeps its defaults, and the optional ones stay off. A file
-    /// that isn't valid JSON also leaves the defaults in place (rather than stopping the service) and is reported as the error.
+    /// that is there but can't be read is reported as the error, and every feature that reads the policy refuses until
+    /// it's fixed (rather than falling back to the defaults, which could be more permissive than what the admin wrote).
     /// </summary>
     public static (IConfiguration Policy, string? Error) Load()
     {
@@ -21,7 +22,8 @@ internal static class PolicyFile
         }
         catch (FormatException exception)
         {
-            return (new ConfigurationBuilder().Build(), exception.Message);
+            // Not the defaults: a broken file must not quietly bring back settings the admin had tightened.
+            return (BrokerPolicy.Unreadable(exception.Message), exception.Message);
         }
     }
 }

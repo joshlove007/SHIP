@@ -83,8 +83,11 @@ A few rules apply to every section:
   because it would otherwise be read as 15 days.
 - If a setting can't be read (for example `"Enabled": "yes"`, or an unknown name), requests that need that section fail,
   and event 2006 in the Application log names the setting.
-- If the file isn't valid JSON at all, the broker ignores the whole file, runs with the defaults (so the optional features
-  are off) and logs event 3006 with the parser's message. Fix the file and restart the service.
+- If the file can't be read at all (not valid JSON, a setting written twice, or `"[]"` / `"{}"` in quotes), the broker
+  doesn't fall back to the defaults, which could be more permissive than what you wrote. Every feature that reads the
+  policy refuses (event 2006 on each request) and event 3006 names the problem. Fix the file and restart the service.
+- A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations need all three
+  parts, hours:minutes:seconds: `"15:00"` is refused, since it would otherwise mean 15 hours.
 
 Here is a complete example with every section. Copy the parts you need:
 
@@ -269,7 +272,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3003 | Error | The broker's certificate is missing from `LocalMachine\My`. Pair again |
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
-| 3006 | Error | `policy.json` isn't valid JSON; the default policy is in use until it's fixed and the service restarted |
+| 3006 | Error | `policy.json` can't be read; every feature that reads the policy refuses until it's fixed and the service restarted |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -314,8 +317,8 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
   a new one on the setup page.
 - **The remote certificate is invalid**: the address reaches something other than this SHIP portal (or a different
   container instance). Check the host and port.
-- **A feature stays off after editing `policy.json`**: restart the service, then look for event 3006 (the file isn't valid
-  JSON, so all of it was ignored), 2006 (a setting that can't be read or a misspelled setting name) or 4007 (registration
+- **A feature stays off after editing `policy.json`**: restart the service, then look for event 3006 (the file can't be read, so
+  every feature refuses until it's fixed), 2006 (a setting that can't be read or a misspelled setting name) or 4007 (registration
   settings that can't be used).
 - **mail test fails with a certificate error**: `Host` must match a name on the mail server's certificate, and the DC must
   trust its issuer.
