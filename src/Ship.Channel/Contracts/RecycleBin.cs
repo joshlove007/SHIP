@@ -36,7 +36,10 @@ public static class RecycleBinErrorCodes
     /// <summary>It's been recycled (its deleted object lifetime is over), so it can't be restored.</summary>
     public const string Recycled = "admin_recycled";
 
-    /// <summary>The OU it was in is deleted too. Restore that first (<see cref="AdminRestoreRequest.RestoreParents"/>) or choose another place.</summary>
+    /// <summary>
+    /// The OU it was in is deleted too. Restore that first (<see cref="AdminRestoreRequest.RestoreParents"/>) or choose another
+    /// place. Also when the deleted OUs named there aren't the ones it was in now: check again.
+    /// </summary>
     public const string ParentDeleted = "admin_restore_parent_deleted";
 
     /// <summary>The OU it was in doesn't exist anymore, or can't be used. Choose another place.</summary>
@@ -120,7 +123,7 @@ public sealed record AdminDeletedObjectList(
 /// <summary>What restoring a deleted object would do, and whether SHIP would do it.</summary>
 /// <param name="Parent">Where it goes back to by default: the OU or container it was in, when that still exists and can hold it.</param>
 /// <param name="DeletedParents">
-/// The deleted OUs it was in, outermost first, that <see cref="AdminRestoreRequest.RestoreParents"/> restores before it;
+/// The deleted OUs it was in, outermost first, that <see cref="AdminRestoreRequest.RestoreParents"/> names to restore them before it;
 /// empty when it was in an OU that still exists.
 /// </param>
 /// <param name="ParentProblem">Why it can't go back where it was (so another place must be chosen), or null.</param>
@@ -140,9 +143,12 @@ public sealed record AdminRestorePreview(
 /// <param name="Destination">An OU or container to restore it into (objectGUID); null for where it was.</param>
 /// <param name="NewName">A new name, when the old one is taken; null keeps the name it had.</param>
 /// <param name="RestoreParents">
-/// With no <paramref name="Destination"/>: when the OU it was in is deleted too, restore those OUs first, outermost first.
+/// With no <paramref name="Destination"/>, when the OU it was in is deleted too: those OUs (objectGUIDs, outermost first,
+/// as <see cref="AdminRestorePreview.DeletedParents"/> showed them), restored first. They must be exactly the ones the broker
+/// finds now, so nothing the admin didn't see comes back.
 /// </param>
-public sealed record AdminRestoreRequest(SessionRequest Session, string Target, string? Destination = null, string? NewName = null, bool RestoreParents = false);
+public sealed record AdminRestoreRequest(
+    SessionRequest Session, string Target, string? Destination = null, string? NewName = null, IReadOnlyList<string>? RestoreParents = null);
 
 /// <summary>What was restored.</summary>
 /// <param name="Objects">Each object restored or tried, parents first.</param>

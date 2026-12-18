@@ -203,7 +203,7 @@ public class RecycleBinTests
         var preview = await PreviewAsync(session, account);
         var refused = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account)));
         Assert.Empty(Restores());
-        var result = await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account), RestoreParents: true));
+        var result = await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account), RestoreParents: [Id(outer), Id(inner)]));
 
         Assert.Equal([outer, inner], preview.DeletedParents.Select(parent => parent.Id));
         Assert.Equal(FakeDirectory.DomainId, preview.Parent!.Id);
@@ -220,6 +220,27 @@ public class RecycleBinTests
     }
 
     [Fact]
+    public async Task Only_the_OUs_the_admin_was_shown_are_restored_first()
+    {
+        var outer = _directory.AddOu($"OU=Old projects,{Domain}");
+        var inner = _directory.AddOu($"OU=Archive,OU=Old projects,{Domain}");
+        var account = _directory.AddObjectUser($"CN=Old Account,OU=Archive,OU=Old projects,{Domain}", "old.account");
+        Delete(inner);
+        var session = await SignInAsync();
+
+        var preview = await PreviewAsync(session, account);
+        // Another admin deletes the OU above meanwhile: restoring the account mustn't bring it back unseen.
+        Delete(outer);
+        var refused = await SendAsync(RecycleBinOperations.Restore,
+            new AdminRestoreRequest(session, Id(account), RestoreParents: [.. preview.DeletedParents.Select(parent => Id(parent.Id))]));
+
+        Assert.Equal([inner], preview.DeletedParents.Select(parent => parent.Id));
+        Assert.Equal(RecycleBinErrorCodes.ParentDeleted, refused.ErrorCode);
+        Assert.Contains("changed since you looked", refused.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(Restores());
+    }
+
+    [Fact]
     public async Task A_restore_that_stops_after_its_OUs_says_what_came_back()
     {
         var outer = _directory.AddOu($"OU=Old projects,{Domain}");
@@ -228,7 +249,7 @@ public class RecycleBinTests
         _directory.RestoreOutcomes[account] = AdminChangeOutcome.AccessDenied;
         var session = await SignInAsync();
 
-        var result = await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account), RestoreParents: true));
+        var result = await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account), RestoreParents: [Id(outer)]));
 
         Assert.Equal([(outer, true), (account, false)], result.Objects.Select(item => (item.Id, item.Done)));
         Assert.Equal(AdminErrorCodes.AccessDenied, result.Objects[1].ErrorCode);
@@ -290,7 +311,7 @@ public class RecycleBinTests
         var session = await SignInAsync();
 
         var preview = await PreviewAsync(session, account);
-        var refused = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account), RestoreParents: true));
+        var refused = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(account), RestoreParents: [Id(outer)]));
 
         Assert.Null(preview.Parent);
         Assert.Contains("has been recycled", preview.ParentProblem, StringComparison.Ordinal);
@@ -359,9 +380,11 @@ public class RecycleBinTests
 
         var response = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, target ?? Id(Ann), destination, newName));
         var page = await SendAsync(RecycleBinOperations.Search, new AdminDeletedSearchRequest(session, null, AdminDeletedFilter.Any, Page: 100, PageSize: 50));
+        var overflow = await SendAsync(RecycleBinOperations.Search, new AdminDeletedSearchRequest(session, null, AdminDeletedFilter.Any, Page: int.MaxValue, PageSize: 50));
         var kind = await SendAsync(RecycleBinOperations.Search, new AdminDeletedSearchRequest(session, null, (AdminDeletedFilter)42));
+        var both = await SendAsync(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(Ann), Id(FakeDirectory.StaffOuId), RestoreParents: [Id(Ann)]));
 
-        Assert.All([response, page, kind], refused => Assert.Equal(BrokerErrorCodes.InvalidRequest, refused.ErrorCode));
+        Assert.All([response, page, overflow, kind, both], refused => Assert.Equal(BrokerErrorCodes.InvalidRequest, refused.ErrorCode));
         Assert.Empty(Restores());
         Assert.Empty(_directory.DeletedSearches);
     }

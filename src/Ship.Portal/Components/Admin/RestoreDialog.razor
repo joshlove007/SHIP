@@ -260,10 +260,13 @@
         _busy = true;
         _error = null;
         var name = _name!.Trim();
+        // Closing the dialog now would hide what the restore did; it can be closed again once the answer is in.
+        await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = false, BackdropClick = false });
         try
         {
             var result = await Admin.RestoreAsync(Principal, Target.Id, _elsewhere ? _destination!.Id : null,
-                string.Equals(name, Target.Name, StringComparison.Ordinal) ? null : name, restoreParents: !_elsewhere && preview.DeletedParents.Count > 0, CancellationToken.None);
+                string.Equals(name, Target.Name, StringComparison.Ordinal) ? null : name,
+                !_elsewhere && preview.DeletedParents.Count > 0 ? [.. preview.DeletedParents.Select(parent => parent.Id)] : null, CancellationToken.None);
             if (result.Value is { } done)
             {
                 _done = done;
@@ -296,6 +299,7 @@
         finally
         {
             _busy = false;
+            await Dialog.SetOptionsAsync(Dialog.Options with { CloseOnEscapeKey = true });
         }
     }
 

@@ -220,10 +220,12 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
 
     /// <param name="destination">An OU or container to restore into; null for where it was.</param>
     /// <param name="newName">A new name; null keeps the one it had.</param>
+    /// <param name="restoreParents">The deleted OUs it was in, as the preview showed them, to restore first; null when there are none to restore.</param>
     public Task<BrokerResult<AdminRestoreResult>> RestoreAsync(
-        ClaimsPrincipal user, Guid id, Guid? destination, string? newName, bool restoreParents, CancellationToken cancellationToken) =>
+        ClaimsPrincipal user, Guid id, Guid? destination, string? newName, IReadOnlyList<Guid>? restoreParents, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminRestoreResult>(RecycleBinOperations.Restore,
-            new AdminRestoreRequest(ShipClaims.ToSessionRequest(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName, restoreParents), cancellationToken);
+            new AdminRestoreRequest(ShipClaims.ToSessionRequest(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName,
+                restoreParents?.Select(Target).ToList()), cancellationToken);
 
     private static string Target(Guid id) => id.ToString("D");
 

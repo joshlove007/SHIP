@@ -8,8 +8,8 @@ namespace Ship.Broker.Core.RecycleBin;
 /// <summary>
 /// <see cref="RecycleBinOperations.Restore"/>, as the admin. Every check of the preview runs again: the object, where it goes
 /// (its last known parent, or an OU or container the admin chose, read as the admin) and, when it was in OUs deleted too and
-/// the admin asked for it, those OUs, restored first, outermost first. A new name is checked like a rename. Restoring a
-/// protected object needs a recent sign-in. Each restore is recorded (event 7450).
+/// the admin named exactly those (as the preview showed them), those OUs, restored first, outermost first. A new name is
+/// checked like a rename. Restoring a protected object needs a recent sign-in. Each restore is recorded (event 7450).
 /// </summary>
 public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans plans) : IBrokerOperation
 {
@@ -39,6 +39,25 @@ public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans pla
         if (input.NewName is not null && (newName = AdminLifecycleText.CommonName(input.NewName)) is null)
         {
             return BrokerRequests.InvalidRequest(request);
+        }
+
+        var confirmedParents = new List<Guid>();
+        if (input.RestoreParents is { } named)
+        {
+            if (destinationId is not null || named.Count > RecycleBinText.MaxDeletedParents)
+            {
+                return BrokerRequests.InvalidRequest(request);
+            }
+
+            foreach (var parentId in named)
+            {
+                if (AdminTarget.Parse(parentId) is not { ObjectGuid: { } guid })
+                {
+                    return BrokerRequests.InvalidRequest(request);
+                }
+
+                confirmedParents.Add(guid);
+            }
         }
 
         var (admin, refusal) = await actions.EnterRecycleBinAsync(request, input.Session, Action, cancellationToken);
@@ -88,11 +107,17 @@ public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans pla
         {
             return actions.Refuse(request, admin, Action, target.Label, RecycleBinErrorCodes.ParentUnavailable, problem, "its last known parent can't be used");
         }
-        else if (plan.DeletedParents.Count > 0 && !input.RestoreParents)
+        else if (plan.DeletedParents.Count > 0 && input.RestoreParents is null)
         {
             return actions.Refuse(request, admin, Action, target.Label, RecycleBinErrorCodes.ParentDeleted,
                 $"The OU it was in was deleted too. Restore {string.Join(", then ", plan.DeletedParents.Select(deleted => deleted.Item.Name))} first, or choose where it goes.",
                 "its last known parent is deleted too, and restoring it wasn't asked for");
+        }
+        else if (!plan.DeletedParents.Select(deleted => deleted.Item.Id).SequenceEqual(confirmedParents))
+        {
+            // Only the OUs the admin was shown come back: another admin may have deleted (or restored) one since.
+            return actions.Refuse(request, admin, Action, target.Label, RecycleBinErrorCodes.ParentDeleted,
+                "What it was in changed since you looked. Check where it goes again.", "the deleted OUs it was in aren't the ones the admin confirmed");
         }
         else
         {

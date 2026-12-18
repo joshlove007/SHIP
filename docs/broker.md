@@ -1226,7 +1226,7 @@ right on the domain plus permission to create the object where it goes. None of 
 - **Restore** puts the object back where it was by default, with Active Directory's own restore (one modify of the deleted
   object that removes `isDeleted` and sets its new DN, with the Show Deleted control), so it comes back with its attributes,
   group memberships, SID and password as they were, enabled or disabled as it was; the page then shows its state and links to
-  it. If the OU it was in was deleted too, the admin can restore those OUs first (outermost first, up to 10 levels), or choose
+  it. If the OU it was in was deleted too, the admin can restore those OUs first (outermost first, up to 10 levels; only the ones the page showed, so if another admin deleted one more meanwhile the restore stops and asks to check again), or choose
   another OU or container. If something there has its name now, it needs a new name. Objects that were inside a restored OU
   stay deleted until they're restored too.
 - SHIP never restores critical objects (krbtgt, domain controllers, objects Windows marks critical). Protected ones
