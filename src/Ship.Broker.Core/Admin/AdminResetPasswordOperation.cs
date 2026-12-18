@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.Admin;
 /// (<see cref="AdminAccountLocks"/>).
 /// </remarks>
 public sealed class AdminResetPasswordOperation(
-    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminAccountLocks locks, AdminPasswordScreen screen, AdminResetNotice notice) : IBrokerOperation
+    AdminActions actions, IAdminDirectory directory, AdminSelfChanges selfChanges, AdminAccountLocks locks, AdminPasswordScreen screen, AdminResetNotice notice) : IBrokerOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -44,7 +44,7 @@ public sealed class AdminResetPasswordOperation(
             {
                 using var held = await locks.EnterAsync(user.Summary.Id, ct);
                 if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Sid) &&
-                    await accounts.ReadCannotChangePasswordAsync(admin.Account, user.Summary.Id, ct) != false)
+                    await selfChanges.ReadCannotChangePasswordAsync(admin, user.Summary.Id, ct) != false)
                 {
                     return AdminChangeOutcome.SelfLockout;
                 }

@@ -30,7 +30,11 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
     /// <summary>When set, the next change of permissions returns this instead of being applied.</summary>
     public AdminChangeOutcome? NextPermissionsOutcome { get; set; }
 
+    /// <summary>Reading permissions throws NotSupportedException, as in direct LDAP mode.</summary>
+    public bool PermissionsUnsupported { get; set; }
+
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
+        PermissionsUnsupported ? throw new NotSupportedException("Direct LDAP mode doesn't read permissions.") :
         Task.FromResult<bool?>(PermissionsUnreadable.Contains(user) ? null
             : Descriptors.TryGetValue(user, out var descriptor) ? ChangePasswordRights.IsDenied(descriptor)
             : CannotChangePassword.Contains(user));

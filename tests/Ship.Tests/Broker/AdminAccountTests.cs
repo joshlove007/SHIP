@@ -592,8 +592,14 @@ public class AdminAccountTests
         var unreadable = await ResetAsync(mustChange: true);
         var withoutMustChange = await ResetAsync(mustChange: false);
 
+        _directory.PermissionsUnreadable.Remove(Self);
+        _directory.PermissionsUnsupported = true;
+        var unsupported = await ResetAsync(mustChange: true);
+        _directory.PermissionsUnsupported = false;
+
         Assert.Equal(AdminErrorCodes.SelfAction, denied.ErrorCode);
         Assert.Equal(AdminErrorCodes.SelfAction, unreadable.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, unsupported.ErrorCode);
         Assert.True(withoutMustChange.Success, withoutMustChange.ErrorMessage);
         Assert.Single(_directory.AdminCalls, call => call.StartsWith("reset", StringComparison.Ordinal));
     }

@@ -158,7 +158,7 @@ public sealed partial class AdminSelfChanges(
         var clearsNeverExpires = ClearsNeverExpires(modifications, flags);
         if (becomesMustChange || clearsNeverExpires)
         {
-            var cannotChange = await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken);
+            var cannotChange = await ReadCannotChangePasswordAsync(admin, source.Summary.Id, cancellationToken);
             if (becomesMustChange && MustChangeRefusal(cannotChange) is { } refused)
             {
                 return (refused, []);
@@ -178,6 +178,23 @@ public sealed partial class AdminSelfChanges(
     /// and "Password never expires" ends up off. A pwdLastSet or userAccountControl SHIP couldn't read counts as the risky
     /// value, so a change touching either one is then checked like one that turns "must change" on.
     /// </summary>
+    /// <summary>
+    /// Whether the account is denied changing its password, for the lockout guards: null when that can't be read, including
+    /// in direct LDAP mode, which doesn't read permissions at all (there it's unknown, so the guard refuses rather than fails).
+    /// </summary>
+    public async Task<bool?> ReadCannotChangePasswordAsync(AdminSession admin, Guid account, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        try
+        {
+            return await accounts.ReadCannotChangePasswordAsync(admin.Account, account, cancellationToken);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Why a new sAMAccountName for the admin's own account is refused: SHIP's sign-in wouldn't take it (it ends with $, like a
     /// computer's, or is empty), so they'd be signed out for good. Null when it's fine.
