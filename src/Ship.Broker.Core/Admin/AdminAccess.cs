@@ -7,4 +7,7 @@ public enum AdminAccess
     ConsoleDisabled,
     NotAdmin,
     Admin,
+
+    /// <summary>An admin, but the request came from outside <see cref="AdminPolicy.AllowedNetworks"/> (or from an unknown address).</summary>
+    OutsideNetwork,
 }

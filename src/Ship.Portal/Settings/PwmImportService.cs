@@ -16,14 +16,16 @@ namespace Ship.Portal.Settings;
 /// browser session that uploaded it only, so the page can show it. Saving goes through the normal paths: settings.update for
 /// the broker's sections (with its checks and audit) and the General page's checks for the portal's look.
 /// </summary>
-internal sealed class PwmImportService(BrokerClient broker, SettingsClient settings, AdminClient admin, BrandingStore branding, TimeProvider timeProvider)
+internal sealed class PwmImportService(
+    BrokerClient broker, SettingsClient settings, AdminClient admin, BrandingStore branding, PwmImportPreviews previews, ClientAddress address, TimeProvider timeProvider)
 {
     private const string StaleMessage = "These settings changed after the file was read, so nothing was saved here. Choose the file again to see the difference.";
     private static readonly TimeSpan KeepFor = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(60);
     private const int MaxKept = 100;
 
-    private readonly ConcurrentDictionary<string, Entry> _previews = new(StringComparer.Ordinal);
+    // Shared by the upload endpoint and the Settings page, which each get their own PwmImportService.
+    private ConcurrentDictionary<string, Entry> _previews => previews.Items;
 
     /// <summary>Has the broker read <paramref name="file"/> and keeps the preview for this browser session.</summary>
     /// <returns>The preview's id, or the broker's error.</returns>
@@ -36,7 +38,7 @@ internal sealed class PwmImportService(BrokerClient broker, SettingsClient setti
         }
 
         var result = await broker.CallAsync<PwmImportPreview>(
-            PwmImportOperations.Preview, new PwmImportRequest(ShipClaims.ToSessionRequest(user), file), cancellationToken, ReadTimeout);
+            PwmImportOperations.Preview, new PwmImportRequest(ShipClaims.ToSessionRequest(user, address.Verified), file), cancellationToken, ReadTimeout);
         if (result.Value is not { } preview)
         {
             return new BrokerResult<string>(null, result.ErrorCode, result.ErrorMessage);
@@ -92,7 +94,7 @@ internal sealed class PwmImportService(BrokerClient broker, SettingsClient setti
         if (chosen.Where(change => change.Section == PwmImportChange.BrandingSection).ToList() is { Count: > 0 } look)
         {
             var (allowed, errorCode) = await admin.AuthorizeChangeAsync(user, cancellationToken);
-            if (!allowed && errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin)
+            if (!allowed && errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.OutsideAllowedNetworks)
             {
                 Remember(user, id, saved, versions);
                 return new PwmImportOutcome(outcomes, errorCode);
@@ -252,7 +254,7 @@ internal sealed class PwmImportService(BrokerClient broker, SettingsClient setti
     }
 
     private static bool Stops(string? errorCode) =>
-        errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled;
+        errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks;
 
     private static string Describe(string? errorCode, string? message) =>
         ShipText.Describe(errorCode, errorCode is SettingsErrorCodes.FilePending or SettingsErrorCodes.Unreadable ? message : "These settings couldn't be saved. Try again.");
@@ -278,5 +280,11 @@ internal sealed class PwmImportService(BrokerClient broker, SettingsClient setti
     }
 
     /// <param name="BrandingVersion">The portal's look as the preview showed it, so a change made since isn't overwritten.</param>
-    private sealed record Entry(string Id, PwmImportPreview Preview, DateTimeOffset Expires, long BrandingVersion);
+    internal sealed record Entry(string Id, PwmImportPreview Preview, DateTimeOffset Expires, long BrandingVersion);
+}
+
+/// <summary>The PWM import previews kept for each browser session (<see cref="PwmImportService"/>), shared by every request and circuit.</summary>
+internal sealed class PwmImportPreviews
+{
+    public ConcurrentDictionary<string, PwmImportService.Entry> Items { get; } = new(StringComparer.Ordinal);
 }

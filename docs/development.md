@@ -170,6 +170,9 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 - **Shared pieces** (`Components/Common`): `PasswordChecklist` with a `PasswordCheck` for every new-password field;
   `ShipText` for dates (`Date`, `DateTime`, `Relative`), initials and the standard error messages (`Describe`,
   `Unavailable`, `TooManyAttempts`); the scoped `ClientAddress` for per-client limits (never `HttpContext` in a component).
+  Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which send
+  `ClientAddress.Verified` with the session so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client
+  does the same.
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
   friendly, plain sentences; no em dashes.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy

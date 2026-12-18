@@ -133,7 +133,8 @@ public class SettingsPortalTests
     public async Task A_section_that_finishes_loading_after_the_admin_opened_another_is_dropped()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
@@ -179,7 +180,8 @@ public class SettingsPortalTests
     public async Task Going_back_to_the_section_already_shown_drops_the_load_still_running_for_another()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
@@ -228,7 +230,8 @@ public class SettingsPortalTests
     public async Task A_save_locks_the_editors_and_its_answer_is_dropped_once_the_admin_opened_another_section()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
@@ -323,7 +326,8 @@ public class SettingsPortalTests
     public async Task Authorizing_a_change_always_asks_the_broker_even_with_an_admin_answer_cached()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
-        var services = portal.Factory.Services;
+        using var scope = portal.Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
         var ct = TestContext.Current.CancellationToken;
         var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));

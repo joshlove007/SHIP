@@ -6,30 +6,30 @@ using Ship.Portal.Auth;
 namespace Ship.Portal.Broker;
 
 /// <summary>Calls for the Settings area. The broker checks admin rights (and a recent sign-in for changes) on every call.</summary>
-internal sealed class SettingsClient(BrokerClient broker)
+internal sealed class SettingsClient(BrokerClient broker, ClientAddress address)
 {
     // Actions such as a test email wait for a mail server, which may take its full 30 second timeout and more.
     private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(90);
 
     public Task<BrokerResult<SettingsOverview>> GetAsync(ClaimsPrincipal user, string? section, CancellationToken cancellationToken) =>
-        broker.CallAsync<SettingsOverview>(SettingsOperations.Get, new SettingsGetRequest(ShipClaims.ToSessionRequest(user), section), cancellationToken);
+        broker.CallAsync<SettingsOverview>(SettingsOperations.Get, new SettingsGetRequest(ShipClaims.ToSessionRequest(user, address.Verified), section), cancellationToken);
 
     public Task<BrokerResult<SettingsUpdateResult>> UpdateAsync(
         ClaimsPrincipal user, string section, string version, JsonElement values, IReadOnlyList<SettingSecretChange> secrets, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsUpdateResult>(
             SettingsOperations.Update,
-            new SettingsUpdateRequest(ShipClaims.ToSessionRequest(user), section, version, values, secrets.Count == 0 ? null : secrets),
+            new SettingsUpdateRequest(ShipClaims.ToSessionRequest(user, address.Verified), section, version, values, secrets.Count == 0 ? null : secrets),
             cancellationToken);
 
     public Task<BrokerResult<SettingsUpdateResult>> ResetAsync(ClaimsPrincipal user, string section, string version, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsUpdateResult>(
-            SettingsOperations.Reset, new SettingsResetRequest(ShipClaims.ToSessionRequest(user), section, version), cancellationToken);
+            SettingsOperations.Reset, new SettingsResetRequest(ShipClaims.ToSessionRequest(user, address.Verified), section, version), cancellationToken);
     public Task<BrokerResult<SettingsActionResult>> RunActionAsync(ClaimsPrincipal user, string section, string action, string? input, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsActionResult>(
-            SettingsOperations.RunAction, new SettingsActionRequest(ShipClaims.ToSessionRequest(user), section, action, input), cancellationToken, ActionTimeout);
+            SettingsOperations.RunAction, new SettingsActionRequest(ShipClaims.ToSessionRequest(user, address.Verified), section, action, input), cancellationToken, ActionTimeout);
 
     public Task<BrokerResult<SettingsDirectorySearchResult>> SearchDirectoryAsync(
         ClaimsPrincipal user, SettingsDirectoryKind kind, string? query, CancellationToken cancellationToken) =>
         broker.CallAsync<SettingsDirectorySearchResult>(
-            SettingsOperations.SearchDirectory, new SettingsDirectorySearchRequest(ShipClaims.ToSessionRequest(user), kind, query), cancellationToken);
+            SettingsOperations.SearchDirectory, new SettingsDirectorySearchRequest(ShipClaims.ToSessionRequest(user, address.Verified), kind, query), cancellationToken);
 }

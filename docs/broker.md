@@ -357,6 +357,7 @@ Here is a complete example with every section. Copy the parts you need:
   },
   "Admin": {
     "Group": "SHIP Admins",
+    "AllowedNetworks": [],
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true,
     "AllowSelfChanges": false,
@@ -889,6 +890,7 @@ The console is off until you name the AD group whose members may use it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
+| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console and Settings may be used from. See "Only from your network" below |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
@@ -1015,6 +1017,26 @@ an expiry in the past, logon hours that allow no time (or not the current hour),
 happen on the domain controller, so Windows checks that list for them too), or turning on "Smart card is required" (which
 gives the account a random password). The confirmation is recorded with the change in event 7602. Moving their own
 account already needs confirming (see AdminLifecycle); the admin group is a group, so a move never takes anyone out of it.
+
+**Only from your network.** With `AllowedNetworks` set, the directory admin console, Settings (and the portal's own settings
+pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
+forgotten passwords, registration, My profile and People keep working from anywhere. It's checked twice:
+
+- The portal works out the browser's address the way it does for its rate limits: the connection's address, or what a
+  trusted reverse proxy put in X-Forwarded-For (`Ship__Hosting__TrustedProxyNetworks`). When an X-Forwarded-For header is
+  left over (it came through a proxy the portal doesn't trust, or more proxies than it reads) or there's no address, the
+  portal doesn't send one. In a Blazor connection the address is the one seen when it connected, and again on every reconnect.
+  Pages of the console and Settings show "The admin console is only available from your network" and nothing else.
+- The broker checks the address the portal sends with every admin and Settings request (`SessionRequest.ClientAddress`)
+  and refuses with `admin_outside_allowed_networks` when it's missing or outside, after checking the user is an admin (so
+  other people's errors don't change). It can only check what the portal reports: a portal someone took over could claim
+  any address, so this narrows who can reach the console through a working portal rather than replacing the admin group
+  and a recent sign-in. Refusals are event 7600.
+
+Settings refuses a list that leaves out the address the admin saving it is using, or any list when the portal couldn't
+report an address (event 7601). If a list ever does lock everyone out, edit `Admin:AllowedNetworks` in policy.json on the
+domain controller. Don't list the reverse proxy's own network unless admins really are on it: a proxy that doesn't send
+X-Forwarded-For makes every request look like it comes from the proxy.
 
 What the console never does, whatever AD would allow:
 
@@ -1644,6 +1666,8 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
+| 7600 | Warning | An admin's request to the console or Settings came from outside `Admin:AllowedNetworks` (or the portal couldn't report the address), with the account, the address and the operation; it was refused |
+| 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list that leaves out the address of the admin saving it (or when the portal couldn't report one) |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |

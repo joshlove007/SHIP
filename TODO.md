@@ -93,6 +93,9 @@ Beyond:
 - [~] Admins may change their own account in the Account, Organization and All attributes tabs (`Admin:AllowSelfChanges`,
       off by default), with a recent sign-in, event 7602 and lockout guards that are always on (never disable yourself,
       leave the admin group or take "must change" with "cannot change"; confirm expiry, logon hours, "Log on to", smart card)
+- [~] The console and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
+      (trusted proxies only) and shows "only available from your network"; the broker refuses outside (7600) and Settings
+      won't save a list that leaves out the saving admin (7601)
 
 ## Backlog
 
@@ -188,6 +191,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
       Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
       confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required
+- [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy: the address the portal sees (X-Forwarded-For from the proxy,
+      IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
+      after changing networks
 
 ## Follow-ups
 

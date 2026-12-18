@@ -53,6 +53,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminOrganizationChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminPasswordRulesOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
+        services.AddSingleton<ISettingsCheck, AdminNetworkCheck>();
         return services;
     }
 }

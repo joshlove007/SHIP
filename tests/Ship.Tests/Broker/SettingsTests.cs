@@ -464,6 +464,27 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task Allowed_networks_must_be_ranges_and_include_the_address_of_the_admin_saving_them()
+    {
+        var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20" };
+
+        var malformed = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "192.168.1.5/24" } });
+        var shorthand = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "10.1/16" } });
+        var elsewhere = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "10.0.0.0/8", "fd00::/8" } });
+        var unknown = await SaveAsync(session with { ClientAddress = null }, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24" } });
+        var home = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowedNetworks"] = new List<string> { "192.168.1.0/24", "fd00::/8" } });
+
+        Assert.Equal("AllowedNetworks", Assert.Single(malformed.Errors).Field);
+        Assert.Contains("192.168.1.5/24", malformed.Errors[0].Message, StringComparison.Ordinal);
+        Assert.Equal("AllowedNetworks", Assert.Single(shorthand.Errors).Field);
+        Assert.Contains("192.168.1.20", Assert.Single(elsewhere.Errors).Message, StringComparison.Ordinal);
+        Assert.Equal("AllowedNetworks", Assert.Single(unknown.Errors).Field);
+        Assert.Empty(home.Errors);
+        Assert.Equal(2, File(_file)["Admin"]!["AllowedNetworks"]!.AsArray().Count);
+        Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7601));
+    }
+
+    [Fact]
     public async Task A_hand_edit_applies_at_once_and_a_broken_one_keeps_the_last_good_settings()
     {
         var session = await Broker.SignInAsync(_time);

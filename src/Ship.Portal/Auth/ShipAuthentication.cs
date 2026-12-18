@@ -25,6 +25,10 @@ internal static class ShipClaims
     public static SessionRequest ToSessionRequest(ClaimsPrincipal user) =>
         new(user.FindFirstValue(Ticket) ?? string.Empty, user.FindFirstValue(PortalSession) ?? string.Empty);
 
+    /// <summary>The same, with the browser's address for the broker's <c>Admin:AllowedNetworks</c> check (null when the portal isn't sure of it).</summary>
+    public static SessionRequest ToSessionRequest(ClaimsPrincipal user, string? clientAddress) =>
+        ToSessionRequest(user) with { ClientAddress = clientAddress };
+
     public static string DisplayNameOf(ClaimsPrincipal user) =>
         user.FindFirstValue(DisplayName) ?? user.Identity?.Name ?? "Signed in";
 }

@@ -179,7 +179,7 @@
     default:
         <div class="ship-narrow">
             <MudPaper Outlined="true" Class="pa-8 mt-6 ship-admin-gate">
-                <MudIcon Icon="@(View.Gate == Gate.Unavailable ? Icons.Material.Outlined.CloudOff : Icons.Material.Outlined.Lock)" Size="Size.Large" />
+                <MudIcon Icon="@(View.Gate switch { Gate.Unavailable => Icons.Material.Outlined.CloudOff, Gate.OutsideNetworks => Icons.Material.Outlined.WifiOff, _ => Icons.Material.Outlined.Lock })" Size="Size.Large" />
                 <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-3 mb-2">@GateTitle</MudText>
                 <MudText Class="mud-text-secondary mb-6">@GateText</MudText>
                 @if (View.Gate == Gate.Unavailable)
@@ -206,6 +206,7 @@
         NotAdmin,
         Disabled,
         Unavailable,
+        OutsideNetworks,
     }
 
     /// <summary>What the page shows: the gate, the menu, and the open broker section (one at a time keeps it small).</summary>
@@ -269,6 +270,7 @@
     {
         Gate.Disabled => "Settings are turned off",
         Gate.Unavailable => "Can't reach the domain controller",
+        Gate.OutsideNetworks => ShipText.OutsideAllowedNetworks,
         _ => "Admins only",
     };
 
@@ -278,6 +280,7 @@
             ? "Settings open once an admin group is chosen. Set Admin:Group in policy.json in the portal's config folder."
             : "Settings open once an admin group is chosen. On the domain controller, set Admin:Group in the broker's policy.json.",
         Gate.Unavailable => "SHIP can't reach the domain controller right now, so Settings can't check your access or read them. Try again shortly.",
+        Gate.OutsideNetworks => ShipText.OutsideAllowedNetworksDetail,
         _ => "Your account isn't in the group that may change SHIP's settings. Ask your administrator if you need access.",
     };
 
@@ -338,6 +341,7 @@
             {
                 View = new SettingsView(capabilities.Value switch
                 {
+                    { OutsideAllowedNetworks: true } => Gate.OutsideNetworks,
                     { ConsoleEnabled: false } => Gate.Disabled,
                     not null => Gate.NotAdmin,
                     null => Gate.Unavailable,
@@ -708,7 +712,7 @@
             case BrokerErrorCodes.InvalidSession:
                 ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
                 return true;
-            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled:
+            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks:
                 Admin.Forget(_user);
                 Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
                 return true;

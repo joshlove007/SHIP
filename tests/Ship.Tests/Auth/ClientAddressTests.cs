@@ -18,4 +18,24 @@ public class ClientAddressTests
 
         Assert.Equal("192.0.2.10", address.Value);
     }
+
+    [Theory]
+    [InlineData("::ffff:192.0.2.10", null, "192.0.2.10")]
+    [InlineData("2001:db8::5", null, "2001:db8::5")]
+    [InlineData("192.0.2.10", "198.51.100.7", null)]
+    [InlineData(null, null, null)]
+    public void The_address_for_admin_checks_is_only_one_SHIP_is_sure_of(string? remote, string? leftOverForwardedFor, string? expected)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = remote is null ? null : IPAddress.Parse(remote);
+        if (leftOverForwardedFor is not null)
+        {
+            // The forwarded headers middleware leaves X-Forwarded-For when it didn't trust (or didn't read) every hop.
+            context.Request.Headers["X-Forwarded-For"] = leftOverForwardedFor;
+        }
+
+        var address = new ClientAddress(new HttpContextAccessor { HttpContext = context });
+
+        Assert.Equal(expected, address.Verified);
+    }
 }

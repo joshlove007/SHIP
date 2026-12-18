@@ -15,7 +15,14 @@ public sealed partial class AdminGate(
     /// <summary>The admin policy as it is now; changes saved in Settings apply on the next request.</summary>
     public AdminPolicy Policy => policy.CurrentValue;
 
-    public async Task<(AdminAccess Access, ResolvedSession? Session)> CheckAsync(SessionRequest? session, CancellationToken cancellationToken)
+    public async Task<(AdminAccess Access, ResolvedSession? Session)> CheckAsync(SessionRequest? session, CancellationToken cancellationToken) =>
+        await CheckAsync(session, operation: null, cancellationToken);
+
+    /// <summary>
+    /// The same, for <paramref name="operation"/>: an admin whose request comes from outside <see cref="AdminPolicy.AllowedNetworks"/>
+    /// (as the portal reports the client address) gets <see cref="AdminAccess.OutsideNetwork"/>, recorded as event 7600.
+    /// </summary>
+    public async Task<(AdminAccess Access, ResolvedSession? Session)> CheckAsync(SessionRequest? session, string? operation, CancellationToken cancellationToken)
     {
         if (await sessions.ResolveSessionAsync(session, cancellationToken) is not { } resolved)
         {
@@ -28,20 +35,33 @@ public sealed partial class AdminGate(
             return (AdminAccess.ConsoleDisabled, resolved);
         }
 
-        return await directory.IsMemberOfGroupAsync(resolved.Account, current.Group!.Trim(), cancellationToken)
-            ? (AdminAccess.Admin, resolved)
-            : (AdminAccess.NotAdmin, resolved);
+        if (!await directory.IsMemberOfGroupAsync(resolved.Account, current.Group!.Trim(), cancellationToken))
+        {
+            return (AdminAccess.NotAdmin, resolved);
+        }
+
+        // Checked for admins only, so people who couldn't use the console anyway aren't told about the networks (or logged).
+        if (!current.AllowsAddress(session!.ClientAddress))
+        {
+            LogOutsideNetworks(logger, resolved.Account.SamAccountName, Describe(session.ClientAddress), operation ?? "console");
+            return (AdminAccess.OutsideNetwork, resolved);
+        }
+
+        return (AdminAccess.Admin, resolved);
     }
 
     /// <summary>The admin behind the session, or the response refusing the request.</summary>
     public async Task<(AdminSession? Admin, BrokerResponse? Refusal)> EnterAsync(BrokerRequest request, SessionRequest? session, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var (access, resolved) = await CheckAsync(session, cancellationToken);
+        var (access, resolved) = await CheckAsync(session, request.Operation, cancellationToken);
         switch (access)
         {
             case AdminAccess.Admin:
-                return (new AdminSession(resolved!.Account, resolved.Ticket), null);
+                return (new AdminSession(resolved!.Account, resolved.Ticket, AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString()), null);
+            case AdminAccess.OutsideNetwork:
+                return (null, BrokerResponse.Fail(request.Id, AdminErrorCodes.OutsideAllowedNetworks,
+                    "The directory admin console is only available from your network."));
             case AdminAccess.ConsoleDisabled:
                 LogConsoleRefused(logger, resolved!.Account.SamAccountName, request.Operation, "the console is turned off (no admin group in the broker policy)");
                 return (null, BrokerResponse.Fail(request.Id, AdminErrorCodes.ConsoleDisabled,
@@ -69,4 +89,10 @@ public sealed partial class AdminGate(
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]
     private static partial void LogConsoleRefused(ILogger logger, string account, string operation, string reason);
+
+    [LoggerMessage(EventId = 7600, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} from {Address} ({Operation}): not in Admin:AllowedNetworks.")]
+    private static partial void LogOutsideNetworks(ILogger logger, string account, string address, string operation);
+
+    // The address for the log: only what parses as an address, never other text the request carried.
+    private static string Describe(string? address) => AdminNetworks.ParseAddress(address)?.ToString() ?? "an unknown address";
 }

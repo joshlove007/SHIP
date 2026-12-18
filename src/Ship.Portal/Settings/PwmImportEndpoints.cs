@@ -78,6 +78,7 @@ internal static class PwmImportEndpoints
                 { ErrorCode: BrokerErrorCodes.InvalidSession } => Answer(StatusCodes.Status401Unauthorized, "Your session has ended. Sign in again."),
                 { ErrorCode: AdminErrorCodes.ReauthenticationRequired } => Answer(StatusCodes.Status403Forbidden, "Importing settings needs a recent sign-in. Sign in again to continue."),
                 { ErrorCode: AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled } => Answer(StatusCodes.Status403Forbidden, "Only SHIP admins can import settings."),
+            { ErrorCode: AdminErrorCodes.OutsideAllowedNetworks } => Answer(StatusCodes.Status403Forbidden, Components.Common.ShipText.OutsideAllowedNetworks),
                 { ErrorCode: PwmImportErrorCodes.NotPwmConfiguration } => Answer(StatusCodes.Status400BadRequest, result.ErrorMessage ?? "This isn't a PWM configuration file."),
                 { ErrorCode: BrokerErrorCodes.Unavailable } => Answer(StatusCodes.Status503ServiceUnavailable, Components.Common.ShipText.Unavailable),
                 _ => Answer(StatusCodes.Status500InternalServerError, Components.Common.ShipText.Describe(result.ErrorCode, "The file couldn't be read. Try again.")),

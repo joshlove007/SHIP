@@ -14,6 +14,7 @@ namespace Ship.Broker.Core.Admin;
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
 ///   "AllowProtectedAccounts": true,
 ///   "AllowSelfChanges": false,
+///   "AllowedNetworks": [ "192.168.1.0/24" ],
 ///   "AllowAttributeEditing": true,
 ///   "ReadOnlyAttributes": [],
 ///   "HiddenAttributes": [ "employeeNumber" ],
@@ -58,6 +59,17 @@ public sealed class AdminPolicy : IValidatableObject
     /// </summary>
     [Display(Name = "Let admins change their own account", Description = "Lets an admin change their own account in the Account, Organization and All attributes tabs, even when it's protected and changes to protected accounts are off. It always needs a recent sign-in and is recorded in the event log. SHIP still never lets admins disable or delete their own account or take themselves out of the admin group, and asks them to confirm changes that could lock them out.", Order = 35)]
     public bool AllowSelfChanges { get; set; }
+
+    /// <summary>
+    /// Address ranges (CIDR, such as <c>192.168.1.0/24</c> or <c>fd00::/8</c>; a single address counts as one) the directory admin
+    /// console and Settings may be used from, by the client address the portal reports with each request (behind a reverse
+    /// proxy, the address a trusted proxy forwards; an address the portal isn't sure of counts as outside). Self-service pages
+    /// stay available everywhere. Settings refuses a list that leaves out the address of the admin saving it. Default: none,
+    /// which allows any address.
+    /// </summary>
+    [Display(Name = "Allowed networks", Description = "The directory admin console and Settings only work from these address ranges, for example 192.168.1.0/24 or fd00::/8 (a single address counts too). Leave it empty to allow any address. Sign-in, password changes, My profile and People keep working from anywhere. You can't save a list that leaves out the address you're using now.", Order = 15)]
+    [MaxLength(100)]
+    public IReadOnlyList<string> AllowedNetworks { get; set; } = [];
 
     /// <summary>
     /// Lets admins change values in the All attributes tab. Active Directory's permissions still decide what each admin may
@@ -153,7 +165,18 @@ public sealed class AdminPolicy : IValidatableObject
         {
             yield return new ValidationResult($"{needed.Trim()} can't be hidden: SHIP reads it to decide what's allowed.", [nameof(HiddenAttributes)]);
         }
+
+        if (AllowedNetworks.Any(range => AdminNetworks.Parse(range) is null))
+        {
+            var invalid = AllowedNetworks.First(range => AdminNetworks.Parse(range) is null);
+            yield return new ValidationResult(
+                $"\"{invalid?.Trim()}\" isn't an address range. Write each one like 192.168.1.0/24 or fd00::/8, starting at the range's first address, or as a single address.",
+                [nameof(AllowedNetworks)]);
+        }
     }
+
+    /// <summary>Whether a request from <paramref name="clientAddress"/> (as the portal reported it) may use the console and Settings.</summary>
+    public bool AllowsAddress(string? clientAddress) => AdminNetworks.Allows(AllowedNetworks, clientAddress);
 
     private static HashSet<string> ToSet(IEnumerable<string> names) =>
         new(names.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()), StringComparer.OrdinalIgnoreCase);

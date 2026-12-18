@@ -8,13 +8,13 @@ namespace Ship.Portal.Broker;
 /// Calls for saved queries and bulk actions in the admin console. The portal names a query by its ID or sends a builder
 /// definition; the broker builds every filter and checks every object itself.
 /// </summary>
-internal sealed class QueriesClient(BrokerClient broker)
+internal sealed class QueriesClient(BrokerClient broker, ClientAddress address)
 {
     /// <summary>Exports and "select all" read every result, and previews read every object, so they get longer than the usual 30 seconds.</summary>
     private static readonly TimeSpan LongCall = TimeSpan.FromMinutes(2);
 
     public Task<BrokerResult<AdminQueryCatalog>> GetCatalogAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, ShipClaims.ToSessionRequest(user), cancellationToken);
+        broker.CallAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, ShipClaims.ToSessionRequest(user, address.Verified), cancellationToken);
 
     public Task<BrokerResult<AdminQueryResult>> RunAsync(ClaimsPrincipal user, QuerySpec spec, int page, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminQueryResult>(AdminQueryOperations.Run, Request(user, spec, page, all: false), cancellationToken);
@@ -28,32 +28,32 @@ internal sealed class QueriesClient(BrokerClient broker)
         broker.CallAsync<AdminQueryExportPage>(AdminQueryOperations.Export, Request(user, spec, 0, all: true), cancellationToken, LongCall);
 
     public Task<BrokerResult<AdminQueryExportPage>> ExportNextAsync(ClaimsPrincipal user, Guid export, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminQueryExportPage>(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(ShipClaims.ToSessionRequest(user), export), cancellationToken);
+        broker.CallAsync<AdminQueryExportPage>(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(ShipClaims.ToSessionRequest(user, address.Verified), export), cancellationToken);
 
     public Task<BrokerResult<AdminSavedQuery>> SaveAsync(
         ClaimsPrincipal user, Guid? id, string name, string? description, bool shared, AdminCustomQuery definition, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSavedQuery>(AdminQueryOperations.Save,
-            new AdminQuerySaveRequest(ShipClaims.ToSessionRequest(user), id, name, description, shared, definition), cancellationToken);
+            new AdminQuerySaveRequest(ShipClaims.ToSessionRequest(user, address.Verified), id, name, description, shared, definition), cancellationToken);
 
     public Task<BrokerResult<AdminQueryCatalog>> DeleteAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminQueryCatalog>(AdminQueryOperations.Delete, new AdminQueryDeleteRequest(ShipClaims.ToSessionRequest(user), id), cancellationToken);
+        broker.CallAsync<AdminQueryCatalog>(AdminQueryOperations.Delete, new AdminQueryDeleteRequest(ShipClaims.ToSessionRequest(user, address.Verified), id), cancellationToken);
 
     public Task<BrokerResult<AdminBulkPlan>> PreviewAsync(
         ClaimsPrincipal user, AdminBulkAction action, IEnumerable<Guid> targets, Guid? group, Guid? container, string? attribute, string? value,
         CancellationToken cancellationToken) =>
         broker.CallAsync<AdminBulkPlan>(AdminQueryOperations.BulkPreview,
-            new AdminBulkPreviewRequest(ShipClaims.ToSessionRequest(user), action, [.. targets.Select(id => id.ToString("D"))],
+            new AdminBulkPreviewRequest(ShipClaims.ToSessionRequest(user, address.Verified), action, [.. targets.Select(id => id.ToString("D"))],
                 group?.ToString("D"), container?.ToString("D"), attribute, value),
             cancellationToken, LongCall);
 
     public Task<BrokerResult<AdminBulkApplyResult>> ApplyAsync(ClaimsPrincipal user, Guid plan, IReadOnlyList<Guid> targets, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminBulkApplyResult>(AdminQueryOperations.BulkApply, new AdminBulkApplyRequest(ShipClaims.ToSessionRequest(user), plan, targets), cancellationToken, LongCall);
+        broker.CallAsync<AdminBulkApplyResult>(AdminQueryOperations.BulkApply, new AdminBulkApplyRequest(ShipClaims.ToSessionRequest(user, address.Verified), plan, targets), cancellationToken, LongCall);
 
     public Task<BrokerResult<AdminBulkSummary>> FinishAsync(ClaimsPrincipal user, Guid plan, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminBulkSummary>(AdminQueryOperations.BulkFinish, new AdminBulkFinishRequest(ShipClaims.ToSessionRequest(user), plan), cancellationToken);
+        broker.CallAsync<AdminBulkSummary>(AdminQueryOperations.BulkFinish, new AdminBulkFinishRequest(ShipClaims.ToSessionRequest(user, address.Verified), plan), cancellationToken);
 
-    private static AdminQueryRunRequest Request(ClaimsPrincipal user, QuerySpec spec, int page, bool all) =>
-        new(ShipClaims.ToSessionRequest(user), spec.Query, spec.Parameters, spec.Custom, page, AdminQueryRunRequest.DefaultPageSize, all);
+    private AdminQueryRunRequest Request(ClaimsPrincipal user, QuerySpec spec, int page, bool all) =>
+        new(ShipClaims.ToSessionRequest(user, address.Verified), spec.Query, spec.Parameters, spec.Custom, page, AdminQueryRunRequest.DefaultPageSize, all);
 }
 
 /// <summary>Which query to run: a built-in one with its parameters, a saved one, or a definition from the builder.</summary>

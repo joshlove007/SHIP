@@ -43,6 +43,16 @@ public sealed record SignInResult(
 /// <summary>Proof of a signed-in user: the broker-issued ticket and the portal session it was issued for.</summary>
 public sealed record SessionRequest(string Ticket, string PortalSessionId)
 {
+    /// <summary>The longest client address the portal sends (an IPv6 address is at most 45 characters).</summary>
+    public const int MaxClientAddressLength = 64;
+
+    /// <summary>
+    /// The browser's address as the portal saw it (after a trusted reverse proxy's X-Forwarded-For), sent with admin requests so
+    /// the broker can apply <c>Admin:AllowedNetworks</c>; null when the portal doesn't know it for sure. The broker can only
+    /// check what the portal reports.
+    /// </summary>
+    public string? ClientAddress { get; init; }
+
     public override string ToString() => nameof(SessionRequest);
 }
 

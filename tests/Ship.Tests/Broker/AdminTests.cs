@@ -63,6 +63,52 @@ public class AdminTests
     }
 
     [Fact]
+    public async Task With_allowed_networks_admins_only_get_the_console_from_inside_them()
+    {
+        _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";
+        _policy["Admin:AllowedNetworks:1"] = "fd00::/8";
+        var session = await SignInAsync();
+        Task<BrokerResponse> SearchFrom(string? address) => SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(session with { ClientAddress = address }, null));
+
+        var inside = await SearchFrom("192.168.1.20");
+        var mapped = await SearchFrom("::ffff:192.168.1.20");
+        var insideV6 = await SearchFrom("fd00::25");
+        var outside = await SearchFrom("203.0.113.5");
+        var unknown = await SearchFrom(null);
+        var garbage = await SearchFrom("192.168.1.20 OR 1=1");
+        var capabilities = (await SendAsync(AdminOperations.Capabilities, session with { ClientAddress = "203.0.113.5" })).PayloadAs<AdminCapabilities>()!;
+        var settings = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(session with { ClientAddress = "203.0.113.5" }));
+
+        Assert.True(inside.Success, inside.ErrorMessage);
+        Assert.True(mapped.Success, mapped.ErrorMessage);
+        Assert.True(insideV6.Success, insideV6.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, outside.ErrorCode);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, unknown.ErrorCode);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, garbage.ErrorCode);
+        Assert.False(capabilities.IsAdmin);
+        Assert.True(capabilities.OutsideAllowedNetworks);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, settings.ErrorCode);
+        var refusals = _logs.GetSnapshot().Where(record => record.Id.Id == 7600).ToList();
+        Assert.Equal(5, refusals.Count);
+        Assert.Contains(refusals, record => record.Message.Contains("203.0.113.5", StringComparison.Ordinal));
+        Assert.DoesNotContain(refusals, record => record.Message.Contains("OR 1=1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Allowed_networks_dont_change_what_people_who_arent_admins_are_told()
+    {
+        _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";
+        var session = await SignInAsync() with { ClientAddress = "203.0.113.5" };
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
+
+        var capabilities = (await SendAsync(AdminOperations.Capabilities, session)).PayloadAs<AdminCapabilities>()!;
+
+        Assert.False(capabilities.OutsideAllowedNetworks);
+        Assert.Equal(AdminErrorCodes.NotAdmin, (await SendAsync(AdminOperations.SearchUsers, new AdminUserSearchRequest(session, null))).ErrorCode);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Id.Id == 7600);
+    }
+
+    [Fact]
     public async Task Without_an_admin_group_the_console_is_off()
     {
         _policy["Admin:Group"] = "";

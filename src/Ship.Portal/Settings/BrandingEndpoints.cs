@@ -19,9 +19,10 @@ internal static class BrandingEndpoints
 
     public static void AddShipSettings(this WebApplicationBuilder builder, string dataPath)
     {
-        builder.Services.AddSingleton<SettingsClient>();
+        builder.Services.AddScoped<SettingsClient>();
         builder.Services.AddSingleton(new BrandingStore(dataPath));
-        builder.Services.AddSingleton<PwmImportService>();
+        builder.Services.AddSingleton<PwmImportPreviews>();
+        builder.Services.AddScoped<PwmImportService>();
     }
 
     public static void MapShipBranding(this WebApplication app)
@@ -88,6 +89,7 @@ internal static class BrandingEndpoints
                 BrokerErrorCodes.InvalidSession => Answer(StatusCodes.Status401Unauthorized, "Your session has ended. Sign in again."),
                 AdminErrorCodes.ReauthenticationRequired => Answer(StatusCodes.Status403Forbidden, "Changing settings needs a recent sign-in. Sign in again to continue."),
                 BrokerErrorCodes.Unavailable => Answer(StatusCodes.Status503ServiceUnavailable, "SHIP can't reach the domain controller to check your access. Try again shortly."),
+            AdminErrorCodes.OutsideAllowedNetworks => Answer(StatusCodes.Status403Forbidden, Components.Common.ShipText.OutsideAllowedNetworks),
                 _ => Answer(StatusCodes.Status403Forbidden, "Only SHIP admins can change the logo."),
             };
         }
