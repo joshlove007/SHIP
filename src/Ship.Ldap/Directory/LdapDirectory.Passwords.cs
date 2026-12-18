@@ -190,6 +190,12 @@ internal sealed partial class LdapDirectory
             return null;
         }
 
+        // pwdMaxAge decides expiry: one that's written but isn't a number leaves it unknown, not "never".
+        if (entry.Text("pwdMaxAge") is { } maxAge && !int.TryParse(maxAge, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            return null;
+        }
+
         int Number(string name) => int.TryParse(entry.Text(name), CultureInfo.InvariantCulture, out var value) && value > 0 ? value : 0;
         return new OpenLdapPasswordPolicy(
             Number("pwdMinLength"), Number("pwdInHistory"), TimeSpan.FromSeconds(Number("pwdMinAge")), Number("pwdMaxAge") is > 0 and var max ? TimeSpan.FromSeconds(max) : null);

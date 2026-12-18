@@ -691,7 +691,15 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
         if (token.Has("tokenGroups"))
         {
-            return [.. token.Bytes("tokenGroups").Select(bytes => SidText.FromBytes(bytes)).OfType<string>().Select(sid => (sid, (string?)null))];
+            var sids = token.Bytes("tokenGroups").Select(bytes => SidText.FromBytes(bytes)).ToList();
+            if (sids.Any(value => value is null))
+            {
+                // A group left out would be a shorter list, not a complete one.
+                LogGroupsUnreadable(_logger, user.DistinguishedName, "a tokenGroups value isn't a SID");
+                return null;
+            }
+
+            return [.. sids.Select(value => (value!, (string?)null))];
         }
 
         var inChain = await session.SearchAsync(BaseDn, LdapScope.Subtree,
@@ -702,11 +710,14 @@ internal sealed partial class LdapDirectory : IAccountDirectory
             return null;
         }
 
-        var groups = inChain
-            .Select(group => (Sid: SidText.FromBytes(group.FirstBytes("objectSid") ?? []), Dn: (string?)group.DistinguishedName))
-            .Where(group => group.Sid is not null)
-            .Select(group => (group.Sid!, group.Dn))
-            .ToList();
+        var found = inChain.Select(group => (Sid: SidText.FromBytes(group.FirstBytes("objectSid") ?? []), Dn: (string?)group.DistinguishedName)).ToList();
+        if (found.Any(group => group.Sid is null))
+        {
+            LogGroupsUnreadable(_logger, user.DistinguishedName, "a group it's in has no objectSid the service account can read");
+            return null;
+        }
+
+        var groups = found.Select(group => (group.Sid!, group.Dn)).ToList();
         // The primary group isn't in member (so not in the search above), and nor are the groups it's nested in: find it
         // by its SID and add it and everything it's in. Every account in Active Directory (and Samba) has one, so one that
         // can't be read, like anything else that can't be worked out, makes the groups unknown.
@@ -733,7 +744,13 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         groups.Add((primarySid, primaryGroups[0].DistinguishedName));
         foreach (var parent in parents)
         {
-            if (SidText.FromBytes(parent.FirstBytes("objectSid") ?? []) is { } parentSid && !groups.Any(group => string.Equals(group.Item1, parentSid, StringComparison.OrdinalIgnoreCase)))
+            if (SidText.FromBytes(parent.FirstBytes("objectSid") ?? []) is not { } parentSid)
+            {
+                LogGroupsUnreadable(_logger, user.DistinguishedName, "a group its primary group is in has no objectSid the service account can read");
+                return null;
+            }
+
+            if (!groups.Any(group => string.Equals(group.Item1, parentSid, StringComparison.OrdinalIgnoreCase)))
             {
                 groups.Add((parentSid, parent.DistinguishedName));
             }
@@ -755,13 +772,17 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     /// </summary>
     private static async Task<string?> PosixPrimaryGroupTermsAsync(ILdapSession session, LdapEntry user, CancellationToken cancellationToken)
     {
-        if (await ReadAsync(session, user.DistinguishedName, "(objectClass=*)", ["gidNumber"], cancellationToken) is not { } entry)
+        if (await ReadAsync(session, user.DistinguishedName, "(objectClass=*)", ["gidNumber", "objectClass"], cancellationToken) is not { } entry)
         {
             return null;
         }
 
+        // A posixAccount always has a gidNumber; one that can't be read is unknown, not "no primary group". Without
+        // objectClass there's no telling whether it's a posixAccount at all.
+        var classes = entry.Texts("objectClass");
         var gids = entry.Texts("gidNumber");
-        return gids.Length > 1 || gids.Any(gid => !IsPosixId(gid))
+        var posix = classes.Contains("posixAccount", StringComparer.OrdinalIgnoreCase);
+        return classes.Length == 0 || (posix && gids.Length != 1) || gids.Length > 1 || gids.Any(gid => !IsPosixId(gid))
             ? null
             : string.Concat(gids.Select(gid => $"(&(objectClass=posixGroup)(gidNumber={gid.Trim()}))"));
     }

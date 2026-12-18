@@ -564,6 +564,76 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task OpenLDAP_expiry_and_validity_that_cant_be_read_refuse_Microsoft_sign_in()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["86400"]));
+        var jane = server[LdapBroker.Jane(server)];
+        jane.Set("pwdPolicySubentry", $"cn=Strict,{LdapBroker.Other}");
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+        async Task<Ship.Broker.Core.Entra.EntraAccountState?> StateAsync() => await broker.Directory.GetAccountStateAsync(account, ct);
+
+        // Passwords expire under her policy, but when hers was last changed can't be read (or isn't a time).
+        var noChangeTime = await StateAsync();
+        jane.Set("pwdChangedTime", "yesterday");
+        var badChangeTime = await StateAsync();
+        jane.Set("pwdChangedTime", "20261217000000Z");
+        var known = await StateAsync();
+        // A maximum age that isn't a number is no policy at all, not "never expires".
+        server[$"cn=Strict,{LdapBroker.Other}"].Set("pwdMaxAge", "forever");
+        var badMaxAge = await StateAsync();
+        server[$"cn=Strict,{LdapBroker.Other}"].Set("pwdMaxAge", "86400");
+        // ppolicy's account validity: ended, not started yet, or unreadable.
+        jane.Set("pwdEndTime", "20261201000000Z");
+        var ended = await StateAsync();
+        jane.Set("pwdEndTime");
+        jane.Set("pwdStartTime", "20270101000000Z");
+        var notStarted = await StateAsync();
+        jane.Set("pwdStartTime", "soon");
+        var badStart = await StateAsync();
+
+        Assert.Null(noChangeTime);
+        Assert.Null(badChangeTime);
+        Assert.NotNull(known);
+        Assert.False(known.PasswordExpired);
+        Assert.Null(known.AccountExpires);
+        Assert.Null(badMaxAge);
+        Assert.True(ended!.AccountExpires <= broker.Time.GetUtcNow());
+        Assert.True(notStarted!.AccountExpires <= broker.Time.GetUtcNow());
+        Assert.Null(badStart);
+    }
+
+    [Fact]
+    public async Task Group_and_POSIX_attributes_that_cant_be_read_make_membership_unknown()
+    {
+        // OpenLDAP: a posixAccount whose gidNumber can't be read (missing or not a number) has an unknown primary group.
+        var openLdap = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        openLdap[LdapBroker.Jane(openLdap)].Set("objectClass", "top", "person", "organizationalPerson", "inetOrgPerson", "posixAccount");
+        openLdap[LdapBroker.Ann(openLdap)].Set("objectClass", "top", "person", "organizationalPerson", "inetOrgPerson", "posixAccount");
+        openLdap[LdapBroker.Ann(openLdap)].Set("gidNumber", "staff");
+        var ldapBroker = LdapBroker.Create(openLdap);
+        var ct = TestContext.Current.CancellationToken;
+
+        var noGid = await ldapBroker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var badGid = await ldapBroker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+        var notPosix = await ldapBroker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
+
+        // Active Directory without tokenGroups: a group in the chain whose objectSid can't be read isn't left out quietly.
+        var ad = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        ad.TokenGroupsReadable = false;
+        ad.AddGroup("Hidden", $"CN=Hidden,{LdapBroker.Other}", 1800, LdapBroker.Jane(ad)).Set("objectSid");
+        var adJane = await LdapBroker.Create(ad).Directory.FindRecoveryAccountAsync("jane.doe", ct);
+
+        Assert.Null(noGid!.GroupSids);
+        Assert.Equal(1, noGid.AdminCount);
+        Assert.Null(badGid!.GroupSids);
+        Assert.NotNull(notPosix!.GroupSids);
+        Assert.Null(adJane!.GroupSids);
+    }
+
+    [Fact]
     public void The_password_policy_response_control_is_read_like_ppolicy_writes_it()
     {
         Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(null, 3, null), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(3, null, null)));

@@ -30,7 +30,7 @@ internal sealed partial class LdapDirectory : IEntraDirectory
         {
             string[] attributes = _ad
                 ? [.. AccountAttributes, "accountExpires", "msDS-User-Account-Control-Computed", "pwdLastSet", "adminCount"]
-                : [.. AccountAttributes, "pwdReset", "pwdChangedTime"];
+                : [.. AccountAttributes, "pwdReset", "pwdChangedTime", "pwdStartTime", "pwdEndTime"];
             if (await FindUserBySidAsync(session, account.Sid, attributes, cancellationToken) is not { } entry)
             {
                 return null;
@@ -66,6 +66,17 @@ internal sealed partial class LdapDirectory : IEntraDirectory
             }
 
             var state = await PasswordStateAsync(session, entry, cancellationToken);
+            // ppolicy's account validity (OpenLDAP 2.5 and later): before pwdStartTime or after pwdEndTime the bind is refused,
+            // so Microsoft sign-in is too. A time that can't be read is unknown.
+            var start = entry.Text("pwdStartTime");
+            var end = entry.Text("pwdEndTime");
+            if ((start is not null && GeneralizedTime(start) is null) || (end is not null && GeneralizedTime(end) is null))
+            {
+                LogEntraStateUnreadable(_logger, account.SamAccountName);
+                return null;
+            }
+
+            var validUntil = GeneralizedTime(start) > _time.GetUtcNow() ? DateTimeOffset.MinValue : GeneralizedTime(end);
             if (state.ExpiryUnknown)
             {
                 // No password is checked here: with no password policy to read, an expired password couldn't be told.
@@ -74,7 +85,7 @@ internal sealed partial class LdapDirectory : IEntraDirectory
             }
 
             return new EntraAccountState(
-                null,
+                validUntil,
                 IsLockedOut(entry),
                 state.Expires is { } expires && expires <= _time.GetUtcNow(),
                 state.MustChange,

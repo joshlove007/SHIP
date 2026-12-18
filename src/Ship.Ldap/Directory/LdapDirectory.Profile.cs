@@ -121,7 +121,9 @@ internal sealed partial class LdapDirectory : IProfileDirectory
             : await ReadAsync(session, entry.DistinguishedName, "(objectClass=*)", ["pwdChangedTime", "pwdReset", "pwdPolicySubentry"], cancellationToken) ?? entry;
         var changed = GeneralizedTime(state.Text("pwdChangedTime"));
         var reset = string.Equals(state.Text("pwdReset"), "TRUE", StringComparison.OrdinalIgnoreCase);
-        if (await ReadPasswordPolicyAsync(session, state.Text("pwdPolicySubentry"), cancellationToken) is not { } policy)
+        // Expiry needs both the policy's maximum age and when the password was last changed; without either it's unknown.
+        if (await ReadPasswordPolicyAsync(session, state.Text("pwdPolicySubentry"), cancellationToken) is not { } policy ||
+            (policy.MaximumAge is not null && changed is null))
         {
             return (changed, null, false, reset, true);
         }
