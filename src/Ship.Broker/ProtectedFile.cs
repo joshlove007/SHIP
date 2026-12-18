@@ -1,6 +1,7 @@
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using Ship.Broker.Core;
 
 namespace Ship.Broker;
 
@@ -14,20 +15,17 @@ internal static class ProtectedFile
     public static byte[]? Load(string path, byte[] entropy) =>
         File.Exists(path) ? ProtectedData.Unprotect(File.ReadAllBytes(path), entropy, DataProtectionScope.LocalMachine) : null;
 
-    /// <summary>Encrypts and saves <paramref name="plain"/>, replacing the file in one step. The folder must already exist.</summary>
-    public static void Save(string path, byte[] plain, byte[] entropy)
-    {
-        var encrypted = ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine);
-        var temp = path + ".tmp";
-        // Created with its final permissions, so it is never readable by others, even briefly.
-        using (var stream = new FileInfo(temp).Create(FileMode.Create, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity()))
-        {
-            stream.Write(encrypted);
-        }
-
-        File.Move(temp, path, overwrite: true);
-        new FileInfo(path).SetAccessControl(CreateSecurity());
-    }
+    /// <summary>
+    /// Encrypts and saves <paramref name="plain"/>, replacing the file in one step through a staging file of its own (two
+    /// saves of the same file at once never share one). The folder must already exist.
+    /// </summary>
+    public static void Save(string path, byte[] plain, byte[] entropy) =>
+        StagedFile.Write(
+            path,
+            ProtectedData.Protect(plain, entropy, DataProtectionScope.LocalMachine),
+            // Created with its final permissions, so it is never readable by others, even briefly.
+            staging => new FileInfo(staging).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, CreateSecurity()),
+            saved => new FileInfo(saved).SetAccessControl(CreateSecurity()));
 
     private static FileSecurity CreateSecurity()
     {
