@@ -12,6 +12,11 @@ internal static class ShipText
     public const string PageExpired = "This page has expired. Reload it and try again.";
     public const string SomethingWentWrong = "Something went wrong. Try again.";
     public const string PasswordNotAllowed = "That password isn't allowed here. The list below says why; choose a different one.";
+    public const string PasswordNotChecked = "SHIP couldn't check that password against known data breaches just now. Try again in a moment.";
+
+    /// <summary>What to say when the broker didn't take a new password: choose another, or only try again later.</summary>
+    public static string PasswordRefusedMessage(IEnumerable<PasswordProblem> problems) =>
+        problems.Any(PasswordCheck.Blocks) ? PasswordNotAllowed : PasswordNotChecked;
 
     /// <summary>The message for broker errors every page handles the same way, otherwise <paramref name="fallback"/>.</summary>
     public static string Describe(string? errorCode, string? fallback = null) => errorCode switch

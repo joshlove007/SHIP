@@ -85,7 +85,7 @@ public sealed class BreachedPasswords(IPwnedPasswordsRange online) : IDisposable
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
-            return new BreachLookup(null, Describe(ex));
+            return new BreachLookup(null, Describe(ex, rules.BreachCheck));
         }
         finally
         {
@@ -100,11 +100,12 @@ public sealed class BreachedPasswords(IPwnedPasswordsRange online) : IDisposable
     public void Dispose() => _slots.Dispose();
 
     // Exception messages can name the range file, whose name is the start of the password's hash, so only fixed text is kept.
-    private static string Describe(Exception exception) => exception switch
+    private static string Describe(Exception exception, BreachCheckMode mode) => exception switch
     {
         HttpRequestException { StatusCode: { } status } => $"Have I Been Pwned answered {(int)status}",
         HttpRequestException http => $"Have I Been Pwned couldn't be reached ({http.HttpRequestError})",
         InvalidDataException invalid => invalid.Message,
+        IOException when mode == BreachCheckMode.Online => "the connection to Have I Been Pwned broke off",
         FileNotFoundException or DirectoryNotFoundException => "the hash file, or the range file this password needs, doesn't exist",
         UnauthorizedAccessException => "the broker isn't allowed to read the hash file",
         IOException => "the hash file couldn't be read (it may be in use, or on a share that isn't answering)",

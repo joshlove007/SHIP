@@ -136,15 +136,16 @@ public sealed record AdminUserRequest(SessionRequest Session, string Target);
 public sealed record AdminSetEnabledRequest(SessionRequest Session, string Target, bool Enabled);
 
 /// <summary>Payload of <see cref="AdminOperations.ResetPassword"/>.</summary>
-/// <param name="AcceptWeakPassword">
-/// Use the password even though it breaks SHIP's password rules, after a <see cref="PasswordQualityErrorCodes.Warning"/>.
-/// Only counts when the policy warns about admin resets rather than enforcing the rules.
+/// <param name="AcceptProblems">
+/// After a <see cref="PasswordQualityErrorCodes.Warning"/>: the <see cref="PasswordProblem.Code"/>s the admin was shown and
+/// chose to accept. The broker uses the password anyway only when everything it finds now is among them. Only counts when
+/// the policy warns about admin resets rather than enforcing the rules.
 /// </param>
 public sealed record AdminPasswordResetRequest(
-    SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock, bool AcceptWeakPassword = false)
+    SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock, IReadOnlyList<string>? AcceptProblems = null)
 {
     public override string ToString() =>
-        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock}, AcceptWeakPassword = {AcceptWeakPassword} }}";
+        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock}, AcceptProblems = {string.Join(", ", AcceptProblems ?? [])} }}";
 }
 
 public sealed record AdminGroupMembership(string Name, string DistinguishedName);

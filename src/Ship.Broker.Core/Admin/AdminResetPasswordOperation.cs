@@ -13,11 +13,15 @@ namespace Ship.Broker.Core.Admin;
 public sealed partial class AdminResetPasswordOperation(
     AdminActions actions, IAdminDirectory directory, PasswordQualityChecker quality, ILogger<AdminResetPasswordOperation> logger) : IBrokerOperation
 {
+    // There are fewer rules than this; anything longer isn't a list the portal showed.
+    private const int MaxAcceptedProblems = 16;
+
     public string Name => AdminOperations.ResetPassword;
 
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
-        if (!BrokerRequests.TryRead<AdminPasswordResetRequest>(request, out var input) || !BrokerRequests.IsValidPassword(input.NewPassword))
+        if (!BrokerRequests.TryRead<AdminPasswordResetRequest>(request, out var input) || !BrokerRequests.IsValidPassword(input.NewPassword) ||
+            input.AcceptProblems is { Count: > MaxAcceptedProblems } || input.AcceptProblems?.Any(code => code is not { Length: > 0 and <= 64 }) == true)
         {
             return Task.FromResult(BrokerRequests.InvalidRequest(request));
         }
@@ -53,7 +57,9 @@ public sealed partial class AdminResetPasswordOperation(
             return new AdminActions.Refusal(request => verdict.ToResponse(request), "the new password breaks the password rules: " + verdict.Codes);
         }
 
-        if (input.AcceptWeakPassword)
+        // Only what the admin was shown counts as accepted: a problem found now that wasn't in the warning (say the breach
+        // check worked this time) is warned about again.
+        if (input.AcceptProblems is { Count: > 0 } accepted && verdict.Problems.All(problem => accepted.Contains(problem.Code, StringComparer.Ordinal)))
         {
             LogAccepted(logger, admin.Account.SamAccountName, summary.SamAccountName, verdict.Codes);
             return null;

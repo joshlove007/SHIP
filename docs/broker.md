@@ -417,7 +417,7 @@ chooses a new password in SHIP: changing their password, a forgotten password, s
 | `BreachTimeout` | `00:00:05` | How long to wait for the online service, from 1 second to 1 minute |
 | `WhenBreachCheckFails` | `Allow` | What happens when the check can't be done (no answer in time, the file can't be read): `Allow` the password (the other rules still apply) and log event 1302, or `Refuse` it |
 | `OfflineFile` | none | For `Offline`: the full path, on the DC, of the SHA-1 file from the [Have I Been Pwned downloader](https://github.com/HaveIBeenPwned/PwnedPasswordsDownloader) (`pwnedpasswords.txt` from `--single`, sorted by hash), or of the folder of range files it writes without `--single`. The NTLM files (`--ntlm`) don't work |
-| `AdminResets` | `Warn` | `Warn` shows the admin what the password breaks and lets them use it anyway (event 1303 records it); `Enforce` refuses it as for everyone else; `Off` leaves admin resets to the domain's rules |
+| `AdminResets` | `Warn` | `Warn` shows the admin what the password breaks and lets them use it anyway, for exactly what they were shown (anything new is warned about again; event 1303 records it); `Enforce` refuses it as for everyone else; `Off` leaves admin resets to the domain's rules |
 
 What is checked where:
 

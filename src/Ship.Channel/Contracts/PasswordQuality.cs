@@ -12,7 +12,7 @@ public static class PasswordQualityErrorCodes
 
     /// <summary>
     /// Admin resets only, when the policy warns instead of refusing: the password breaks a rule. Sending the reset again with
-    /// <see cref="AdminPasswordResetRequest.AcceptWeakPassword"/> uses it anyway.
+    /// the reported codes in <see cref="AdminPasswordResetRequest.AcceptProblems"/> uses it anyway.
     /// </summary>
     public const string Warning = "password_quality_warning";
 

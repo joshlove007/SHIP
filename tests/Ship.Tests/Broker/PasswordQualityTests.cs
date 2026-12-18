@@ -158,17 +158,18 @@ public sealed class PasswordQualityTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Warn", false, PasswordQualityErrorCodes.Warning)]
-    [InlineData("Warn", true, null)]
-    [InlineData("Enforce", true, PasswordQualityErrorCodes.NotAllowed)]
-    [InlineData("Off", false, null)]
-    public async Task Admin_resets_follow_the_policy_for_admins(string mode, bool accept, string? expected)
+    [InlineData("Warn", null, PasswordQualityErrorCodes.Warning)]
+    [InlineData("Warn", PasswordProblemCodes.BannedWord, null)]
+    [InlineData("Warn", PasswordProblemCodes.BreachCheckUnavailable, PasswordQualityErrorCodes.Warning)]
+    [InlineData("Enforce", PasswordProblemCodes.BannedWord, PasswordQualityErrorCodes.NotAllowed)]
+    [InlineData("Off", null, null)]
+    public async Task Admin_resets_follow_the_policy_for_admins_and_accept_only_what_the_admin_was_shown(string mode, string? accept, string? expected)
     {
         _policy["PasswordRules:AdminResets"] = mode;
         var session = await Broker.SignInAsync(_time);
 
-        var response = await SendAsync(AdminOperations.ResetPassword,
-            new AdminPasswordResetRequest(session, FakeDirectory.Ann.Summary.Id.ToString("D"), Banned, MustChangeAtNextSignIn: true, Unlock: false, AcceptWeakPassword: accept));
+        var response = await SendAsync(AdminOperations.ResetPassword, new AdminPasswordResetRequest(
+            session, FakeDirectory.Ann.Summary.Id.ToString("D"), Banned, MustChangeAtNextSignIn: true, Unlock: false, accept is null ? null : [accept]));
 
         Assert.Equal(expected, response.ErrorCode);
         if (expected is null)
@@ -181,7 +182,7 @@ public sealed class PasswordQualityTests : IDisposable
             Assert.Empty(_directory.ResetPasswords);
         }
 
-        Assert.Equal(mode == "Warn" && accept, EventIds().Contains(1303));
+        Assert.Equal(mode == "Warn" && accept == PasswordProblemCodes.BannedWord, EventIds().Contains(1303));
     }
 
     [Fact]
