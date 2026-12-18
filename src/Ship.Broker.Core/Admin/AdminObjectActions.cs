@@ -78,6 +78,8 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
+        // However many objects the request read before, its event names this one.
+        Operations.AuditScope.AddPrimaryTarget(state.Id, state.Details.Sid);
         LogRefused(logger, admin.Account.SamAccountName, action, state.Label, reason);
         return BrokerResponse.Fail(request.Id, code, message);
     }
@@ -86,6 +88,7 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
+        Operations.AuditScope.AddPrimaryTarget(state.Id, state.Details.Sid);
         LogDone(logger, admin.Account.SamAccountName, action, state.Label);
     }
 
