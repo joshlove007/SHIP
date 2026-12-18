@@ -14,6 +14,52 @@ namespace Ship.Tests;
 
 public class AdminPortalTests
 {
+    private static AdminObjectSummary Listed(Guid id, string name, bool enabled = true) =>
+        new(id, AdminObjectKind.User, name, $"CN={name},OU=Staff,DC=example,DC=test", "example.test/Staff", Enabled: enabled);
+
+    [Fact]
+    public void A_container_selection_is_emptied_for_another_view_and_frozen_while_one_loads_or_after_one_failed()
+    {
+        var selection = new Ship.Portal.Components.Admin.ContainerSelection();
+        var ann = Listed(Guid.NewGuid(), "Ann");
+        Assert.False(selection.CanAct);
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [ann]);
+        selection.Selected.Add(ann);
+        Assert.True(selection.CanAct);
+
+        // The next page: what was selected on this one is gone, and nothing can be moved until it's there.
+        selection.Loading("staff|2");
+        Assert.Empty(selection.Selected);
+        Assert.False(selection.CanAct);
+        selection.Selected.Add(ann);
+        selection.Loaded("staff|2", [Listed(Guid.NewGuid(), "Bob")]);
+        Assert.Empty(selection.Selected);
+
+        selection.Loading("staff|3");
+        selection.LoadFailed();
+        Assert.False(selection.CanAct);
+    }
+
+    [Fact]
+    public void Reloading_the_same_view_keeps_the_selection_as_the_refreshed_objects()
+    {
+        var selection = new Ship.Portal.Components.Admin.ContainerSelection();
+        var id = Guid.NewGuid();
+        var before = Listed(id, "Ann");
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [before]);
+        selection.Selected.Add(before);
+
+        // Ann was disabled meanwhile: a different record, the same object.
+        var after = before with { Enabled = false };
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [after, Listed(Guid.NewGuid(), "Bob")]);
+
+        Assert.Contains(after, selection.Selected);
+        Assert.Same(after, Assert.Single(selection.Selected));
+    }
+
     private const string AdminSession = "portal-session-0123456789";
 
     private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
