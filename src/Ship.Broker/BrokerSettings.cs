@@ -24,5 +24,6 @@ internal sealed record BrokerSettings(Uri ChannelUrl, string PortalFingerprint, 
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(this, ChannelProtocol.JsonOptions));
         File.Move(temp, path, overwrite: true);
+        BrokerDataDirectory.Protect(path);
     }
 }

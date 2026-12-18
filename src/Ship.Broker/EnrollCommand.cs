@@ -29,7 +29,11 @@ internal static class EnrollCommand
             return 1;
         }
 
-        BrokerDataDirectory.Ensure();
+        if (BrokerDataDirectory.Ensure())
+        {
+            Console.WriteLine($"{BrokerDataDirectory.Path} could be changed by other users, so its old contents were discarded.");
+        }
+
         using (var certificate = BrokerIdentity.GetOrCreate(BrokerIdentity.DefaultIdentityPath))
         {
             Console.WriteLine($"Pairing with the SHIP portal at {token.ChannelUrl} ...");

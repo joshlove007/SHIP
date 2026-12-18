@@ -33,6 +33,7 @@ internal static class BrokerIdentity
 
         var created = Create();
         File.WriteAllText(identityPath, created.Thumbprint);
+        BrokerDataDirectory.Protect(identityPath);
         return created;
     }
 

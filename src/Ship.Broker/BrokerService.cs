@@ -11,7 +11,11 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Lock the settings folder down before trusting anything in it (the service runs as LocalSystem).
-        BrokerDataDirectory.Ensure();
+        if (BrokerDataDirectory.Ensure())
+        {
+            LogDiscardedUntrustedSettings(logger, BrokerDataDirectory.Path);
+        }
+
         var backoff = TimeSpan.FromSeconds(1);
         var warnedNotEnrolled = false;
 
@@ -60,6 +64,9 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
             backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Directory} could be changed by users other than SYSTEM and Administrators, so its contents were discarded. Pair the broker again from the SHIP setup page.")]
+    private static partial void LogDiscardedUntrustedSettings(ILogger logger, string directory);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]
     private static partial void LogNotEnrolled(ILogger logger, string settingsPath);
