@@ -101,12 +101,7 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
             return Task.FromResult(AdminChangeOutcome.ValueRejected);
         }
 
-        foreach (var item in inside.Append(deleted))
-        {
-            _objects.Remove(item);
-            Relink(item.DistinguishedName, null);
-        }
-
+        Remove(deleted, inside, DateTimeOffset.UtcNow);
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 

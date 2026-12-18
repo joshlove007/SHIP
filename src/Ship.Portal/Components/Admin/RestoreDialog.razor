@@ -1,0 +1,309 @@
+@inject AdminClient Admin
+@inject IDialogService Dialogs
+
+@* Restores a deleted object: where it was (restoring the OUs it was in first, when they were deleted too) or another OU,
+   with a new name when the old one is taken. After the restore it shows the object as it is now, with a link to it. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.RestoreFromTrash" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@(_done is null ? $"Restore {Target.Name}" : $"{Target.Name} is back")</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        @if (_done is { } done)
+        {
+            @if (done.Restored is { } restored)
+            {
+                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-3">
+                    @restored.Name is back in @restored.Location.
+                    @if (restored.Enabled is { } enabled)
+                    {
+                        <span>
+                            @(enabled
+                                ? " The account is enabled, as it was when it was deleted."
+                                : " The account is disabled, as it was when it was deleted. Enable it on its page if it should be used again.")
+                        </span>
+                    }
+                </MudAlert>
+                <MudButton Href="@AdminObjectUi.Href(restored.Kind, restored.Id)" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                           EndIcon="@Icons.Material.Outlined.ArrowForward">Open @restored.Name</MudButton>
+            }
+            else if (done.Objects.All(item => item.Done))
+            {
+                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined">Restored. Reload the page you came from to see it.</MudAlert>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-2">Only part of it was restored:</MudAlert>
+                <ul class="ship-delete-losses">
+                    @foreach (var item in done.Objects)
+                    {
+                        <li>@item.Name: @(item.Done ? "restored" : ShipText.Describe(item.ErrorCode, item.ErrorMessage))</li>
+                    }
+                </ul>
+            }
+        }
+        else if (_preview is not { } preview)
+        {
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true">
+                    @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync" Disabled="_busy">Try again</MudButton>
+                </MudAlert>
+            }
+            else
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                    <MudText>Checking where it goes…</MudText>
+                </MudStack>
+            }
+        }
+        else if (preview.Blocker is { } blocker)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@blocker</MudAlert>
+        }
+        else
+        {
+            <form id="ship-restore-form" @onsubmit="RestoreAsync" @onsubmit:preventDefault="true">
+                @if (_error is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+                }
+
+                <MudText Typo="Typo.subtitle2" Class="mb-1" id="ship-restore-where">Where it goes</MudText>
+                @if (preview.ParentProblem is { } problem)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">@problem</MudAlert>
+                }
+
+                <MudRadioGroup T="bool" Value="_elsewhere" ValueChanged="OnWhereChanged" Disabled="_busy" aria-labelledby="ship-restore-where">
+                    @if (preview.ParentProblem is null)
+                    {
+                        <MudRadio T="bool" Value="false" Color="Color.Primary" Dense="true">Where it was: <b>@OriginalPlace(preview)</b></MudRadio>
+                    }
+                    <MudRadio T="bool" Value="true" Color="Color.Primary" Dense="true">Somewhere else</MudRadio>
+                </MudRadioGroup>
+
+                @if (!_elsewhere && preview.DeletedParents.Count > 0)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1 mb-2">
+                        The OU it was in was deleted too. @(preview.DeletedParents.Count == 1 ? "It's" : "They're") restored first:
+                        @string.Join(", then ", preview.DeletedParents.Select(parent => parent.Name)).
+                    </MudText>
+                }
+
+                @if (_elsewhere)
+                {
+                    <div class="ship-create-where mt-1 mb-2">
+                        <span class="ship-create-path">
+                            @if (_destination is { } chosen)
+                            {
+                                <MudIcon Icon="@AdminObjectUi.Icon(chosen.Kind)" Size="Size.Small" />
+                                <span>@Path(chosen)</span>
+                            }
+                            else
+                            {
+                                <span class="mud-text-secondary">Nothing chosen yet</span>
+                            }
+                        </span>
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.DriveFileMove"
+                                   Disabled="_busy" OnClick="ChooseAsync">@(_destination is null ? "Choose an OU…" : "Change…")</MudButton>
+                    </div>
+                }
+
+                <MudTextField @bind-Value="_name" Label="Name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="64" Class="mt-3"
+                              Error="@NameTaken" ErrorText="Something there already has this name. Give it a new one."
+                              HelperText="@(_name?.Trim() == Target.Name ? "The name it had." : $"It had the name {Target.Name}.")"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+
+                @if (Target.Kind == AdminObjectKind.OrganizationalUnit)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">Objects that were inside it stay deleted. Restore them after it.</MudText>
+                }
+                @if (preview.NeedsRecentSignIn)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">It's a protected account, so this needs a recent sign-in.</MudText>
+                }
+            </form>
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (_done is not null)
+        {
+            <MudButton OnClick="() => Dialog.Close()">Close</MudButton>
+        }
+        else
+        {
+            <MudButton OnClick="() => Dialog.Cancel()" Disabled="_busy">Cancel</MudButton>
+            @if (_preview is { Blocker: null })
+            {
+                <MudButton ButtonType="ButtonType.Submit" form="ship-restore-form" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanRestore)">
+                    @(_busy ? "Restoring…" : "Restore")
+                </MudButton>
+            }
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>Answers the page acts on (navigate, reload) close the dialog with the result; others are shown here.</summary>
+    private static readonly HashSet<string> PageErrors =
+    [
+        BrokerErrorCodes.InvalidSession,
+        AdminErrorCodes.ReauthenticationRequired,
+        AdminErrorCodes.NotAdmin,
+        AdminErrorCodes.ConsoleDisabled,
+        AdminErrorCodes.ObjectsUnavailable,
+        RecycleBinErrorCodes.RecycleBinOff,
+    ];
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public AdminDeletedObject Target { get; set; } = default!;
+
+    /// <summary>Called once something was restored, however the dialog is closed afterwards.</summary>
+    [Parameter]
+    public Action? Restored { get; set; }
+
+    private AdminRestorePreview? _preview;
+    private AdminRestoreResult? _done;
+    private AdminObjectSummary? _destination;
+    private bool _elsewhere;
+    private string? _name;
+    private string? _takenName;
+    private bool _busy;
+    private string? _error;
+
+    private bool NameTaken => _takenName is not null && string.Equals(_name?.Trim(), _takenName, StringComparison.OrdinalIgnoreCase);
+
+    private bool CanRestore => !_busy && _preview is { Blocker: null } preview && !string.IsNullOrWhiteSpace(_name) && _name.Trim().Length <= 64 && !NameTaken &&
+                               (_elsewhere ? _destination is not null : preview.ParentProblem is null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _name = Target.Name;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Admin.GetRestorePreviewAsync(Principal, Target.Id, CancellationToken.None);
+            if (result.Value is { } preview && preview.Target.Id == Target.Id)
+            {
+                _preview = preview;
+                _elsewhere = preview.ParentProblem is not null;
+                _takenName = preview.NameTaken && !_elsewhere ? preview.Target.Name : null;
+            }
+            else if (PageErrors.Contains(result.ErrorCode ?? string.Empty))
+            {
+                Dialog.Close(DialogResult.Ok(new BrokerResult<AdminRestoreResult>(null, result.ErrorCode, result.ErrorMessage)));
+            }
+            else
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OnWhereChanged(bool elsewhere)
+    {
+        _elsewhere = elsewhere;
+        _takenName = !elsewhere && _preview is { NameTaken: true } preview ? preview.Target.Name : null;
+        _error = null;
+    }
+
+    private async Task ChooseAsync()
+    {
+        var dialog = await Dialogs.ShowAsync<ContainerPickerDialog>($"Restore {Target.Name} to", new DialogParameters<ContainerPickerDialog>
+        {
+            { x => x.Principal, Principal },
+            { x => x.Title, $"Restore {Target.Name} to" },
+            { x => x.ActionText, "Restore here" },
+            { x => x.Explanation, "Choose the OU or container it goes into." },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: AdminObjectSummary chosen })
+        {
+            _destination = chosen;
+            _takenName = null;
+            _error = null;
+        }
+    }
+
+    private async Task RestoreAsync()
+    {
+        if (!CanRestore || _preview is not { } preview)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        var name = _name!.Trim();
+        try
+        {
+            var result = await Admin.RestoreAsync(Principal, Target.Id, _elsewhere ? _destination!.Id : null,
+                string.Equals(name, Target.Name, StringComparison.Ordinal) ? null : name, restoreParents: !_elsewhere && preview.DeletedParents.Count > 0, CancellationToken.None);
+            if (result.Value is { } done)
+            {
+                _done = done;
+                Restored?.Invoke();
+                return;
+            }
+
+            if (PageErrors.Contains(result.ErrorCode ?? string.Empty))
+            {
+                Dialog.Close(DialogResult.Ok(result));
+                return;
+            }
+
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            if (result.ErrorCode == AdminLifecycleErrorCodes.NameTaken)
+            {
+                _takenName = name;
+            }
+            else if (result.ErrorCode is RecycleBinErrorCodes.ParentDeleted or RecycleBinErrorCodes.ParentUnavailable or AdminErrorCodes.NotFound)
+            {
+                // Where it was changed since the preview: show it as it is now.
+                var reread = await Admin.GetRestorePreviewAsync(Principal, Target.Id, CancellationToken.None);
+                if (reread.Value is { } fresh && fresh.Target.Id == Target.Id)
+                {
+                    _preview = fresh;
+                    _elsewhere = _elsewhere || fresh.ParentProblem is not null;
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string OriginalPlace(AdminRestorePreview preview)
+    {
+        var place = preview.Parent is { } parent ? Path(parent) : string.Empty;
+        return string.Join('/', new[] { place }.Concat(preview.DeletedParents.Select(deleted => deleted.Name)).Where(part => part.Length > 0));
+    }
+
+    private static string Path(AdminObjectSummary item) => item.Kind == AdminObjectKind.Domain ? item.Name : $"{item.Location}/{item.Name}";
+}

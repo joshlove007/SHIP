@@ -208,6 +208,23 @@ internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthentic
     public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
+    /// <summary>Whether the AD Recycle Bin is on, and for how long deleted objects can be restored.</summary>
+    public Task<BrokerResult<AdminRecycleBinStatus>> GetRecycleBinStatusAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminRecycleBinStatus>(RecycleBinOperations.Status, ShipClaims.ToSessionRequest(user), cancellationToken);
+
+    public Task<BrokerResult<AdminDeletedObjectList>> SearchDeletedAsync(ClaimsPrincipal user, string? query, AdminDeletedFilter filter, int page, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDeletedObjectList>(RecycleBinOperations.Search, new AdminDeletedSearchRequest(ShipClaims.ToSessionRequest(user), query, filter, page), cancellationToken);
+
+    public Task<BrokerResult<AdminRestorePreview>> GetRestorePreviewAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminRestorePreview>(RecycleBinOperations.RestorePreview, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    /// <param name="destination">An OU or container to restore into; null for where it was.</param>
+    /// <param name="newName">A new name; null keeps the one it had.</param>
+    public Task<BrokerResult<AdminRestoreResult>> RestoreAsync(
+        ClaimsPrincipal user, Guid id, Guid? destination, string? newName, bool restoreParents, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminRestoreResult>(RecycleBinOperations.Restore,
+            new AdminRestoreRequest(ShipClaims.ToSessionRequest(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName, restoreParents), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     // Asks the broker and remembers the answer (or forgets an old one when there's none).
