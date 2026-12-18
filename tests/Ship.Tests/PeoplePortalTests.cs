@@ -1,4 +1,11 @@
 using System.Net;
+using System.Reflection;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Portal.Auth;
+using Ship.Portal.Broker;
+using Ship.Portal.Components.Pages;
 using Ship.Portal.People;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -17,6 +24,49 @@ public class PeoplePortalTests
     }
 
     private static Uri Path(string path) => new(path, UriKind.Relative);
+
+    [Fact]
+    public async Task A_slow_lookup_for_the_previous_person_doesnt_replace_the_one_now_shown()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: PeoplePolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        const string portalSession = TestBroker.PortalSession;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, portalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, portalSession)], "test"));
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        portal.Directory.BeforePersonLookup = id =>
+        {
+            if (id != FakeDirectory.Ada.Id)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        // The page's own load, driven directly: Ada's answer is held back until the page has moved on to Alan.
+        var page = new PersonProfile();
+        SetMember(page, nameof(PersonProfile.Id), FakeDirectory.Ada.Id);
+        SetMember(page, "People", services.GetRequiredService<PeopleClient>());
+        SetMember(page, "AuthenticationState", Task.FromResult(new AuthenticationState(user)));
+        var first = LoadAsync(page);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        SetMember(page, nameof(PersonProfile.Id), FakeDirectory.Alan.Id);
+        await LoadAsync(page);
+        release.SetResult();
+        await first;
+
+        Assert.Equal(FakeDirectory.Alan.Id, page.Details?.Person.Id);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static Task LoadAsync(PersonProfile page) =>
+            (Task)typeof(PersonProfile).GetMethod("LoadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+    }
 
     [Theory]
     [InlineData("/people")]

@@ -183,13 +183,20 @@ else
 
     private async Task LoadAsync()
     {
+        var id = Id;
         Details = null;
         _notFound = false;
         _disabled = false;
         _error = null;
         var user = (await AuthenticationState).User;
         Options ??= (await People.GetOptionsAsync(user, CancellationToken.None)).Value;
-        var result = await People.GetAsync(user, Id, CancellationToken.None);
+        var result = await People.GetAsync(user, id, CancellationToken.None);
+        if (id != Id)
+        {
+            // The page moved on to another person while this lookup ran.
+            return;
+        }
+
         switch (result.ErrorCode)
         {
             case null:

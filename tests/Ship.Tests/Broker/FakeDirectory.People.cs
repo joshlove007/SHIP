@@ -68,7 +68,20 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
         return Task.FromResult(matches);
     }
 
-    public Task<PersonRecord?> GetAsync(DirectoryAccount user, PersonLookup lookup, CancellationToken cancellationToken)
+    /// <summary>Awaited before a person is looked up, so a test can hold one lookup back while another finishes.</summary>
+    public Func<Guid, Task>? BeforePersonLookup { get; set; }
+
+    public async Task<PersonRecord?> GetAsync(DirectoryAccount user, PersonLookup lookup, CancellationToken cancellationToken)
+    {
+        if (BeforePersonLookup is { } wait)
+        {
+            await wait(lookup.Id);
+        }
+
+        return await GetNowAsync(user, lookup);
+    }
+
+    private Task<PersonRecord?> GetNowAsync(DirectoryAccount user, PersonLookup lookup)
     {
         LastPersonLookup = lookup;
         PeopleCalls.Add($"get {lookup.Id} by {user.SamAccountName}");
