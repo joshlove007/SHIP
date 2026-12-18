@@ -49,7 +49,7 @@ public sealed class AdminBitLockerFindOperation(AdminSecretGate secrets) : IBrok
                 {
                     var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
                     computers[entry.DistinguishedName] = (summary, AdminObjectText.IsCriticalObject(summary.Kind, entry.DistinguishedName, sid, summary.SamAccountName,
-                        entry.Number("userAccountControl"), entry.Flag("isCriticalSystemObject")));
+                        entry.Number("userAccountControl"), DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject"))));
                 }
             }
         }

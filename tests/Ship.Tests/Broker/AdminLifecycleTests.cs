@@ -613,6 +613,9 @@ public class AdminLifecycleTests
         _directory.AddObjectUser($"CN=krbtgt_1234,OU=Critical,{Domain}", "krbtgt_1234");
         var guarded = _directory.AddOu($"OU=Guarded,{Domain}");
         _directory.AddOu($"OU=Keep,OU=Guarded,{Domain}", protectedFromDeletion: true);
+        // A container inside whose isCriticalSystemObject can't be read counts as critical.
+        var unclear = _directory.AddOu($"OU=Unclear,{Domain}");
+        _directory.Object(_directory.AddOu($"OU=Inner,OU=Unclear,{Domain}")).Values["isCriticalSystemObject"] = ["maybe"];
         var big = _directory.AddOu($"OU=Big,{Domain}");
         for (var i = 0; i < 3; i++)
         {
@@ -624,6 +627,7 @@ public class AdminLifecycleTests
             await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(id)));
 
         Assert.Contains("critical", (await PreviewAsync(critical)).Blocker, StringComparison.Ordinal);
+        Assert.Contains("critical", (await PreviewAsync(unclear)).Blocker, StringComparison.Ordinal);
         var guardedPreview = await PreviewAsync(guarded);
         Assert.Equal(1, guardedPreview.ProtectedChildren);
         Assert.Contains("protected from accidental deletion", guardedPreview.Blocker, StringComparison.Ordinal);

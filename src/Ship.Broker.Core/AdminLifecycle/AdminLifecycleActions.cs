@@ -251,7 +251,7 @@ public sealed partial class AdminLifecycleActions(
             holdsGroup |= IsAdminGroup(item.Kind, item.SamAccountName, entry.DistinguishedName);
             holdsAdmin |= string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
             critical += AdminObjectText.IsCriticalObject(item.Kind, entry.DistinguishedName, sid, item.SamAccountName, entry.Number("userAccountControl"),
-                entry.Flag("isCriticalSystemObject")) ? 1 : 0;
+                DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject"))) ? 1 : 0;
         }
 
         return new Inside(subtree.Entries.Count, subtree.More, guarded, critical, protectedAccounts, holdsGroup, holdsAdmin, ids);

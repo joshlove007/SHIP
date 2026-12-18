@@ -88,7 +88,7 @@ internal sealed partial class BulkActions(
         }
 
         var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
-        var critical = AdminObjectText.IsCriticalObject(summary.Kind, entry.DistinguishedName, sid, summary.SamAccountName, entry.Number("userAccountControl"), entry.Flag("isCriticalSystemObject"));
+        var critical = AdminObjectText.IsCriticalObject(summary.Kind, entry.DistinguishedName, sid, summary.SamAccountName, entry.Number("userAccountControl"), DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject")));
         if (Shared(target.Request.Action, summary, critical) is { } refused)
         {
             return refused;
@@ -127,7 +127,7 @@ internal sealed partial class BulkActions(
                 var hidden = objects.Rules.NeverRead;
                 var locked = entry.Number("msDS-User-Account-Control-Computed") is { } computed
                     ? (computed & LockedOutComputed) != 0
-                    : entry.Number("lockoutTime") is > 0 || (hidden.Contains("lockoutTime") && hidden.Contains("msDS-User-Account-Control-Computed"));
+                    : DirectoryText.AccountAttributeText.LockoutTimeSaysLocked(entry.Text("lockoutTime")) || (hidden.Contains("lockoutTime") && hidden.Contains("msDS-User-Account-Control-Computed"));
                 if (!locked)
                 {
                     return Result(AdminBulkItemState.NoChange, "It isn't locked out.");
