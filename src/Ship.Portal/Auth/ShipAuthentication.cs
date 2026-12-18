@@ -63,6 +63,18 @@ internal static class ShipAuthentication
                 options.LoginPath = SignInPath;
                 options.AccessDeniedPath = SignInPath;
                 options.ReturnUrlParameter = "returnUrl";
+                // Sign-in lands on the home page anyway, so a visit to "/" goes to a plain /signin.
+                var redirectToLogin = options.Events.OnRedirectToLogin;
+                options.Events.OnRedirectToLogin = context =>
+                {
+                    if (context.Request.Path == "/" && !context.Request.QueryString.HasValue)
+                    {
+                        context.Response.Redirect(SignInPath);
+                        return Task.CompletedTask;
+                    }
+
+                    return redirectToLogin(context);
+                };
                 options.Events.OnValidatePrincipal = context =>
                 {
                     var services = context.HttpContext.RequestServices;
@@ -94,7 +106,7 @@ internal static class ShipAuthentication
 
             activity.End(context.User.FindFirstValue(ShipClaims.PortalSession));
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.LocalRedirect("/");
+            return Results.LocalRedirect(SignInPath);
         }).DisableAntiforgery();
     }
 

@@ -1,17 +1,12 @@
 @page "/"
-@inject RegistrationClient Registration
+@attribute [Authorize]
 @inject AdminClient Admin
-@inject BrokerHub Hub
 
 <PageTitle>SHIP</PageTitle>
 
 <section class="ship-hero">
-    <MudText Typo="Typo.h4" HtmlTag="h1">@(FirstName is null ? "Your account, your way" : $"Hi {FirstName}")</MudText>
-    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">
-        @(SignedIn
-            ? "Keep your profile up to date and your password fresh."
-            : "Reset a forgotten password, change an expired one, or keep your profile up to date.")
-    </MudText>
+    <MudText Typo="Typo.h4" HtmlTag="h1">@(View?.FirstName is { } name ? $"Hi {name}" : "Welcome")</MudText>
+    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">Keep your profile up to date and your password fresh.</MudText>
 </section>
 
 <MudGrid Spacing="3">
@@ -43,11 +38,10 @@
 </MudGrid>
 
 @code {
-    // Each feature keeps the icon and color its own page header uses.
-    private static readonly Feature ForgotPassword = new("Forgot password", "Get a one-time code at your recovery email and choose a new password.", Icons.Material.Outlined.LockReset, Color.Primary, "/forgot");
-    private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules, even if it has expired.", Icons.Material.Outlined.Password, Color.Primary, "/password");
+    // Each feature keeps the icon and color its own page header uses. Signed-out visitors land on the sign-in page,
+    // which links to forgot password, change password and registration.
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
-    private static readonly Feature CreateAccount = new("Create an account", "Register a new account in a couple of minutes.", Icons.Material.Outlined.PersonAddAlt, Color.Secondary, "/register");
+    private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
     private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 
@@ -58,32 +52,16 @@
     [PersistentState]
     public HomeView? View { get; set; }
 
-    private bool SignedIn => View?.SignedIn == true;
-    private string? FirstName => View?.FirstName;
-
     private IEnumerable<Feature> Features
     {
         get
         {
-            if (SignedIn)
+            yield return MyProfile;
+            yield return ChangePassword;
+            yield return People;
+            if (View?.IsAdmin == true)
             {
-                yield return MyProfile;
-                yield return ChangePassword;
-                yield return People;
-                if (View?.IsAdmin == true)
-                {
-                    yield return DirectoryAdmin;
-                }
-            }
-            else
-            {
-                yield return ForgotPassword;
-                yield return ChangePassword;
-                yield return MyProfile;
-                if (View?.RegistrationOpen == true)
-                {
-                    yield return CreateAccount;
-                }
+                yield return DirectoryAdmin;
             }
         }
     }
@@ -96,20 +74,12 @@
         }
 
         var user = (await AuthenticationState).User;
-        if (user.Identity?.IsAuthenticated == true)
-        {
-            var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-            var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
-            View = new HomeView(true, firstName, false, isAdmin);
-        }
-        else
-        {
-            var registrationOpen = Hub.Status.IsConnected && (await Registration.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
-            View = new HomeView(false, null, registrationOpen, false);
-        }
+        var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
+        View = new HomeView(firstName, isAdmin);
     }
 
-    public sealed record HomeView(bool SignedIn, string? FirstName, bool RegistrationOpen, bool IsAdmin);
+    public sealed record HomeView(string? FirstName, bool IsAdmin);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

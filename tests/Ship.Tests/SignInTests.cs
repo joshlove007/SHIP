@@ -278,6 +278,18 @@ public class SignInTests
     }
 
     [Fact]
+    public async Task Signed_out_visitors_land_on_the_sign_in_page()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var response = await browser.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/signin", response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
     public async Task One_client_gets_a_limited_number_of_password_attempts_per_minute()
     {
         await using var portal = await PortalWithBroker.StartAsync();
