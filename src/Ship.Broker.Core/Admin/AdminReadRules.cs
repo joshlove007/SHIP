@@ -1,14 +1,16 @@
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Questions;
 
 namespace Ship.Broker.Core.Admin;
 
 /// <summary>
 /// The attributes the console never asks the directory for: secrets (<see cref="AdminAttributeRules.NeverRead"/>), the
-/// attribute holding security answers, and what the policy hides. Every read of groups, computers, OUs and the attribute
+/// attributes holding security answers and authenticator secrets (whatever the policy names them), and what the policy hides. Every read of groups, computers, OUs and the attribute
 /// sheet goes through <see cref="Without"/>, so these values never reach the broker's memory.
 /// </summary>
-public sealed class AdminReadRules(IOptionsMonitor<AdminPolicy> policy, IOptionsMonitor<SecurityQuestionsPolicy> questions)
+public sealed class AdminReadRules(
+    IOptionsMonitor<AdminPolicy> policy, IOptionsMonitor<SecurityQuestionsPolicy> questions, IOptionsMonitor<AuthenticatorPolicy> authenticators)
 {
     /// <summary>As the policy is now; a change saved in Settings applies to the next read.</summary>
     public IReadOnlySet<string> NeverRead
@@ -21,6 +23,12 @@ public sealed class AdminReadRules(IOptionsMonitor<AdminPolicy> policy, IOptions
             if (!string.IsNullOrWhiteSpace(questions.CurrentValue.Attribute))
             {
                 set.Add(questions.CurrentValue.Attribute.Trim());
+            }
+
+            // Whether or not authenticators are kept there now: PWM may have left secrets in it.
+            if (!string.IsNullOrWhiteSpace(authenticators.CurrentValue.Attribute))
+            {
+                set.Add(authenticators.CurrentValue.Attribute.Trim());
             }
 
             return set;

@@ -115,7 +115,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
         {
             null => "It isn't in the schema SHIP read; reload the page later.",
             _ when hidden.Contains(name) => "Hidden by the broker policy.",
-            _ when neverRead.Contains(name) => "SHIP never reads secrets such as passwords.",
+            _ when neverRead.Contains(name) => "SHIP never reads secrets such as passwords, security answers and authenticator secrets.",
             _ when syntax == AdminAttributeSyntax.SecurityDescriptor => "Permissions aren't shown here.",
             { IsConstructed: true } when !loaded => "Active Directory computes it when asked; SHIP doesn't load it here.",
             _ when note is not null => note,

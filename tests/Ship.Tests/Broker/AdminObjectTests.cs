@@ -349,6 +349,28 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task The_authenticator_attribute_is_never_read_or_edited_like_the_security_answers()
+    {
+        // pwmOtpSecret never is; whichever attribute the policy names for authenticators is treated the same way.
+        _policy["Authenticator:Attribute"] = "info";
+        var session = await SignInAsync();
+
+        var sheet = await SheetAsync(session, FakeDirectory.Ann.Summary.Id);
+        var group = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        var edit = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("info", [], ["JBSWY3DPEHPK3PXP"]));
+
+        var info = sheet.Attributes.Single(attribute => attribute.Name == "info");
+        Assert.False(info.IsLoaded);
+        Assert.False(info.IsWritable);
+        Assert.Empty(info.Values);
+        Assert.Contains("authenticator secrets", info.ReadOnlyReason, StringComparison.Ordinal);
+        Assert.NotNull(group);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => name is "info" or "pwmOtpSecret");
+        Assert.Equal(AdminErrorCodes.NotEditable, edit.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task Group_members_change_only_through_the_membership_checks()
     {
         var session = await SignInAsync();

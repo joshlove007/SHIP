@@ -63,10 +63,10 @@ public sealed class AdminPolicy : IValidatableObject
 
     /// <summary>
     /// Attributes whose values the group, computer and OU pages and the All attributes tab never read or show, for example
-    /// ones holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.
+    /// ones holding personal data. Passwords, LAPS passwords, BitLocker keys, security answers and authenticator secrets are never read anyway.
     /// Default: none.
     /// </summary>
-    [Display(Name = "Hidden attributes", Description = "Never read or shown on the group, computer and OU pages or in the All attributes tab, for example attributes holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.", GroupName = "All attributes", Order = 60)]
+    [Display(Name = "Hidden attributes", Description = "Never read or shown on the group, computer and OU pages or in the All attributes tab, for example attributes holding personal data. Passwords, LAPS passwords, BitLocker keys, security answers and authenticator secrets are never read anyway.", GroupName = "All attributes", Order = 60)]
     [SettingEditor(SettingEditor.LdapAttribute)]
     [MaxLength(200)]
     public IReadOnlyList<string> HiddenAttributes { get; set; } = [];

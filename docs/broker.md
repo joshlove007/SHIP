@@ -738,7 +738,10 @@ What the console never does, whatever AD would allow:
   LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), TPM owner
   information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
   (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
-  attribute and `HiddenAttributes` are never requested from the directory. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
+  attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and
+  `Authenticator:Attribute`, whether or not authenticators are kept there now) and `HiddenAttributes` are never requested
+  from the directory; they're listed but can't be edited. Authenticators kept in the broker's files aren't attributes, so
+  the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
 - **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
   RDN attribute (renaming isn't available yet), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
   constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the

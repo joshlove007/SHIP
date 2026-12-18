@@ -134,6 +134,25 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task A_users_page_shows_their_authenticator_app_and_offers_to_reset_it()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "true", ["Authenticator:Storage"] = "DirectoryAttribute" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        portal.Directory.AuthenticatorValues[FakeDirectory.Ann.Summary.Sid] = "JBSWY3DPEHPK3PXP";
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var ann = await browser.GetStringAsync(new Uri($"/admin/users/{FakeDirectory.Ann.Summary.Id:D}", UriKind.Relative), ct);
+        var bob = await browser.GetStringAsync(new Uri($"/admin/users/{FakeDirectory.LockedBob.Summary.Id:D}", UriKind.Relative), ct);
+
+        Assert.Contains("Authenticator set", ann, StringComparison.Ordinal);
+        Assert.Contains("Reset authenticator app", ann, StringComparison.Ordinal);
+        Assert.DoesNotContain("JBSWY3DPEHPK3PXP", ann, StringComparison.Ordinal);
+        Assert.Contains("No authenticator", bob, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reset authenticator app", bob, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Users_opened_as_objects_land_on_their_own_page()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
