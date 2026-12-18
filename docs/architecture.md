@@ -53,6 +53,7 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 | Forgot password | One-time code generated and sent **by the broker** to the recovery address stored in AD | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
 | New user registration | Optional email verification and optional admin approval (both configurable) | `SHIP-SelfService` gMSA (create users in the registration OU only) |
 | Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (later: a recent Entra sign-in with MFA) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
+| People search | Session ticket | the user, via S4U impersonation, so people only see what AD lets them read; the policy narrows which people and attributes are shown |
 
 Because admin actions run as the admin's own identity, SHIP never needs Domain Admin rights of its own and never
 re-implements AD permission checks. If someone can do it in ADUC, they can do it in SHIP, and nothing more.

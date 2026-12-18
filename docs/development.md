@@ -34,6 +34,7 @@ Ship.Broker.Core/
   Recovery/        forgotten passwords
   Profile/         reading and editing your own profile and photo
   Admin/           the directory admin console
+  People/          people search: finding colleagues, their cards and the org chart
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:

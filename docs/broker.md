@@ -71,7 +71,7 @@ exist yet). The broker reads it at startup: restart the service after a change (
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console) stay off until you turn them on.
+  (registration, recovery, the admin console, people search) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: a plain
   string where a list belongs is refused rather than guessed at.
 - If a setting can't be read (for example `"Enabled": "yes"`), requests that need that section fail, and event 2006 in the
@@ -111,6 +111,15 @@ Here is a complete example with every section. Copy the parts you need:
     "Group": "SHIP Admins",
     "ProtectedActionMaxSignInAge": "00:15:00",
     "AllowProtectedAccounts": true
+  },
+  "People": {
+    "Enabled": true,
+    "SearchBases": [ "OU=People,DC=example,DC=com" ],
+    "ExcludeGroups": [ "Service Accounts" ],
+    "ResultFields": [
+      { "Attribute": "title", "Label": "Job title" },
+      { "Attribute": "mail", "Label": "Email" }
+    ]
   }
 }
 ```
@@ -218,6 +227,41 @@ Being in the group only opens the console. Every search, read and change runs as
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
 change and refusal.
 
+### People: finding colleagues
+
+Signed-in users search the directory by name, email address, job title and so on, and open a card with the person's
+details, photo, manager chain and direct reports. It replaces PWM's People Search.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns people search on for every signed-in user |
+| `SearchBases` | `[]` (the whole domain) | Distinguished names of the OUs to search, sub-OUs included. People outside them are never shown, not even as someone's manager |
+| `ExcludeDisabled` | `true` | Leaves out disabled accounts |
+| `ExcludeGroups` | `[]` | Groups (sAMAccountName or distinguished name) whose members never appear, nested membership included, for example service accounts. If one can't be found, searches are refused (event 9004) rather than show its members |
+| `ExcludeOus` | `[]` | Distinguished names of OUs whose accounts never appear, sub-OUs included |
+| `SearchAttributes` | `displayName`, `givenName`, `sn`, `mail`, `sAMAccountName`, `title`, `department`, `telephoneNumber`, `mobile` | Attributes the search box matches, anywhere in the value. Every word typed has to match one of them |
+| `MinQueryLength` | `2` | The fewest characters a search needs (in its longest word), so nobody lists the whole directory |
+| `MaxResults` | `100` | The most matches a search returns; broader searches ask people to type more |
+| `ResultFields` | job title, department, email, phone | What each search result shows under the name, in order, as `{ "Attribute": "title", "Label": "Job title" }` |
+| `DetailFields` | job title, department, company, office, email, phone, mobile phone | What a person's card shows, in order, written the same way |
+| `ShowPhotos` | `true` | Shows photos: `thumbnailPhoto` in lists and `jpegPhoto` on cards, falling back to the other one. Without a photo, people show their initials |
+| `ShowOrgChart` | `true` | Shows each person's manager chain up to the top (from `manager`) and their direct reports |
+
+What people can and can't see:
+
+- **Active Directory decides first.** Every search, card and photo is read as the signed-in user (S4U), never with the
+  broker's own rights. If a user can't read an attribute or an account in ADUC, SHIP doesn't show it either. The settings
+  above only narrow that further.
+- **Only listed attributes leave the broker.** The broker reads the name (`displayName`, or the object's own name) and the
+  attributes in `ResultFields` and `DetailFields`, and nothing else is ever sent to the portal. Group memberships are never
+  shown. Email addresses (`mail`) become email links and phone numbers (`telephoneNumber`, `mobile`, `homePhone`, `ipPhone`
+  and the like) call links.
+- **The search text stays out of filters and logs.** Searches only match the attributes in `SearchAttributes`, and the
+  text is escaped, so `*` and brackets are just characters. The built-in Administrator, Guest and krbtgt accounts never
+  appear. The event log records who searched and how many people they found, and whose card they opened (by objectGUID),
+  never what they typed or any attribute values.
+- Excluding a group relies on users being able to read `memberOf`, which Authenticated Users can by default. Photos are
+  only sent to the signed-in user who asked, and the browser is told not to keep them.
 ## 6. Mail password
 
 The SMTP password is **not** in `policy.json`. Store it from an elevated PowerShell window on the DC, then send a test
@@ -294,7 +338,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
-
+| **9000s** | | **People search** |
+| 9001 | Information | Someone searched for people, with how many they found (never the search text) |
+| 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
+| 9003 | Warning | A people request was refused because people search is turned off |
+| 9004 | Warning | A group in `ExcludeGroups` wasn't found (or the user can't read it), so the search was refused |
+| 9005 | Warning | A `SearchBases` entry wasn't found or the user can't read it; it was skipped |
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 
 ## 8. Troubleshooting
