@@ -913,7 +913,10 @@ Besides users, the console has:
   one at a time, where one that isn't there is skipped. You can't remove yourself from the admin group here, and after
   any removal (here or in a bulk action) SHIP checks you're still in the admin group the way the DC works it out; if the
   membership you removed was how you were in it (a group you're in, nested in the admin group), SHIP puts back what it
-  removed (and nothing else) and says so.
+  removed (and nothing else) and says so. Adding a user who must change their password at next sign-in (or whose
+  `pwdLastSet` SHIP can't read) to a group (here or in a bulk action) is checked afterwards: if they could change it
+  before and might not now (the group is denied "Change password" on their account, or SHIP can't tell), they're taken
+  out of that group again, since they couldn't sign in. Groups added as members aren't followed into.
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the

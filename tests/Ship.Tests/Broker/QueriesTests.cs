@@ -648,6 +648,21 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_add_takes_a_user_who_must_change_their_password_out_of_a_group_that_denies_it_again()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [carl], group: FakeDirectory.StaffGroupId);
+        var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
+
+        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", Values(FakeDirectory.StaffGroupId, "member"));
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";

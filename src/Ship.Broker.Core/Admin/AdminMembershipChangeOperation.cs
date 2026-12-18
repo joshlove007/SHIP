@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// hidden or longer than SHIP reads) one strict modify each, where one that isn't there is simply skipped; so exactly what
 /// was removed is known, and that is what's put back if the removal took the admin out of the admin group.
 /// </summary>
-public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminConsoleAccess access) : IBrokerOperation
+public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminConsoleAccess access, MustChangeMembers mustChange) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -95,6 +95,9 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         var dns = members.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName)).ToList();
         var names = string.Join(", ", members.Select(member => member.Details.Summary.SamAccountName ?? member.Details.Summary.Name));
         var outcomes = new List<AdminMembershipOutcome>();
+        using var watch = input.Add
+            ? await mustChange.WatchAsync(admin.Account, members.Where(member => member.Details.Summary.Kind == AdminObjectKind.User).Select(member => member.Id), cancellationToken)
+            : null;
         foreach (var group in groups)
         {
             var (outcome, removed) = input.Add
@@ -110,6 +113,19 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
                 var message = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
                 var refused = actions.Refuse(request, admin, $"{action} ({names})", group, AdminErrorCodes.SelfAction, message,
                     kept == AdminConsoleAccess.Kept.PutBack ? "it would have removed the admin from the admin group, so it was put back" : "it removed the admin from the admin group and couldn't be put back");
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
+            }
+            else if (outcome == AdminChangeOutcome.Done && watch is not null && await watch.StrandedAsync() is { Count: > 0 } stranded)
+            {
+                // Taken out again, strictly: they could change their password before, so this add is what made them members.
+                var undo = await objects.Directory.ModifyAsync(admin.Account, group.Id,
+                    [new AdminModification("member", [.. stranded.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName))], [])], permissive: false, CancellationToken.None);
+                var who = string.Join(", ", stranded.Select(member => member.Details.Summary.Name));
+                var message = undo == AdminChangeOutcome.Done
+                    ? $"{who} must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. They were taken out of it again; any others were added."
+                    : $"{who} must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. SHIP couldn't take them out of it again; remove them, or clear \"must change password\".";
+                var refused = actions.Refuse(request, admin, $"{action} ({names})", group, AdminErrorCodes.MustChangeNotPossible, message,
+                    undo == AdminChangeOutcome.Done ? "users who must change their password might not be allowed to in the group, so they were taken out again" : "users who must change their password might not be allowed to in the group, and couldn't be taken out again");
                 outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
             }
             else if (outcome == AdminChangeOutcome.Done)

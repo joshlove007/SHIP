@@ -22,6 +22,7 @@ internal sealed partial class BulkActions(
     AdminAttributeSheets sheets,
     IAdminDirectory users,
     AdminConsoleAccess consoleAccess,
+    MustChangeMembers mustChange,
     AdminMoves moves,
     IEnumerable<ILapsPasswordExpiry> laps,
     ILogger<BulkActions> logger)
@@ -187,6 +188,10 @@ internal sealed partial class BulkActions(
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Skipped, changed, AdminErrorCodes.ChangedMeanwhile);
                 }
 
+                // A user added to a group may lose the right to change a password they must change; see MustChangeMembers.
+                using var watch = target.Request.Action == AdminBulkAction.AddToGroup && evaluation.Kind == AdminObjectKind.User
+                    ? await mustChange.WatchAsync(admin.Account, [evaluation.Id], cancellationToken)
+                    : null;
                 var outcome = await ChangeAsync(admin, target, evaluation, cancellationToken);
                 if (outcome == AdminChangeOutcome.Conflict && attempt < Attempts && target.Request.Action is AdminBulkAction.Enable or AdminBulkAction.Disable or AdminBulkAction.SetAttribute or AdminBulkAction.ExpireLapsPassword)
                 {
@@ -213,6 +218,20 @@ internal sealed partial class BulkActions(
                         ? "it would have removed the admin from the admin group, so it was put back"
                         : "it removed the admin from the admin group and couldn't be put back");
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.SelfAction);
+                }
+
+                if (outcome == AdminChangeOutcome.Done && watch is not null && await watch.StrandedAsync() is { Count: > 0 })
+                {
+                    // Taken out again, strictly: they could change their password before, so this add is what made them a member.
+                    var undo = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
+                        [new AdminModification("member", [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)], [])], permissive: false, CancellationToken.None);
+                    var why = undo == AdminChangeOutcome.Done
+                        ? "They must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. They were taken out of it again."
+                        : "They must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. SHIP couldn't take them out of it again; remove them, or clear \"must change password\".";
+                    LogFailed(logger, account, target.Description, label, planId, undo == AdminChangeOutcome.Done
+                        ? "the user must change their password and might not be allowed to in the group, so they were taken out again"
+                        : "the user must change their password and might not be allowed to in the group, and couldn't be taken out again");
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible);
                 }
 
                 if (outcome == AdminChangeOutcome.Done)

@@ -147,6 +147,27 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_user_who_must_change_their_password_is_taken_out_of_a_group_that_denies_it_again()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        var dave = _directory.AddObjectUser($"CN=Dave New,OU=Staff,{FakeDirectory.DomainDn}", "dave.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(dave).Values["pwdLastSet"] = ["133000000000000000"];
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl), Id(dave)], true));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.ErrorCode));
+        Assert.Contains("Carl New must change their password", outcome.ErrorMessage, StringComparison.Ordinal);
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", members);
+        Assert.Contains($"CN=Dave New,OU=Staff,{FakeDirectory.DomainDn}", members);
+    }
+
+    [Fact]
     public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();
