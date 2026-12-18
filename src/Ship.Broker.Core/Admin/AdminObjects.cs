@@ -97,7 +97,7 @@ public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules
 
         if (sid is not null && entry.Number("primaryGroupID") is { } rid && sid.LastIndexOf('-') is var dash and > 0 &&
             AdminTarget.Parse($"{sid[..dash]}-{rid}") is { } primary &&
-            await directory.ReadAsync(admin, primary, ["objectGUID", "name"], 1, cancellationToken) is { } group)
+            await directory.ReadAsync(admin, primary, rules.Without(["objectGUID", "name"]), 1, cancellationToken) is { } group)
         {
             details = details with { PrimaryGroup = new AdminObjectLink(Id(group), group.Text("name") ?? AdminObjectText.ParseLink(group.DistinguishedName).Name, group.DistinguishedName) };
         }
@@ -116,7 +116,7 @@ public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules
         }
 
         var search = new AdminEntrySearch(parentSummary.Id, false, AdminObjectFilter.Any, text, containersOnly, advanced, null,
-            AdminObjectText.Filter(AdminObjectFilter.Any, text, containersOnly, advanced), Summary, MaxScanned);
+            AdminObjectText.Filter(AdminObjectFilter.Any, text, containersOnly, advanced, rules.NeverRead), Summary, MaxScanned);
         var found = await directory.SearchAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => AdminObjectText.IsContainer(item.Kind) ? 0 : 1)
@@ -130,7 +130,7 @@ public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules
     {
         ArgumentNullException.ThrowIfNull(admin);
         var search = new AdminEntrySearch(null, true, kind, text, false, true, null,
-            AdminObjectText.Filter(kind, text, containersOnly: false, advanced: true), Summary, MaxScanned);
+            AdminObjectText.Filter(kind, text, containersOnly: false, advanced: true, rules.NeverRead), Summary, MaxScanned);
         var found = await directory.SearchAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)

@@ -19,11 +19,14 @@ public static class AdminObjectText
     private const long ServerTrustAccount = 0x2000;
     private const long PartialSecretsAccount = 0x4000000;
 
+    private static readonly string[] SearchedAttributes = ["name", "displayName", "sAMAccountName", "dNSHostName", "mail"];
+
     /// <summary>
     /// The LDAP filter for a list or search: the kind of object, the text typed (a substring of the name, display name,
     /// username, DNS name or email, escaped), and whether objects ADUC hides without Advanced Features are included.
+    /// Attributes in <paramref name="hidden"/> aren't searched, so matching can't reveal their values.
     /// </summary>
-    public static string Filter(AdminObjectFilter kind, string? text, bool containersOnly, bool advanced)
+    public static string Filter(AdminObjectFilter kind, string? text, bool containersOnly, bool advanced, IReadOnlySet<string>? hidden = null)
     {
         var parts = new List<string>
         {
@@ -42,7 +45,8 @@ public static class AdminObjectText
         if (!string.IsNullOrWhiteSpace(text))
         {
             var value = LdapFilter.Escape(text.Trim());
-            parts.Add($"(|(name=*{value}*)(displayName=*{value}*)(sAMAccountName=*{value}*)(dNSHostName=*{value}*)(mail=*{value}*))");
+            var terms = SearchedAttributes.Where(name => hidden?.Contains(name) != true).Select(name => $"({name}=*{value}*)").ToList();
+            parts.Add(terms.Count == 0 ? "(!(objectClass=*))" : $"(|{string.Concat(terms)})");
         }
 
         if (!advanced)

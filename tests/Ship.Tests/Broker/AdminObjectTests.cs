@@ -338,6 +338,7 @@ public class AdminObjectTests
         await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "staff", AdminObjectFilter.Group));
 
         Assert.Null(list.Group!.Mail);
+        Assert.DoesNotContain("(mail=", _directory.ObjectSearches[^1].LdapFilter, StringComparison.Ordinal);
         Assert.All(_directory.ObjectSearches, search => Assert.DoesNotContain("mail", search.Attributes));
 
         Assert.Contains("description", _directory.RequestedAttributes);
@@ -472,6 +473,8 @@ public class AdminObjectTests
         Assert.Single(Modifies());
         Assert.Equal(AdminErrorCodes.SelfAction,
             (await EditAsync(await SignInAsync(), FakeDirectory.JoshAsTarget.Summary.Id, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]))).ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction,
+            (await EditAsync(await SignInAsync(), FakeDirectory.JoshAsTarget.Summary.Id, new AdminAttributeEdit("accountExpires", [], ["1"]))).ErrorCode);
         Assert.Single(Modifies());
     }
 

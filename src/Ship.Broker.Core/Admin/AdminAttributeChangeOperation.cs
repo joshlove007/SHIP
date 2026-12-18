@@ -33,11 +33,12 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             return actions.Refuse(request, admin!, action, state!, AdminErrorCodes.EditingDisabled, "Editing attributes is turned off in the broker policy.", "attribute editing is turned off");
         }
 
-        // As with the Disable button: an admin can't lock themselves out through their own account flags.
+        // As with the Disable button: an admin can't lock themselves out through their own account.
         if (string.Equals(state!.Details.Sid, admin!.Account.Sid, StringComparison.OrdinalIgnoreCase) &&
-            input.Changes.Any(change => string.Equals(change.Name, "userAccountControl", StringComparison.OrdinalIgnoreCase)))
+            input.Changes.FirstOrDefault(change => SelfLockout.Contains(change.Name)) is { } lockout)
         {
-            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, "You can't change your own account flags here.", "admin tried to change their own userAccountControl");
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction,
+                $"You can't change {lockout.Name} on your own account here, so you can't lock yourself out.", $"admin tried to change {lockout.Name} on their own account");
         }
 
         if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state!.Id), cancellationToken) is not { } source)
@@ -69,6 +70,9 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             ? BrokerResponse.Ok(request.Id, sheets.Build(updated))
             : AdminObjectActions.NotFound(request);
     }
+
+    /// <summary>What could stop the admin's own account from signing in: account flags, expiry, workstations and logon hours.</summary>
+    private static readonly HashSet<string> SelfLockout = new(StringComparer.OrdinalIgnoreCase) { "userAccountControl", "accountExpires", "userWorkstations", "logonHours" };
 
     private static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)
     {
