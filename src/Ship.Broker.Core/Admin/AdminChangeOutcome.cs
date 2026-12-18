@@ -27,4 +27,7 @@ public enum AdminChangeOutcome
 
     /// <summary>Another object already has the name (the DN, the sAMAccountName or the UPN).</summary>
     NameTaken,
+
+    /// <summary>SHIP doesn't make this change: the result wouldn't be what was asked (say, a deny it doesn't remove stays). Nothing was written.</summary>
+    Unsupported,
 }

@@ -100,6 +100,13 @@ public sealed partial class AdminAccountChangeOperation(
             {
                 var allowed = await actions.ApplyAsync(admin, action, state,
                     () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange: false, cancellationToken));
+                if (allowed == AdminChangeOutcome.Unsupported)
+                {
+                    // Nothing was written: must change at next logon (or anything else) isn't set on an account still denied.
+                    return actions.Refuse(request, admin, action, state, AdminErrorCodes.ValueRejected, UnsupportedPermissions,
+                        "the account's permissions deny changing the password in a way SHIP doesn't change (inherited, or with other rights)");
+                }
+
                 if (allowed != AdminChangeOutcome.Done)
                 {
                     return actions.Failed(request, admin, action, state, allowed);
@@ -157,8 +164,12 @@ public sealed partial class AdminAccountChangeOperation(
         return BrokerResponse.Fail(request.Id, AdminErrorCodes.PartiallyApplied, message);
     }
 
+    private const string UnsupportedPermissions =
+        "This account's permissions deny changing the password in a way SHIP doesn't change (an inherited entry, or one that covers other rights too). Nothing was changed. Use ADUC's Security tab for it.";
+
     private static string Describe(AdminChangeOutcome outcome) => outcome switch
     {
+        AdminChangeOutcome.Unsupported => UnsupportedPermissions,
         AdminChangeOutcome.AccessDenied => "Active Directory says you don't have permission",
         AdminChangeOutcome.Conflict => "the account kept changing while SHIP saved it",
         AdminChangeOutcome.ValueRejected => "Active Directory refused a value",

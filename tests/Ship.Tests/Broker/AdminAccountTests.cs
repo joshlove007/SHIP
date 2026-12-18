@@ -575,6 +575,27 @@ public class AdminAccountTests
     }
 
     [Theory]
+    [InlineData(ChangePasswordRights.InheritedAce, 0x100)]
+    [InlineData(0, 0x130)]
+    public async Task Cannot_change_password_isnt_cleared_when_a_deny_SHIP_doesnt_remove_would_stay(byte flags, int mask)
+    {
+        // Denied by an inherited entry, or by Ann's own entry for more rights than this one: SHIP's allow wouldn't change what
+        // the tab reads, so must change at next logon would be set on an account that still can't change its password.
+        var deny = Entry(ChangePasswordRights.AccessDeniedObject, flags, mask, ChangePasswordRights.ChangePassword, ChangePasswordRights.Everyone);
+        _directory.Descriptors[Ann] = Descriptor(Sid(1, 5, 32, 544), deny);
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { CannotChangePassword = false, MustChangePassword = true });
+
+        Assert.True(seen.CannotChangePassword);
+        Assert.Equal(AdminErrorCodes.ValueRejected, response.ErrorCode);
+        Assert.Contains("ADUC", response.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(ChangePasswordRights.IsDenied(_directory.Descriptors[Ann]));
+        Assert.Empty(Modifies());
+    }
+
+    [Theory]
     [InlineData(0x7FFFFFFCu)]
     [InlineData(0x80000000u)]
     [InlineData(4u)]

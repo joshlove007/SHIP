@@ -955,7 +955,10 @@ Besides users, the console has:
     denies the Change Password right to Everyone and SELF in the account's permissions (allowing it again to clear the
     option), touching only the account's own entries for that right. The admin needs permission to read and change the
     account's permissions; when they can't read them the option shows as unknown. That write replaces the DACL SHIP just
-    read, so (as in ADUC) a permission change someone else makes at the same moment can be lost. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change.
+    read, so (as in ADUC) a permission change someone else makes at the same moment can be lost. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
+    shows as on when any entry denies Everyone or SELF the right, inherited ones included; if clearing it would leave such
+    an entry SHIP doesn't remove (an inherited one, or one that also covers other rights), nothing is written and the admin
+    is told to use ADUC's Security tab, so the account is never left reading as unable to change its password.
   - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
     turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
     (the user couldn't sign in) is refused with an explanation. Reversible encryption and "no preauthentication" are allowed

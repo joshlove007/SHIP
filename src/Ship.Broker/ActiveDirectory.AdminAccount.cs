@@ -36,15 +36,22 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
                         return AdminChangeOutcome.NotFound;
                     }
 
-                    byte[] updated;
+                    byte[]? updated;
                     try
                     {
-                        updated = ChangePasswordRights.Apply(descriptor, cannotChange);
+                        updated = ChangePasswordRights.Change(descriptor, cannotChange);
                     }
                     catch (Exception ex) when (ex is FormatException or InvalidOperationException)
                     {
                         LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, "permissions SHIP can't read", ex.Message);
                         return AdminChangeOutcome.Failed;
+                    }
+
+                    if (updated is null)
+                    {
+                        LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, "not changed",
+                            "a deny entry SHIP doesn't remove (inherited, or for more rights than changing the password) would stay");
+                        return AdminChangeOutcome.Unsupported;
                     }
 
                     var request = new ModifyRequest(GuidDn(user), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", updated);

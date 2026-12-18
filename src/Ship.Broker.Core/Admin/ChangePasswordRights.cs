@@ -55,6 +55,17 @@ public static class ChangePasswordRights
     }
 
     /// <summary>
+    /// What <see cref="Apply"/> makes, but only when the result says what was asked by the same rule <see cref="IsDenied"/>
+    /// reads it with; null otherwise. Clearing the option can't remove an inherited deny entry, or one for more rights than
+    /// this one, so then the account would still read as unable to change its password, and nothing should be written.
+    /// </summary>
+    public static byte[]? Change(byte[] descriptor, bool deny)
+    {
+        var updated = Apply(descriptor, deny);
+        return IsDenied(updated) == deny ? updated : null;
+    }
+
+    /// <summary>
     /// The descriptor with the account's own Change Password entries for Everyone and SELF replaced by deny entries (placed
     /// first, as Windows orders them) or, with <paramref name="deny"/> false, by allow entries placed after the account's own
     /// deny entries. Entries that grant or deny more than this one right, and inherited ones, are left alone.
