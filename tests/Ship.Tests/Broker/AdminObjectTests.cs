@@ -405,6 +405,34 @@ public class AdminObjectTests
         Assert.Single(Modifies());
     }
 
+    [Fact]
+    public async Task A_change_waits_at_most_half_its_requests_lifetime()
+    {
+        var session = await SignInAsync();
+        var ann = Id(FakeDirectory.Ann.Summary.Id);
+        BrokerResponse? busy = null;
+        var waited = TimeSpan.Zero;
+        // While Josh's first change is being checked, a change whose request lives 400 ms comes in.
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            _directory.BeforeMembershipCheck = null;
+            var now = _time.GetUtcNow();
+            var payload = System.Text.Json.JsonSerializer.SerializeToElement(
+                new AdminAttributeChangeRequest(session, ann, [new AdminAttributeEdit("description", [], ["Second"])]), ChannelProtocol.JsonOptions);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            busy = await Broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), AdminObjectOperations.ChangeAttributes, now, now.AddMilliseconds(400), payload),
+                TestContext.Current.CancellationToken);
+            waited = clock.Elapsed;
+        };
+
+        var first = await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["First"]));
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.Equal(BrokerErrorCodes.Busy, busy!.ErrorCode);
+        Assert.True(waited < TimeSpan.FromSeconds(5), $"waited {waited}");
+        Assert.Single(Modifies());
+    }
+
     /// <summary>Josh is in SHIP Admins only through IT; the admins group lists IT instead of him.</summary>
     private (FakeDirectory.FakeObject It, List<string> Admins) OnlyThroughIt(int number = 4977)
     {

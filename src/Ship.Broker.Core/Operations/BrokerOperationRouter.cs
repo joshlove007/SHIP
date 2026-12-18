@@ -38,7 +38,9 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
 
     private async Task<BrokerResponse> WriteAsync(IBrokerOperation operation, BrokerRequest request, CancellationToken cancellationToken)
     {
-        using var held = await _writes.TryEnterAsync(cancellationToken);
+        // At most half the request's lifetime (as the portal set it, so clock skew doesn't matter): a change that got the lock
+        // late would otherwise still run after the portal stopped waiting and told the user it failed.
+        using var held = await _writes.TryEnterAsync((request.ExpiresAt - request.IssuedAt) / 2, cancellationToken);
         if (held is null)
         {
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");

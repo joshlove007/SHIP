@@ -110,7 +110,13 @@ Non-blockers under the beta triage rule, logged rather than fixed now:
 - Changes made outside SHIP (ADUC, scripts, another broker) aren't ordered with SHIP's; checks see them only if they land
   before the check runs (a tree delete re-reads what's inside just before it, the rest don't).
 - The lock is per broker process: two brokers serving one domain don't share it.
-- A long bulk apply or tree delete holds the lock; other admins' changes wait up to 30 s, then are refused as busy.
+- A long bulk apply or tree delete holds the lock; other changes wait up to 30 s (or half the request's lifetime), then are
+  refused as busy. A change that gets the lock can still outlast the portal's wait if it runs long itself.
+- Writes waiting for the lock each hold one of the broker channel's 16 request slots, which sign-in and recovery share
+  (needs about 16 queued writes within 30 s to matter).
+- Registration's password checks (including the breached-password lookup, up to 5 s) now run under the lock.
+- Reconfiguring direct LDAP disposes the old provider, lock included, while a write may still hold it; that write then
+  reports a failure although its change was made (registration's own lock had the same issue).
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).

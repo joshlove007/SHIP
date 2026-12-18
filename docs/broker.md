@@ -1045,7 +1045,8 @@ unlock, password and authenticator resets, clearing security answers, LAPS expir
 deleting and clearing protection), bulk actions, registration, and saving or resetting any Settings section. Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
 into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
-other. A change that would wait longer than 30 seconds is refused with "SHIP is still making another change to the
+other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
+starts after the portal stopped waiting) is refused with "SHIP is still making another change to the
 directory. Try again in a moment." Reading (browsing, searching, previews) never waits. Changes users make to their own
 account (password, profile, security questions, authenticator) don't wait either. Changes made outside SHIP (ADUC,
 scripts) aren't ordered with SHIP's, but they're seen by every check that runs after them.

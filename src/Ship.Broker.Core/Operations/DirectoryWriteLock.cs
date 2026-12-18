@@ -27,10 +27,14 @@ public sealed class DirectoryWriteLock(TimeSpan wait) : IDisposable
 
     public TimeSpan Wait { get; } = wait;
 
-    /// <summary>Waits up to <see cref="Wait"/> for the lock; null when it's still held then. Dispose the result to let the next change in.</summary>
-    public async Task<IDisposable?> TryEnterAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Waits up to <see cref="Wait"/>, and never more than <paramref name="atMost"/>, for the lock; null when it's still held
+    /// then. Dispose the result to let the next change in.
+    /// </summary>
+    public async Task<IDisposable?> TryEnterAsync(TimeSpan atMost, CancellationToken cancellationToken)
     {
-        return await _gate.WaitAsync(Wait, cancellationToken) ? new Lease(_gate) : null;
+        var wait = atMost < Wait ? atMost : Wait;
+        return await _gate.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, cancellationToken) ? new Lease(_gate) : null;
     }
 
     public void Dispose() => _gate.Dispose();
