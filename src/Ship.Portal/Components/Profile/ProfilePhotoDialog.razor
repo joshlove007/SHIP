@@ -15,7 +15,7 @@
         }
 
         <label class="ship-photo-drop" @ref="_drop" hidden="@_hasImage" for="@_inputId">
-            <input id="@_inputId" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="ship-visually-hidden" @ref="_input" />
+            <input id="@_inputId" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="ship-sr-only" @ref="_input" />
             <MudIcon Icon="@Icons.Material.Outlined.AddAPhoto" Size="Size.Large" Color="Color.Primary" />
             <span class="ship-photo-drop-title">Choose a photo</span>
             <span class="ship-photo-drop-hint">or drop one here. JPEG, PNG or WebP.</span>

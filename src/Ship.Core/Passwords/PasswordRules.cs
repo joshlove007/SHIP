@@ -30,7 +30,11 @@ public static class PasswordRules
         {
             var categories = CountCategories(password);
             results.Add(new("At least 3 of: uppercase, lowercase, digit, symbol", categories >= 3));
-            results.Add(new("Doesn't contain your username or parts of your name", !ContainsAccountName(password, samAccountName, displayName)));
+            // Only judge this when the real account names are known (signed in); otherwise the DC checks it on submit.
+            if (!string.IsNullOrEmpty(samAccountName) || !string.IsNullOrEmpty(displayName))
+            {
+                results.Add(new("Doesn't contain your username or parts of your name", !ContainsAccountName(password, samAccountName, displayName)));
+            }
         }
 
         return results;
@@ -38,12 +42,30 @@ public static class PasswordRules
 
     public static bool AllMet(IEnumerable<PasswordRuleResult> results) => results.All(result => result.IsMet);
 
-    /// <summary>Uppercase, lowercase, digits, symbols, and letters that have no case (for example many Asian scripts).</summary>
+    // Windows' list of special characters. Anything else (for example currency symbols like € or £) counts for nothing.
+    private const string SpecialCharacters = "~!@#$%^&*_-+=`|\\(){}[]:;\"'<>,.?/";
+
+    /// <summary>
+    /// Windows' five categories: uppercase and lowercase letters, base 10 digits, its list of special characters, and
+    /// letters that have no case (for example many Asian scripts).
+    /// </summary>
     internal static int CountCategories(string password)
     {
         bool upper = false, lower = false, digit = false, symbol = false, other = false;
         foreach (var rune in password.EnumerateRunes())
         {
+            if (rune.Value is >= '0' and <= '9')
+            {
+                digit = true;
+                continue;
+            }
+
+            if (rune.IsAscii && SpecialCharacters.Contains((char)rune.Value, StringComparison.Ordinal))
+            {
+                symbol = true;
+                continue;
+            }
+
             switch (Rune.GetUnicodeCategory(rune))
             {
                 case UnicodeCategory.UppercaseLetter:
@@ -52,14 +74,8 @@ public static class PasswordRules
                 case UnicodeCategory.LowercaseLetter:
                     lower = true;
                     break;
-                case UnicodeCategory.DecimalDigitNumber:
-                    digit = true;
-                    break;
                 case UnicodeCategory.OtherLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.TitlecaseLetter:
                     other = true;
-                    break;
-                default:
-                    symbol = true;
                     break;
             }
         }
