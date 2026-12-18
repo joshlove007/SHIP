@@ -405,12 +405,9 @@ public class RecoveryProfileTests
         var questions = SendAsync(RecoveryOperations.Questions, new RecoveryQuestionsRequest(username, PortalSession));
         var answers = AnswerAsync(username, ["What was the make of your first car?"], _ => "wrong");
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        Assert.False(questions.IsCompleted);
-        Assert.False(answers.IsCompleted);
-        _time.Advance(_floor);
-        Assert.True((await questions.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Success);
-        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await answers.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.All(await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, questions, answers), took => Assert.True(took >= _floor, $"{took}"));
+        Assert.True((await questions).Success);
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await answers).ErrorCode);
     }
 
     [Fact]
@@ -930,10 +927,8 @@ public class RecoveryProfileTests
 
         var answer = AuthenticatorAsync(username, code);
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        Assert.False(answer.IsCompleted);
-        _time.Advance(_floor);
-        var refused = await answer.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.True((await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, answer))[0] >= _floor);
+        var refused = await answer;
         Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, refused.ErrorCode);
         Assert.Equal(RecoveryAuthenticatorOperation.InvalidCodeMessage, refused.ErrorMessage);
     }
