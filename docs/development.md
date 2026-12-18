@@ -37,6 +37,7 @@ Ship.Broker.Core/
   Admin/           the directory admin console
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
+  People/          people search: finding colleagues, their cards and the org chart
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:

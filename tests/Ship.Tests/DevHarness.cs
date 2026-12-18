@@ -11,7 +11,8 @@ namespace Ship.Tests.Hosting;
 /// Run it with <c>dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing*" --xunit-info --explicit only</c>
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
-/// Forgot password with a code, the questions, or (for dana.admin, a protected account) both.
+/// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
+/// chart around josh.lovelace.
 /// </summary>
 public class DevHarness
 {
@@ -49,6 +50,8 @@ public class DevHarness
             ["Mail:Username"] = "ship@example.test",
             ["Profile:EditableAttributes:0"] = "otherMailbox",
             ["Profile:EditableAttributes:1"] = "mobile",
+            ["People:Enabled"] = "true",
+            ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
@@ -66,6 +69,9 @@ public class DevHarness
             },
             factory: factory);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
+        // A few people have photos; the rest show their initials.
+        portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
+        portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 

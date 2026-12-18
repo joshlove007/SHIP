@@ -1,0 +1,269 @@
+@page "/people"
+@attribute [Authorize]
+@using Ship.Portal.People
+@inject PeopleClient People
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+
+<PageTitle>People · SHIP</PageTitle>
+
+<PageHeader Icon="@Icons.Material.Outlined.Groups" Title="People" Color="Color.Tertiary">
+    Find colleagues by name, email address, job title or department.
+</PageHeader>
+
+@if (Options is null)
+{
+    @if (_optionsError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_optionsError</MudAlert>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="RetryOptionsAsync">Try again</MudButton>
+    }
+    else
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Opening people search…</MudText>
+        </MudStack>
+    }
+}
+else if (!Options.Enabled)
+{
+    <div class="ship-narrow">
+        <MudPaper Outlined="true" Class="pa-8 mt-6 ship-people-state">
+            <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Large" Color="Color.Default" />
+            <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-3 mb-2">People search is turned off</MudText>
+            <MudText Class="mud-text-secondary mb-6">An administrator can turn it on in the SHIP broker's policy on the domain controller.</MudText>
+            <MudButton Href="/" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Home">Back to start</MudButton>
+        </MudPaper>
+    </div>
+}
+else
+{
+    <MudPaper Outlined="true" Class="ship-people-search pa-3">
+        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
+                      Placeholder="Search people" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search people", ["autocomplete"] = "off", ["spellcheck"] = "false", ["enterkeyhint"] = "search" })" />
+    </MudPaper>
+    <div class="ship-people-progress" aria-hidden="@(!_loading)">
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Size="Size.Small" />
+        }
+    </div>
+
+    <div aria-live="polite">
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">@_error</MudAlert>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="SearchAsync">Try again</MudButton>
+        }
+        else if (!HasQuery)
+        {
+            <div class="ship-people-state">
+                <MudIcon Icon="@Icons.Material.Outlined.PersonSearch" Size="Size.Large" Color="Color.Tertiary" />
+                <MudText Class="mt-2">Start typing to find someone.</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Try part of a name, an email address, a job title or a department.</MudText>
+            </div>
+        }
+        else if (IsTooShort)
+        {
+            <div class="ship-people-state">
+                <MudIcon Icon="@Icons.Material.Outlined.Keyboard" Size="Size.Large" Color="Color.Default" />
+                <MudText Class="mt-2">Keep typing: a search needs at least @Options.MinQueryLength characters.</MudText>
+            </div>
+        }
+        else if (Results is null)
+        {
+            <MudText Class="mud-text-secondary ship-people-state">Searching…</MudText>
+        }
+        else if (Results.People.Count == 0)
+        {
+            <div class="ship-people-state">
+                <MudIcon Icon="@Icons.Material.Outlined.SearchOff" Size="Size.Large" Color="Color.Default" />
+                <MudText Class="mt-2">No one matches “@Query?.Trim()”.</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Check the spelling, or try part of a name.</MudText>
+            </div>
+        }
+        else
+        {
+            @if (Results.Truncated)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Variant="Variant.Text" Class="mb-3">
+                    That matches a lot of people, so only the first ones are shown. Type more to narrow it down.
+                </MudAlert>
+            }
+
+            <div class="ship-people-grid">
+                @foreach (var person in Results.People)
+                {
+                    <PersonTile @key="person.Id" Person="person" ShowPhoto="Options.ShowPhotos" />
+                }
+            </div>
+
+            @if (Results.Page > 0 || Results.HasMore)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Class="mt-4" Spacing="1">
+                    <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(Results.Page == 0 || _loading)"
+                                   OnClick="() => GoToPage(Results.Page - 1)" />
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">Page @(Results.Page + 1)</MudText>
+                    <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!Results.HasMore || _loading)"
+                                   OnClick="() => GoToPage(Results.Page + 1)" />
+                </MudStack>
+            }
+        }
+    </div>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    // Read while prerendering and handed to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public PeopleOptions? Options { get; set; }
+
+    [PersistentState]
+    public PeopleSearchResult? Results { get; set; }
+
+    [PersistentState]
+    public string? ResultsKey { get; set; }
+
+    private string? _query;
+    private string? _optionsError;
+    private string? _error;
+    private bool _loading;
+    private int _searchVersion;
+
+    private string Key => $"{Query?.Trim()}\n{PageQuery ?? 0}";
+
+    private bool HasQuery => !string.IsNullOrWhiteSpace(Query);
+
+    // The broker's rule: at least one word has to be long enough.
+    private bool IsTooShort =>
+        Options is { } options && HasQuery &&
+        Query!.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Max(word => word.Length) < options.MinQueryLength;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _query = Query;
+        if (Options is null)
+        {
+            await LoadOptionsAsync();
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Back/forward or a pasted link changed the query; typing doesn't come through here until the URL catches up.
+        if (!string.Equals(Query ?? string.Empty, _query?.Trim() ?? string.Empty, StringComparison.Ordinal))
+        {
+            _query = Query;
+        }
+
+        if (Options is not { Enabled: true } || !HasQuery || IsTooShort)
+        {
+            _searchVersion++;
+            _loading = false;
+            _error = null;
+            Results = null;
+            ResultsKey = null;
+            return;
+        }
+
+        if (Results is not null && ResultsKey == Key)
+        {
+            return;
+        }
+
+        await SearchAsync();
+    }
+
+    private async Task LoadOptionsAsync()
+    {
+        _optionsError = null;
+        var user = (await AuthenticationState).User;
+        var result = await People.GetOptionsAsync(user, CancellationToken.None);
+        if (result.Value is { } options)
+        {
+            Options = options;
+        }
+        else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+        {
+            ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+        }
+        else
+        {
+            _optionsError = PeopleClient.Explain(result);
+        }
+    }
+
+    private async Task RetryOptionsAsync()
+    {
+        await LoadOptionsAsync();
+        await OnParametersSetAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        var version = ++_searchVersion;
+        var key = Key;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            var result = await People.SearchAsync(user, Query?.Trim(), Math.Max(PageQuery ?? 0, 0), CancellationToken.None);
+            if (version != _searchVersion)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Results = value;
+                ResultsKey = key;
+            }
+            else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+            {
+                ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+            }
+            else if (result.ErrorCode == PeopleErrorCodes.Disabled)
+            {
+                People.Forget(user);
+                Options = Options! with { Enabled = false };
+            }
+            else
+            {
+                Results = null;
+                _error = PeopleClient.Explain(result);
+            }
+        }
+        finally
+        {
+            if (version == _searchVersion)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private void OnQueryChanged(string? value)
+    {
+        _query = value;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim(),
+            ["page"] = null,
+        }), replace: true);
+    }
+
+    private void GoToPage(int page) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null), replace: false);
+}

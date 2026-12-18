@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
@@ -27,6 +28,7 @@ internal static class BrokerServices
         services.AddSingleton<IProfileDirectory>(Instance);
         services.AddSingleton<IAdminDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<IPeopleDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();

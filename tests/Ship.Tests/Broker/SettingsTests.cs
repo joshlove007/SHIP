@@ -92,7 +92,7 @@ public class SettingsTests
 
         var overview = await GetAsync(session);
 
-        Assert.Equal(["Admin", "Registration", "Recovery", "SecurityQuestions", "Profile", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
+        Assert.Equal(["Admin", "Registration", "Recovery", "SecurityQuestions", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
         Assert.Equal(overview.Sections.Count, overview.Details.Count);
         Assert.Null(overview.Problem);
         Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);
@@ -123,7 +123,7 @@ public class SettingsTests
         Assert.Equal(SettingEditorKind.LdapAttribute, questions.Fields.Single(field => field.Key == "Attribute").Editor);
         Assert.DoesNotContain(questions.Fields, field => field.Key is "Pool" or "EffectiveQuestionsToAsk" or "ValidAttribute");
 
-        var mail = overview.Details[5];
+        var mail = overview.Details.Single(section => section.Key == "Mail");
         var security = mail.Fields.Single(field => field.Key == "Security");
         Assert.Equal(SettingKind.Choice, security.Kind);
         Assert.Equal(["StartTls", "SslOnConnect", "None"], security.Choices!.Select(choice => choice.Value));
@@ -133,11 +133,12 @@ public class SettingsTests
         Assert.True(password.CanStore);
         Assert.Equal(MailTestAction.Key, Assert.Single(mail.Actions).Key);
 
-        var profiles = overview.Details[6].Fields.Single(field => field.Key == "Profiles");
+        var test = overview.Details.Single(section => section.Key == TestProfilesPolicy.SectionName);
+        var profiles = test.Fields.Single(field => field.Key == "Profiles");
         Assert.Equal(SettingKind.GroupList, profiles.Kind);
         Assert.Equal(["Name", "Groups", "Methods"], profiles.Fields!.Select(field => field.Key));
         Assert.True(profiles.Fields![0].Rules!.Required);
-        Assert.Equal(SettingKind.Group, overview.Details[6].Fields.Single(field => field.Key == "Limits").Kind);
+        Assert.Equal(SettingKind.Group, test.Fields.Single(field => field.Key == "Limits").Kind);
     }
 
     [Fact]

@@ -3,6 +3,7 @@
 @using Ship.Portal.Profile
 @inject AdminClient Admin
 @inject QuestionsClient Questions
+@inject Ship.Portal.People.PeopleClient PeopleSearch
 
 <ShipPageTitle />
 
@@ -72,7 +73,7 @@
         {
             yield return MyProfile;
             yield return ChangePassword;
-            yield return People;
+            yield return View?.PeopleEnabled == true ? People with { Href = "/people" } : People;
             if (View?.IsAdmin == true)
             {
                 yield return DirectoryAdmin;
@@ -93,10 +94,11 @@
         var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
         // The broker's policy can ask users without enough security answers to set them up; it's a nudge, not a gate.
         var promptQuestions = (await Questions.GetMineAsync(user, CancellationToken.None)).Value?.PromptToSetUp == true;
-        View = new HomeView(firstName, isAdmin, promptQuestions);
+        var peopleEnabled = (await PeopleSearch.GetOptionsAsync(user, CancellationToken.None)).Value?.Enabled == true;
+        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled);
     }
 
-    public sealed record HomeView(string? FirstName, bool IsAdmin, bool PromptQuestions = false);
+    public sealed record HomeView(string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

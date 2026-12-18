@@ -6,6 +6,7 @@ using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Passwords;
+using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
@@ -73,6 +74,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddRecovery(policy);
         services.AddProfile(policy);
         services.AddAdmin(policy);
+        services.AddPeople(policy);
         services.AddSettings();
         return services;
     }

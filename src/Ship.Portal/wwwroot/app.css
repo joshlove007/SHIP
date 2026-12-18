@@ -977,3 +977,257 @@ img.ship-avatar {
   background: none;
   cursor: pointer;
 }
+
+/* People search */
+.ship-people-search {
+  border-radius: 14px;
+}
+
+.ship-people-search:focus-within {
+  border-color: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 18%, transparent);
+}
+
+.ship-people-search input {
+  font-size: 1.05rem;
+}
+
+.ship-people-progress {
+  height: 4px;
+  margin: .25rem .75rem 1rem;
+}
+
+.ship-people-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+
+.ship-people-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: .75rem;
+}
+
+.ship-person-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 50%;
+  font-size: 1.15rem;
+  font-weight: 650;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #0d9488);
+}
+
+.ship-person-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ship-person-avatar img[hidden] {
+  display: none;
+}
+
+.ship-person-avatar-sm {
+  width: 36px;
+  height: 36px;
+  font-size: .85rem;
+}
+
+.ship-person-avatar-lg {
+  width: 112px;
+  height: 112px;
+  font-size: 2.2rem;
+  box-shadow: 0 0 0 4px var(--mud-palette-surface);
+}
+
+/* The name link covers the whole tile; contact links sit above it. */
+.ship-person-tile {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: .85rem;
+  min-width: 0;
+  padding: 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--mud-palette-lines-default);
+  background: var(--mud-palette-surface);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.ship-person-tile:hover:not(.current) {
+  border-color: color-mix(in srgb, var(--mud-palette-primary) 45%, transparent);
+  box-shadow: 0 10px 30px -16px rgba(15, 23, 42, .35);
+  transform: translateY(-1px);
+}
+
+.ship-person-tile:focus-within {
+  border-color: var(--mud-palette-primary);
+}
+
+.ship-person-tile.compact {
+  align-items: center;
+  padding: .5rem .75rem;
+  gap: .65rem;
+  border-radius: 12px;
+}
+
+.ship-person-tile.current {
+  border-color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 7%, var(--mud-palette-surface));
+}
+
+.ship-person-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: .15rem;
+}
+
+.ship-person-name {
+  font-weight: 650;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.ship-person-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.ship-person-link:focus-visible {
+  outline: none;
+}
+
+.ship-person-tile:hover .ship-person-link {
+  color: var(--mud-palette-primary);
+}
+
+.ship-person-sub {
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ship-person-contact {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  max-width: 100%;
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-person-contact a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mud-palette-primary);
+  text-decoration: none;
+}
+
+.ship-people-details a {
+  color: var(--mud-palette-primary);
+  text-decoration: none;
+}
+
+.ship-people-details a:hover {
+  text-decoration: underline;
+}
+
+.ship-person-contact a:hover {
+  text-decoration: underline;
+}
+
+.ship-people-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--mud-palette-tertiary) 10%, transparent), color-mix(in srgb, var(--mud-palette-secondary) 8%, transparent));
+}
+
+.ship-people-hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem 1.5rem;
+}
+
+.ship-people-hero-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.ship-people-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .85rem;
+}
+
+.ship-org-chain,
+.ship-org-reports {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .5rem;
+}
+
+/* A line joining each step of the reporting line. */
+.ship-org-chain li {
+  position: relative;
+}
+
+.ship-org-chain li + li::before {
+  content: "";
+  position: absolute;
+  left: calc(.75rem + 17px);
+  top: -.5rem;
+  height: .5rem;
+  border-left: 2px solid var(--mud-palette-lines-default);
+}
+
+.ship-org-reports {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+@media (max-width: 600px) {
+  .ship-people-hero-row {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .ship-people-hero-text {
+    flex: none;
+    width: 100%;
+  }
+
+  .ship-people-actions {
+    justify-content: center;
+  }
+
+  .ship-people-actions .mud-button-root {
+    flex: 1 1 auto;
+  }
+}
+
+/* The app bar has no room for the People link on the narrowest phones; Home links to it too. */
+@media (max-width: 480px) {
+  .ship-people-nav {
+    display: none !important;
+  }
+}

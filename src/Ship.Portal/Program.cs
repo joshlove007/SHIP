@@ -5,6 +5,7 @@ using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
 using Ship.Portal.Hosting;
+using Ship.Portal.People;
 using Ship.Portal.Profile;
 using Ship.Portal.Settings;
 
@@ -53,6 +54,7 @@ builder.AddShipProfileEditing();
 builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminClient>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
+builder.AddShipPeople();
 
 var app = builder.Build();
 
@@ -80,6 +82,7 @@ app.MapShipAuthentication();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
 app.MapShipBranding();
+app.MapShipPeople();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);
