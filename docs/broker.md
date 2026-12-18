@@ -923,7 +923,8 @@ Besides users, the console has:
   event 7300 (who, which computer, which kind of LAPS). Expire now sets the expiry to the current time, like
   `Set-LapsADPasswordExpirationTime`, as the admin (`Set-LapsADResetPasswordPermission` decides), by removing the exact
   value read and adding the new one in one modify, so the computer sets a new password the next time it checks in
-  (event 7302).
+  (event 7302). If the computer changed in between, it's read and checked again (it may have become a domain controller)
+  before trying again.
 - **BitLocker** (a computer's BitLocker tab): the recovery keys stored under it (`msFVE-RecoveryInformation` objects, with
   the key ID and when it was backed up) and **Show recovery key** for each, read as the admin the same way (event 7301
   names the key ID). **Find a BitLocker recovery key** (Computers) finds keys anywhere in the domain by the first 8
@@ -945,7 +946,9 @@ Besides users, the console has:
   (msDS-SupportedEncryptionTypes), the account's expiry, logon hours and "Log on to". Details:
   - Account options are changed bit by bit: SHIP deletes the exact userAccountControl (or msDS-SupportedEncryptionTypes)
     value it just read and adds the new one in one modify, which Active Directory refuses if the value changed meanwhile;
-    then it reads again and retries, up to three times. Options someone else changed in between are kept. Expiry, logon
+    then it reads the account again, checks it again (critical, protected, recent sign-in) and retries, up to three times.
+    Options someone else changed in between are kept. A userAccountControl SHIP can't read shows the account as disabled
+    and locks the options. Expiry, logon
     hours and workstations are replaced only if they're still what the admin saw; otherwise the admin is asked to reload.
   - "User cannot change password" isn't the PASSWD_CANT_CHANGE bit (Active Directory ignores it): exactly like ADUC, SHIP
     denies the Change Password right to Everyone and SELF in the account's permissions (allowing it again to clear the
