@@ -36,13 +36,13 @@ public sealed partial class ProfileContactCodeOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        if (ProfileContact.Check(request, policy.CurrentValue, field, input.Value) is { } refusal)
+        if (ProfileContact.Check(request, policy.CurrentValue, field, input.Value, account) is { } refusal)
         {
             LogNotSent(logger, account.SamAccountName, refusal.ErrorCode == ProfileErrorCodes.NotEditable ? "the attribute isn't editable" : "the address isn't valid");
             return refusal;
         }
 
-        var address = ProfileFields.Check(field, input.Value).Value!;
+        var address = ProfileContact.Address(field, input.Value, account);
         if (!mailer.IsConfigured)
         {
             LogNotSent(logger, account.SamAccountName, "mail isn't configured on the broker");

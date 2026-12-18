@@ -38,13 +38,13 @@ public sealed partial class ProfileContactConfirmOperation(
             return SessionResolver.InvalidSession(request);
         }
 
-        if (ProfileContact.Check(request, policy.CurrentValue, field, input.Value) is { } refusal)
+        if (ProfileContact.Check(request, policy.CurrentValue, field, input.Value, account) is { } refusal)
         {
             LogRefused(logger, account.SamAccountName, refusal.ErrorCode == ProfileErrorCodes.NotEditable ? "the attribute isn't editable" : "the address isn't valid");
             return refusal;
         }
 
-        var address = ProfileFields.Check(field, input.Value).Value!;
+        var address = ProfileContact.Address(field, input.Value, account);
         if (codes.Verify(ProfileContact.Purpose(field), account.Sid, input.Code, address) != CodeCheckOutcome.Accepted)
         {
             LogRefused(logger, account.SamAccountName, "wrong, expired or used-up code, or a code for another address");

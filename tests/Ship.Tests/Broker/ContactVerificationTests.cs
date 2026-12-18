@@ -107,6 +107,23 @@ public class ContactVerificationTests
         Assert.Empty(_directory.WriteAttempts);
     }
 
+    [Theory]
+    [InlineData("josh@example.test")]
+    [InlineData("Someone.Else@EXAMPLE.test")]
+    public async Task A_recovery_email_at_the_accounts_own_domain_is_refused_before_any_code(string address)
+    {
+        Assert.EndsWith("@example.test", FakeDirectory.Josh.UserPrincipalName, StringComparison.OrdinalIgnoreCase);
+        var session = await Broker.SignInAsync(_time);
+
+        var sent = await SendProfileCodeAsync(session, address);
+        var confirmed = await ConfirmProfileAsync(session, "12345678", address);
+
+        Assert.Equal(ProfileErrorCodes.InvalidValue, sent.ErrorCode);
+        Assert.Equal(ProfileErrorCodes.InvalidValue, confirmed.ErrorCode);
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Empty(_directory.WriteAttempts);
+    }
+
     [Fact]
     public async Task Removing_the_recovery_email_needs_no_code_but_still_tells_the_old_address()
     {
