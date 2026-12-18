@@ -621,6 +621,25 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_attribute_change_leaves_values_changed_since_the_preview_and_values_it_couldnt_show()
+    {
+        _directory.Object(FakeDirectory.WorkstationId).Values["description"] = ["First", "Second"];
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.SetAttribute, [Ann, FakeDirectory.WorkstationId], attribute: "description", value: "Finance");
+        // Another admin changes Ann's description after the preview.
+        _directory.Object(Ann).Values["description"] = ["Legal"];
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.Equal(AdminBulkItemState.Skip, Item(plan, FakeDirectory.WorkstationId).State);
+        Assert.Equal(AdminBulkOutcomeState.Skipped, Assert.Single(applied.Items).State);
+        Assert.Contains("changed since the preview", applied.Items[0].Message, StringComparison.Ordinal);
+        Assert.Equal(["Legal"], Values(Ann, "description"));
+        Assert.Equal(["First", "Second"], Values(FakeDirectory.WorkstationId, "description"));
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task Read_only_attributes_and_settings_that_would_let_bulk_actions_change_sign_in_are_refused()
     {
         _policy["Admin:ReadOnlyAttributes:0"] = "description";

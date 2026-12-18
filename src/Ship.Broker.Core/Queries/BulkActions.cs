@@ -154,7 +154,8 @@ internal sealed partial class BulkActions(
     /// Checks the object again and applies the action to it, as the admin. Account flags are swapped (the exact value read
     /// removed, the new one added) and read again if someone changed them meanwhile, so another change is never undone.
     /// </summary>
-    public async Task<AdminBulkOutcome> ApplyAsync(AdminSession admin, BulkTarget target, Guid planId, Guid id, string name, CancellationToken cancellationToken)
+    /// <param name="expected">For <see cref="AdminBulkAction.SetAttribute"/>: the values the preview showed (<see cref="BulkEvaluation.Before"/>).</param>
+    public async Task<AdminBulkOutcome> ApplyAsync(AdminSession admin, BulkTarget target, Guid planId, Guid id, string name, string? expected, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(target);
@@ -175,6 +176,14 @@ internal sealed partial class BulkActions(
                 if (evaluation.State == AdminBulkItemState.NoChange)
                 {
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.NoChange, evaluation.Detail);
+                }
+
+                // Someone changed the value since the preview: the admin approved replacing what they saw, not this.
+                if (target.Request.Action == AdminBulkAction.SetAttribute && !string.Equals(evaluation.Before, expected, StringComparison.Ordinal))
+                {
+                    const string changed = "Its value changed since the preview, so it was left alone. Preview again to change it.";
+                    LogSkipped(logger, account, target.Description, label, planId, "the value changed since the preview");
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Skipped, changed, AdminErrorCodes.ChangedMeanwhile);
                 }
 
                 var outcome = await ChangeAsync(admin, target, evaluation, cancellationToken);
@@ -343,12 +352,18 @@ internal sealed partial class BulkActions(
             return refused;
         }
 
-        BulkEvaluation Result(AdminBulkItemState state, string detail, string? code = null, AdminEditPlan? edit = null) =>
-            new(summary.Id, summary.Name, summary.Kind, summary.Location, state, detail, code, sheet.Head, edit);
-
         var attribute = target.Attribute!;
         var value = target.Request.Value ?? string.Empty;
         var current = sheet.Values.Texts(attribute);
+        BulkEvaluation Result(AdminBulkItemState state, string detail, string? code = null, AdminEditPlan? edit = null) =>
+            new(summary.Id, summary.Name, summary.Kind, summary.Location, state, detail, code, sheet.Head, edit, Before: string.Join('\u0001', current));
+
+        // Replacing every value of one with several (or more than SHIP read) would drop values the preview never showed.
+        if (current.Count > 1 || sheet.Values.IsTruncated(attribute))
+        {
+            return Result(AdminBulkItemState.Skip, $"{attribute} has more than one value here, so a bulk action doesn't replace them. Change it on its page.", AdminErrorCodes.NotEditable);
+        }
+
         if (value.Length == 0 ? current.Count == 0 : current is [var only] && string.Equals(only, value, StringComparison.Ordinal))
         {
             return Result(AdminBulkItemState.NoChange, value.Length == 0 ? "It has no value already." : "It already has that value.");

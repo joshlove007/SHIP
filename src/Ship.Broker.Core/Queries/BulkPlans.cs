@@ -24,7 +24,8 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
     private readonly Dictionary<Guid, BulkPlan> _plans = [];
 
     /// <summary>Keeps a new plan; null when the broker already holds <see cref="MaxPlans"/>.</summary>
-    public BulkPlan? Start(AdminSession admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes, int noChange, int skipped)
+    public BulkPlan? Start(AdminSession admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes, int noChange, int skipped,
+        IReadOnlyDictionary<Guid, string>? expected = null)
     {
         ArgumentNullException.ThrowIfNull(admin);
         var now = timeProvider.GetUtcNow();
@@ -45,7 +46,7 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
 
             if (_plans.Count < MaxPlans)
             {
-                plan = new BulkPlan(Guid.NewGuid(), admin.Account.Sid, admin.Account.SamAccountName, request, description, changes, noChange, skipped, now, now + Lifetime);
+                plan = new BulkPlan(Guid.NewGuid(), admin.Account.Sid, admin.Account.SamAccountName, request, description, changes, noChange, skipped, now, now + Lifetime, expected);
                 _plans[plan.Id] = plan;
             }
         }

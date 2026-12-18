@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Queries;
 /// requests can never both apply the same object.
 /// </summary>
 internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes,
-    int noChange, int skipped, DateTimeOffset created, DateTimeOffset expires)
+    int noChange, int skipped, DateTimeOffset created, DateTimeOffset expires, IReadOnlyDictionary<Guid, string>? expected = null)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, string> _pending = new(changes);
@@ -30,6 +30,9 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
     }
 
     public Guid Id => id;
+
+    /// <summary>What the preview read for this object, for actions that replace a value; null otherwise.</summary>
+    public string? Expected(Guid target) => expected?.GetValueOrDefault(target);
 
     public string AdminSid => adminSid;
 

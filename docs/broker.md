@@ -1146,7 +1146,8 @@ expire the LAPS password) always start with a dry run that lists, for each objec
 that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes. The
 selection belongs to one run of one query: running another query, changing a parameter or running it again empties it
 (another page of the same results keeps it), and while results load nothing can be selected or changed, so rows still on
-screen from before never end up in a bulk action:
+screen from before never end up in a bulk action. Setting an attribute skips objects where it has several values (or
+more than SHIP reads), and leaves any whose value changed after the preview, so only what the admin saw is replaced:
 
 - Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
   Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
