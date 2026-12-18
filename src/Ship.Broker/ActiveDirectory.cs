@@ -212,7 +212,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Windows refused the sign-in for {Account}: error {Error} ({Reason}).")]
+    [LoggerMessage(EventId = 1004, Level = LogLevel.Warning, Message = "Windows refused the sign-in for {Account}: error {Error} ({Reason}).")]
     private static partial void LogLogonRefused(ILogger logger, string account, int error, string reason);
 
     private static partial class NativeMethods

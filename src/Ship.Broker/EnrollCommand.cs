@@ -29,6 +29,7 @@ internal static class EnrollCommand
             return 1;
         }
 
+        EventLogSource.EnsureRegistered();
         if (BrokerDataDirectory.Ensure())
         {
             Console.WriteLine($"{BrokerDataDirectory.Path} could be changed by other users, so its old contents were discarded.");

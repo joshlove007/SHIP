@@ -14,10 +14,11 @@ switch (args)
         return args is ["enroll", ..] ? 1 : 0;
 }
 
+EventLogSource.EnsureRegistered();
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker");
 // Sign-ins and refusals are an audit trail: send SHIP's information-level events to the Application log too.
-builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = "SHIP Broker");
+builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = EventLogSource.Name);
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
 builder.Services.AddSingleton(TimeProvider.System);

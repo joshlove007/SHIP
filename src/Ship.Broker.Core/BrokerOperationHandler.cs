@@ -9,9 +9,10 @@ public sealed class BrokerOperationOptions
 {
     /// <summary>
     /// Every failed sign-in takes at least this long, so an unknown username (no password check needed) can't be told
-    /// apart from a wrong password by timing.
+    /// apart from a wrong password by timing. Windows itself delays a failed logon by about 2 to 3 seconds (measured on a
+    /// Server 2025 DC), so the floor has to sit above that.
     /// </summary>
-    public TimeSpan MinimumFailureDuration { get; set; } = TimeSpan.FromMilliseconds(600);
+    public TimeSpan MinimumFailureDuration { get; set; } = TimeSpan.FromSeconds(3.5);
 }
 
 /// <summary>
@@ -154,12 +155,12 @@ public sealed partial class BrokerOperationHandler(
         return value is not null;
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in succeeded for {Account}.")]
+    [LoggerMessage(EventId = 1001, Level = LogLevel.Information, Message = "Sign-in succeeded for {Account}.")]
     private static partial void LogSignedIn(ILogger logger, string account);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in refused for '{Login}': {Reason}.")]
+    [LoggerMessage(EventId = 1002, Level = LogLevel.Warning, Message = "Sign-in refused for '{Login}': {Reason}.")]
     private static partial void LogSignInRefused(ILogger logger, string login, string reason);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in throttled for '{Login}' after repeated attempts.")]
+    [LoggerMessage(EventId = 1003, Level = LogLevel.Warning, Message = "Sign-in throttled for '{Login}' after repeated attempts.")]
     private static partial void LogThrottled(ILogger logger, string login);
 }

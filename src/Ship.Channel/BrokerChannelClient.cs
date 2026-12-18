@@ -151,21 +151,21 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Pending} requests and replies are waiting; the portal isn't reading answers. Dropping the connection.")]
+    [LoggerMessage(EventId = 2002, Level = LogLevel.Warning, Message = "{Pending} requests and replies are waiting; the portal isn't reading answers. Dropping the connection.")]
     private static partial void LogTooManyPendingReplies(ILogger logger, int pending);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Too many requests in progress; refused {Operation} request {RequestId}.")]
+    [LoggerMessage(EventId = 2003, Level = LogLevel.Warning, Message = "Too many requests in progress; refused {Operation} request {RequestId}.")]
     private static partial void LogBusy(ILogger logger, string operation, Guid requestId);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Connected to the SHIP portal.")]
+    [LoggerMessage(EventId = 2001, Level = LogLevel.Information, Message = "Connected to the SHIP portal.")]
     private static partial void LogConnected(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Ignoring an unexpected {Type} message from the portal.")]
+    [LoggerMessage(EventId = 2004, Level = LogLevel.Warning, Message = "Ignoring an unexpected {Type} message from the portal.")]
     private static partial void LogUnexpectedMessage(ILogger logger, ChannelMessageType type);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Rejected {Operation} request {RequestId}: {Reason}")]
+    [LoggerMessage(EventId = 2005, Level = LogLevel.Warning, Message = "Rejected {Operation} request {RequestId}: {Reason}")]
     private static partial void LogRejected(ILogger logger, string operation, Guid requestId, string? reason);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} request {RequestId} failed.")]
+    [LoggerMessage(EventId = 2006, Level = LogLevel.Error, Message = "{Operation} request {RequestId} failed.")]
     private static partial void LogHandlerFailed(ILogger logger, Exception exception, string operation, Guid requestId);
 }
