@@ -50,7 +50,13 @@ public static class PwnedPasswordsFile
 
     private static long FindInRangeFolder(string folder, ReadOnlySpan<char> hash)
     {
-        var file = Path.Combine(folder, string.Concat(hash[..PrefixLength], ".txt"));
+        if (!IsHex(hash))
+        {
+            throw new ArgumentException("A SHA-1 hash is 40 hex characters.", nameof(hash));
+        }
+
+        // The prefix's file is checked like the folder: a link there could lead off this machine too.
+        var file = Settings.LocalFilePath.EnsureLocal(Path.Combine(folder, string.Concat(hash[..PrefixLength], ".txt")));
         if (!File.Exists(file))
         {
             throw new FileNotFoundException("The folder has no file for this hash's prefix, so the download may be incomplete.", file);

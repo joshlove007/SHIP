@@ -106,7 +106,7 @@ public sealed class BreachedPasswords(IPwnedPasswordsRange online) : IDisposable
         HttpRequestException http => $"Have I Been Pwned couldn't be reached ({http.HttpRequestError})",
         InvalidDataException invalid => invalid.Message,
         IOException when mode == BreachCheckMode.Online => "the connection to Have I Been Pwned broke off",
-        Settings.NotLocalPathException => "the hash file isn't on a local drive of this server, and SHIP never reads it over the network",
+        Settings.NotLocalPathException => "the hash file isn't a plain file on a local drive of this server (no network paths and no links), so SHIP doesn't read it",
         FileNotFoundException or DirectoryNotFoundException => "the hash file, or the range file this password needs, doesn't exist",
         UnauthorizedAccessException => "the broker isn't allowed to read the hash file",
         IOException => "the hash file couldn't be read (it may be in use)",

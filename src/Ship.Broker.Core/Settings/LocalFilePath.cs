@@ -3,14 +3,16 @@ namespace Ship.Broker.Core.Settings;
 /// <summary>
 /// Paths the policy names (such as the breached-password hash file) are only ever read from a local disk of the machine
 /// SHIP runs on: on Windows a drive letter (<c>C:\HIBP\pwned.txt</c>), elsewhere an absolute path. A UNC path
-/// (<c>\\host\share</c>), a device or extended-length path (<c>\\.\</c>, <c>\\?\</c>), a network drive, or a symbolic link
-/// that leads to one would make the broker, running as the domain controller's computer account, open a connection to
+/// (<c>\\host\share</c>), a device or extended-length path (<c>\\.\</c>, <c>\\?\</c>), a network drive, or a link
+/// (symbolic link, junction, mount point) that may lead to one would make the broker, running as the domain controller's computer account, open a connection to
 /// another machine and sign in to it, which an attacker could relay. So they're refused when the policy is checked and
 /// again right before every read (policy.json can be edited by hand).
 /// </summary>
 public static class LocalFilePath
 {
     public const string Problem = "Use a path on a local drive of this server, like C:\\HIBP\\pwnedpasswords.txt. Network paths (\\\\server\\share) aren't allowed.";
+
+    public const string LinkProblem = "The path goes through a link (a symbolic link, junction or mount point), so SHIP doesn't read it. Use plain local folders and files.";
 
     /// <summary>Whether <paramref name="path"/> is written as a local path, without touching the file system.</summary>
     public static bool IsLocal(string? path)
@@ -39,7 +41,8 @@ public static class LocalFilePath
 
     /// <summary>
     /// Checks <paramref name="path"/> right before reading it: written as a local path, on a drive that isn't a network
-    /// drive, and with no symbolic link or junction along the way that leads off this machine. Returns the full path.
+    /// drive, and with no link of any kind (symbolic link, junction, mount point) along the way or at the end. Returns the
+    /// full path.
     /// </summary>
     /// <exception cref="NotLocalPathException">It isn't local, or can't be shown to be.</exception>
     public static string EnsureLocal(string? path)
@@ -55,23 +58,23 @@ public static class LocalFilePath
             throw new NotLocalPathException();
         }
 
-        // Every part that exists, from the root down: a link must end somewhere local too.
+        // Every part that exists, from the root down. A link of any kind (symbolic link, junction, mount point) is refused
+        // without asking where it leads: resolving it would open its target, which may be on another machine. Each part's
+        // attributes are read without following it, and only once every part above it is known to be a plain folder.
         var root = Path.GetPathRoot(full) ?? string.Empty;
         var current = root;
         foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
             current = Path.Combine(current, part);
-            FileSystemInfo item = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            if (!item.Exists)
+            var attributes = new FileInfo(current).Attributes;
+            if ((int)attributes == -1)
             {
                 break;
             }
 
-            if (item.LinkTarget is not null &&
-                (item.ResolveLinkTarget(returnFinalTarget: true) is not { } target || !IsLocal(target.FullName) ||
-                 (OperatingSystem.IsWindows() && IsNetworkDrive(target.FullName))))
+            if (attributes.HasFlag(FileAttributes.ReparsePoint))
             {
-                throw new NotLocalPathException();
+                throw new NotLocalPathException(LinkProblem);
             }
         }
 

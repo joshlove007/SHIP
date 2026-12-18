@@ -355,6 +355,42 @@ public sealed class PasswordQualityTests : IDisposable
     }
 
     [Fact]
+    public void A_hash_file_or_folder_reached_through_a_junction_is_refused_even_when_it_leads_somewhere_local()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Junctions are a Windows thing.");
+        var hash = FakePwnedPasswords.Sha1(Breached);
+        var real = Directory.CreateDirectory(Path.Combine(_files.Path, "real")).FullName;
+        File.WriteAllText(Path.Combine(real, hash[..5] + ".txt"), $"{hash[5..]}:42\r\n");
+        var sorted = Path.Combine(real, "pwnedpasswords.txt");
+        File.WriteAllText(sorted, $"{hash}:42\r\n");
+        var junction = Path.Combine(_files.Path, "linked");
+        Junction(junction, real);
+        Assert.Equal(42, PwnedPasswordsFile.Find(real, hash));
+        Assert.Equal(42, PwnedPasswordsFile.Find(sorted, hash));
+
+        // The junction as the folder, as a folder along the way, and as the range folder of another prefix file.
+        Assert.Throws<Ship.Broker.Core.Settings.NotLocalPathException>(() => PwnedPasswordsFile.Find(junction, hash));
+        Assert.Throws<Ship.Broker.Core.Settings.NotLocalPathException>(() => PwnedPasswordsFile.Find(Path.Combine(junction, "pwnedpasswords.txt"), hash));
+
+        // A junction in place of one prefix's file inside an otherwise plain folder.
+        var folder = Directory.CreateDirectory(Path.Combine(_files.Path, "range")).FullName;
+        Junction(Path.Combine(folder, hash[..5] + ".txt"), real);
+        Assert.Throws<Ship.Broker.Core.Settings.NotLocalPathException>(() => PwnedPasswordsFile.Find(folder, hash));
+    }
+
+    private static void Junction(string link, string target)
+    {
+        using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!;
+        mklink.WaitForExit();
+        Assert.Equal(0, mklink.ExitCode);
+        Assert.True(new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint));
+    }
+
+    [Fact]
     public void A_folder_of_range_files_works_and_NTLM_files_are_refused()
     {
         var hash = FakePwnedPasswords.Sha1(Breached);
