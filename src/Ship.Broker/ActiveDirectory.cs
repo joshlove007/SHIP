@@ -35,20 +35,25 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
-            var escaped = LdapFilter.Escape(login);
-            var terms = $"(sAMAccountName={escaped})(userPrincipalName={escaped})";
-            // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix.
-            var at = login.LastIndexOf('@');
-            if (at > 0 && string.Equals(login[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
-            {
-                terms += $"(sAMAccountName={LdapFilter.Escape(login[..at])})";
-            }
-
             using var connection = Open();
-            var response = (SearchResponse)connection.SendRequest(new SearchRequest(
-                _baseDn.Value, $"(&(objectCategory=person)(objectClass=user)(|{terms}))", SearchScope.Subtree, AccountAttributes));
+            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(login), SearchScope.Subtree, AccountAttributes));
             return response.Entries.Count == 1 ? ToAccount(response.Entries[0]) : null;
         }, cancellationToken);
+
+    /// <summary>Users whose sAMAccountName or userPrincipalName is <paramref name="login"/>.</summary>
+    private string LoginFilter(string login)
+    {
+        var escaped = LdapFilter.Escape(login);
+        var terms = $"(sAMAccountName={escaped})(userPrincipalName={escaped})";
+        // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix.
+        var at = login.LastIndexOf('@');
+        if (at > 0 && string.Equals(login[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            terms += $"(sAMAccountName={LdapFilter.Escape(login[..at])})";
+        }
+
+        return $"(&(objectCategory=person)(objectClass=user)(|{terms}))";
+    }
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         Task.Run(() =>

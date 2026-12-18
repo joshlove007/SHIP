@@ -1,0 +1,65 @@
+using Ship.Broker.Core;
+
+namespace Ship.Tests.Broker;
+
+// Forgotten-password support: recovery emails, admin markers and group membership per account.
+internal sealed partial class FakeDirectory : IRecoveryDirectory
+{
+    public const string JoshRecoveryEmail = "josh@personal.example";
+    public const string DomainUsers = "S-1-5-21-100-200-300-513";
+    public const string DomainAdmins = "S-1-5-21-100-200-300-512";
+
+    /// <summary>Recovery email, adminCount and groups (null: couldn't be read) per SID. Accounts not listed have none of them.</summary>
+    public Dictionary<string, (string? Email, int AdminCount, IReadOnlyList<string>? Groups)> Recovery { get; } = new(StringComparer.Ordinal)
+    {
+        [Josh.Sid] = (JoshRecoveryEmail, 0, [DomainUsers]),
+    };
+
+    public List<string> Unlocked { get; } = [];
+
+    public int Resets { get; private set; }
+
+    /// <summary>Adds an account with recovery details, for tests that need protected or out-of-scope accounts.</summary>
+    public DirectoryAccount Add(string rid, string sam, string? email, int adminCount = 0, IReadOnlyList<string>? groups = null, string container = "CN=Users,DC=example,DC=test", bool enabled = true)
+    {
+        var account = new DirectoryAccount($"S-1-5-21-100-200-300-{rid}", sam, $"{sam}@example.test", sam, $"CN={sam},{container}", enabled);
+        Replace(account);
+        Recovery[account.Sid] = (email, adminCount, groups ?? [DomainUsers]);
+        return account;
+    }
+
+    public async Task<RecoveryAccount?> FindRecoveryAccountAsync(string login, CancellationToken cancellationToken) =>
+        ToRecovery(await FindByLoginAsync(login, cancellationToken));
+
+    public async Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken) =>
+        ToRecovery(await FindBySidAsync(sid, cancellationToken));
+
+    public Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)
+    {
+        if (newPassword.Length < Policy.MinimumLength)
+        {
+            return Task.FromResult(PasswordResetOutcome.Rejected);
+        }
+
+        Resets++;
+        ChangedPasswords[account.Sid] = newPassword;
+        return Task.FromResult(PasswordResetOutcome.Reset);
+    }
+
+    public Task UnlockAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        Unlocked.Add(account.Sid);
+        return Task.CompletedTask;
+    }
+
+    private RecoveryAccount? ToRecovery(DirectoryAccount? account)
+    {
+        if (account is null)
+        {
+            return null;
+        }
+
+        var (email, adminCount, groups) = Recovery.TryGetValue(account.Sid, out var details) ? details : (null, 0, [DomainUsers]);
+        return new RecoveryAccount(account, email, adminCount, groups);
+    }
+}

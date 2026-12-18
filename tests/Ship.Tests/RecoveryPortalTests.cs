@@ -1,0 +1,83 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core;
+using Ship.Channel;
+using Ship.Portal.Broker;
+using Ship.Tests.Broker;
+using Ship.Tests.Hosting;
+
+namespace Ship.Tests;
+
+public class RecoveryPortalTests
+{
+    private const string PortalSession = "portal-session-0123456789";
+    private static readonly Dictionary<string, string?> Enabled = new() { ["Recovery:Enabled"] = "true" };
+
+    [Fact]
+    public async Task The_sign_in_page_links_to_the_forgot_password_flow_which_starts_with_the_username()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        var signIn = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
+        using var forgot = await browser.GetAsync(new Uri("/forgot", UriKind.Relative), ct);
+        var page = await forgot.Content.ReadAsStringAsync(ct);
+
+        Assert.Contains("href=\"/forgot\"", signIn, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, forgot.StatusCode);
+        Assert.Contains("Forgot your password?", page, StringComparison.Ordinal);
+        Assert.Contains("Send me a code", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/signin\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_code_from_the_recovery_email_resets_the_password_through_the_portal()
+    {
+        var mailer = new FakeMailer();
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(mailer));
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+        var ct = TestContext.Current.CancellationToken;
+
+        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, ct);
+        var code = FakeMailer.CodeIn(await mailer.NextAsync());
+        var verified = await recovery.VerifyAsync("203.0.113.5", "josh.lovelace", code, PortalSession, ct);
+        var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken, PortalSession, "Brand-New-Secret-42", ct);
+
+        Assert.Equal(8, started.Value?.CodeLength);
+        Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
+        using var browser = portal.CreateBrowser();
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", "Brand-New-Secret-42");
+        Assert.Equal("/", signIn.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task Each_client_gets_a_limited_number_of_recovery_attempts()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+        var ct = TestContext.Current.CancellationToken;
+
+        for (var i = 0; i < RecoveryClient.PermitLimit; i++)
+        {
+            Assert.NotNull((await recovery.StartAsync("203.0.113.5", $"nobody{i}", PortalSession, ct)).Value);
+        }
+
+        var limited = await recovery.StartAsync("203.0.113.5", "nobody", PortalSession, ct);
+        var otherClient = await recovery.StartAsync("198.51.100.7", "nobody", PortalSession, ct);
+
+        Assert.Equal(BrokerErrorCodes.Throttled, limited.ErrorCode);
+        Assert.NotNull(otherClient.Value);
+    }
+
+    [Fact]
+    public async Task Without_mail_on_the_broker_the_portal_hears_that_recovery_is_unavailable()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled);
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+
+        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RecoveryErrorCodes.Unavailable, started.ErrorCode);
+    }
+}
