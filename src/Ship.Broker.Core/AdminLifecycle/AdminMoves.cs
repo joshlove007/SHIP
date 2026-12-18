@@ -75,10 +75,16 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
             return (null, true);
         }
 
-        if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) == true)
+        switch (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken))
         {
-            return ((AdminLifecycleErrorCodes.ProtectedFromDeletion,
-                "It's protected from accidental deletion, which stops moves too. Clear that on its page first if it should move.", "protected from accidental deletion"), false);
+            case true:
+                return ((AdminLifecycleErrorCodes.ProtectedFromDeletion,
+                    "It's protected from accidental deletion, which stops moves too. Clear that on its page first if it should move.", "protected from accidental deletion"), false);
+            case null:
+                // Fail closed: protection SHIP can't read may be there.
+                return ((AdminLifecycleErrorCodes.ProtectedFromDeletion,
+                    "SHIP couldn't read whether it's protected from accidental deletion (you may not be allowed to read its permissions), so it won't move it.",
+                    "protection from accidental deletion can't be read"), false);
         }
 
         return (null, false);

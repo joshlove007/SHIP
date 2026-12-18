@@ -329,7 +329,7 @@ public class AdminCreateTests
         Assert.True(_directory.Object(guarded.Created.Id).ProtectedFromDeletion);
         Assert.Equal("OU=Branch," + FakeDirectory.DomainDn, guarded.Created.DistinguishedName);
         Assert.Equal(AdminObjectKind.OrganizationalUnit, guarded.Created.Kind);
-        Assert.Null(_directory.Object(open.Created.Id).ProtectedFromDeletion);
+        Assert.False(_directory.Object(open.Created.Id).ProtectedFromDeletion);
         Assert.Equal(AdminErrorCodes.AccessDenied, failed.ErrorCode);
         Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("OU=Unlucky,", StringComparison.Ordinal));
         Assert.Contains("protected from accidental deletion", Logs(7250)[0].Message, StringComparison.Ordinal);

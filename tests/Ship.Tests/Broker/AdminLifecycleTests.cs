@@ -396,6 +396,21 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task An_object_whose_protection_cant_be_read_is_neither_moved_nor_deleted()
+    {
+        _directory.Object(Ann).ProtectedFromDeletion = null;
+        var session = await SignInAsync();
+
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(Ann)], Id(FakeDirectory.GroupsOuId)));
+        var deleted = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(Ann), "Ann Example"));
+
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, Assert.Single(moved.Objects).ErrorCode);
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, deleted.ErrorCode);
+        Assert.Contains("couldn't read", deleted.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
     public async Task Objects_move_in_bulk_and_the_ones_that_cannot_are_reported_and_left_alone()
     {
         var locked = _directory.AddOu($"OU=Locked,{Domain}", protectedFromDeletion: true);

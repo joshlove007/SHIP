@@ -61,7 +61,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
         public Dictionary<string, List<string>> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public bool? ProtectedFromDeletion { get; set; }
+        /// <summary>Protected from accidental deletion; null when the admin can't read its permissions.</summary>
+    public bool? ProtectedFromDeletion { get; set; } = false;
 
         /// <summary>Attributes Active Directory doesn't let the admin write on this object (left out of allowedAttributesEffective).</summary>
         public HashSet<string> DenyWrite { get; } = new(StringComparer.OrdinalIgnoreCase);

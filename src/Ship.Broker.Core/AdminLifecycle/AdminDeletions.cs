@@ -98,6 +98,13 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
         {
             blockers.Add(OwnProtection);
         }
+        else if (protectedFromDeletion is null)
+        {
+            // Fail closed: protection SHIP can't read may be there.
+            blockers.Add((AdminLifecycleErrorCodes.ProtectedFromDeletion,
+                "SHIP couldn't read whether it's protected from accidental deletion (you may not be allowed to read its permissions), so it won't delete it.",
+                "protection from accidental deletion can't be read"));
+        }
 
         if (!inside.Any)
         {
