@@ -954,8 +954,11 @@ Besides users, the console has:
   - "User cannot change password" isn't the PASSWD_CANT_CHANGE bit (Active Directory ignores it): exactly like ADUC, SHIP
     denies the Change Password right to Everyone and SELF in the account's permissions (allowing it again to clear the
     option), touching only the account's own entries for that right. The admin needs permission to read and change the
-    account's permissions; when they can't read them the option shows as unknown. That write replaces the DACL SHIP just
-    read, so (as in ADUC) a permission change someone else makes at the same moment can be lost. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
+    account's permissions; when they can't read them the option shows as unknown. Active Directory has no conditional
+    write for permissions and replaces the whole DACL, so SHIP makes the change on a copy read right before writing, then
+    reads it back; if its own entries aren't what it wrote (someone wrote over it at the same moment), it starts again from
+    a fresh read, up to 3 times, and otherwise reports a conflict. Protecting a new object or OU from accidental deletion
+    and clearing that protection write the same way. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
     shows as on when any entry denies Everyone, SELF or Authenticated Users the right, inherited ones included, and that
     counts denies of all extended rights (no object type) and of full control too; if clearing it would leave such an
     entry SHIP doesn't remove (an inherited one, one that also covers other rights, or one for Authenticated Users),

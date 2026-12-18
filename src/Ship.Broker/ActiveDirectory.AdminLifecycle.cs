@@ -134,50 +134,43 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
         }), cancellationToken);
 
     public Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
-        Task.Run(() => LifecycleChange(admin, "clear protection from accidental deletion", target, connection =>
-        {
-            var read = new SearchRequest(GuidDn(target), "(objectClass=*)", SearchScope.Base, "nTSecurityDescriptor");
-            read.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-            var response = (SearchResponse)connection.SendRequest(read);
-            if (response.Entries.Count != 1 || Bytes(response.Entries[0], "nTSecurityDescriptor") is not { } bytes)
+        Task.Run(() => LifecycleChange(admin, "clear protection from accidental deletion", target, connection => DaclWrite.Apply(
+            () => ReadAnyDacl(connection, target),
+            bytes =>
             {
-                return AdminChangeOutcome.AccessDenied;
-            }
-
-            var descriptor = new RawSecurityDescriptor(bytes, 0);
-            if (descriptor.DiscretionaryAcl is not { } acl)
-            {
-                return AdminChangeOutcome.Done;
-            }
-
-            var changed = false;
-            for (var i = acl.Count - 1; i >= 0; i--)
-            {
-                if (acl[i] is QualifiedAce ace && IsDeleteDenyForEveryone(ace) && !ace.IsInherited)
+                var descriptor = new RawSecurityDescriptor(bytes, 0);
+                if (descriptor.DiscretionaryAcl is not { } acl)
                 {
-                    ace.AccessMask &= ~DeleteAndDeleteTree;
-                    if (ace.AccessMask == 0)
-                    {
-                        acl.RemoveAce(i);
-                    }
-
-                    changed = true;
+                    return DaclEdit.Stop(AdminChangeOutcome.Done);
                 }
-            }
 
-            if (!changed)
-            {
-                return AdminChangeOutcome.Done;
-            }
+                var changed = false;
+                for (var i = acl.Count - 1; i >= 0; i--)
+                {
+                    if (acl[i] is QualifiedAce ace && IsDeleteDenyForEveryone(ace) && !ace.IsInherited)
+                    {
+                        ace.AccessMask &= ~DeleteAndDeleteTree;
+                        if (ace.AccessMask == 0)
+                        {
+                            acl.RemoveAce(i);
+                        }
 
-            var updated = new byte[descriptor.BinaryLength];
-            descriptor.GetBinaryForm(updated, 0);
-            // Only the DACL is written (the control), so the owner, group and auditing stay as they are.
-            var write = new ModifyRequest(GuidDn(target), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", updated);
-            write.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-            connection.SendRequest(write);
-            return AdminChangeOutcome.Done;
-        }), cancellationToken);
+                        changed = true;
+                    }
+                }
+
+                if (!changed)
+                {
+                    return DaclEdit.Stop(AdminChangeOutcome.Done);
+                }
+
+                // Only the DACL is written (the control), so the owner, group and auditing stay as they are.
+                var updated = new byte[descriptor.BinaryLength];
+                descriptor.GetBinaryForm(updated, 0);
+                return DaclEdit.To(updated);
+            },
+            updated => WriteDacl(connection, target, updated),
+            AdminChangeOutcome.AccessDenied)), cancellationToken);
 
     public Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken) =>
         Task.Run(() => AsUser<bool?>(admin, connection =>
@@ -226,6 +219,12 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
                 ResultCode.NotAllowedOnNonLeaf => AdminChangeOutcome.Conflict,
                 _ => Outcome(code),
             };
+        }
+        catch (FormatException ex)
+        {
+            // A DACL read back by DaclWrite that SHIP can't take apart.
+            LogLifecycleChangeFailed(_logger, admin.SamAccountName, action, target.ToString("D"), "permissions SHIP can't read", ex.Message);
+            return AdminChangeOutcome.Failed;
         }
         catch (LdapException ex)
         {

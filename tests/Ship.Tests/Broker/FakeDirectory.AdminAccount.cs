@@ -18,6 +18,15 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
     /// </summary>
     public Dictionary<Guid, byte[]> Descriptors { get; } = [];
 
+    /// <summary>
+    /// Someone else writing the user's permissions right after each write SHIP makes (given the descriptor SHIP wrote,
+    /// returning what's stored instead), the way another admin's ADUC writes back the DACL it read earlier.
+    /// </summary>
+    public Func<byte[], byte[]>? AfterPermissionsWrite { get; set; }
+
+    /// <summary>How many times the permissions were written.</summary>
+    public int PermissionsWrites { get; private set; }
+
     /// <summary>When set, the next change of permissions returns this instead of being applied.</summary>
     public AdminChangeOutcome? NextPermissionsOutcome { get; set; }
 
@@ -35,15 +44,17 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
             return Task.FromResult(forced);
         }
 
-        if (Descriptors.TryGetValue(user, out var descriptor))
+        if (Descriptors.ContainsKey(user))
         {
-            if (ChangePasswordRights.Change(descriptor, cannotChange) is not { } updated)
-            {
-                return Task.FromResult(AdminChangeOutcome.Unsupported);
-            }
-
-            Descriptors[user] = updated;
-            return Task.FromResult(AdminChangeOutcome.Done);
+            return Task.FromResult(DaclWrite.Apply(
+                () => Descriptors.GetValueOrDefault(user),
+                descriptor => ChangePasswordRights.Change(descriptor, cannotChange) is { } updated ? DaclEdit.To(updated) : DaclEdit.Stop(AdminChangeOutcome.Unsupported),
+                updated =>
+                {
+                    PermissionsWrites++;
+                    Descriptors[user] = AfterPermissionsWrite is { } other ? other(updated) : updated;
+                },
+                AdminChangeOutcome.NotFound));
         }
 
         if (cannotChange)

@@ -219,43 +219,42 @@ internal sealed partial class ActiveDirectory : IAdminCreateDirectory
                 _ => AdminChangeOutcome.Failed,
             };
         }
+        catch (FormatException ex)
+        {
+            // A DACL read back by DaclWrite that SHIP can't take apart.
+            LogCreateRefused(_logger, admin.SamAccountName, action, target.ToString("D"), "permissions SHIP can't read", ex.Message);
+            return AdminChangeOutcome.Failed;
+        }
     }
 
     /// <summary>
     /// Adds an entry denying Everyone <paramref name="rights"/> on the object, unless one already does. Only the DACL is read
-    /// and written back, so the owner, group and audit entries stay as they are. Like ADUC, this reads the DACL and writes it
-    /// back whole: a permission change someone else makes on the same object in between would be lost.
+    /// and written back, so the owner, group and audit entries stay as they are, and <see cref="DaclWrite"/> makes the change
+    /// on a fresh read and checks it afterwards, so a permission change someone else makes meanwhile isn't undone.
     /// </summary>
-    private static AdminChangeOutcome DenyEveryone(LdapConnection connection, Guid target, int rights)
-    {
-        var read = new SearchRequest(GuidDn(target), "(objectClass=*)", SearchScope.Base, "nTSecurityDescriptor");
-        read.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-        var response = (SearchResponse)connection.SendRequest(read);
-        if (response.Entries.Count != 1 || Bytes(response.Entries[0], "nTSecurityDescriptor") is not { } bytes)
+    private static AdminChangeOutcome DenyEveryone(LdapConnection connection, Guid target, int rights) => DaclWrite.Apply(
+        () => ReadAnyDacl(connection, target),
+        bytes =>
         {
-            return AdminChangeOutcome.AccessDenied;
-        }
+            var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+            var descriptor = new RawSecurityDescriptor(bytes, 0);
+            var dacl = descriptor.DiscretionaryAcl ?? new RawAcl(GenericAcl.AclRevisionDS, 1);
+            if (dacl.OfType<CommonAce>().Any(ace => ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == everyone &&
+                    !ace.IsInherited && (ace.AceFlags & AceFlags.InheritOnly) == 0 && (ace.AccessMask & rights) == rights))
+            {
+                return DaclEdit.Stop(AdminChangeOutcome.Done);
+            }
 
-        var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
-        var descriptor = new RawSecurityDescriptor(bytes, 0);
-        var dacl = descriptor.DiscretionaryAcl ?? new RawAcl(GenericAcl.AclRevisionDS, 1);
-        if (dacl.OfType<CommonAce>().Any(ace => ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == everyone &&
-                !ace.IsInherited && (ace.AceFlags & AceFlags.InheritOnly) == 0 && (ace.AccessMask & rights) == rights))
-        {
-            return AdminChangeOutcome.Done;
-        }
-
-        // An explicit deny goes first, where Windows keeps them.
-        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessDenied, rights, everyone, false, null));
-        descriptor.DiscretionaryAcl = dacl;
-        descriptor.SetFlags(descriptor.ControlFlags | ControlFlags.DiscretionaryAclPresent);
-        var updated = new byte[descriptor.BinaryLength];
-        descriptor.GetBinaryForm(updated, 0);
-        var write = new ModifyRequest(GuidDn(target), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", updated);
-        write.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-        connection.SendRequest(write);
-        return AdminChangeOutcome.Done;
-    }
+            // An explicit deny goes first, where Windows keeps them.
+            dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessDenied, rights, everyone, false, null));
+            descriptor.DiscretionaryAcl = dacl;
+            descriptor.SetFlags(descriptor.ControlFlags | ControlFlags.DiscretionaryAclPresent);
+            var updated = new byte[descriptor.BinaryLength];
+            descriptor.GetBinaryForm(updated, 0);
+            return DaclEdit.To(updated);
+        },
+        updated => WriteDacl(connection, target, updated),
+        AdminChangeOutcome.AccessDenied);
 
     /// <summary>Whether a child of <paramref name="parent"/> already has this name, whatever its naming attribute (cn, ou, ...).</summary>
     private static bool AnyChild(LdapConnection connection, string parent, string name)

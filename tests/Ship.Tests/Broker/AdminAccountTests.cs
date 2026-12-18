@@ -602,6 +602,43 @@ public class AdminAccountTests
         Assert.Empty(Modifies());
     }
 
+    [Fact]
+    public async Task Cannot_change_password_is_written_on_a_fresh_read_and_written_again_when_someone_writes_over_it()
+    {
+        // Another admin's tool writes back the DACL it read before SHIP's change (with an entry of its own added), once.
+        var original = Descriptor(Sid(1, 5, 32, 544), Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self));
+        var theirs = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 1111));
+        var stale = Descriptor(Sid(1, 5, 32, 544), theirs, Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self));
+        _directory.Descriptors[Ann] = original;
+        var overwrites = 0;
+        _directory.AfterPermissionsWrite = written => overwrites++ == 0 ? stale : written;
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { CannotChangePassword = true });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(2, _directory.PermissionsWrites);
+        Assert.True(ChangePasswordRights.IsDenied(_directory.Descriptors[Ann]));
+        Assert.Contains(ChangePasswordRights.Read(_directory.Descriptors[Ann]).Dacl, entry => entry.Raw.AsSpan().SequenceEqual(theirs));
+    }
+
+    [Fact]
+    public async Task Cannot_change_password_reports_a_conflict_when_its_write_keeps_being_undone()
+    {
+        _directory.Descriptors[Ann] = Descriptor(Sid(1, 5, 32, 544), Entry(ChangePasswordRights.AccessAllowedObject, 0, 0x100, ChangePasswordRights.ChangePassword, ChangePasswordRights.Self));
+        var original = _directory.Descriptors[Ann];
+        _directory.AfterPermissionsWrite = _ => original;
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { CannotChangePassword = true });
+
+        Assert.False(response.Success);
+        Assert.Equal(DaclWrite.MaxAttempts, _directory.PermissionsWrites);
+        Assert.False(ChangePasswordRights.IsDenied(_directory.Descriptors[Ann]));
+    }
+
     [Theory]
     [InlineData(0x7FFFFFFCu)]
     [InlineData(0x80000000u)]
