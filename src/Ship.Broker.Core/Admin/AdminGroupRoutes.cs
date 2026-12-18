@@ -15,6 +15,15 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
     /// <summary>The most groups followed before the answer counts as unknown.</summary>
     public const int MaxGroups = 500;
 
+    /// <summary>
+    /// The most objects read in one check (both walks together), whatever they turn out to be (distribution groups and ones
+    /// that can't be read count too); after that the answer is unknown.
+    /// </summary>
+    public const int MaxLookups = 500;
+
+    /// <summary>The most memberOf values read of one object; an object in more counts as cut short, so unknown.</summary>
+    private const int MaxLinks = 1000;
+
     private static readonly string[] Attributes = ["objectGUID", "sAMAccountName", "memberOf", "primaryGroupID", "groupType"];
 
     /// <summary>groupType's security-enabled bit: only security groups go in a token, so only they make a route.</summary>
@@ -25,11 +34,13 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
 
     /// <summary>
     /// True when the admin is in the admin group now through a route SHIP can see, and still would be with
-    /// <paramref name="removedEdges"/> and every group <paramref name="removedGroup"/> picks (by DN) gone; false when they'd be
-    /// out; null when it can't be told.
+    /// <paramref name="removedEdges"/> and the groups in <paramref name="removedGroups"/> (by objectGUID) gone; false when
+    /// they'd be out; null when it can't be told. The admin group is the one configured now (<see cref="AdminPolicy.Group"/>),
+    /// so callers holding the admin's routes lock (<see cref="AdminAccountLocks.EnterRoutesAsync"/>) check against what a
+    /// Settings change made meanwhile published.
     /// </summary>
     public async Task<bool?> KeepsAdminAsync(
-        AdminSession admin, IReadOnlyCollection<Edge> removedEdges, Func<string, bool>? removedGroup, CancellationToken cancellationToken)
+        AdminSession admin, IReadOnlyCollection<Edge> removedEdges, IReadOnlySet<Guid>? removedGroups, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(removedEdges);
@@ -46,17 +57,19 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
             return null;
         }
 
-        return await graph.ReachesAsync(group, removedEdges, removedGroup, cancellationToken);
+        return await graph.ReachesAsync(group, removedEdges, removedGroups, cancellationToken);
     }
 
     /// <summary>The admin's groups as read during one check, each read once.</summary>
     private sealed class Graph(AdminObjects objects, AdminSession admin)
     {
         private readonly Dictionary<string, AdminEntry?> _read = new(StringComparer.OrdinalIgnoreCase);
+        private int _lookups;
+        private bool _exhausted;
 
-        public async Task<bool?> ReachesAsync(string adminGroup, IReadOnlyCollection<Edge> removedEdges, Func<string, bool>? removedGroup, CancellationToken cancellationToken)
+        public async Task<bool?> ReachesAsync(string adminGroup, IReadOnlyCollection<Edge> removedEdges, IReadOnlySet<Guid>? removedGroups, CancellationToken cancellationToken)
         {
-            if (await ReadAsync(admin.Account.Sid, cancellationToken) is not { } start || AdminObjects.Id(start) is not { } startId)
+            if (_exhausted || await ReadAsync(admin.Account.Sid, cancellationToken) is not { } start || AdminObjects.Id(start) is not { } startId)
             {
                 return null;
             }
@@ -96,11 +109,16 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
                 {
                     if (await ReadAsync(key, cancellationToken) is not { } parent || AdminObjects.Id(parent) is not { } parentId)
                     {
+                        if (_exhausted)
+                        {
+                            return null;
+                        }
+
                         unknown = true;
                         continue;
                     }
 
-                    if (removedEdges.Contains(new Edge(id, parentId)) || removedGroup?.Invoke(parent.DistinguishedName) == true || !visited.Add(parentId))
+                    if (removedEdges.Contains(new Edge(id, parentId)) || removedGroups?.Contains(parentId) == true || !visited.Add(parentId))
                     {
                         continue;
                     }
@@ -138,8 +156,16 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
         {
             if (!_read.TryGetValue(key, out var entry))
             {
+                // Every read counts, before it's made, so nothing in the graph can make a check do unbounded work.
+                if (_lookups >= MaxLookups)
+                {
+                    _exhausted = true;
+                    return null;
+                }
+
+                _lookups++;
                 entry = AdminTarget.Parse(key) is { } target
-                    ? await objects.ReadInDomainAsync(admin.Account, target, Attributes, AdminObjects.MaxValues, cancellationToken)
+                    ? await objects.ReadInDomainAsync(admin.Account, target, Attributes, MaxLinks, cancellationToken)
                     : null;
                 _read[key] = entry;
             }

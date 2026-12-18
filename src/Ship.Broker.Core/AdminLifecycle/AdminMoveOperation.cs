@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// are; the rest move. Moving the admin's own account needs their confirmation. The rules for each object and the move
 /// itself are <see cref="AdminMoves"/>, which the Move bulk action uses too.
 /// </summary>
-public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves moves) : IBrokerOperation
+public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves moves, AdminAccountLocks locks) : IBrokerOperation
 {
     private const string Action = "move";
 
@@ -88,6 +88,11 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves
                 "moving the admin's own account wasn't confirmed");
         }
 
+        // Moving a group or an OU waits for the admin's routes lock, so a delete checked by objectGUID meanwhile (and the
+        // route check that came with it) can't be overtaken by a move.
+        using var held = found.Any(state => state.Details.Summary.Kind == AdminObjectKind.Group || AdminObjectText.IsContainer(state.Details.Summary.Kind))
+            ? await locks.EnterRoutesAsync(admin, cancellationToken)
+            : null;
         foreach (var state in found)
         {
             outcomes.Add(await MoveAsync(admin, state, inside[state.Id], destination, cancellationToken));

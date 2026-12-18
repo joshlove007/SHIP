@@ -99,7 +99,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Sid)))
         {
             var removed = members.SelectMany(member => groups.Select(group => new AdminGroupRoutes.Edge(member.Id, group.Id))).ToList();
-            if (await routes.KeepsAdminAsync(admin, removed, removedGroup: null, cancellationToken) != true)
+            if (await routes.KeepsAdminAsync(admin, removed, removedGroups: null, cancellationToken) != true)
             {
                 return actions.Refuse(request, admin, action, groups[0], AdminErrorCodes.SelfAction,
                     "This could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",

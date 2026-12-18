@@ -322,6 +322,55 @@ public class AdminObjectTests
         Assert.Empty(Modifies());
     }
 
+    /// <summary>Josh is in SHIP Admins only through IT; the admins group lists IT instead of him.</summary>
+    private (FakeDirectory.FakeObject It, List<string> Admins) OnlyThroughIt(int number = 4977)
+    {
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.Object(_directory.AddGroup(number, "IT", josh.DistinguishedName));
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(it.DistinguishedName);
+        return (it, admins);
+    }
+
+    [Fact]
+    public async Task A_group_moved_while_its_delete_is_checked_still_counts_as_deleted()
+    {
+        var (it, admins) = OnlyThroughIt();
+        var session = await SignInAsync();
+        // Someone moves IT to another OU between reading it and checking the routes; Active Directory updates the links.
+        _directory.BeforeProtectionRead = () =>
+        {
+            var moved = $"CN=IT,OU=Staff,{FakeDirectory.DomainDn}";
+            admins[admins.IndexOf(it.DistinguishedName)] = moved;
+            it.DistinguishedName = moved;
+        };
+
+        var response = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(it.Id), "IT", false, null));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.DoesNotContain(_directory.LifecycleCalls, call => call.StartsWith("delete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_route_check_that_would_read_too_many_objects_counts_as_unknown()
+    {
+        // Hundreds of distribution lists come before IT, the only route.
+        var josh = FakeDirectory.JoshAsTarget;
+        for (var i = 0; i < AdminGroupRoutes.MaxLookups; i++)
+        {
+            _directory.Object(_directory.AddGroup(6000 + i, $"List {i:D3}", josh.DistinguishedName)).Values["groupType"] = ["8"];
+        }
+
+        OnlyThroughIt();
+        var session = await SignInAsync();
+
+        var response = await MembershipAsync(session, FakeDirectory.StaffGroupId, josh.Summary.Id, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
     [Fact]
     public async Task A_route_into_the_admin_group_that_cant_be_read_refuses_removing_a_group()
     {

@@ -37,14 +37,20 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
             hidden = inside.Ids.Count(id => !visible.Contains(id)) + (inside.Count - inside.Ids.Count);
         }
 
-        // A group (or an OU or container, with the groups in it) may be one the admin is in the admin group through.
+        // A group (or an OU or container, with the groups in it) may be one the admin is in the admin group through. What
+        // goes is named by objectGUID (the target and everything read inside it), as the delete itself names it, so a move
+        // meanwhile can't make a deleted group look like one that stays; anything inside that couldn't be listed is unknown.
         var kind = summary.Kind;
-        var routeAtRisk = (kind == AdminObjectKind.Group || AdminObjectText.IsContainer(kind)) &&
-                          await routes.KeepsAdminAsync(admin, [], group => AdminLifecycleText.IsAtOrUnder(group, dn), cancellationToken) != true;
+        var routeAtRisk = false;
+        if (kind == AdminObjectKind.Group || AdminObjectText.IsContainer(kind))
+        {
+            routeAtRisk = inside.Truncated || inside.Ids.Count != inside.Count ||
+                          await routes.KeepsAdminAsync(admin, [], new HashSet<Guid>(inside.Ids) { state.Id }, cancellationToken) != true;
+        }
         var blockers = Blockers(admin, state, policy, protectedFromDeletion, inside, hidden);
         if (routeAtRisk)
         {
-            blockers.Insert(0, (AdminErrorCodes.SelfAction,
+            blockers.Add((AdminErrorCodes.SelfAction,
                 "Deleting it could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",
                 "deleting it could take the admin out of the admin group, or that couldn't be told"));
         }

@@ -156,8 +156,19 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return Task.FromResult(Schema);
     }
 
-    public Task<bool?> IsProtectedFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
-        Task.FromResult(_objects.FirstOrDefault(item => item.Id == target)?.ProtectedFromDeletion);
+    /// <summary>Runs once before the next read of protection from accidental deletion (the start of a delete's checks).</summary>
+    public Action? BeforeProtectionRead { get; set; }
+
+    public Task<bool?> IsProtectedFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
+    {
+        if (BeforeProtectionRead is { } meanwhile)
+        {
+            BeforeProtectionRead = null;
+            meanwhile();
+        }
+
+        return Task.FromResult(_objects.FirstOrDefault(item => item.Id == target)?.ProtectedFromDeletion);
+    }
 
     public Task<AdminChangeOutcome> ModifyAsync(DirectoryAccount admin, Guid target, IReadOnlyList<AdminModification> modifications, bool permissive, CancellationToken cancellationToken)
     {
