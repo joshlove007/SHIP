@@ -1,0 +1,66 @@
+using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Operations;
+using Ship.Channel;
+
+namespace Ship.Broker.Core.People;
+
+/// <summary><see cref="PeopleOperations.Search"/>, run as the signed-in user.</summary>
+public sealed partial class PeopleSearchOperation(PeopleGate gate, IPeopleDirectory directory, ILogger<PeopleSearchOperation> logger) : IBrokerOperation
+{
+    public string Name => PeopleOperations.Search;
+
+    public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+    {
+        if (!BrokerRequests.TryRead<PeopleSearchRequest>(request, out var input) ||
+            input.Query is { Length: > PeopleSearchRequest.MaxQueryLength } ||
+            input.Query?.Any(char.IsControl) == true ||
+            input.Page < 0)
+        {
+            return BrokerRequests.InvalidRequest(request);
+        }
+
+        var (session, refusal) = await gate.EnterAsync(request, input.Session, cancellationToken);
+        if (session is null)
+        {
+            return refusal!;
+        }
+
+        var scope = session.Scope;
+        var words = PeopleDirectoryText.Words(input.Query);
+        // At least one word has to be long enough, so "a" (or "a b c") can't list the whole directory.
+        if (words.Count == 0 || words.Max(word => word.Length) < scope.Policy.MinQueryLength)
+        {
+            return BrokerResponse.Fail(request.Id, PeopleErrorCodes.QueryTooShort,
+                $"Type at least {scope.Policy.MinQueryLength} characters to search.");
+        }
+
+        var pageSize = Math.Clamp(input.PageSize, 1, PeopleSearchRequest.MaxPageSize);
+        if (scope.SearchAttributes.Count == 0)
+        {
+            return BrokerResponse.Ok(request.Id, new PeopleSearchResult([], input.Page, pageSize, HasMore: false, Truncated: false));
+        }
+
+        var limit = scope.Policy.MaxResults;
+        var found = await directory.SearchAsync(
+            session.Account,
+            new PeopleQuery(
+                words,
+                scope.SearchAttributes,
+                PeopleDirectoryText.SearchFilter(scope.VisibilityFilter, words, scope.SearchAttributes),
+                scope.SearchBases,
+                scope.CardAttributes,
+                limit + 1),
+            cancellationToken);
+        var visible = PeopleScope.Sorted(found.Where(scope.IsVisible).DistinctBy(entry => entry.Id)).Take(limit).ToList();
+        var truncated = found.Count > limit;
+        LogSearched(logger, session.Account.SamAccountName, visible.Count, truncated);
+
+        var skip = (long)input.Page * pageSize;
+        var page = skip >= visible.Count ? [] : visible.Skip((int)skip).Take(pageSize).Select(scope.ToCard).ToList();
+        return BrokerResponse.Ok(request.Id, new PeopleSearchResult(page, input.Page, pageSize, visible.Count > skip + pageSize, truncated));
+    }
+
+    // The search text can be a person's name, so only the number of results is recorded.
+    [LoggerMessage(EventId = 9001, Level = LogLevel.Information, Message = "{Account} searched for people: {Results} found (more than the limit: {Truncated}).")]
+    private static partial void LogSearched(ILogger logger, string account, int results, bool truncated);
+}
