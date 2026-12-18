@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.AdminLifecycle;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Queries;
@@ -11,14 +12,16 @@ namespace Ship.Broker.Core.Queries;
 /// changes critical objects, protected ones follow <see cref="AdminPolicy.AllowProtectedAccounts"/>, admins can't disable
 /// themselves or leave the admin group), what's already that way, and what Active Directory says the admin may write
 /// (allowedAttributesEffective). The preview and the apply step check each object the same way, read fresh each time.
-/// Every change applied, skipped or failed is audited (7361 to 7363, 7366), naming attributes but never values.
+/// Moves follow the console's Move rules and code (<see cref="AdminMoves"/>), and expiring LAPS passwords the LAPS tab's
+/// (<see cref="ILapsPasswordExpiry"/>). Every change applied, skipped or failed is audited (7361 to 7363, 7366), naming
+/// attributes but never values.
 /// </summary>
 internal sealed partial class BulkActions(
     AdminGate gate,
     AdminObjects objects,
     AdminAttributeSheets sheets,
     IAdminDirectory users,
-    IQueryDirectory moves,
+    AdminMoves moves,
     IEnumerable<ILapsPasswordExpiry> laps,
     ILogger<BulkActions> logger)
 {
@@ -33,6 +36,9 @@ internal sealed partial class BulkActions(
         [.. AdminObjects.SummaryAttributes, "memberOf", "primaryGroupID", "lockoutTime", "msDS-User-Account-Control-Computed", "allowedAttributesEffective"];
 
     public bool LapsAvailable => _laps is not null;
+
+    /// <summary>The most objects one plan may change with this action, beyond <see cref="QueriesPolicy.MaxBulkObjects"/>: moves follow Move's limit.</summary>
+    public int? MaxChanges(AdminBulkAction action) => action == AdminBulkAction.Move ? moves.MaxObjects : null;
 
     /// <summary>
     /// Reads and checks what the action acts with (the group, the container, the attribute), as the admin. A refusal here
@@ -135,11 +141,7 @@ internal sealed partial class BulkActions(
                 return Membership(target, summary, entry, sid, self, Result);
 
             case AdminBulkAction.Move:
-                var container = target.Container!;
-                var parent = AdminDirectoryText.SplitRdns(entry.DistinguishedName) is { Count: > 1 } parts ? string.Join(",", parts.Skip(1)) : string.Empty;
-                return string.Equals(parent, container.DistinguishedName, StringComparison.OrdinalIgnoreCase)
-                    ? Result(AdminBulkItemState.NoChange, "It's already there.")
-                    : Result(AdminBulkItemState.Change, $"Will move from {summary.Location} to {Path(container)}.");
+                return await EvaluateMoveAsync(admin, target.Container!, summary, cancellationToken);
 
             default:
                 return await _laps!.IsManagedAsync(admin.Account, summary.Id, cancellationToken)
@@ -219,7 +221,7 @@ internal sealed partial class BulkActions(
                 return objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
                     [new AdminModification("member", add ? [] : member, add ? member : [])], permissive: true, cancellationToken);
             case AdminBulkAction.Move:
-                return moves.BulkMoveAsync(admin.Account, evaluation.Id, AdminDirectoryText.SplitRdns(entry!.DistinguishedName)[0], target.Container!.DistinguishedName, cancellationToken);
+                return moves.MoveAsync(admin, evaluation.Moved!, target.Container!, cancellationToken);
             case AdminBulkAction.SetAttribute:
                 return objects.Directory.ModifyAsync(admin.Account, evaluation.Id, evaluation.Edit!.Modifications, permissive: false, cancellationToken);
             default:
@@ -265,26 +267,45 @@ internal sealed partial class BulkActions(
     private async Task<(BulkTarget? Target, (string Code, string Message, string Reason)? Refusal)> PrepareMoveAsync(
         AdminSession admin, BulkRequest request, CancellationToken cancellationToken)
     {
-        if (await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(request.Container!.Value), objects.Rules.Without(AdminObjects.SummaryAttributes), AdminObjects.MaxValues, cancellationToken) is not { } entry ||
-            AdminObjects.ToSummary(entry) is not { } container)
+        // Read first, so a Copy, rename, move and delete section that can't be used refuses bulk moves as it refuses Move.
+        _ = moves.MaxObjects;
+        if (await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(request.Container!.Value), cancellationToken) is not { } container)
         {
             return (null, (AdminErrorCodes.NotFound, "That OU or container doesn't exist anymore, or you can't see it.", "the destination doesn't exist or isn't visible to the admin"));
         }
 
-        if (container.Kind is not (AdminObjectKind.OrganizationalUnit or AdminObjectKind.Container))
+        if (await moves.DestinationProblemAsync(admin, container, cancellationToken) is { } problem)
         {
-            return (null, (AdminErrorCodes.WrongKind, "Objects can only be moved into an OU or a container.", $"{container.Name} ({container.Id:D}) isn't an OU or container"));
+            return (null, (AdminErrorCodes.WrongKind, problem, $"{container.Label} isn't a place objects can be moved to"));
         }
 
-        var critical = AdminObjectText.IsCriticalObject(container.Kind, entry.DistinguishedName, null, null, null, entry.Flag("isCriticalSystemObject"));
-        if (critical)
+        return (new BulkTarget(request, $"Move to {Path(container.Details.Summary)}", Container: container), null);
+    }
+
+    /// <summary>
+    /// A move checked the way Move checks it. The admin's own account, or an OU it's in, is left for Move on its page, which
+    /// asks the admin to confirm first.
+    /// </summary>
+    private async Task<BulkEvaluation> EvaluateMoveAsync(AdminSession admin, AdminObjectState destination, AdminObjectSummary summary, CancellationToken cancellationToken)
+    {
+        if (await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(summary.Id), cancellationToken) is not { } state)
         {
-            return (null, (AdminErrorCodes.ProtectedAccount,
-                "SHIP doesn't move objects into containers that are critical to the domain (such as Users, Computers, Domain Controllers or System).",
-                $"{container.Name} ({container.Id:D}) is a critical container"));
+            return Missing(summary.Id);
         }
 
-        return (new BulkTarget(request, $"Move to {Path(container)}", Container: container), null);
+        BulkEvaluation Result(AdminBulkItemState itemState, string detail, string? code = null) =>
+            new(summary.Id, summary.Name, summary.Kind, summary.Location, itemState, detail, code, state.Entry, Moved: state);
+
+        var inside = await moves.InsideAsync(admin, state, cancellationToken);
+        if (AdminMoves.IsOrHoldsAdmin(state, admin) || inside.HoldsAdmin)
+        {
+            return Result(AdminBulkItemState.Skip, "This is your own account, or holds it. Move it on its page, where SHIP asks you to confirm first.", AdminErrorCodes.SelfAction);
+        }
+
+        var (skip, alreadyThere) = await moves.CheckAsync(admin, state, inside, destination, cancellationToken);
+        return skip is { } refused ? Result(AdminBulkItemState.Skip, refused.Message, refused.Code)
+            : alreadyThere ? Result(AdminBulkItemState.NoChange, "It's already there.")
+            : Result(AdminBulkItemState.Change, $"Will move from {summary.Location} to {Path(destination.Details.Summary)}.");
     }
 
     private (BulkTarget? Target, (string Code, string Message, string Reason)? Refusal) PrepareAttribute(BulkRequest request, QueriesPolicy policy)

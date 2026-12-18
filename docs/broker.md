@@ -1108,9 +1108,12 @@ that way, and what's skipped and why. Applying then needs that preview, from the
 - Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
   Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
 - The console's rules apply to every object: SHIP never changes critical objects (krbtgt, domain controllers, system
-  containers), protected accounts follow `Admin:AllowProtectedAccounts`, admins can't disable themselves or remove themselves
-  from the admin group, and objects are never moved into critical containers (Users, Computers, Domain Controllers, System).
-  Primary group memberships, which Windows doesn't list, are recognized.
+  containers), protected accounts follow `Admin:AllowProtectedAccounts`, and admins can't disable themselves or remove
+  themselves from the admin group. Primary group memberships, which Windows doesn't list, are recognized.
+- Moving runs the console's Move (see AdminLifecycle below) on each object, with its rules: never into System or Domain
+  Controllers, objects protected from accidental deletion stay put, and so do the admin group when `Admin:Group` names it
+  by DN. At most `AdminLifecycle:MaxBulkMove` objects move at once, counted after the preview, and if that section can't be
+  used, bulk moves are refused like Move. The admin's own account is skipped: Move on its page asks them to confirm.
 - Each object is read and checked again as it's applied, so a change made since the preview is respected. Account flags are
   changed by removing the exact value read and adding the new one, so a change someone else made meanwhile is never undone.
   One object failing doesn't stop the rest; each one's result is shown and logged, and every plan ends with one summary event.
@@ -1132,7 +1135,7 @@ own permissions decide; these settings and the rules below only narrow them. Non
 | `AllowDelete` | `true` | Lets admins delete users, groups, computers, contacts and empty OUs. `false` refuses every delete |
 | `AllowSubtreeDelete` | `false` | Lets admins delete an OU or container together with everything inside it (a user or computer with objects of its own, such as BitLocker recovery information, can always go with them after the same checks) |
 | `MaxSubtreeDelete` | `500` | The most objects (every level) an OU may hold to be deleted with what's inside; 1 to 5000 |
-| `MaxBulkMove` | `100` | The most objects one move takes, counted after duplicates and objects the admin can't see are dropped; 1 to 500 |
+| `MaxBulkMove` | `100` | The most objects one move takes, counted after duplicates and objects the admin can't see are dropped (for a bulk move, the ones its preview would move); 1 to 500 |
 | `CopyAttributes` | ADUC's list plus job title: `company`, `department`, `title`, `physicalDeliveryOfficeName`, `streetAddress`, `postOfficeBox`, `l`, `st`, `postalCode`, `c`, `co`, `countryCode`, `manager`, `profilePath`, `homeDirectory`, `homeDrive`, `scriptPath` | What a copy of a user takes from the original. Names, sign-in names, SIDs, email, phone numbers, the recovery email, passwords, security answers and authenticator secrets (`pwm*` and the attributes the policy names), photos, certificates and keys, account flags and memberships are refused here (the section doesn't load with them). Attributes `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes` name, and ones the schema doesn't let SHIP write on a user (only text, numbers and links to objects), are left out |
 
 - **Copy** opens a form filled from the original the way ADUC's Copy is: the same OU, the attributes above (profile and home
@@ -1533,7 +1536,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
 | 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
-| 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message (also when it refused moving an object, from a bulk action) |
+| 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, creating objects, or copying, renaming, moving or deleting objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | 7201 | Information | An admin copied a user, renamed, moved or deleted an object, or cleared its protection from accidental deletion: the action and the object's name, objectGUID and DN (for a copy, the new user and the original), never values or passwords |
 | 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, objects inside hidden from the admin, outside the domain partition, the typed name or count didn't match, too many objects, or Active Directory said no) |

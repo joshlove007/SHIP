@@ -48,6 +48,13 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         }
 
         var changes = items.Where(item => item.State == AdminBulkItemState.Change).ToDictionary(item => item.Id, item => item.Name);
+        // Counted once each object was read and checked, so only what would really change counts.
+        if (actions.MaxChanges(bulk.Action) is { } max && changes.Count > max)
+        {
+            return access.RefuseBulk(request, admin!, AdminQueryErrorCodes.TooManyObjects, $"Move at most {max} objects at once.",
+                $"{changes.Count} objects to move, more than AdminLifecycle:MaxBulkMove ({max})");
+        }
+
         var noChange = items.Count(item => item.State == AdminBulkItemState.NoChange);
         var skipped = items.Count(item => item.State == AdminBulkItemState.Skip);
         BulkPlan? plan = null;

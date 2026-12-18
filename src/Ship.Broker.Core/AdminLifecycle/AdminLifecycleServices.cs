@@ -13,6 +13,7 @@ internal static class AdminLifecycleServices
         services.AddSingleton<AdminLifecycleActions>();
         services.AddSingleton<AdminUserCopies>();
         services.AddSingleton<AdminDeletions>();
+        services.AddSingleton<AdminMoves>();
         services.AddSingleton<IBrokerOperation, AdminUpnSuffixesOperation>();
         services.AddSingleton<IBrokerOperation, AdminCopyTemplateOperation>();
         services.AddSingleton<IBrokerOperation, AdminCopyUserOperation>();

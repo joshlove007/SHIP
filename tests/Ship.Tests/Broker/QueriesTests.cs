@@ -451,19 +451,27 @@ public class QueriesTests
     }
 
     [Fact]
-    public async Task Bulk_moves_go_to_ous_that_are_not_critical()
+    public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
+        _policy["AdminLifecycle:MaxBulkMove"] = "1";
         var session = await SignInAsync();
 
-        var critical = await PreviewAsync(session, AdminBulkAction.Move, [Ann], container: FakeDirectory.UsersContainerId);
-        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, FakeDirectory.StaffGroupId], container: FakeDirectory.GroupsOuId);
+        var system = await PreviewAsync(session, AdminBulkAction.Move, [Ann], container: FakeDirectory.DomainControllersOuId);
+        var tooMany = await PreviewAsync(session, AdminBulkAction.Move, [Ann, Bob], container: FakeDirectory.GroupsOuId);
+        _directory.Object(Bob).ProtectedFromDeletion = true;
+        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob, Josh, FakeDirectory.StaffGroupId], container: FakeDirectory.GroupsOuId);
         var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
 
-        Assert.Equal(AdminErrorCodes.ProtectedAccount, critical.ErrorCode);
+        Assert.Equal(AdminErrorCodes.WrongKind, system.ErrorCode);
+        Assert.Equal(AdminQueryErrorCodes.TooManyObjects, tooMany.ErrorCode);
+        Assert.Equal(AdminBulkItemState.Change, Item(plan, Ann).State);
+        Assert.Contains("protected from accidental deletion", Item(plan, Bob).Detail, StringComparison.Ordinal);
+        Assert.Contains("your own account", Item(plan, Josh).Detail, StringComparison.Ordinal);
         Assert.Equal(AdminBulkItemState.NoChange, Item(plan, FakeDirectory.StaffGroupId).State);
         Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
         Assert.Equal("CN=Ann Example,OU=Groups,DC=example,DC=test", _directory.Object(Ann).DistinguishedName);
-        Assert.Contains("CN=Ann Example,OU=Groups,DC=example,DC=test", Values(FakeDirectory.StaffGroupId, "member"));
+        Assert.Equal([$"move {Ann} to CN=Ann Example,OU=Groups,DC=example,DC=test by josh.lovelace"], _directory.LifecycleCalls);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7201 && record.Message.Contains("moved to OU=Groups", StringComparison.Ordinal));
     }
 
     [Fact]

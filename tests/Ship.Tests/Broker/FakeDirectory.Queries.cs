@@ -9,13 +9,10 @@ using Ship.Ldap.Filters;
 namespace Ship.Tests.Broker;
 
 // Queries and bulk actions: the filters the broker builds are parsed and run against the fake domain's objects (with
-// Active Directory's bitwise and in-chain matching rules), so a malformed or wrong filter fails the tests; moves change DNs.
+// Active Directory's bitwise and in-chain matching rules), so a malformed or wrong filter fails the tests.
 internal sealed partial class FakeDirectory : IQueryDirectory
 {
     public List<QuerySearch> QuerySearches { get; } = [];
-
-    /// <summary>When set, the next move returns this instead of being applied.</summary>
-    public AdminChangeOutcome? NextMoveOutcome { get; set; }
 
     /// <summary>Something for each kind of built-in query to find, for clicking through the Queries page.</summary>
     public void AddQuerySamples(DateTimeOffset now)
@@ -52,42 +49,6 @@ internal sealed partial class FakeDirectory : IQueryDirectory
         var filter = LdapFilterParser.Parse(search.LdapFilter);
         var matches = _objects.Where(item => Matches(item, filter)).ToList();
         return Task.FromResult(new AdminEntryPage([.. matches.Take(search.MaxEntries).Select(item => ToEntry(item, search.Attributes, int.MaxValue))], matches.Count > search.MaxEntries));
-    }
-
-    public Task<AdminChangeOutcome> BulkMoveAsync(DirectoryAccount admin, Guid target, string relativeName, string newParent, CancellationToken cancellationToken)
-    {
-        AdminCalls.Add($"move {target} to {newParent} by {admin.SamAccountName}");
-        if (NextMoveOutcome is { } forced)
-        {
-            NextMoveOutcome = null;
-            return Task.FromResult(forced);
-        }
-
-        if (_objects.FirstOrDefault(item => item.Id == target) is not { } found)
-        {
-            return Task.FromResult(AdminChangeOutcome.NotFound);
-        }
-
-        var moved = $"{relativeName},{newParent}";
-        if (_objects.Any(item => string.Equals(item.DistinguishedName, moved, StringComparison.OrdinalIgnoreCase)))
-        {
-            return Task.FromResult(AdminChangeOutcome.Conflict);
-        }
-
-        var old = found.DistinguishedName;
-        found.DistinguishedName = moved;
-        foreach (var values in _objects.SelectMany(item => item.Values.Values))
-        {
-            for (var i = 0; i < values.Count; i++)
-            {
-                if (string.Equals(values[i], old, StringComparison.OrdinalIgnoreCase))
-                {
-                    values[i] = moved;
-                }
-            }
-        }
-
-        return Task.FromResult(AdminChangeOutcome.Done);
     }
 
     private bool Matches(FakeObject item, LdapFilterNode filter) => filter switch
