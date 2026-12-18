@@ -98,6 +98,11 @@ public class AuthenticatorTests
     [InlineData("""{ "Authenticator": { "Enabled": [ true ] } }""")]
     [InlineData("""{ "Authenticator": { "Enabled": true, "SignIn": null } }""")]
     [InlineData("""{ "Authenticator": null }""")]
+    [InlineData("""{ "Authenticator": [ { "Enabled": true, "SignIn": "RequiredForEveryone" } ] }""")]
+    [InlineData("""{ "Authenticator": [ ] }""")]
+    [InlineData("""{ "Authenticator": "on" }""")]
+    [InlineData("""{ "Authenticator": 1 }""")]
+    [InlineData("""{ "Authenticator": { "0": { "Enabled": true } } }""")]
     public async Task An_Authenticator_section_written_with_values_that_arent_values_refuses_sign_in(string json)
     {
         var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: new Ship.Broker.Core.Settings.InMemoryPolicyFile(json));
