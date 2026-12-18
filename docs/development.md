@@ -127,7 +127,8 @@ classes, so a feature never builds its own settings page:
   such as "Send test email" are an `ISettingsAction` for the section; the host stores secrets through an `ISettingSecret`.
   Register them in the feature's `Add<Feature>`.
 - Settings sends back field errors by path (`Profiles[0].Name`) and refuses a save made from an older copy. Hand edits to
-  policy.json are validated the same way; one that fails keeps the last good settings. A section that can't be read at all
+  policy.json are validated the same way; one that fails keeps the last good settings, and Settings saves nothing
+  (`settings_file_pending`) until the file reads again, so it never writes over the edit. A section that can't be read at all
   is shown as an error with no values and can't be saved, only fixed by hand or reset to its defaults (`settings.reset`).
 - When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under

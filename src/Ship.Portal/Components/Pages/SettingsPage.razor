@@ -30,6 +30,20 @@
         break;
 
     case Gate.Allowed:
+        @if (View.Problem is { } problem)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.ErrorOutline">
+                <MudText Typo="Typo.subtitle1" HtmlTag="h2">policy.json has a change the broker couldn't read</MudText>
+                <MudText Class="mt-1">@problem</MudText>
+                <MudText Class="mt-2">
+                    The broker keeps using the last good settings (if it started with this file, features that need it refuse
+                    instead). Nothing can be saved here until it's fixed or undone in policy.json on the domain controller; the fix
+                    applies as soon as the file is saved.
+                </MudText>
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="mt-2" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="ReloadAsync">Check again</MudButton>
+            </MudAlert>
+        }
+
         <div class="ship-settings">
             <nav class="ship-settings-nav" aria-label="Settings sections">
                 <a href="/settings/general" class="ship-settings-link @(IsCurrent(GeneralKey) ? "active" : null)" aria-current="@(IsCurrent(GeneralKey) ? "page" : null)">
@@ -76,14 +90,6 @@
                         <MudText Class="mud-text-secondary mb-4">@description</MudText>
                     }
 
-                    @if (View.Problem is { } problem)
-                    {
-                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
-                            policy.json on the domain controller has a problem, so the broker still uses the last good settings: @problem
-                            Saving a section here replaces the file.
-                        </MudAlert>
-                    }
-
                     @if (details.Problem is { } sectionProblem)
                     {
                         <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.ErrorOutline">
@@ -94,7 +100,7 @@
                                 controller by hand (the fix applies as soon as the file is saved), or reset this section to its defaults.
                             </MudText>
                             <MudButton Variant="Variant.Outlined" Color="Color.Error" Class="mt-3" StartIcon="@Icons.Material.Outlined.RestartAlt"
-                                       OnClick="ResetAsync" Disabled="_saving">
+                                       OnClick="ResetAsync" Disabled="@(_saving || View.Problem is not null)">
                                 @(_saving ? "Resetting…" : "Reset this section to defaults")
                             </MudButton>
                         </MudAlert>
@@ -330,7 +336,7 @@
         _draftFor = $"{details.Key}:{details.Version}";
         _state.Secrets.Clear();
         _state.ServerErrors.Clear();
-        _state.Disabled = !HasRecentSignIn;
+        _state.Disabled = !HasRecentSignIn || View?.Problem is not null;
         _conflict = false;
         _panels = await PanelsAsync(details);
     }
@@ -461,6 +467,12 @@
                     {
                         await AskToSignInAgainAsync("Your changes here will be lost, so you can make them again after signing in.");
                     }
+                    else if (result.ErrorCode == SettingsErrorCodes.FilePending)
+                    {
+                        // policy.json was edited by hand meanwhile; show the banner with what the broker couldn't read.
+                        Snackbar.Add("Nothing was saved: policy.json has a change the broker couldn't read.", Severity.Error);
+                        await ReloadAsync();
+                    }
                     else if (!TryHandleSessionError(result.ErrorCode))
                     {
                         Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
@@ -520,6 +532,12 @@
                     else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
                     {
                         await AskToSignInAgainAsync("Nothing has been reset yet.");
+                    }
+                    else if (result.ErrorCode == SettingsErrorCodes.FilePending)
+                    {
+                        // policy.json was edited by hand meanwhile; show the banner with what the broker couldn't read.
+                        Snackbar.Add("Nothing was saved: policy.json has a change the broker couldn't read.", Severity.Error);
+                        await ReloadAsync();
                     }
                     else if (!TryHandleSessionError(result.ErrorCode))
                     {

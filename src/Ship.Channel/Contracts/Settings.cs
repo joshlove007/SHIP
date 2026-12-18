@@ -48,6 +48,12 @@ public static class SettingsErrorCodes
     /// there with values the admin never saw). Fix policy.json by hand, or reset the section.
     /// </summary>
     public const string Unreadable = "settings_unreadable";
+
+    /// <summary>
+    /// policy.json on the DC has a change the broker couldn't read (it runs on the last good copy). Nothing is saved until the
+    /// file is fixed or the change undone by hand, so Settings never writes over that edit.
+    /// </summary>
+    public const string FilePending = "settings_file_pending";
 }
 
 /// <summary>What a setting holds, which decides how the portal edits it.</summary>
@@ -114,7 +120,8 @@ public sealed record SettingsGetRequest(SessionRequest Session, string? Section 
 /// <param name="Details">The full description and values of the requested section, or of all of them.</param>
 /// <param name="Problem">
 /// Set when policy.json on the DC couldn't be used as it is (for example a hand edit with a mistake), so the broker kept the
-/// last good settings. Saving a section replaces the file.
+/// last good settings: the reader's message, naming the setting or line. Nothing can be saved until the file is fixed or
+/// the change undone by hand (<see cref="SettingsErrorCodes.FilePending"/>).
 /// </param>
 /// <param name="RecentSignInUntil">Until when this session may save changes without signing in again.</param>
 public sealed record SettingsOverview(

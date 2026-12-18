@@ -145,8 +145,9 @@ default, checks each value, and saves it here through the broker; changes apply 
 You can still edit the file by hand from an elevated editor (only SYSTEM and Administrators can change that folder; create
 the file if it doesn't exist yet). The broker notices when the file is saved and applies it within a second. If the new
 file can't be used (it isn't valid JSON, or a setting has the wrong type or breaks its rules), the broker keeps the last
-good settings, logs event 8003 with what's wrong, and Settings shows the problem too. Saving a section in Settings writes
-the whole file again (comments in it are not kept).
+good settings, logs event 8003 with what's wrong, and Settings shows it at the top of the page. Until you fix or undo that
+edit, Settings saves nothing, so it never writes over it. Saving a section in Settings writes the whole file again
+(comments in it are not kept).
 
 A section the broker can't read when the service starts (for example a misspelled setting, or a password typed into the
 file) shows in Settings as an error with the reason, and without its settings: it can't be saved there, because that would

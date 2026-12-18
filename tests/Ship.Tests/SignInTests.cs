@@ -35,7 +35,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
     /// <param name="factory">A pre-configured portal, for example one served by Kestrel for the dev harness.</param>
     public static async Task<PortalWithBroker> StartAsync(
         TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null, Action<IServiceCollection>? brokerServices = null,
-        PortalFactory? factory = null)
+        PortalFactory? factory = null, Ship.Broker.Core.Settings.IPolicyFile? policyFile = null)
     {
         factory ??= new PortalFactory
         {
@@ -46,7 +46,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         var (server, client) = WebSocketPair.Create();
         // Portal and broker share one clock, as they effectively do in real life.
         var time = portalTime ?? TimeProvider.System;
-        var handler = TestBroker.Create(directory, time, policy: policy, services: brokerServices);
+        var handler = TestBroker.Create(directory, time, policy: policy, services: brokerServices, policyFile: policyFile);
         var broker = new BrokerChannelClient(handler, new ReplayGuard(time), NullLogger<BrokerChannelClient>.Instance);
         var hubTask = hub.RunConnectionAsync(server, CancellationToken.None);
         var brokerTask = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, "test", "DC1", "example.test"), CancellationToken.None);

@@ -112,6 +112,20 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task A_hand_edit_the_broker_refused_is_shown_at_the_top_with_the_reader_message()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        await using var portal = await PortalWithBroker.StartAsync(policyFile: file);
+        using var browser = await SignInAsync(portal);
+        file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabld": false } }""");
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/Profile", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("policy.json has a change the broker couldn't read", page, StringComparison.Ordinal);
+        Assert.Contains("Profile:PhotoEnabld", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Sign_in_with_Microsoft_shows_what_the_app_registration_needs()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

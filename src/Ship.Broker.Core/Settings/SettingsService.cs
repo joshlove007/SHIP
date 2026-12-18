@@ -123,9 +123,9 @@ public sealed partial class SettingsService : IDisposable
         try
         {
             ReloadLocked();
-            if (Unreadable(request, admin, section) is { } unreadable)
+            if ((FilePending(request, admin, section) ?? Unreadable(request, admin, section)) is { } refused)
             {
-                return unreadable;
+                return refused;
             }
 
             var document = _document.Snapshot();
@@ -167,7 +167,7 @@ public sealed partial class SettingsService : IDisposable
             var updated = WriteSection(section, policy, stored as JsonObject);
             var changed = !JsonNode.DeepEquals(stored ?? new JsonObject(), updated);
             string? text = null;
-            if (changed || _document.Problem is not null)
+            if (changed)
             {
                 if (key is not null)
                 {
@@ -243,6 +243,11 @@ public sealed partial class SettingsService : IDisposable
         try
         {
             ReloadLocked();
+            if (FilePending(request, admin, section) is { } pending)
+            {
+                return pending;
+            }
+
             if (_document.IsUnreadable || Unusable(_document.Configuration) is not null)
             {
                 // The file as a whole is the problem; writing it from here would drop every other section.
@@ -426,6 +431,20 @@ public sealed partial class SettingsService : IDisposable
         }
 
         return problems;
+    }
+
+    // The file has a hand edit the broker refused: writing the file now would throw that edit away, so nothing is saved
+    // until it's fixed or undone by hand (the next reload then clears the problem).
+    private BrokerResponse? FilePending(BrokerRequest request, AdminSession admin, Section section)
+    {
+        if (_document.IsUnreadable || _document.Problem is not { } problem)
+        {
+            return null;
+        }
+
+        RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} has a change the broker couldn't read");
+        return BrokerResponse.Fail(request.Id, SettingsErrorCodes.FilePending,
+            $"{BrokerPolicy.FileName} has a change the broker couldn't read: {problem} Fix or undo it by hand, then try again.");
     }
 
     // A section that can't be read is never saved: the admin was shown no values, and saving would replace what's written.

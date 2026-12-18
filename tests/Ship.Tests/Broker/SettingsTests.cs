@@ -431,10 +431,37 @@ public class SettingsTests
         var overview = await GetAsync(session);
         Assert.Contains("isn't valid JSON", overview.Problem, StringComparison.Ordinal);
 
-        // Saving from Settings replaces the broken file with the last good settings plus the change.
+        // Saving or resetting from Settings would throw the broken edit away, so both wait until it's fixed by hand.
+        var broken = """{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": false, """;
+        var save = await UpdateAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Profile", (await SectionAsync(session, "Profile")).Version));
+        Assert.Equal(SettingsErrorCodes.FilePending, save.ErrorCode);
+        Assert.Contains("isn't valid JSON", save.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(SettingsErrorCodes.FilePending, reset.ErrorCode);
+        Assert.Equal(broken, _file.Read());
+
+        // Once the file reads again, saving works and keeps the fixed edit.
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": false } }""");
         await SaveAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
-        Assert.True(File(_file)["Registration"]!["Enabled"]!.GetValue<bool>());
+        Assert.False(File(_file)["Registration"]!["Enabled"]!.GetValue<bool>());
+        Assert.False(File(_file)["Profile"]!["PhotoEnabled"]!.GetValue<bool>());
         Assert.Null((await GetAsync(session)).Problem);
+    }
+
+    [Fact]
+    public async Task Undoing_a_broken_hand_edit_lets_Settings_save_again()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var good = _file.Read();
+
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Profle": {} }""");
+        var refused = await UpdateAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
+        _file.Edit(good);
+        var saved = await SaveAsync(session, "Profile", new Dictionary<string, object?> { ["PhotoEnabled"] = false });
+
+        Assert.Equal(SettingsErrorCodes.FilePending, refused.ErrorCode);
+        Assert.Contains("Profle", refused.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(saved.Saved);
     }
 
     [Theory]
