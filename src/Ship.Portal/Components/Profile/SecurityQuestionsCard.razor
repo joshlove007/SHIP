@@ -1,0 +1,218 @@
+@* My profile: the security questions recovery can ask. Answers are never shown again; saving replaces the whole set. *@
+@using System.Security.Claims
+@using Ship.Portal.Profile
+@inject QuestionsClient Questions
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+
+<MudPaper Class="pa-6 ship-card" Outlined="true" id="questions">
+    <div class="ship-card-header">
+        <MudText Typo="Typo.h6">Security questions</MudText>
+        @if (!_editing)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit"
+                       OnClick="StartEditing">@(Status.IsSet ? "Change" : "Set up")</MudButton>
+        }
+    </div>
+
+    @if (_editing && Status.Rules is { } rules)
+    {
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+        }
+
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            Choose @rules.QuestionsToSet questions only you know the answers to. You'll need to give the same answers if you ever forget your password, and they're never shown again.
+        </MudText>
+        <form @onsubmit="SaveAsync">
+            <MudStack Spacing="4">
+                @for (var index = 0; index < _drafts.Count; index++)
+                {
+                    var draft = _drafts[index];
+                    var number = index + 1;
+                    <MudStack Spacing="2">
+                        <MudSelect T="string" Value="draft.Choice" ValueChanged="@(value => draft.Choice = value)" Label="@($"Question {number}")"
+                                   Variant="Variant.Outlined" Disabled="_saving" AnchorOrigin="Origin.BottomCenter">
+                            @foreach (var question in Choices(draft))
+                            {
+                                <MudSelectItem T="string" Value="@question">@question</MudSelectItem>
+                            }
+                            @if (rules.AllowCustomQuestions)
+                            {
+                                <MudSelectItem T="string" Value="@CustomChoice">Write my own question</MudSelectItem>
+                            }
+                        </MudSelect>
+                        @if (draft.Choice == CustomChoice)
+                        {
+                            <MudTextField @bind-Value="draft.CustomQuestion" Label="Your question" Variant="Variant.Outlined" Immediate="true"
+                                          MaxLength="rules.MaximumQuestionLength" Disabled="_saving" />
+                        }
+                        <MudTextField @bind-Value="draft.Answer" Label="Answer" Variant="Variant.Outlined" Immediate="true" Disabled="_saving"
+                                      InputType="@(draft.Show ? InputType.Text : InputType.Password)" MaxLength="rules.MaximumAnswerLength"
+                                      HelperText="@($"At least {rules.MinimumAnswerLength} characters")"
+                                      Adornment="Adornment.End" AdornmentIcon="@(draft.Show ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                      AdornmentAriaLabel="Show or hide the answer" OnAdornmentClick="() => draft.Show = !draft.Show"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                    </MudStack>
+                }
+            </MudStack>
+            <div class="ship-form-actions">
+                <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_saving || !CanSave(rules))">
+                    @if (_saving)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                        <span>Saving…</span>
+                    }
+                    else
+                    {
+                        <span>Save questions</span>
+                    }
+                </MudButton>
+            </div>
+        </form>
+    }
+    else
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
+            <MudIcon Icon="@(Status.IsSet ? Icons.Material.Outlined.VerifiedUser : Icons.Material.Outlined.ErrorOutline)" Color="@(Status.IsSet ? Color.Success : Color.Warning)" />
+            <MudText><b>@(Status.IsSet ? "Set up" : "Not set up")</b></MudText>
+        </MudStack>
+
+        @if (Status.Questions.Count > 0)
+        {
+            <ul class="ship-question-list">
+                @foreach (var question in Status.Questions)
+                {
+                    <li>@question</li>
+                }
+            </ul>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Last saved @ShipText.Date(Status.SetAt, "a while ago"). Your answers are never shown.</MudText>
+        }
+        else
+        {
+            <MudText Class="mud-text-secondary">Set up security questions so you can reset your password yourself if you forget it.</MudText>
+        }
+
+        @if (Status.NeedsUpgrade)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mt-3">
+                These were saved by the old password portal. Save them again to protect your answers with SHIP's stronger format.
+            </MudAlert>
+        }
+    }
+</MudPaper>
+
+@code {
+    private const string CustomChoice = "\u0001custom";
+
+    [Parameter, EditorRequired]
+    public SecurityQuestionsStatus Status { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<SecurityQuestionsStatus> StatusChanged { get; set; }
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private List<Draft> _drafts = [];
+    private bool _editing;
+    private bool _saving;
+    private string? _error;
+
+    private sealed class Draft
+    {
+        public string? Choice { get; set; }
+
+        public string? CustomQuestion { get; set; }
+
+        public string? Answer { get; set; }
+
+        public bool Show { get; set; }
+
+        public string? Question => Choice == CustomChoice ? CustomQuestion?.Trim() : Choice;
+    }
+
+    // A question picked in one slot isn't offered in the others.
+    private IEnumerable<string> Choices(Draft draft) =>
+        (Status.Rules?.Pool ?? []).Where(question => question == draft.Choice || !_drafts.Any(other => other != draft && other.Choice == question));
+
+    private bool CanSave(SecurityQuestionsRules rules) =>
+        _drafts.All(draft => !string.IsNullOrWhiteSpace(draft.Question) && (draft.Answer?.Trim().Length ?? 0) >= rules.MinimumAnswerLength) &&
+        _drafts.Select(draft => draft.Question!.ToUpperInvariant()).Distinct().Count() == _drafts.Count;
+
+    private void StartEditing()
+    {
+        // Saving needs a recent sign-in; ask for it now rather than after the user typed everything.
+        if (Status.RecentSignInUntil is not { } until || until <= Time.GetUtcNow())
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+            return;
+        }
+
+        var rules = Status.Rules!;
+        var pool = rules.Pool;
+        _drafts = [.. Enumerable.Range(0, rules.QuestionsToSet).Select(index =>
+        {
+            var existing = index < Status.Questions.Count ? Status.Questions[index] : null;
+            var choice = existing is null ? null : pool.Contains(existing) ? existing : rules.AllowCustomQuestions ? CustomChoice : null;
+            return new Draft { Choice = choice, CustomQuestion = choice == CustomChoice ? existing : null };
+        })];
+        _error = null;
+        _editing = true;
+    }
+
+    private void CancelEditing()
+    {
+        _editing = false;
+        _drafts = [];
+        _error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || Status.Rules is not { } rules || !CanSave(rules))
+        {
+            return;
+        }
+
+        _saving = true;
+        _error = null;
+        try
+        {
+            var answers = _drafts.Select(draft => new SecurityAnswer(draft.Question!, draft.Answer!)).ToList();
+            var result = await Questions.SaveAsync(User, answers, CancellationToken.None);
+            if (result.Value is { } saved)
+            {
+                _editing = false;
+                _drafts = [];
+                await StatusChanged.InvokeAsync(saved);
+                Snackbar.Add("Your security questions were saved.", Severity.Success);
+                return;
+            }
+
+            switch (result.ErrorCode)
+            {
+                case BrokerErrorCodes.InvalidSession:
+                    ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                    return;
+                case QuestionsErrorCodes.ReauthenticationRequired:
+                    Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                    return;
+                default:
+                    _error = QuestionsClient.Explain(result);
+                    return;
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string SignInAgainUrl =>
+        $"{ShipAuthentication.SignInPath}?error={QuestionsErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString("/me#questions")}";
+}

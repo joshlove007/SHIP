@@ -8,7 +8,8 @@ namespace Ship.Tests.Hosting;
 /// Not a test: serves the whole portal against the fake directory on http://127.0.0.1:5400 (or $SHIP_DEV_PORT) for clicking through the UI.
 /// Run it with <c>dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing*" --xunit-info --explicit only</c>
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
-/// one-time codes are written to %TEMP%\ship-dev-mail.txt.
+/// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
+/// Forgot password with a code, the questions, or (for dana.admin, a protected account) both.
 /// </summary>
 public class DevHarness
 {
@@ -22,6 +23,22 @@ public class DevHarness
             ["Registration:CreateIn"] = "OU=Registered,DC=example,DC=test",
             ["Registration:UpnSuffix"] = "example.test",
             ["Recovery:Enabled"] = "true",
+            ["Recovery:EmailCode"] = "Optional",
+            ["Recovery:SecurityQuestions"] = "Optional",
+            ["Recovery:Profiles:0:Name"] = "Administrators",
+            ["Recovery:Profiles:0:Groups:0"] = "Domain Admins",
+            ["Recovery:Profiles:0:AllowProtectedAccounts"] = "true",
+            ["Recovery:Profiles:0:EmailCode"] = "Required",
+            ["Recovery:Profiles:0:SecurityQuestions"] = "Required",
+            ["SecurityQuestions:Enabled"] = "true",
+            ["SecurityQuestions:PromptAfterSignIn"] = "true",
+            ["SecurityQuestions:AllowCustomQuestions"] = "true",
+            ["SecurityQuestions:QuestionsToSet"] = "3",
+            ["SecurityQuestions:Questions:0"] = "What street did you grow up on?",
+            ["SecurityQuestions:Questions:1"] = "What was the name of your first pet?",
+            ["SecurityQuestions:Questions:2"] = "What was the name of your first school?",
+            ["SecurityQuestions:Questions:3"] = "In what city were you born?",
+            ["SecurityQuestions:Questions:4"] = "What was the make of your first car?",
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
@@ -32,6 +49,7 @@ public class DevHarness
         factory.UseKestrel();
         await using var portal = await PortalWithBroker.StartAsync(
             policy: policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FileMailer()), factory: factory);
+        portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 

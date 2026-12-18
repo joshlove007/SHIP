@@ -83,7 +83,7 @@
         BrokerErrorCodes.Throttled => "Too many attempts. Wait a few minutes and try again.",
         BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
         BrokerErrorCodes.InvalidSession => "Your session has ended. Please sign in again.",
-        AdminErrorCodes.ReauthenticationRequired => "For your security, sign in again to continue.",
+        AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired => "For your security, sign in again to continue.",
         "missing" => "Enter your username and password.",
         _ => "Something went wrong while signing you in. Try again.",
     };

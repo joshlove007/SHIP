@@ -6,6 +6,7 @@
 @using Ship.Portal.Profile
 @inject BrokerClient Broker
 @inject ProfileEditingClient Profiles
+@inject QuestionsClient Questions
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
@@ -135,8 +136,15 @@ else
             </MudPaper>
         </MudItem>
 
-        <MudItem xs="12">
-            <MudPaper Class="pa-6" Outlined="true">
+        @if (QuestionsStatus is { Enabled: true } questions)
+        {
+            <MudItem xs="12" md="6">
+                <SecurityQuestionsCard Status="questions" StatusChanged="status => QuestionsStatus = status" User="_user" />
+            </MudItem>
+        }
+
+        <MudItem xs="12" md="@(QuestionsStatus?.Enabled == true ? 6 : 12)">
+            <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
                 @if (Profile.Groups.Count == 0)
                 {
@@ -173,6 +181,10 @@ else
     // What the broker's policy lets this user edit; null when the broker can't say (for example an older broker).
     [PersistentState]
     public ProfileEditingOptions? EditOptions { get; set; }
+
+    // The user's security questions (never the answers); null when the broker can't say.
+    [PersistentState]
+    public SecurityQuestionsStatus? QuestionsStatus { get; set; }
 
     private string? _error;
     private ClaimsPrincipal _user = new();
@@ -263,6 +275,7 @@ else
         if (await LoadProfileAsync())
         {
             EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
+            QuestionsStatus = (await Questions.GetMineAsync(_user, CancellationToken.None)).Value;
         }
     }
 

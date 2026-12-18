@@ -1,6 +1,8 @@
 @page "/"
 @attribute [Authorize]
+@using Ship.Portal.Profile
 @inject AdminClient Admin
+@inject QuestionsClient Questions
 
 <PageTitle>SHIP</PageTitle>
 
@@ -8,6 +10,15 @@
     <MudText Typo="Typo.h4" HtmlTag="h1">@(View?.FirstName is { } name ? $"Hi {name}" : "Welcome")</MudText>
     <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">Keep your profile up to date and your password fresh.</MudText>
 </section>
+
+@if (View?.PromptQuestions == true && !_questionsPromptDismissed)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _questionsPromptDismissed = true"
+              Icon="@Icons.Material.Outlined.Quiz">
+        Set up your security questions so you can reset your password yourself if you ever forget it.
+        <MudLink Href="/me#questions" Class="ml-1">Set them up now</MudLink>
+    </MudAlert>
+}
 
 <MudGrid Spacing="3">
     @foreach (var feature in Features)
@@ -52,6 +63,8 @@
     [PersistentState]
     public HomeView? View { get; set; }
 
+    private bool _questionsPromptDismissed;
+
     private IEnumerable<Feature> Features
     {
         get
@@ -76,10 +89,12 @@
         var user = (await AuthenticationState).User;
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
-        View = new HomeView(firstName, isAdmin);
+        // The broker's policy can ask users without enough security answers to set them up; it's a nudge, not a gate.
+        var promptQuestions = (await Questions.GetMineAsync(user, CancellationToken.None)).Value?.PromptToSetUp == true;
+        View = new HomeView(firstName, isAdmin, promptQuestions);
     }
 
-    public sealed record HomeView(string? FirstName, bool IsAdmin);
+    public sealed record HomeView(string? FirstName, bool IsAdmin, bool PromptQuestions = false);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

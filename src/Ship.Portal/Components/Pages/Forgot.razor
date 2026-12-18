@@ -97,9 +97,12 @@
                     <MudStack Spacing="3">
                         @foreach (var question in _questions)
                         {
-                            <MudTextField T="string" Value="@_answers.GetValueOrDefault(question.Text)" ValueChanged="@(value => _answers[question.Text] = value ?? string.Empty)"
-                                          Label="@question.Text" Variant="Variant.Outlined" Immediate="true" MaxLength="500"
-                                          UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                            <div>
+                                <MudText Class="mb-2"><b>@question.Text</b></MudText>
+                                <MudTextField T="string" Value="@_answers.GetValueOrDefault(question.Text)" ValueChanged="@(value => _answers[question.Text] = value ?? string.Empty)"
+                                              Label="Answer" Variant="Variant.Outlined" Immediate="true" MaxLength="500"
+                                              UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = question.Text, ["autocomplete"] = "off", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                            </div>
                         }
                         <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || !AnswersComplete)">
                             @if (_busy)
