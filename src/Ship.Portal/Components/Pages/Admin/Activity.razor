@@ -270,7 +270,7 @@ else
             _target,
             Blank(_text?.Trim()));
         var url = ActivityEndpoints.Url(filter);
-        if (filter.Key == Filter.Key && PageNumber == 0)
+        if (!_invalidAddress && filter.Key == Filter.Key && PageNumber == 0)
         {
             // The same search again: read the log again for what happened since.
             await ReloadAsync();

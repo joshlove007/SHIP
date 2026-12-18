@@ -104,7 +104,8 @@ internal static class ActivityEndpoints
                 return true;
             }
 
-            if (!DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            // A sane range, so turning the day into a time (and the day after) never overflows.
+            if (!DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) || parsed.Year is < 1900 or > 9998)
             {
                 return false;
             }

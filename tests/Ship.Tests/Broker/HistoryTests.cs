@@ -215,6 +215,19 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Times_far_outside_the_log_are_refused_rather_than_overflowing()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var end = await SendAsync(AdminHistoryOperations.Activity, new AdminActivityRequest(session, To: DateTimeOffset.MinValue));
+        var start = await SendAsync(AdminHistoryOperations.Activity, new AdminActivityRequest(session, From: DateTimeOffset.MinValue, To: DateTimeOffset.MaxValue));
+
+        Assert.Equal(AdminHistoryErrorCodes.InvalidFilter, end.ErrorCode);
+        Assert.Equal(AdminHistoryErrorCodes.InvalidFilter, start.ErrorCode);
+        Assert.Empty(_log.Queries);
+    }
+
+    [Fact]
     public async Task Activity_is_refused_without_a_log_when_turned_off_or_when_the_log_cannot_be_read()
     {
         var session = await Broker.SignInAsync(_time);

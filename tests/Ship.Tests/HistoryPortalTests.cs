@@ -27,12 +27,14 @@ public class HistoryPortalTests
         var page = await browser.GetStringAsync(new Uri("/admin/activity?feature=signin&actor=josh", UriKind.Relative), ct);
         var nothing = await browser.GetStringAsync(new Uri("/admin/activity?outcome=failed", UriKind.Relative), ct);
         var invalid = await browser.GetStringAsync(new Uri("/admin/activity?feature=nope", UriKind.Relative), ct);
+        var farAway = await browser.GetStringAsync(new Uri("/admin/activity?to=9999-12-31", UriKind.Relative), ct);
 
         Assert.Contains("href=\"/admin/activity\"", page, StringComparison.Ordinal);
         Assert.Contains("Sign-in succeeded for josh.lovelace.", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/activity/export?feature=signin&amp;actor=josh\"", page, StringComparison.Ordinal);
         Assert.Contains("Nothing SHIP did matches these filters.", nothing, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", invalid, StringComparison.Ordinal);
+        Assert.Contains("This address has filters SHIP", farAway, StringComparison.Ordinal);
         Assert.Equal(2, log.Queries.Count);
     }
 

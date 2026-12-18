@@ -44,16 +44,18 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         ArgumentNullException.ThrowIfNull(policy);
         var now = timeProvider.GetUtcNow();
         var earliest = now.AddDays(-policy.ActivityDays);
+        var tooOld = $"SHIP looks back at most {policy.ActivityDays} days. Choose a later start.";
+        // Before any arithmetic on them: a time from the request may be anything DateTimeOffset holds.
+        if ((input.To is { } requestedEnd && requestedEnd < earliest) || (input.From is { } requestedStart && requestedStart < earliest))
+        {
+            return (null, tooOld);
+        }
+
         // Up to a minute ahead, so an event written as the request arrives (or by a DC whose clock is a little ahead) counts.
         var latest = now.AddMinutes(1);
         var to = input.To is { } end && end < latest ? end : latest;
         // An object's activity goes back as far as SHIP looks; a search of everything covers a week unless asked for more.
         var from = input.From ?? Later(to.AddDays(input.Target is null ? -AdminActivityRequest.DefaultDays : -policy.ActivityDays), earliest);
-        if (from < earliest)
-        {
-            return (null, $"SHIP looks back at most {policy.ActivityDays} days. Choose a later start.");
-        }
-
         if (from >= to)
         {
             return (null, "The start has to be before the end.");
