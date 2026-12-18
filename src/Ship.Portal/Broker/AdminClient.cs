@@ -31,14 +31,7 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
             return new BrokerResult<AdminCapabilities>(cached.Value, null, null);
         }
 
-        var result = await broker.CallAsync<AdminCapabilities>(AdminOperations.Capabilities, ShipClaims.ToSessionRequest(user), cancellationToken);
-        if (result.Value is { } value)
-        {
-            Prune(now);
-            _capabilities[key] = (now, value);
-        }
-
-        return result;
+        return await FetchAsync(user, key, cancellationToken);
     }
 
     /// <summary>
@@ -47,8 +40,15 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
     /// </summary>
     public async Task<(bool Allowed, string? ErrorCode)> AuthorizeChangeAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
     {
-        Forget(user);
-        var result = await GetCapabilitiesAsync(user, cancellationToken);
+        var key = user.FindFirstValue(ShipClaims.PortalSession);
+        if (user.Identity?.IsAuthenticated != true || string.IsNullOrEmpty(key))
+        {
+            return (false, BrokerErrorCodes.InvalidSession);
+        }
+
+        // Straight to the broker, never through the cache: forgetting first isn't enough, since a request running meanwhile
+        // could put an older answer back before this one reads it.
+        var result = await FetchAsync(user, key, cancellationToken);
         return result.Value switch
         {
             null => (false, result.ErrorCode),
@@ -90,6 +90,24 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
         broker.CallAsync<AdminUserDetails>(AdminOperations.ClearQuestions, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
     private static string Target(Guid id) => id.ToString("D");
+
+    // Asks the broker and remembers the answer (or forgets an old one when there's none).
+    private async Task<BrokerResult<AdminCapabilities>> FetchAsync(ClaimsPrincipal user, string key, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        var result = await broker.CallAsync<AdminCapabilities>(AdminOperations.Capabilities, ShipClaims.ToSessionRequest(user), cancellationToken);
+        if (result.Value is { } value)
+        {
+            Prune(now);
+            _capabilities[key] = (now, value);
+        }
+        else
+        {
+            _capabilities.TryRemove(key, out _);
+        }
+
+        return result;
+    }
 
     private void Prune(DateTimeOffset now)
     {

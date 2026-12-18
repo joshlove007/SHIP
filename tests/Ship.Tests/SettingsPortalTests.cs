@@ -246,6 +246,35 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task Authorizing_a_change_always_asks_the_broker_even_with_an_admin_answer_cached()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        var admin = services.GetRequiredService<AdminClient>();
+        Assert.True((await admin.GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+        Assert.True((await admin.AuthorizeChangeAsync(user, ct)).Allowed);
+
+        // Josh leaves the admin group; the cached answer still says admin, but a change is checked with the broker.
+        portal.Directory.GroupMembers[FakeDirectory.AdminGroup].Remove(FakeDirectory.Josh.Sid);
+        var checks = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            Interlocked.Increment(ref checks);
+            return Task.CompletedTask;
+        };
+
+        var (allowed, errorCode) = await admin.AuthorizeChangeAsync(user, ct);
+
+        Assert.False(allowed);
+        Assert.Equal(Ship.Channel.AdminErrorCodes.NotAdmin, errorCode);
+        Assert.Equal(1, checks);
+        Assert.False((await admin.GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+    }
+
+    [Fact]
     public async Task Sign_in_with_Microsoft_shows_what_the_app_registration_needs()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
