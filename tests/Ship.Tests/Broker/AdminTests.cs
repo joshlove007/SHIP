@@ -1,8 +1,10 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -19,7 +21,14 @@ public class AdminTests
     private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup, ["SecurityQuestions:Enabled"] = "true" };
     private IBrokerRequestHandler? _broker;
 
-    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs);
+    private readonly FakeAuthenticatorFiles _authenticators = new();
+    private readonly FixedAuthenticatorKey _authenticatorKey = new(4);
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs, services: services =>
+    {
+        services.AddSingleton<IAuthenticatorStore>(_authenticators);
+        services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
+    });
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
@@ -312,5 +321,43 @@ public class AdminTests
         Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
         Assert.True(_directory.Responses.ContainsKey(ann.Sid));
         Assert.DoesNotContain(_directory.ResponseWrites, write => write.EndsWith("as Broker", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Admins_see_whether_a_user_has_an_authenticator_and_can_reset_it_with_a_recent_sign_in()
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        var ann = FakeDirectory.Ann.Summary;
+        _authenticators.Files[ann.Sid] = "damaged, but still something to reset";
+        var admin = await SignInAsync();
+
+        var details = (await SendAsync(AdminOperations.GetUser, new AdminUserRequest(admin, ann.Sid))).PayloadAs<AdminUserDetails>()!;
+        Assert.True(details.AuthenticatorSet);
+
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var stale = await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, ann.Sid));
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.True(_authenticators.Files.ContainsKey(ann.Sid));
+
+        admin = await SignInAsync();
+        var reset = await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, ann.Sid));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.False(reset.PayloadAs<AdminUserDetails>()!.AuthenticatorSet);
+        Assert.Empty(_authenticators.Files);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7001 && record.Message.Contains("reset authenticator app", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Without_authenticator_apps_the_flag_is_left_out_and_resets_are_refused()
+    {
+        var admin = await SignInAsync();
+        var ann = FakeDirectory.Ann.Summary;
+
+        var details = (await SendAsync(AdminOperations.GetUser, new AdminUserRequest(admin, ann.Sid))).PayloadAs<AdminUserDetails>()!;
+        var reset = await SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, ann.Sid));
+
+        Assert.Null(details.AuthenticatorSet);
+        Assert.Equal(AuthenticatorErrorCodes.Disabled, reset.ErrorCode);
     }
 }

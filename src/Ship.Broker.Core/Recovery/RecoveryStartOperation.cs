@@ -24,6 +24,8 @@ public sealed partial class RecoveryStartOperation(
 
     public const string QuestionsOnlyMessage = "Answer your security questions to continue.";
 
+    public const string AuthenticatorOnlyMessage = "Enter a code from your authenticator app to continue.";
+
     public string Name => RecoveryOperations.Start;
 
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
@@ -76,8 +78,11 @@ public sealed partial class RecoveryStartOperation(
 
         await recovery.HoldUntilFloorAsync(started, cancellationToken);
         var codeOffered = recovery.CodeOffered;
+        var questionsOffered = recovery.QuestionsOffered;
+        var authenticatorOffered = recovery.AuthenticatorOffered;
+        var message = !codeOffered && questionsOffered ? QuestionsOnlyMessage : !codeOffered && authenticatorOffered ? AuthenticatorOnlyMessage : StartMessage;
         return BrokerResponse.Ok(request.Id, new RecoveryStartResult(
-            codeOffered ? StartMessage : QuestionsOnlyMessage, OneTimeCodeService.CodeLength, OneTimeCodeService.Lifetime, codeOffered, recovery.QuestionsOffered));
+            message, OneTimeCodeService.CodeLength, OneTimeCodeService.Lifetime, codeOffered, questionsOffered, authenticatorOffered));
     }
 
     [LoggerMessage(EventId = 6002, Level = LogLevel.Warning, Message = "No recovery code sent for '{Login}': {Reason}.")]

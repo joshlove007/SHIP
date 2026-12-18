@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -10,6 +11,7 @@ namespace Ship.Broker.Core.Recovery;
 public sealed partial class RecoveryCoordinator(
     IOptionsMonitor<RecoveryPolicy> policy,
     IOptionsMonitor<SecurityQuestionsPolicy> questionsPolicy,
+    IOptionsMonitor<AuthenticatorPolicy> authenticatorPolicy,
     IBrokerMailer mailer,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
@@ -43,6 +45,10 @@ public sealed partial class RecoveryCoordinator(
     public bool QuestionsOffered => questionsPolicy.CurrentValue.Enabled &&
         policy.CurrentValue.AllProfiles.Any(profile => profile.SecurityQuestions != RecoveryMethodUse.Off && profile.EmailCode != RecoveryMethodUse.Required);
 
+    /// <summary>Whether any profile takes a code from an authenticator app. Says nothing about any one account.</summary>
+    public bool AuthenticatorOffered => authenticatorPolicy.CurrentValue.Enabled &&
+        policy.CurrentValue.AllProfiles.Any(profile => profile.Authenticator != RecoveryMethodUse.Off);
+
     public long Now() => timeProvider.GetTimestamp();
 
     public DateTimeOffset UtcNow() => timeProvider.GetUtcNow();
@@ -68,10 +74,14 @@ public sealed partial class RecoveryCoordinator(
     public Task SendLockoutNoticeInBackground(BrokerMail mail, string account) =>
         mailer.IsConfigured ? Send(mail, account, MailKind.LockoutNotice) : Task.CompletedTask;
 
-    // Without mail some profiles still work, with security questions alone.
-    private bool WorksWithoutMail(RecoveryPolicy current) =>
-        questionsPolicy.CurrentValue.Enabled &&
-        current.AllProfiles.Any(profile => profile.Next(false, false, emailPossible: false, questionsPossible: true) != RecoveryStep.Impossible);
+    // Without mail some profiles still work, with security questions or an authenticator app.
+    private bool WorksWithoutMail(RecoveryPolicy current)
+    {
+        var questions = questionsPolicy.CurrentValue.Enabled;
+        var authenticator = authenticatorPolicy.CurrentValue.Enabled;
+        return (questions || authenticator) && current.AllProfiles.Any(profile =>
+            profile.Next(false, false, emailPossible: false, questionsPossible: questions, authenticatorPossible: authenticator) != RecoveryStep.Impossible);
+    }
 
     private Task Send(BrokerMail mail, string account, MailKind kind) =>
         Task.Run(async () =>

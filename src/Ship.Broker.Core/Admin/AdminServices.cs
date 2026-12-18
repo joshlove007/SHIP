@@ -20,6 +20,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
         services.AddSingleton<IBrokerOperation, AdminClearQuestionsOperation>();
+        services.AddSingleton<IBrokerOperation, AdminResetAuthenticatorOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
         return services;
     }

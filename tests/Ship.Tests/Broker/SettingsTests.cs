@@ -92,7 +92,7 @@ public class SettingsTests
 
         var overview = await GetAsync(session);
 
-        Assert.Equal(["Admin", "EntraSignIn", "Registration", "Recovery", "SecurityQuestions", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
+        Assert.Equal(["Admin", "EntraSignIn", "Registration", "Recovery", "SecurityQuestions", "Authenticator", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
         Assert.Equal(overview.Sections.Count, overview.Details.Count);
         Assert.Null(overview.Problem);
         Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);
@@ -273,7 +273,7 @@ public class SettingsTests
             ["Profiles"] = new object[] { new Dictionary<string, object?> { ["Name"] = "Admins", ["AllowProtectedAccounts"] = true, ["EmailCode"] = "Off" } },
         });
         Assert.Equal(
-            ["Profiles[0].EmailCode", "Profiles[0].SecurityQuestions", "Profiles[0].AllowProtectedAccounts"],
+            ["Profiles[0].EmailCode", "Profiles[0].SecurityQuestions", "Profiles[0].Authenticator", "Profiles[0].AllowProtectedAccounts"],
             methods.Errors.Select(error => error.Field));
 
         var saved = await SaveAsync(session, "Recovery", new Dictionary<string, object?>

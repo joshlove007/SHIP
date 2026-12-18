@@ -13,7 +13,17 @@ public sealed record PasswordSignInRequest(string Username, string Password, str
     public override string ToString() => $"{nameof(PasswordSignInRequest)} {{ Username = {Username} }}";
 }
 
-public sealed record SignInResult(string Ticket, DateTimeOffset ExpiresAt, AccountSummary Account);
+/// <summary>A finished sign-in (a session ticket), or one that still needs a code from an authenticator app.</summary>
+/// <param name="Ticket">Empty while <paramref name="SecondFactor"/> is set.</param>
+/// <param name="ExpiresAt">When the ticket expires, or the second step when <paramref name="SecondFactor"/> is set.</param>
+/// <param name="SecondFactor">Set when the sign-in isn't finished: the portal asks for a code (or a setup) and sends it with this challenge.</param>
+/// <param name="RecoveryCodes">After an authenticator was set up while signing in: its recovery codes, to show once.</param>
+public sealed record SignInResult(
+    string Ticket, DateTimeOffset ExpiresAt, AccountSummary Account, AuthenticatorChallenge? SecondFactor = null, IReadOnlyList<string>? RecoveryCodes = null)
+{
+    public override string ToString() =>
+        $"{nameof(SignInResult)} {{ Account = {Account.SamAccountName}, ExpiresAt = {ExpiresAt:O}, SecondFactor = {SecondFactor is not null}, RecoveryCodes = {RecoveryCodes?.Count} }}";
+}
 
 /// <summary>Proof of a signed-in user: the broker-issued ticket and the portal session it was issued for.</summary>
 public sealed record SessionRequest(string Ticket, string PortalSessionId)

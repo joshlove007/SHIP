@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Channel;
 
@@ -17,11 +18,18 @@ public class EntraSignInTests
     private readonly FakeEntra _entra = new();
     private readonly FakeLogCollector _logs = new();
     private readonly Dictionary<string, string?> _policy = FakeEntra.Policy();
+    private readonly FakeAuthenticatorFiles _authenticators = new();
+    private readonly FixedAuthenticatorKey _authenticatorKey = new(3);
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(
         _directory, _time, policy: _policy, logs: _logs,
-        services: services => services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, _time, NullLogger<EntraMetadata>.Instance)));
+        services: services =>
+        {
+            services.AddSingleton<IEntraMetadata>(new EntraMetadata(_entra, _time, NullLogger<EntraMetadata>.Instance));
+            services.AddSingleton<IAuthenticatorStore>(_authenticators);
+            services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
+        });
 
     private Dictionary<string, object> Claims() => FakeEntra.Claims(_time.GetUtcNow());
 
@@ -356,6 +364,29 @@ public class EntraSignInTests
         var claims = Claims();
         claims["amr"] = new[] { "pwd", "mfa" };
         Assert.True((await SignInAsync(claims)).Success);
+    }
+
+    [Theory]
+    [InlineData("true", true, false)]
+    [InlineData("true", false, true)]
+    [InlineData("false", true, true)]
+    public async Task An_authenticator_code_is_asked_for_unless_microsoft_already_asked_for_a_second_factor_and_that_is_trusted(string trust, bool mfa, bool challenged)
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        _policy["Authenticator:TrustEntraMfa"] = trust;
+        var josh = FakeDirectory.Josh.Sid;
+        _authenticators.Files[josh] = ShipOtpFormat.Write(
+            new AuthenticatorRecord(Authenticators.NewSecret(), _time.GetUtcNow(), [], OtpFormat.Ship), josh, _authenticatorKey.Value.Span);
+        var claims = Claims();
+        if (mfa)
+        {
+            claims["amr"] = new[] { "pwd", "mfa" };
+        }
+
+        var result = (await SignInAsync(claims)).PayloadAs<SignInResult>()!;
+
+        Assert.Equal(challenged, result.SecondFactor is not null);
+        Assert.Equal(challenged, result.Ticket.Length == 0);
     }
 
     [Fact]

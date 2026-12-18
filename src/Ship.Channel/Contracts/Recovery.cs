@@ -23,6 +23,12 @@ public static class RecoveryOperations
 
     /// <summary><see cref="RecoveryAnswerRequest"/> → <see cref="RecoveryVerifyResult"/>.</summary>
     public const string Answer = "recovery.answer";
+
+    /// <summary>
+    /// <see cref="RecoveryAuthenticatorRequest"/> → <see cref="RecoveryVerifyResult"/>: a code from the account's
+    /// authenticator app (or one of its recovery codes). Every failure looks the same, whatever the account.
+    /// </summary>
+    public const string Authenticator = "recovery.authenticator";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to password recovery. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -48,6 +54,12 @@ public static class RecoveryErrorCodes
     /// proved control of the recovery email.
     /// </summary>
     public const string MethodUnavailable = "recovery_method_unavailable";
+
+    /// <summary>
+    /// The authenticator code is wrong or was already used, the account has no authenticator here, or codes are paused
+    /// after too many wrong ones. Deliberately one code.
+    /// </summary>
+    public const string InvalidAuthenticatorCode = "recovery_invalid_authenticator_code";
 }
 
 /// <summary>Asks the broker to email a code. The portal session id ties the later reset token to one browser session.</summary>
@@ -59,9 +71,11 @@ public sealed record RecoveryStartRequest(string Username, string PortalSessionI
 /// <summary>
 /// The same for every username, so it can't be used to find out which accounts exist or have a recovery email.
 /// <paramref name="CodeOffered"/> and <paramref name="QuestionsOffered"/> describe the broker's policy as a whole (does any
-/// recovery profile use email codes, can any start with security questions), never the account.
+/// recovery profile use email codes, can any start with security questions), never the account. So does
+/// <paramref name="AuthenticatorOffered"/> (does any profile take a code from an authenticator app).
 /// </summary>
-public sealed record RecoveryStartResult(string Message, int CodeLength, TimeSpan CodeLifetime, bool CodeOffered = true, bool QuestionsOffered = false);
+public sealed record RecoveryStartResult(
+    string Message, int CodeLength, TimeSpan CodeLifetime, bool CodeOffered = true, bool QuestionsOffered = false, bool AuthenticatorOffered = false);
 
 public sealed record RecoveryVerifyRequest(string Username, string Code, string PortalSessionId)
 {
@@ -71,7 +85,8 @@ public sealed record RecoveryVerifyRequest(string Username, string Code, string 
 /// <summary>
 /// The answer to a correct code or correct security answers. When the account's recovery profile is satisfied,
 /// <see cref="ResetToken"/> is a short-lived, single-use token that allows one password reset. Otherwise it is null and
-/// the next step is named: <see cref="Questions"/> to answer, or <see cref="CodeNeeded"/> for the emailed code. The account
+/// the next step is named: <see cref="Questions"/> to answer, <see cref="CodeNeeded"/> for the emailed code, or
+/// <see cref="AuthenticatorNeeded"/> for a code from the authenticator app. The account
 /// names are returned so the portal can check the new password against them; the caller already proved something only
 /// the account's owner should have.
 /// </summary>
@@ -82,10 +97,11 @@ public sealed record RecoveryVerifyResult(
     string SamAccountName,
     string DisplayName,
     IReadOnlyList<RecoveryQuestion>? Questions = null,
-    bool CodeNeeded = false)
+    bool CodeNeeded = false,
+    bool AuthenticatorNeeded = false)
 {
     public override string ToString() =>
-        $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O}, Complete = {ResetToken is not null}, CodeNeeded = {CodeNeeded} }}";
+        $"{nameof(RecoveryVerifyResult)} {{ SamAccountName = {SamAccountName}, ExpiresAt = {ExpiresAt:O}, Complete = {ResetToken is not null}, CodeNeeded = {CodeNeeded}, AuthenticatorNeeded = {AuthenticatorNeeded} }}";
 }
 
 /// <summary>A security question to answer. Its text is also its identifier in <see cref="RecoveryAnswer"/>.</summary>
@@ -111,6 +127,12 @@ public sealed record RecoveryAnswer(string Question, string Answer)
 public sealed record RecoveryAnswerRequest(string Username, string PortalSessionId, IReadOnlyList<RecoveryAnswer> Answers)
 {
     public override string ToString() => $"{nameof(RecoveryAnswerRequest)} {{ Username = {Username}, Answers = {Answers?.Count} }}";
+}
+
+/// <summary>Payload of <see cref="RecoveryOperations.Authenticator"/>.</summary>
+public sealed record RecoveryAuthenticatorRequest(string Username, string PortalSessionId, string Code)
+{
+    public override string ToString() => $"{nameof(RecoveryAuthenticatorRequest)} {{ Username = {Username} }}";
 }
 
 public sealed record RecoveryResetRequest(string ResetToken, string PortalSessionId, string NewPassword)

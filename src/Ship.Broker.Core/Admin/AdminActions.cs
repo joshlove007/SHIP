@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -9,7 +10,8 @@ namespace Ship.Broker.Core.Admin;
 /// The shared path of every change: admin check, target lookup (as the admin), the protected-account and recent sign-in
 /// rules, the change itself, and one audit event for the outcome.
 /// </summary>
-public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, ILogger<AdminActions> logger)
+public sealed partial class AdminActions(
+    AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, Authenticators authenticators, ILogger<AdminActions> logger)
 {
     public delegate (string Code, string Message, string Reason)? Check(AdminSession admin, AdminUserDetails user);
 
@@ -109,9 +111,9 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
     }
 
     /// <summary>
-    /// Reads the target as the admin, marking accounts SHIP never changes and, when security questions are on, whether the
-    /// user has answers stored. That one flag is read with the broker's rights, since the answers' attribute is usually
-    /// confidential; the answers themselves never leave the broker.
+    /// Reads the target as the admin, marking accounts SHIP never changes and, when security questions or authenticator apps
+    /// are on, whether the user has answers or an authenticator stored. Those flags are read with the broker's rights, since
+    /// the attributes are usually confidential; the answers and secrets themselves never leave the broker.
     /// </summary>
     public async Task<AdminUserDetails?> ReadUserAsync(AdminSession admin, AdminTarget target, CancellationToken cancellationToken)
     {
@@ -124,6 +126,20 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         }
 
         user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
+        if (authenticators.Policy.Enabled)
+        {
+            try
+            {
+                user = user with { AuthenticatorSet = (await authenticators.ReadAsync(ToAccount(user), cancellationToken)).IsSet };
+            }
+#pragma warning disable CA1031 // The flag is a nicety; the details page must still load if the store can't be read.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                LogAuthenticatorUnreadable(logger, ex, user.Summary.SamAccountName);
+            }
+        }
+
         if (!questions.Policy.Enabled)
         {
             return user;
@@ -162,6 +178,9 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
 
     [LoggerMessage(EventId = 6112, Level = LogLevel.Error, Message = "Couldn't read whether {Account} has security answers stored.")]
     private static partial void LogQuestionsUnreadable(ILogger logger, Exception exception, string account);
+
+    [LoggerMessage(EventId = 1220, Level = LogLevel.Error, Message = "Couldn't read whether {Account} has an authenticator app set up.")]
+    private static partial void LogAuthenticatorUnreadable(ILogger logger, Exception exception, string account);
 
     [LoggerMessage(EventId = 7004, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} for {Target} only partly applied: the password was reset, the rest wasn't.")]
     private static partial void LogPartial(ILogger logger, string admin, string action, string target);

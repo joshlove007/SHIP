@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.People;
@@ -26,6 +27,7 @@ internal static class BrokerServices
         services.AddSingleton<IEntraDirectory>(Instance);
         services.AddSingleton<IRegistrationDirectory>(Instance);
         services.AddSingleton<IQuestionsDirectory>(Instance);
+        services.AddSingleton<IAuthenticatorDirectory>(Instance);
         services.AddSingleton<IRecoveryDirectory>(Instance);
         services.AddSingleton<IProfileDirectory>(Instance);
         services.AddSingleton<IAdminDirectory>(Instance);
@@ -37,14 +39,16 @@ internal static class BrokerServices
     }
 
     /// <summary>
-    /// Security answers' secrets on this DC: the answer pepper, and the encrypted answer files for
-    /// <see cref="ResponseStorage.BrokerFiles"/>. Registered before the broker core, which only adds an in-memory pepper
-    /// when the host has none.
+    /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, and
+    /// the authenticator key and encrypted authenticator files for <see cref="AuthenticatorStorage.BrokerFiles"/>. Registered
+    /// before the broker core, which only adds in-memory keys when the host has none.
     /// </summary>
     public static IServiceCollection AddBrokerSecrets(this IServiceCollection services)
     {
         services.AddSingleton<IAnswerPepper, AnswerPepperFile>();
         services.AddSingleton<IResponseStore, BrokerResponseFiles>();
+        services.AddSingleton<IAuthenticatorKey, AuthenticatorKeyFile>();
+        services.AddSingleton<IAuthenticatorStore, BrokerAuthenticatorFiles>();
         return services;
     }
 

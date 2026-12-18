@@ -12,6 +12,9 @@ public enum RecoveryStep
     /// <summary>Answer security questions.</summary>
     Questions,
 
-    /// <summary>The profile asks for a method this account can't use (no recovery email, no answers set up).</summary>
+    /// <summary>Enter a code from the authenticator app (or a recovery code).</summary>
+    Authenticator,
+
+    /// <summary>The profile asks for a method this account can't use (no recovery email, no answers or authenticator set up).</summary>
     Impossible,
 }

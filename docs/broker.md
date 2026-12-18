@@ -223,6 +223,12 @@ Here is a complete example with every section. Copy the parts you need:
     "Storage": "DirectoryAttribute",
     "Attribute": "pwmResponseSet"
   },
+  "Authenticator": {
+    "Enabled": true,
+    "SignIn": "RequiredForAdmins",
+    "EnrollmentDeadline": "2027-03-31",
+    "Storage": "BrokerFiles"
+  },
   "Mail": {
     "Host": "mail.example.com",
     "Port": 587,

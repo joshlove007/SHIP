@@ -106,13 +106,7 @@ public sealed partial class RecoveryResetOperation(
                 }
             }
 
-            var how = (proven.Email, proven.Questions) switch
-            {
-                (true, true) => "using a code sent to this address and the account's security questions",
-                (true, false) => "using a code sent to this address",
-                (false, true) => "using the account's security questions",
-                _ => "through password recovery",
-            };
+            var how = HowProven(proven);
             LogPasswordReset(logger, name, how, profile.Name, unlocked ? " Any lockout was cleared." : string.Empty);
             if (profile.NotifyOnReset && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
             {
@@ -128,6 +122,23 @@ public sealed partial class RecoveryResetOperation(
                 tokens.Release(grant);
             }
         }
+    }
+
+    /// <summary>"using a code sent to this address and the account's security questions", for the log and the notice.</summary>
+    internal static string HowProven(RecoveryProgress.State proven)
+    {
+        var parts = new[]
+        {
+            proven.Email ? "a code sent to this address" : null,
+            proven.Questions ? "the account's security questions" : null,
+            proven.Authenticator ? "a code from the account's authenticator app" : null,
+        }.OfType<string>().ToList();
+        return parts.Count switch
+        {
+            0 => "through password recovery",
+            1 => "using " + parts[0],
+            _ => "using " + string.Join(", ", parts[..^1]) + " and " + parts[^1],
+        };
     }
 
     [LoggerMessage(EventId = 6006, Level = LogLevel.Information, Message = "Password of {Account} reset through recovery {How} (recovery profile '{Profile}').{Unlocked}")]
