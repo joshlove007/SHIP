@@ -180,6 +180,26 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
       and by AdminLifecycle:MaxBulkMove
 
+## Known issues (from review)
+
+Found in the last local reviews of PR #21 and left for later (none locks out a single admin, shows a secret or loses data
+in a one-admin homelab). Races between two writers at the same moment are left to the broker-wide directory-write lock on
+feature/beta-prep.
+
+- [ ] Putting back a removal runs as the admin: if their right to change the group's members also came through the
+      membership just removed (a delegation to the admin group itself), the put-back fails and says so. Refusing such
+      removals up front would need the group's permissions read first
+- [ ] Removing a user from a group can take away their only allow of "Change password" while they must change it at
+      next sign-in; adds are checked for this, removals aren't
+- [ ] Adding a must-change user whose permissions SHIP can't read before the add isn't watched (only users known to be
+      able to change it are), so an add that denies it goes unnoticed
+- [ ] A rename dialog opened before someone cleared a name (say the last name) doesn't notice the clear and writes its
+      value; only set values that differ count as changed, since unset ones may show a stand-in
+- [ ] A membership change that is partly done (some members added, others taken out again, or a partial strict removal)
+      reports the group as not done, so the group page doesn't reload the members that did change
+- [ ] A group whose member attribute the admin can't read (no policy hiding it, nothing truncated) looks empty, so a
+      removal from it reports done without sending anything; it should count as unconfirmed and remove strictly one by one
+
 ## Follow-ups
 
 - [ ] architecture.md says anonymous flows run as a SHIP-SelfService gMSA; broker.md says LocalSystem. Reconcile

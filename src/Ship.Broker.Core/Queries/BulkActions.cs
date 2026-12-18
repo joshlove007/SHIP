@@ -220,9 +220,11 @@ internal sealed partial class BulkActions(
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.SelfAction);
                 }
 
-                if (outcome == AdminChangeOutcome.Done && watch is not null && await watch.StrandedAsync() is { Count: > 0 })
+                // Taken out again only when this add made them a member: the preview found them outside the group, or their
+                // permissions now certainly deny the change they could make before.
+                if (outcome == AdminChangeOutcome.Done && watch is not null &&
+                    (await watch.StrandedAsync()).Any(item => item.Denied || evaluation.MemberConfirmed))
                 {
-                    // Taken out again, strictly: they could change their password before, so this add is what made them a member.
                     var undo = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
                         [new AdminModification("member", [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)], [])], permissive: false, CancellationToken.None);
                     var why = undo == AdminChangeOutcome.Done
@@ -479,7 +481,7 @@ internal sealed partial class BulkActions(
         {
             (true, true) => result(AdminBulkItemState.NoChange, "It's already a member.", null),
             (false, false) => result(AdminBulkItemState.NoChange, "It isn't a direct member.", null),
-            (true, false) => result(AdminBulkItemState.Change, $"Will be added to {group.Details.Summary.Name}.", null),
+            (true, false) => result(AdminBulkItemState.Change, $"Will be added to {group.Details.Summary.Name}.", null) with { MemberConfirmed = true },
             _ => result(AdminBulkItemState.Change, $"Will be removed from {group.Details.Summary.Name}.", null) with { MemberConfirmed = true },
         };
     }

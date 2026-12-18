@@ -186,6 +186,31 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task An_add_only_takes_out_again_users_it_made_members()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        var ann = FakeDirectory.Ann.Summary.Id;
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(ann).Values["pwdLastSet"] = ["0"];
+        var session = await SignInAsync();
+        // After the add SHIP can't tell whether either may change their password; Ann was in Staff already.
+        _directory.BeforeNextModify = () =>
+        {
+            _directory.PermissionsUnreadable.Add(carl);
+            _directory.PermissionsUnreadable.Add(ann);
+        };
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl), Id(ann)], true));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, outcome.ErrorCode);
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", members);
+        Assert.Contains(FakeDirectory.Ann.DistinguishedName, members);
+    }
+
+    [Fact]
     public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();

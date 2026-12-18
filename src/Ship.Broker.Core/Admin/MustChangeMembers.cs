@@ -48,15 +48,20 @@ public sealed class MustChangeMembers(IAdminAccountDirectory accounts, AdminObje
     /// <summary>The users being watched, with their locks held until disposed.</summary>
     public sealed class Watch(IAdminAccountDirectory accounts, DirectoryAccount admin, List<IDisposable> held, List<AdminObjectState> watched) : IDisposable
     {
-        /// <summary>The watched users who may no longer change their password (or SHIP can't tell). Finishes even if the portal goes away.</summary>
-        public async Task<IReadOnlyList<AdminObjectState>> StrandedAsync()
+        /// <summary>
+        /// The watched users who may no longer change their password, with whether that's certain (Denied) or SHIP can't tell.
+        /// They stop being watched, so a later add doesn't blame its group for what this one did. Finishes even if the portal
+        /// goes away.
+        /// </summary>
+        public async Task<IReadOnlyList<(AdminObjectState User, bool Denied)>> StrandedAsync()
         {
-            var stranded = new List<AdminObjectState>();
-            foreach (var member in watched)
+            var stranded = new List<(AdminObjectState, bool)>();
+            foreach (var member in watched.ToList())
             {
-                if (await PasswordChangeAllowed.MayChangeAsync(accounts, admin, member.Id, CancellationToken.None) != true)
+                if (await PasswordChangeAllowed.MayChangeAsync(accounts, admin, member.Id, CancellationToken.None) is not true and var may)
                 {
-                    stranded.Add(member);
+                    stranded.Add((member, may == false));
+                    watched.Remove(member);
                 }
             }
 

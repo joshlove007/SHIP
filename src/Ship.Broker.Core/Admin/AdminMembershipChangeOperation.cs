@@ -115,9 +115,9 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
                     kept == AdminConsoleAccess.Kept.PutBack ? "it would have removed the admin from the admin group, so it was put back" : "it removed the admin from the admin group and couldn't be put back");
                 outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
             }
-            else if (outcome == AdminChangeOutcome.Done && watch is not null && await watch.StrandedAsync() is { Count: > 0 } stranded)
+            else if (outcome == AdminChangeOutcome.Done && watch is not null && TakeOut(group, await watch.StrandedAsync()) is { Count: > 0 } stranded)
             {
-                // Taken out again, strictly: they could change their password before, so this add is what made them members.
+                // Taken out again, strictly: they weren't members before this add.
                 var undo = await objects.Directory.ModifyAsync(admin.Account, group.Id,
                     [new AdminModification("member", [.. stranded.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName))], [])], permissive: false, CancellationToken.None);
                 var who = string.Join(", ", stranded.Select(member => member.Details.Summary.Name));
@@ -141,6 +141,21 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         }
 
         return BrokerResponse.Ok(request.Id, new AdminMembershipChangeResult(outcomes));
+    }
+
+    /// <summary>
+    /// Of the users an add left unable to change their password, the ones to take out of the group again: never one the
+    /// group's member list showed before the add (the add didn't make them a member), and when SHIP only can't tell whether
+    /// they may change it, only one the full list showed wasn't there.
+    /// </summary>
+    private List<AdminObjectState> TakeOut(AdminObjectState group, IReadOnlyList<(AdminObjectState User, bool Denied)> stranded)
+    {
+        var complete = !group.Entry.IsTruncated("member") && !objects.Rules.NeverRead.Contains("member");
+        var listed = group.Entry.Texts("member").Select(AdminObjectText.ParseLink).ToList();
+        return [.. stranded
+            .Where(item => !listed.Any(link => link.Id == item.User.Id || AdminDirectoryText.SameDn(link.DistinguishedName, item.User.Entry.DistinguishedName)) &&
+                           (item.Denied || complete))
+            .Select(item => item.User)];
     }
 
     /// <summary>
