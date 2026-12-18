@@ -133,6 +133,28 @@ public class QueriesPortalTests
     }
 
     [Fact]
+    public void A_builder_link_asked_for_again_is_renewed_and_one_never_asked_for_again_expires()
+    {
+        // The results page asks for the link each time Export is clicked, so a query run again an hour later still downloads.
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-18T12:00:00Z", CultureInfo.InvariantCulture));
+        var links = new QueryExportLinks(time);
+        var josh = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, FakeDirectory.Josh.Sid)], "test"));
+        QuerySpec Spec(string sam) => QuerySpec.Builder(new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+            [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, sam)])]));
+        static string Token(string url) => url[(url.IndexOf("link=", StringComparison.Ordinal) + "link=".Length)..];
+
+        var renewed = links.UrlFor(josh, Spec("ann.example"));
+        var once = links.UrlFor(josh, Spec("bob.locked"));
+        time.Advance(QueryExportLinks.Lifetime - TimeSpan.FromMinutes(1));
+        Assert.Equal(renewed, links.UrlFor(josh, Spec("ann.example")));
+        time.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.NotNull(links.Find(josh, Token(renewed)));
+        Assert.Null(links.Find(josh, Token(once)));
+    }
+
+    [Fact]
     public async Task A_large_export_is_written_from_the_brokers_parts_as_they_arrive()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,

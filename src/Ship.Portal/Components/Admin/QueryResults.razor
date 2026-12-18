@@ -24,8 +24,16 @@
                 @(_selection.Count == 0 ? "Change selected" : $"Change {_selection.Count} selected")
             </MudButton>
         }
-        <MudButton Href="@_exportUrl" Disabled="@(_exportUrl is null)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
-                   UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        @if (Spec.Custom is null)
+        {
+            <MudButton Href="@QueryEndpoints.ExportUrl(Spec)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                       UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        }
+        else
+        {
+            @* A builder query's link is a token that expires, so it's made (or renewed) when the admin asks for the file. *@
+            <MudButton OnClick="ExportCustomAsync" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download">Export CSV</MudButton>
+        }
     </div>
 </div>
 
@@ -129,8 +137,6 @@
     public string? ResultsKey { get; set; }
 
     private QuerySelection _selection = new(0);
-    private string? _exportUrl;
-    private string? _exportKey;
     private bool _loading;
     private bool _selectingAll;
     private bool _bulkOpen;
@@ -159,12 +165,6 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_exportKey != Spec.Key)
-        {
-            _exportKey = Spec.Key;
-            _exportUrl = ExportLinks.UrlFor(await GetUserAsync(), Spec);
-        }
-
         var selectionVersion = _selection.Version;
         if (Results is not null && ResultsKey == Key)
         {
@@ -343,6 +343,17 @@
         finally
         {
             _bulkOpen = false;
+        }
+    }
+
+    private async Task ExportCustomAsync()
+    {
+        var spec = Spec;
+        var url = ExportLinks.UrlFor(await GetUserAsync(), spec);
+        if (spec.Key == Spec.Key)
+        {
+            // The answer is a download, so the page stays where it is.
+            Navigation.NavigateTo(url, forceLoad: true);
         }
     }
 
