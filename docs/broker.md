@@ -91,8 +91,22 @@ Here is a complete example with every section. Copy the parts you need:
   "Recovery": {
     "Enabled": true,
     "AllowedOus": [ "OU=People,DC=example,DC=com" ],
+    "EmailCode": "Required",
+    "SecurityQuestions": "Optional",
     "UnlockOnReset": true,
-    "NotifyOnReset": true
+    "NotifyOnReset": true,
+    "Profiles": [
+      { "Name": "Administrators", "Groups": [ "Domain Admins" ], "AllowProtectedAccounts": true,
+        "EmailCode": "Required", "SecurityQuestions": "Required", "CorrectAnswersRequired": 2 }
+    ]
+  },
+  "SecurityQuestions": {
+    "Enabled": true,
+    "Questions": [ "What street did you grow up on?", "What was the name of your first pet?", "In what city were you born?" ],
+    "QuestionsToSet": 3,
+    "QuestionsToAsk": 2,
+    "Storage": "DirectoryAttribute",
+    "Attribute": "pwmResponseSet"
   },
   "Mail": {
     "Host": "mail.example.com",
@@ -134,15 +148,45 @@ Here is a complete example with every section. Copy the parts you need:
 
 ### Recovery: forgotten passwords
 
-Users enter their username, the broker emails an 8-digit code to the account's recovery email (the `otherMailbox`
-attribute), and after entering it they choose a new password.
+Users enter their username, prove who they are, and choose a new password. How they prove it is decided by **recovery
+profiles**: a code the broker emails to the account's recovery email (the `otherMailbox` attribute), [security
+questions](#securityquestions-security-questions), or both. Out of the box there are no profiles and everyone uses the
+settings at the top of the section: an emailed code, never for protected accounts. That's how recovery has always worked.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Enabled` | `false` | Turns password recovery on. It also needs [mail](#mail-sending-codes-and-notices) |
-| `AllowedOus` | `[]` (the whole domain) | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included |
+| `Enabled` | `false` | Turns password recovery on. Email codes also need [mail](#mail-sending-codes-and-notices) |
+| `AllowedOus` | `[]` (the whole domain) | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Applies to every profile |
+| `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
+| `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
+| `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones. With no required method at least one is always needed |
+| `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
-| `NotifyOnReset` | `true` | Emails the recovery address after a reset, so the owner notices a reset they didn't make |
+| `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
+
+Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `SecurityQuestions`,
+`MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
+
+| Profile setting | Default | Meaning |
+|---|---|---|
+| `Groups` | `[]` | Groups (sAMAccountName or distinguished name) whose members use the profile; nested membership counts |
+| `Ous` | `[]` | OUs whose users use the profile, sub-OUs included. When both are set, an account has to match both |
+| `AllowProtectedAccounts` | `false` | Lets protected accounts that match the profile's groups or OUs recover with it |
+
+A profile with neither groups nor OUs matches everyone. For example, to let kids recover with questions only and admins
+with a code **and** their answers:
+
+```json
+"Recovery": {
+  "Enabled": true,
+  "Profiles": [
+    { "Name": "Administrators", "Groups": [ "Domain Admins" ], "AllowProtectedAccounts": true,
+      "EmailCode": "Required", "SecurityQuestions": "Required", "CorrectAnswersRequired": 2, "UnlockOnReset": true },
+    { "Name": "Kids", "Ous": [ "OU=Kids,OU=People,DC=example,DC=com" ], "EmailCode": "Off", "SecurityQuestions": "Required" }
+  ]
+}
+```
 
 Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with PowerShell:
 
@@ -150,22 +194,109 @@ Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with P
 Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 ```
 
+**Admins.** Recovering an admin's password is the reason the broker exists: it resets the password on the DC, so no
+domain admin credential ever sits in the portal. Protected accounts (`adminCount=1`, or a member, direct or nested, of
+Administrators, Domain Admins, Enterprise Admins, Schema Admins, Account, Server, Print and Backup Operators, Replicator,
+Key Admins, Enterprise Key Admins, Group Policy Creator Owners or the domain controller groups) are left out unless a
+profile names them by group or OU **and** sets `AllowProtectedAccounts`. Other profiles, and the settings for everyone
+else, are skipped for them. Give such a profile strong methods (a code and questions, both required). The built-in
+Administrator, Guest and krbtgt accounts and disabled accounts can never use recovery, whatever the profiles say.
+
 How it's protected:
 
-- **No account discovery.** Asking for a code always gets the same answer after the same time, whether or not the account
-  exists, may use recovery or has a recovery email. The address is never shown, not even masked.
-- **Who can never use it:** disabled accounts, the built-in Administrator, Guest and krbtgt, any account with
-  `adminCount=1`, members (direct or nested) of Administrators, Domain Admins, Enterprise Admins, Schema Admins, Account,
-  Server, Print and Backup Operators, Replicator, Key Admins, Enterprise Key Admins, Group Policy Creator Owners and the
-  domain controller groups, and anyone outside `AllowedOus`. This is checked again right before the reset.
+- **No account discovery.** Asking to start always gets the same answer after the same time, whether or not the account
+  exists, may use recovery, has a recovery email or answers, and whichever profile it matches. The address is never shown,
+  not even masked. The answer only says what the policy as a whole offers (whether any profile uses email codes, whether
+  any can start with questions), never anything about the account.
+- **Questions without telling who has them.** When a profile lets an account start with questions (its `EmailCode` isn't
+  `Required`), asking for the questions always returns `SecurityQuestions:QuestionsToAsk` questions after the same time:
+  the account's own when it can use them, otherwise decoys from the admin's list, picked with a key only the broker has
+  so the same username always gets the same ones. Answers to decoys fail with the same message as wrong answers. When a
+  profile requires the code, the account's questions only come back after a correct code, so its questions are never
+  shown to someone who hasn't read its mailbox. The questions asked are also picked once per set of answers, so asking
+  again can't be used to wait for easier ones.
+- **What a profile asks is checked by the broker.** A code or correct answers are remembered for that browser session and
+  account for 15 minutes; the reset token is only issued once the profile is satisfied. Everything is checked again right
+  before the reset, including the profile.
 - **Codes:** 8 digits, valid 15 minutes, 5 wrong tries, one active code per account (a new request replaces it, at most once
   a minute). Codes only exist in the broker's memory, as keyed hashes. Restarting the broker cancels them.
-- **Reset:** a correct code gives the portal a reset token that works once, for 10 minutes, only in the browser session that
-  entered the code and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes, and each
-  visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor limit for
-  password attempts (shared with sign-in and password changes).
+- **Wrong answers:** each account gets `SecurityQuestions:MaxWrongAnswers` wrong tries before answers are refused for
+  `SecurityQuestions:LockoutDuration`, right or wrong (with the same message, so the pause doesn't reveal the account). The
+  recovery email, if there is one, is told once when that happens. This budget is separate from sign-in.
+- **Reset:** a satisfied profile gives the portal a reset token that works once, for 10 minutes, only in the browser
+  session that proved it and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes,
+  and each visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor
+  limit for password attempts (shared with sign-in and password changes).
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
   complexity and history rules apply.
+- Without mail, recovery still works for profiles that can be satisfied with security questions alone.
+
+### SecurityQuestions: security questions
+
+Users set up their questions in **My profile** (choose from the admin's list, or write their own if allowed); recovery
+profiles decide who may use them. Answers are never shown again, and changing them needs a recent sign-in.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Lets users set up security questions |
+| `PromptAfterSignIn` | `false` | After signing in, users without enough answers see a reminder (they aren't blocked) |
+| `SaveMaxSignInAge` | `00:15:00` | Saving answers needs a sign-in at most this old |
+| `Questions` | eight common questions | The questions users choose from. Include the questions you used in PWM |
+| `AllowCustomQuestions` | `false` | Lets users write their own questions |
+| `QuestionsToSet` | `3` | How many questions each user answers |
+| `QuestionsToAsk` | `2` | How many of them recovery asks (the same number for every account, so it never hints at a profile) |
+| `MinimumAnswerLength` | `4` | Shortest answer when setting up |
+| `MaximumAnswerLength` | `200` | Longest answer when setting up |
+| `CaseInsensitive` | `true` | Ignores upper and lower case in answers saved from now on |
+| `Storage` | `DirectoryAttribute` | `DirectoryAttribute`: an attribute on the user. `BrokerFiles`: encrypted files on this DC |
+| `Attribute` | `pwmResponseSet` | The attribute for `DirectoryAttribute` |
+| `MaxWrongAnswers` | `5` | Wrong answers during recovery before answers are paused |
+| `LockoutDuration` | `00:30:00` | How long answers are refused after that |
+
+**Where answers are kept.**
+
+- `DirectoryAttribute` (the default) keeps them in `pwmResponseSet`, where PWM keeps them, so the answers your users set
+  up in PWM keep working. Users save their own answers with their own rights when AD allows it; otherwise the broker
+  writes that one attribute, only on the user's own entry (event 6106). Admins clearing answers always use their own rights.
+- `BrokerFiles` keeps them in `C:\ProgramData\SHIP Broker\responses\<SID>.bin`, each encrypted with DPAPI for this machine
+  (plus SHIP's own entropy) and readable only by SYSTEM and Administrators, like the mail password. Nothing goes into AD,
+  but the files aren't replicated or backed up with AD, and they don't follow you to another DC.
+
+**PWM compatibility.** SHIP reads PWM's response sets (ldapchai's `0002#.#.#<ResponseSet ...>` values) and checks them
+exactly like PWM: the answer is trimmed and, for case-insensitive sets, lower-cased the way Java does it; then
+`PBKDF2_SHA512`, `PBKDF2_SHA256` and `PBKDF2` (PBKDF2 with HMAC-SHA512/256/1, the `salt` text as salt, `hashcount`
+iterations, 192/128/64 bytes, base64), the older `SHA512_SALT`, `SHA256_SALT`, `SHA1_SALT`, `SHA1` and `MD5` digests, and
+plain `TEXT`. PWM's `BCRYPT` and `SCRYPT` answers can't be checked; users with those set their questions up again. PWM's
+own "required" and "random" rules are replaced by `QuestionsToAsk` and the profile's `CorrectAnswersRequired`.
+
+**Better than PWM.** SHIP never writes PWM's format. It writes `ship1#` followed by the questions in clear and, for each
+answer, `HMAC-SHA256(pepper, PBKDF2-SHA512(answer, random salt, 210,000 iterations))`. Answers are normalized first
+(Unicode compatibility form, spaces collapsed, case folded), so "Elm  Street" and "elm street" match. The pepper is 32
+random bytes in `C:\ProgramData\SHIP Broker\answer-pepper.bin`, created on first use and encrypted like the mail password,
+so someone who can read the attribute (in a default AD every authenticated user can) can't test guesses offline. The
+trade-off:
+
+- Once a user saves answers in SHIP, **PWM can no longer check them**. That's fine because SHIP replaces PWM; don't run
+  both for recovery. Answers still in PWM's format keep working in SHIP, and My profile (and the end of a recovery that
+  used them) suggests saving them again.
+- The pepper belongs to this DC. If it's lost (rebuilt DC, or the folder discarded as untrusted, event 3001), answers saved
+  by SHIP stop working and users set them up again. Answers still in PWM's format aren't affected.
+
+**Make the attribute confidential.** By default every authenticated user can read `pwmResponseSet`, which helps guessing
+(PWM's hashes) and shows everyone's questions. Mark it confidential (bit 128 of `searchFlags`; PWM's schema sets `1`, so
+use `129`). This needs Schema Admins:
+
+```powershell
+$schema = (Get-ADRootDSE).schemaNamingContext
+Set-ADObject "CN=pwmResponseSet,$schema" -Replace @{ searchFlags = 129 }
+```
+
+Afterwards only accounts with full control or the "control access" right on the attribute can read it. The broker (SYSTEM
+on the DC) still can. If PWM keeps running for a while, its proxy account needs that right too, for example
+`dsacls "OU=People,DC=example,DC=com" /I:S /G "EXAMPLE\pwm-proxy:CA;pwmResponseSet;user"`.
+
+**Admins** see a "Questions set" or "Questions not set" chip on a user's page in the admin console, and can clear a user's
+answers there (with a recent sign-in), for example when they forgot them.
 
 ### Mail: sending codes and notices
 
@@ -277,18 +408,32 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 5006 | Warning | Active Directory refused a profile change, with its result code |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
-| 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account") |
+| 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |
 | 6003 | Error | Sending the code failed (the mail server refused) |
-| 6004 | Information | Code verified |
+| 6004 | Information | Code verified, with the recovery profile |
 | 6005 | Warning | Code refused |
-| 6006 | Information | Password reset through recovery |
+| 6006 | Information | Password reset through recovery, with how it was proven and the recovery profile |
 | 6007 | Warning | Reset refused, with the reason |
 | 6008 | Warning | Recovery is turned off or mail isn't configured |
 | 6009 | Error | Sending the reset notice failed |
 | 6010 | Error | The password was reset, but unlocking the account failed |
 | 6011 | Warning | Active Directory refused the new password, with its result code |
+| **6100s** | | **Security questions and recovery profiles** |
+| 6101 | Information | Security answers accepted during recovery, with the profile and the stored format (PWM or SHIP) |
+| 6102 | Warning | Security answers refused, with the reason (wrong answers, decoys for an unknown or ineligible account, paused, code needed first) |
+| 6103 | Warning | Answers for an account are paused after too many wrong ones; the recovery email is told |
+| 6104 | Information | A user saved their security questions |
+| 6105 | Warning | Saving security questions refused, with the reason (old sign-in, a broken rule, the store refused) |
+| 6106 | Information | The user can't write the answers attribute, so the broker wrote it on their own entry |
+| 6107 | Warning | A group a recovery profile names wasn't found |
+| 6108 | Error | A user's stored answers couldn't be read (damaged, or a format SHIP doesn't know) |
+| 6109 | Error | Sending the notice about wrong answers failed |
+| 6110 | Information | Security questions were shown during recovery: the account's own, or decoys and why |
+| 6111 | Warning | An admin couldn't clear a user's answers because the store refused |
+| 6112 | Error | The admin console couldn't read whether a user has answers |
+| 6113 | Warning | Active Directory refused writing the answers attribute, with its result code |
 | **7000s** | | **Directory admin console** |
-| 7001 | Information | An admin's change succeeded |
+| 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |
 | 7003 | Warning | Someone who isn't an admin (or with the console off) tried to use the console |
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
@@ -310,5 +455,7 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
   from the DC to the CA's CRL host (for Let's Encrypt, `*.lencr.org`). Don't pin certificates to work around it.
 - **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused).
+- **Users say their security answers don't work**: look for event 6102 (why they were refused), 6110 (whether they were
+  shown their own questions or decoys, and why) and 6108 (answers SHIP can't read, such as PWM's bcrypt format).
 - To pair with a different portal, run `enroll` again with a new command. To pair a different broker with the portal,
   delete `broker.json` from the portal's config folder and restart the container (an admin option in the UI will replace this).

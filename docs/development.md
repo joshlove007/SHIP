@@ -31,7 +31,8 @@ Ship.Broker.Core/
   DirectoryText/   LDAP filter and DN escaping, login names, photo data URLs
   Passwords/       sign-in with a password, password changes, CredentialGate, SignInThrottle
   Registration/    self-registration
-  Recovery/        forgotten passwords
+  Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
+  Recovery/        forgotten passwords and recovery profiles
   Profile/         reading and editing your own profile and photo
   Admin/           the directory admin console
 ```

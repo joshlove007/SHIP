@@ -50,15 +50,17 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 | Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, `onprem_sid`) | n/a, the broker issues a signed session ticket |
 | Change own password | Session ticket + current password | the user |
 | Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the gMSA |
-| Forgot password | One-time code generated and sent **by the broker** to the recovery address stored in AD | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
+| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, and/or security answers the broker checks against peppered hashes it keeps | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
 | New user registration | Optional email verification and optional admin approval (both configurable) | `SHIP-SelfService` gMSA (create users in the registration OU only) |
 | Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (later: a recent Entra sign-in with MFA) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
 
 Because admin actions run as the admin's own identity, SHIP never needs Domain Admin rights of its own and never
 re-implements AD permission checks. If someone can do it in ADUC, they can do it in SHIP, and nothing more.
 
-Protected accounts (`adminCount=1`, for example Domain Admins) are never reachable through the anonymous flows: the
-gMSA's delegated rights don't apply to them because AD's AdminSDHolder process resets their permissions. Admins
+Protected accounts (`adminCount=1`, for example Domain Admins) are never reachable through the anonymous flows unless the
+broker policy has a recovery profile that names them and allows it (for example "a code by email and security answers,
+both required"). AD's AdminSDHolder process resets their permissions, so a delegated gMSA can't reset them; the broker
+does it with the DC's own rights, which is exactly why no domain admin credential has to live in the portal. Admins
 resetting other admins happens through the admin console as the signed-in admin, and can be turned off.
 
 ## The broker channel
