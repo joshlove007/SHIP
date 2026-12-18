@@ -27,7 +27,7 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
         Task.Run(() => AsUser(admin, connection =>
         {
             var dn = target is null ? _baseDn.Value : target.ObjectGuid is { } guid ? GuidDn(guid) : $"<SID={target.Sid}>";
-            var request = new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, [.. attributes]);
+            var request = new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, Requested(attributes));
             request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
             try
             {
@@ -44,7 +44,7 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
         Task.Run(() => AsUser(admin, connection =>
         {
             var baseDn = search.Base is { } id ? GuidDn(id) : _baseDn.Value;
-            var request = new SearchRequest(baseDn, search.LdapFilter, search.Subtree ? SearchScope.Subtree : SearchScope.OneLevel, [.. search.Attributes]);
+            var request = new SearchRequest(baseDn, search.LdapFilter, search.Subtree ? SearchScope.Subtree : SearchScope.OneLevel, Requested(search.Attributes));
             request.Controls.Add(new ExtendedDNControl(ExtendedDNFlag.StandardString));
             var paging = new PageResultRequestControl(Math.Min(SearchPageSize, search.MaxEntries + 1));
             request.Controls.Add(paging);
@@ -187,6 +187,12 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
                 return AdminChangeOutcome.Failed;
             }
         }, cancellationToken);
+
+    /// <summary>
+    /// The attribute list as LDAP sends it. An empty list means "every attribute" in LDAP, which would read secrets the core
+    /// left out, so it becomes "1.1" (no attributes) instead.
+    /// </summary>
+    private static string[] Requested(IReadOnlyCollection<string> attributes) => attributes.Count == 0 ? ["1.1"] : [.. attributes];
 
     private static DirectoryAttributeModification Values(string name, DirectoryAttributeOperation operation, IReadOnlyList<byte[]> values)
     {

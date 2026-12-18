@@ -62,10 +62,11 @@ public sealed class AdminPolicy
     public IReadOnlyList<string> ReadOnlyAttributes { get; set; } = [];
 
     /// <summary>
-    /// Attributes whose values the console never reads or shows, for example ones holding personal data. Passwords, LAPS
-    /// passwords, BitLocker keys and security answers are never read anyway. Default: none.
+    /// Attributes whose values the group, computer and OU pages and the All attributes tab never read or show, for example
+    /// ones holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.
+    /// Default: none.
     /// </summary>
-    [Display(Name = "Hidden attributes", Description = "Never read or shown in the All attributes tab, for example attributes holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.", GroupName = "All attributes", Order = 60)]
+    [Display(Name = "Hidden attributes", Description = "Never read or shown on the group, computer and OU pages or in the All attributes tab, for example attributes holding personal data. Passwords, LAPS passwords, BitLocker keys and security answers are never read anyway.", GroupName = "All attributes", Order = 60)]
     [SettingEditor(SettingEditor.LdapAttribute)]
     [MaxLength(200)]
     public IReadOnlyList<string> HiddenAttributes { get; set; } = [];

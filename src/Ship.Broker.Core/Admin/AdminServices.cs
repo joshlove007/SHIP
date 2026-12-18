@@ -20,6 +20,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
         services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
         services.AddSingleton<IBrokerOperation, AdminClearQuestionsOperation>();
+        services.AddSingleton<AdminReadRules>();
         services.AddSingleton<AdminObjects>();
         services.AddSingleton<AdminObjectActions>();
         services.AddSingleton<AdminSchemaCache>();

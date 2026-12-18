@@ -33,6 +33,13 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             return actions.Refuse(request, admin!, action, state!, AdminErrorCodes.EditingDisabled, "Editing attributes is turned off in the broker policy.", "attribute editing is turned off");
         }
 
+        // As with the Disable button: an admin can't lock themselves out through their own account flags.
+        if (string.Equals(state!.Details.Sid, admin!.Account.Sid, StringComparison.OrdinalIgnoreCase) &&
+            input.Changes.Any(change => string.Equals(change.Name, "userAccountControl", StringComparison.OrdinalIgnoreCase)))
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, "You can't change your own account flags here.", "admin tried to change their own userAccountControl");
+        }
+
         if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state!.Id), cancellationToken) is not { } source)
         {
             return actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);

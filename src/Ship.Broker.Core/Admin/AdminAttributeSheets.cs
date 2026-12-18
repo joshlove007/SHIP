@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
-using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -23,7 +22,7 @@ public sealed record AdminSheetSource(
 /// decodes values by syntax, works out what the admin may change, and turns edits into LDAP modifications after checking
 /// each value against its syntax. Values are read and written as the admin, so Active Directory's permissions apply on top.
 /// </summary>
-public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSchemaCache schemaCache, IOptionsMonitor<AdminPolicy> policy, IOptionsMonitor<SecurityQuestionsPolicy> questions)
+public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSchemaCache schemaCache, IOptionsMonitor<AdminPolicy> policy)
 {
     /// <summary>The most values shown of one attribute (a group's members are paged in the Members tab instead).</summary>
     public const int MaxValuesShown = 1000;
@@ -34,40 +33,31 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     private static readonly IReadOnlyList<string> HeadAttributes =
         [.. AdminObjects.SummaryAttributes, "allowedAttributes", "allowedAttributesEffective"];
 
-    /// <summary>Attributes SHIP never reads: secrets, the security answers attribute, and what the policy hides.</summary>
-    public IReadOnlySet<string> NeverRead
-    {
-        get
-        {
-            var set = new HashSet<string>(AdminAttributeRules.NeverRead, StringComparer.OrdinalIgnoreCase);
-            set.UnionWith(policy.CurrentValue.Hidden);
-            if (!string.IsNullOrWhiteSpace(questions.CurrentValue.Attribute))
-            {
-                set.Add(questions.CurrentValue.Attribute.Trim());
-            }
-
-            return set;
-        }
-    }
-
     /// <summary>Reads the object's head (classes, allowed and writable attributes) and then the readable values, all as the admin.</summary>
     public async Task<AdminSheetSource?> ReadAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(target);
-        if (await objects.Directory.ReadAsync(admin, target, HeadAttributes, AdminObjects.MaxValues, cancellationToken) is not { } head ||
+        if (await objects.Directory.ReadAsync(admin, target, objects.Rules.Without(HeadAttributes), AdminObjects.MaxValues, cancellationToken) is not { } head ||
             AdminObjects.ToSummary(head) is not { } summary)
         {
             return null;
         }
 
         var schema = await schemaCache.GetAsync(admin, cancellationToken);
+        if (schema.ClassCount == 0)
+        {
+            // Without the schema nothing can be described, and an empty attribute list would ask LDAP for everything.
+            throw new InvalidOperationException("The directory schema couldn't be read.");
+        }
+
         var (allowed, required) = schema.AllowedFor(head.Texts("objectClass"));
         var all = new HashSet<string>(allowed, StringComparer.OrdinalIgnoreCase);
         all.UnionWith(head.Texts("allowedAttributes"));
-        var neverRead = NeverRead;
+        var neverRead = objects.Rules.NeverRead;
         var names = all.Where(name => schema.Attribute(name) is { } attribute && AdminAttributeRules.IsReadable(attribute, neverRead)).ToList();
-        var values = await objects.Directory.ReadAsync(admin, AdminTarget.FromGuid(summary.Id), names, MaxValuesShown, cancellationToken);
+        var values = names.Count == 0 ? new AdminEntry(head.DistinguishedName, []) :
+            await objects.Directory.ReadAsync(admin, AdminTarget.FromGuid(summary.Id), names, MaxValuesShown, cancellationToken);
         if (values is null)
         {
             return null;
@@ -100,8 +90,8 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     {
         ArgumentNullException.ThrowIfNull(source);
         var note = EditingNote(source);
-        var neverRead = NeverRead;
-        var hidden = policy.CurrentValue.Hidden;
+        var neverRead = objects.Rules.NeverRead;
+        var hidden = objects.Rules.Hidden;
         var readOnly = policy.CurrentValue.ReadOnly;
         var rdn = RdnType(source.Head.DistinguishedName);
         var attributes = source.Allowed
@@ -132,6 +122,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             { IsConstructed: true } => "Active Directory computes it.",
             { IsBackLink: true } => "It's a back link: change it from the other object (for example the group's members).",
             { IsSystemOnly: true } => "Only Active Directory changes it.",
+            _ when string.Equals(name, "member", StringComparison.OrdinalIgnoreCase) => "Change members in the Members tab, where SHIP checks each one.",
             _ when string.Equals(name, rdn, StringComparison.OrdinalIgnoreCase) || string.Equals(name, "name", StringComparison.OrdinalIgnoreCase) =>
                 "It's the object's name; renaming isn't available here yet.",
             _ when AdminAttributeRules.NeverWrite.Contains(name) => "SHIP doesn't change it here.",

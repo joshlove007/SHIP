@@ -329,16 +329,37 @@ public class AdminObjectTests
     public async Task Secrets_and_hidden_attributes_are_never_requested_from_the_directory()
     {
         _policy["Admin:HiddenAttributes:0"] = "employeeNumber";
+        _policy["Admin:HiddenAttributes:1"] = "mail";
         var session = await SignInAsync();
 
         await SheetAsync(session, FakeDirectory.Ann.Summary.Id);
         var computer = await SheetAsync(session, FakeDirectory.WorkstationId);
+        var list = await OkAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(session, Id(FakeDirectory.AllStaffListId)));
+        await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "staff", AdminObjectFilter.Group));
+
+        Assert.Null(list.Group!.Mail);
+        Assert.All(_directory.ObjectSearches, search => Assert.DoesNotContain("mail", search.Attributes));
 
         Assert.Contains("description", _directory.RequestedAttributes);
         Assert.DoesNotContain(_directory.RequestedAttributes, name =>
-            name is "unicodePwd" or "userPassword" or "pwmResponseSet" or "msLAPS-Password" or "ms-Mcs-AdmPwd" or "employeeNumber" or "nTSecurityDescriptor" or "tokenGroups");
+            name is "unicodePwd" or "userPassword" or "pwmResponseSet" or "msLAPS-Password" or "ms-Mcs-AdmPwd" or "employeeNumber" or "mail" or "nTSecurityDescriptor" or "tokenGroups");
         Assert.Contains("Hidden by the broker policy", computer.Attributes.Single(attribute => attribute.Name == "employeeNumber").ReadOnlyReason, StringComparison.Ordinal);
         Assert.False(computer.Attributes.Single(attribute => attribute.Name == "msLAPS-Password").IsLoaded);
+    }
+
+    [Fact]
+    public async Task Group_members_change_only_through_the_membership_checks()
+    {
+        var session = await SignInAsync();
+
+        var sheet = await SheetAsync(session, FakeDirectory.StaffGroupId);
+        var member = sheet.Attributes.Single(attribute => attribute.Name == "member");
+
+        Assert.False(member.IsWritable);
+        Assert.Contains("Members tab", member.ReadOnlyReason, StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.NotEditable,
+            (await EditAsync(session, FakeDirectory.StaffGroupId, new AdminAttributeEdit("member", [], [Id(FakeDirectory.DomainControllerId)]))).ErrorCode);
+        Assert.Empty(Modifies());
     }
 
     [Fact]
@@ -434,6 +455,9 @@ public class AdminObjectTests
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
             (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
         Assert.True((await EditAsync(session, FakeDirectory.Ann.Summary.Id, new AdminAttributeEdit("title", [], ["Engineer"]))).Success);
+        Assert.Single(Modifies());
+        Assert.Equal(AdminErrorCodes.SelfAction,
+            (await EditAsync(await SignInAsync(), FakeDirectory.JoshAsTarget.Summary.Id, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]))).ErrorCode);
         Assert.Single(Modifies());
     }
 

@@ -508,7 +508,7 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the console never reads or shows, for example ones holding personal data. Secrets are never read anyway (see below) |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below) |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
@@ -538,12 +538,13 @@ What the console never does, whatever AD would allow:
 
 - **Read secrets.** `unicodePwd`, `userPassword`, `supplementalCredentials`, password history, trust and gMSA passwords,
   LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), TPM owner
-  information, roaming credentials, the security answers attribute and `HiddenAttributes` are never requested from the
-  directory. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
+  information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
+  (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
+  attribute and `HiddenAttributes` are never requested from the directory. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
 - **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
   RDN attribute (renaming isn't available yet), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
-  constructed, system-only and back-link attributes (`memberOf` changes from the group's side), and binary, SID and
-  DN-with-data values (shown only).
+  constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
+  Members tab, where every member is checked), and binary, SID and DN-with-data values (shown only).
 - **Change critical objects:** `krbtgt` accounts, domain controllers, the domain object, `AdminSDHolder`, and containers
   Windows marks as critical (Users, Builtin, Domain Controllers, System). Critical users and groups such as Administrator
   and Domain Admins are protected accounts instead: they follow `AllowProtectedAccounts` and need a recent sign-in.

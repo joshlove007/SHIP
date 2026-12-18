@@ -17,7 +17,7 @@ public static class AdminAttributeRules
         "msDS-ManagedPassword", "ms-Mcs-AdmPwd", "msLAPS-Password", "msLAPS-EncryptedPassword", "msLAPS-EncryptedPasswordHistory",
         "msLAPS-EncryptedDSRMPassword", "msLAPS-EncryptedDSRMPasswordHistory", "msFVE-RecoveryPassword", "msFVE-KeyPackage",
         "msTPM-OwnerInformation", "msTPM-OwnerInformationTemp", "msPKIDPAPIMasterKeys", "msPKIAccountCredentials", "msPKIRoamingTimeStamp",
-        "pwmResponseSet", "pwmOtpSecret",
+        "pwmResponseSet", "pwmOtpSecret", "unixUserPassword", "msSFU30Password", "userPKCS12", "msPKI-CredentialRoamingTokens",
     };
 
     /// <summary>Attributes that identify the object or are kept by Active Directory itself. Shown, never edited here.</summary>

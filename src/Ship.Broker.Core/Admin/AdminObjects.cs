@@ -15,7 +15,7 @@ public sealed record AdminObjectState(AdminEntry Entry, AdminObjectDetails Detai
 /// Reads directory objects as the admin and turns raw entries into what the console shows: summaries for lists, details,
 /// a container's children and a group's members.
 /// </summary>
-public sealed class AdminObjects(IAdminObjectDirectory directory)
+public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules rules)
 {
     /// <summary>A list looks at no more than this many objects; broader ones have to be narrowed down.</summary>
     public const int MaxScanned = 2000;
@@ -37,11 +37,16 @@ public sealed class AdminObjects(IAdminObjectDirectory directory)
 
     public IAdminObjectDirectory Directory => directory;
 
+    public AdminReadRules Rules => rules;
+
+    // Built on every read so attributes the policy hides are never requested.
+    private IReadOnlyList<string> Summary => rules.Without(SummaryAttributes);
+
     /// <summary>An object's details as the admin can read them, or null when it doesn't exist or is hidden.</summary>
     public async Task<AdminObjectState?> ReadAsync(DirectoryAccount admin, AdminTarget? target, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        if (await directory.ReadAsync(admin, target, DetailAttributes, MaxValues, cancellationToken) is not { } entry ||
+        if (await directory.ReadAsync(admin, target, rules.Without(DetailAttributes), MaxValues, cancellationToken) is not { } entry ||
             ToSummary(entry) is not { } summary)
         {
             return null;
@@ -105,13 +110,13 @@ public sealed class AdminObjects(IAdminObjectDirectory directory)
         DirectoryAccount admin, AdminTarget? parent, bool containersOnly, bool advanced, string text, int page, int pageSize, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        if (await directory.ReadAsync(admin, parent, SummaryAttributes, MaxValues, cancellationToken) is not { } parentEntry || ToSummary(parentEntry) is not { } parentSummary)
+        if (await directory.ReadAsync(admin, parent, Summary, MaxValues, cancellationToken) is not { } parentEntry || ToSummary(parentEntry) is not { } parentSummary)
         {
             return null;
         }
 
         var search = new AdminEntrySearch(parentSummary.Id, false, AdminObjectFilter.Any, text, containersOnly, advanced, null,
-            AdminObjectText.Filter(AdminObjectFilter.Any, text, containersOnly, advanced), SummaryAttributes, MaxScanned);
+            AdminObjectText.Filter(AdminObjectFilter.Any, text, containersOnly, advanced), Summary, MaxScanned);
         var found = await directory.SearchAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => AdminObjectText.IsContainer(item.Kind) ? 0 : 1)
@@ -125,7 +130,7 @@ public sealed class AdminObjects(IAdminObjectDirectory directory)
     {
         ArgumentNullException.ThrowIfNull(admin);
         var search = new AdminEntrySearch(null, true, kind, text, false, true, null,
-            AdminObjectText.Filter(kind, text, containersOnly: false, advanced: true), SummaryAttributes, MaxScanned);
+            AdminObjectText.Filter(kind, text, containersOnly: false, advanced: true), Summary, MaxScanned);
         var found = await directory.SearchAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -162,7 +167,7 @@ public sealed class AdminObjects(IAdminObjectDirectory directory)
             return new Dictionary<Guid, AdminObjectSummary>();
         }
 
-        var search = new AdminEntrySearch(null, true, AdminObjectFilter.Any, string.Empty, false, true, ids, AdminObjectText.GuidFilter(ids), SummaryAttributes, ids.Count);
+        var search = new AdminEntrySearch(null, true, AdminObjectFilter.Any, string.Empty, false, true, ids, AdminObjectText.GuidFilter(ids), Summary, ids.Count);
         var found = await directory.SearchAsync(admin, search, cancellationToken);
         return found.Entries.Select(ToSummary).OfType<AdminObjectSummary>().Where(summary => ids.Contains(summary.Id)).DistinctBy(summary => summary.Id).ToDictionary(summary => summary.Id);
     }
