@@ -823,7 +823,7 @@ Active Directory's permissions decide where each admin may create what; direct L
   and the sign-in name suffix is the AD DNS domain or one of the forest's UPN suffixes. Every name is checked as it's typed
   and again when creating: the sAMAccountName anywhere in the domain, including another account's implicit sign-in name
   (`name@<a suffix of the forest>`), the UPN (and, at one of those suffixes, another account's sAMAccountName before the @),
-  the name in its container, and the email address against `mail` and `proxyAddresses`. This check runs with the broker's
+  the name in its container (whatever kind of object holds it there), and the email address against `mail` and `proxyAddresses`. This check runs with the broker's
   rights, so names held by objects the admin can't see still count; it only says which name is taken, never by what.
 - **Users** need a recent sign-in, like a password reset. The account is added disabled, then gets its password (the
   domain's rules are shown as the admin types it), and only then its final flags (enabled or not, password never expires,
@@ -841,7 +841,7 @@ Active Directory's permissions decide where each admin may create what; direct L
 - **Groups to join** come last, each in its own change like the Member of tab (events 7101 and 7102). The same rules apply:
   protected groups and members need a recent sign-in and follow `AllowProtectedAccounts`. A group that refuses doesn't undo
   the new object; the wizard says which one.
-- Events 7250 to 7257 record every creation and refusal, never a password or an attribute value.
+- Events 7250 to 7258 record every creation and refusal, never a password or an attribute value.
 
 ### AdminTemplates: object templates
 

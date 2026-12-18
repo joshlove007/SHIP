@@ -47,7 +47,7 @@ internal sealed partial class ActiveDirectory : IAdminCreateDirectory
         Task.Run(() => AsBroker<IReadOnlySet<AdminNameField>>(connection =>
         {
             var clashes = new HashSet<AdminNameField>();
-            if (query.ChildDistinguishedName is { } child && Exists(connection, child))
+            if (query.Parent is { } parent && query.Name is { } name && AnyChild(connection, parent, name))
             {
                 clashes.Add(AdminNameField.Name);
             }
@@ -257,12 +257,17 @@ internal sealed partial class ActiveDirectory : IAdminCreateDirectory
         return AdminChangeOutcome.Done;
     }
 
-    private static bool Exists(LdapConnection connection, string distinguishedName)
+    /// <summary>Whether a child of <paramref name="parent"/> already has this name, whatever its naming attribute (cn, ou, ...).</summary>
+    private static bool AnyChild(LdapConnection connection, string parent, string name)
     {
         try
         {
-            var response = (SearchResponse)connection.SendRequest(new SearchRequest(distinguishedName, "(objectClass=*)", SearchScope.Base, "objectGUID"));
-            return response.Entries.Count > 0;
+            var request = new SearchRequest(parent, $"(name={LdapFilter.Escape(name)})", SearchScope.OneLevel, "objectGUID") { SizeLimit = 1 };
+            return ((SearchResponse)connection.SendRequest(request)).Entries.Count > 0;
+        }
+        catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.SizeLimitExceeded)
+        {
+            return true;
         }
         catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
         {

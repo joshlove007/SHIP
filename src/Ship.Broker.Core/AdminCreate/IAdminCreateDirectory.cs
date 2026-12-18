@@ -73,9 +73,10 @@ public enum AdminNameField
 /// suffix the directory knows as its own), and a <see cref="UserPrincipalName"/> at such a suffix with another account's
 /// sAMAccountName before the @. <see cref="Mail"/> is compared with mail and proxyAddresses.
 /// </summary>
-/// <param name="ChildDistinguishedName">The new object's DN, for the name in its container.</param>
+/// <param name="Parent">The container's DN, for <paramref name="Name"/>: Active Directory keeps names unique among siblings whatever the
+/// naming attribute, so an OU and a group called Sales can't share a container.</param>
 /// <param name="SignsIn">Whether the new object is an account people sign in with (a user), which brings in the implicit UPN rules.</param>
-public sealed record AdminNameQuery(string? ChildDistinguishedName, string? SamAccountName, string? UserPrincipalName, string? Mail, bool SignsIn);
+public sealed record AdminNameQuery(string? Parent, string? Name, string? SamAccountName, string? UserPrincipalName, string? Mail, bool SignsIn);
 
 /// <summary>A new object as one LDAP add. Values are text, as LDAP sends them.</summary>
 public sealed record AdminNewEntry(string DistinguishedName, string ObjectClass, IReadOnlyList<KeyValuePair<string, IReadOnlyList<string>>> Attributes)

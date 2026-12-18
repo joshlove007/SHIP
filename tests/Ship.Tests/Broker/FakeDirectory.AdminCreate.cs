@@ -46,7 +46,9 @@ internal sealed partial class FakeDirectory : IAdminCreateDirectory
 
         var suffixes = query.SignsIn ? UpnSuffixes : [];
         var clashes = new HashSet<AdminNameField>();
-        if (query.ChildDistinguishedName is { } child && _objects.Any(item => string.Equals(item.DistinguishedName, child, StringComparison.OrdinalIgnoreCase)))
+        if (query.Parent is { } parent && query.Name is { } name && _objects.Any(item =>
+            string.Equals(Parent(item.DistinguishedName), parent, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Ship.Broker.Core.DirectoryText.DistinguishedNames.FirstValue(item.DistinguishedName), name, StringComparison.OrdinalIgnoreCase)))
         {
             clashes.Add(AdminNameField.Name);
         }

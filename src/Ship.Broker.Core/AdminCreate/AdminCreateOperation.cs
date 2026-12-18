@@ -173,7 +173,7 @@ public sealed partial class AdminCreateOperation(
         Guid created;
         try
         {
-            var clashes = await directory.FindNameClashesAsync(NameQuery(input, dn), cancellationToken);
+            var clashes = await directory.FindNameClashesAsync(NameQuery(input, parent.DistinguishedName), cancellationToken);
             if (clashes.Count > 0)
             {
                 var taken = string.Join(" ", clashes.Order().Select(field => AdminNameCheckOperation.Message(input.Kind, field)));
@@ -404,8 +404,8 @@ public sealed partial class AdminCreateOperation(
         $"It was created but couldn't be finished, and SHIP couldn't remove it again. Delete {dn} in ADUC, then try again.";
 
     /// <summary>The names to check for this request; only the ones its kind has.</summary>
-    internal static AdminNameQuery NameQuery(AdminCreateRequest input, string distinguishedName) =>
-        new(distinguishedName, AdminNewObjects.SamAccountName(input), AdminNewObjects.UserPrincipalName(input), AdminNewObjects.Mail(input), input.Kind == AdminNewObjectKind.User);
+    internal static AdminNameQuery NameQuery(AdminCreateRequest input, string parent) =>
+        new(parent, input.Name, AdminNewObjects.SamAccountName(input), AdminNewObjects.UserPrincipalName(input), AdminNewObjects.Mail(input), input.Kind == AdminNewObjectKind.User);
 
     private static List<string> Notes(AdminCreateRequest input)
     {

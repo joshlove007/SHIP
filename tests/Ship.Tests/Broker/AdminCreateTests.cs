@@ -195,6 +195,10 @@ public class AdminCreateTests
         Assert.Equal(["mail"], await ClashesAsync(mail: "all-staff@example.test"));
         Assert.Equal(["samAccountName"], await ClashesAsync(sam: "bad[name]"));
 
+        // Names are unique among siblings whatever the naming attribute: a group can't be called Staff next to OU=Staff.
+        var group = await SendAsync(AdminCreateOperations.CheckNames, new AdminNameCheckRequest(session, AdminNewObjectKind.Group, Id(FakeDirectory.DomainId), "Staff"));
+        Assert.Equal("name", Assert.Single(group.PayloadAs<AdminNameCheck>()!.Clashes).Field);
+
         var taken = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(sam: "carol")));
         Assert.Equal(AdminCreateErrorCodes.NameTaken, taken.ErrorCode);
         Assert.Empty(_directory.CreateCalls);

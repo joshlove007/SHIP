@@ -74,16 +74,16 @@ public sealed class AdminNameCheckOperation(AdminObjectActions actions, AdminObj
             ? Usable(input.Mail, AdminNewObjectRules.IsMail(input.Mail), Field(AdminNameField.Mail), "That isn't an email address.")
             : null;
 
-        string? childDn = null;
+        string? parentDn = null;
         if (name is not null && input.Parent is not null &&
             await objects.Directory.ReadAsync(admin.Account, AdminTarget.Parse(input.Parent)!, ["objectGUID"], 1, cancellationToken) is { } parent)
         {
-            childDn = AdminNewObjects.ChildDistinguishedName(kind, name, parent.DistinguishedName);
+            parentDn = parent.DistinguishedName;
         }
 
-        if (childDn is not null || sam is not null || upn is not null || mail is not null)
+        if (parentDn is not null || sam is not null || upn is not null || mail is not null)
         {
-            var taken = await directory.FindNameClashesAsync(new AdminNameQuery(childDn, sam, upn, mail, kind == AdminNewObjectKind.User), cancellationToken);
+            var taken = await directory.FindNameClashesAsync(new AdminNameQuery(parentDn, parentDn is null ? null : name, sam, upn, mail, kind == AdminNewObjectKind.User), cancellationToken);
             clashes.AddRange(taken.Order().Select(field => new AdminNameClash(Field(field), Message(kind, field))));
         }
 
