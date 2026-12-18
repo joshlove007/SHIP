@@ -33,6 +33,9 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     /// <summary>Makes password checks slow, like a real DC, so concurrent attempts overlap.</summary>
     public TimeSpan CheckDelay { get; set; }
 
+    // The known accounts, plus enabled accounts self-registration created (so they can sign in, in the dev harness too).
+    private IEnumerable<DirectoryAccount> SignInAccounts() => _accounts.Concat(Registered.Values.Where(registered => registered.Enabled).Select(registered => registered.Account));
+
     public void Replace(DirectoryAccount account)
     {
         _accounts.RemoveAll(existing => existing.Sid == account.Sid);
@@ -48,7 +51,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     // two accounts, the one whose UPN is exactly the login wins.
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken)
     {
-        var matches = _accounts.Where(account =>
+        var matches = SignInAccounts().Where(account =>
             string.Equals(account.SamAccountName, login, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(account.SamAccountName, LoginName.LookupKey(login, UpnSuffixes), StringComparison.OrdinalIgnoreCase)).ToList();
@@ -61,7 +64,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     }
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
-        Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));
+        Task.FromResult(SignInAccounts().SingleOrDefault(account => account.Sid == sid));
 
     public async Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
     {
@@ -71,7 +74,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
             await Task.Delay(CheckDelay, cancellationToken);
         }
 
-        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
+        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : RegisteredPassword(account.Sid) ?? Password;
         return password != expected || !account.IsEnabled ? PasswordCheckOutcome.Invalid
             : account.Sid == Expired.Sid && changed is null ? PasswordCheckOutcome.ChangeRequired
             : PasswordCheckOutcome.Valid;
@@ -85,7 +88,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     public Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _passwordChecks);
-        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
+        var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : RegisteredPassword(account.Sid) ?? Password;
         if (currentPassword != expected || !account.IsEnabled)
         {
             return Task.FromResult(PasswordChangeOutcome.WrongCurrentPassword);

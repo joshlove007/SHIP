@@ -46,6 +46,24 @@ public class RegistrationTests
         Assert.Equal(new RegistrationSettings(false, null, false), noOu);
         Assert.Equal(new RegistrationSettings(true, "example.test", true), on);
     }
+    [Fact]
+    public async Task An_enabled_registered_account_can_sign_in_with_its_password_in_the_fake_directory()
+    {
+        Assert.True((await RegisterAsync(Ann)).Success);
+
+        var signIn = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("ann.smith@example.test", GoodPassword, TestBroker.PortalSession));
+        var wrong = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("ann.smith", FakeDirectory.Password, TestBroker.PortalSession));
+        var profile = await SendAsync(BrokerOperations.GetMyProfile, new SessionRequest(signIn.PayloadAs<SignInResult>()!.Ticket, TestBroker.PortalSession));
+
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        var account = signIn.PayloadAs<SignInResult>()!.Account;
+        Assert.Equal("ann.smith", account.SamAccountName);
+        Assert.StartsWith("S-1-5-21-", account.Sid, StringComparison.Ordinal);
+        Assert.NotEqual(FakeDirectory.Josh.Sid, account.Sid);
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, wrong.ErrorCode);
+        Assert.True(profile.Success, profile.ErrorMessage);
+    }
+
     [Theory]
     [InlineData(false, Ou, "example.test")]
     [InlineData(true, "", "example.test")]
