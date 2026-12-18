@@ -110,9 +110,7 @@ public static partial class RegistrationForm
         }
 
         var suffix = upnSuffix?.Trim().TrimStart('@');
-        return !string.IsNullOrEmpty(suffix) && string.Equals(email[(at + 1)..], suffix, StringComparison.OrdinalIgnoreCase)
-            ? $"Use a personal address, not an @{suffix.ToLowerInvariant()} one: you'll need it when you can't sign in."
-            : null;
+        return Profile.ProfileFields.OwnDomainError(email, [suffix]);
     }
 
     public static string? ValidateMobilePhone(string? value)

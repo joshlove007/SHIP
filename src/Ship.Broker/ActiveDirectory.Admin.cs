@@ -137,6 +137,12 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
                 LogAdminChangeFailed(_logger, admin.SamAccountName, "must change / unlock after a password reset", user, ex.Response?.ResultCode.ToString() ?? "unknown", ex.Response?.ErrorMessage ?? ex.Message);
                 return AdminChangeOutcome.PartiallyApplied;
             }
+            catch (LdapException ex)
+            {
+                // A timeout or lost connection here still leaves the new password in place, so this is a partial change.
+                LogAdminChangeFailed(_logger, admin.SamAccountName, "must change / unlock after a password reset", user, ex.ErrorCode.ToString(CultureInfo.InvariantCulture), ex.Message);
+                return AdminChangeOutcome.PartiallyApplied;
+            }
         }), cancellationToken);
 
     public Task<AdminChangeOutcome> UnlockAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>

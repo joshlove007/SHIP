@@ -48,6 +48,18 @@ public class ProfileTests
         Assert.True(_directory.Written(FakeDirectory.Josh, "mobile")!.Clears);
     }
 
+    [Theory]
+    [InlineData("josh@example.test")]
+    [InlineData("Josh@EXAMPLE.TEST")]
+    public async Task A_recovery_email_at_the_users_own_sign_in_domain_is_refused(string email)
+    {
+        var response = await UpdateAsync(new() { ["otherMailbox"] = email });
+
+        Assert.Equal(ProfileErrorCodes.InvalidValue, response.ErrorCode);
+        Assert.Contains("@example.test", response.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(_directory.WriteAttempts);
+    }
+
     [Fact]
     public async Task Changes_need_a_valid_session()
     {

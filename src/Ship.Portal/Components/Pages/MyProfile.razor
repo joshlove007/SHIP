@@ -80,7 +80,7 @@ else
                                 <MudTextField T="string" @bind-Value="_drafts[field.Attribute]" Label="@field.Label" Variant="Variant.Outlined" Immediate="true"
                                               InputType="@(field.Kind == ProfileFieldKind.Email ? InputType.Email : InputType.Telephone)"
                                               HelperText="@HelpFor(field)" MaxLength="field.MaxLength" Clearable="true" Disabled="_saving"
-                                              Validation="@(new Func<string?, string?>(value => ProfileFields.Check(field, value).Error))"
+                                              Validation="@(new Func<string?, string?>(value => ProfileFields.Check(field, value, OwnDomains).Error))"
                                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = field.Kind == ProfileFieldKind.Email ? "email" : "tel" })" />
                             }
                         </MudStack>
@@ -197,6 +197,9 @@ else
     private readonly Dictionary<string, string?> _drafts = new(StringComparer.Ordinal);
 
     private bool CanEditPhoto => EditOptions?.PhotoEnabled == true;
+
+    /// <summary>The domain of the user's own sign-in name: a recovery email there is no use when they can't sign in.</summary>
+    private string?[] OwnDomains => [ProfileFields.DomainOf(Profile?.Account.UserPrincipalName)];
 
     private IReadOnlyList<ProfileField> EditableFields =>
         EditOptions is null ? [] : [.. ProfileFields.All.Where(known => EditOptions.EditableAttributes.Contains(known.Attribute, StringComparer.OrdinalIgnoreCase))];

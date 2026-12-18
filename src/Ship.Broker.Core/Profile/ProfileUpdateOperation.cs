@@ -43,7 +43,7 @@ public sealed partial class ProfileUpdateOperation(
                 return BrokerRequests.InvalidRequest(request);
             }
 
-            var check = ProfileFields.Check(field, value);
+            var check = ProfileFields.Check(field, value, [ProfileFields.DomainOf(account.UserPrincipalName)]);
             if (!check.IsValid)
             {
                 return BrokerResponse.Fail(request.Id, ProfileErrorCodes.InvalidValue, $"{field.Label}: {check.Error}");
