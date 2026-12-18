@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// <list type="bullet">
 /// <item>a "set your password" link to the user's recovery email (preferred): nothing changes now, and when the user opens it
 /// and chooses a password it's set as the helpdesk user who sent it, after every check runs again;</item>
-/// <item>a random password the broker generates, shown to the helpdesk once;</item>
+/// <item>a random password the broker generates (from the user's fine-grained password policy, or the domain's), shown to the helpdesk once;</item>
 /// <item>a password the helpdesk types.</item>
 /// </list>
 /// SHIP's password rules always apply to generated and typed passwords (the helpdesk can't accept a warning), and by default
@@ -24,7 +24,7 @@ namespace Ship.Broker.Core.Helpdesk;
 public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskActions actions,
     IAdminDirectory directory,
-    IAccountDirectory accounts,
+    HelpdeskPasswordPolicy passwords,
     PasswordQualityChecker quality,
     HelpdeskLinks links,
     HelpdeskThrottle throttle,
@@ -98,8 +98,8 @@ public sealed partial class HelpdeskResetPasswordOperation(
                 return verdict.IsAllowed ? null : new HelpdeskActions.Refusal(r => verdict.ToResponse(r), "the new password breaks the password rules: " + verdict.Codes);
             }
 
-            var domain = await accounts.GetPasswordPolicyAsync(ct);
-            var shape = rules is { HasRules: true } ? domain with { Quality = rules.Describe() } : domain;
+            // The user's own fine-grained policy (or the domain's), so the domain controller takes what's generated.
+            var shape = (await passwords.ForAsync(helpdesk.Account, target, rules, ct)).Policy;
             PasswordQualityVerdict? last = null;
             for (var attempt = 0; attempt < GenerateAttempts; attempt++)
             {

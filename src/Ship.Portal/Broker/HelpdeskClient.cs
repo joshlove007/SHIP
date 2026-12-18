@@ -77,6 +77,10 @@ internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvi
         broker.CallAsync<HelpdeskResetResult>(HelpdeskOperations.ResetPassword,
             new HelpdeskResetRequest(ShipClaims.ToSessionRequest(user), Target(id), mode, password, mustChange, unlock), cancellationToken);
 
+    /// <summary>The rules a typed password for this user must meet: their fine-grained password policy's or the domain's, and SHIP's.</summary>
+    public Task<BrokerResult<HelpdeskPasswordRules>> GetPasswordRulesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<HelpdeskPasswordRules>(HelpdeskOperations.PasswordRules, Request(user, id), cancellationToken);
+
     /// <summary>Unlock, clear security questions or reset the authenticator app.</summary>
     public Task<BrokerResult<HelpdeskUserCard>> RunAsync(ClaimsPrincipal user, Guid id, HelpdeskAction action, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskUserCard>(action switch

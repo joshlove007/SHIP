@@ -1434,7 +1434,7 @@ note, and a change Active Directory refuses says so.
 | Setting | Default | Meaning |
 |---|---|---|
 | `AllowChanges` | `true` | Lets admins create, change and delete PSOs and choose who they apply to. When `false`, the page only shows them |
-| `ShowOwnPolicy` | `true` | When someone signed in changes their password, the checklist shows the rules of the PSO that applies to them (`msDS-ResultantPSO`), read with the broker's rights since people can't read PSOs themselves, and without the policy's name. When `false`, everyone sees the domain's rules. The domain controller checks the real ones either way |
+| `ShowOwnPolicy` | `true` | When someone signed in changes their password, the checklist shows the rules of the PSO that applies to them (`msDS-ResultantPSO`), read with the broker's rights since people can't read PSOs themselves, and without the policy's name. The helpdesk's generated passwords and typed-password checklist follow the PSO of the user being helped, read the same way. When `false`, everyone sees the domain's rules. The domain controller checks the real ones either way |
 
 - **Create and edit** check Active Directory's own rules first, so the message names the setting: precedence 1 or more,
   minimum length 0 to 255, history 0 to 1024, lockout threshold 0 to 65535, a minimum age shorter than the maximum age
@@ -1566,7 +1566,7 @@ SHIP keeps them in an attribute), and nothing more.
 | `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
 | `SetPasswordLinkAddress` | none | The address people open SHIP at (`https://...`), for set-password links. Empty turns links off. Plain `http://` is only accepted for this machine, for testing |
 | `SetPasswordLinkLifetime` | `01:00:00` | How long a set-password link works (10 minutes to 1 day) |
-| `AllowGeneratedPassword` | `true` | The broker generates a random password (from the domain's rules and SHIP's), shown to the helpdesk once |
+| `AllowGeneratedPassword` | `true` | The broker generates a random password (from the user's fine-grained password policy, or the domain's rules, and SHIP's), shown to the helpdesk once |
 | `AllowTypedPassword` | `false` | The helpdesk types the new password |
 | `RequireMustChange` | `true` | A generated or typed password always has to be changed at the next sign-in |
 | `MaxActionsPerHour` | `30` | The most actions one helpdesk user may take per hour (1 to 1000) |
@@ -1595,7 +1595,10 @@ How it works:
   enabled and on the helpdesk, the account is the same one, in scope and not protected) and the password is set as the
   helpdesk user who sent it, so Active Directory's delegation still decides. Any link that doesn't work gets the same
   answer. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
-  must be changed at the next sign-in unless `RequireMustChange` is off.
+  must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy
+  that applies to the user (`msDS-ResultantPSO`, read with the broker's rights like their own change-password checklist,
+  when `PasswordPolicies:ShowOwnPolicy` is on, and never named), or the domain's rules; if it can't be read, the domain's
+  rules are used (event 7580) and the domain controller still checks the real ones.
 - **Telling the user.** A reset, an unlock, cleared security questions and a reset authenticator app send the user the
   matching [security notice](#notifications-security-notices-and-password-expiry-reminders), naming the helpdesk user
   (never the password): `Notifications:PasswordReset`, `AccountUnlocked`, `SecurityQuestionsChanged` and
@@ -2092,6 +2095,7 @@ an object's history or activity doesn't name it as a target.
 | 7577 | Warning | Resetting a user's authenticator app for the helpdesk failed: the store refused it |
 | 7578 | Warning | Setting a password with a set-password link was refused, with the reason (the link doesn't work, the helpdesk user who sent it left the helpdesk, the account is protected or out of scope now, the password breaks a rule) |
 | 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
+| 7580 | Warning | The fine-grained password policy of a user the helpdesk is resetting couldn't be read, so the generated password and the checklist followed the domain's rules |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

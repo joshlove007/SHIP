@@ -31,8 +31,9 @@ public sealed class PasswordPoliciesPolicy
     /// <summary>
     /// When someone changes their password while signed in, the checklist shows the rules of the fine-grained password
     /// policy that applies to them (read with the broker's rights, since people can't read policies themselves), without its
-    /// name. When off, everyone sees the domain's rules; the domain controller checks the real ones either way. Default: on.
+    /// name. The helpdesk's generated passwords and typed-password checklist follow the policy of the user being helped, read
+    /// the same way. When off, everyone sees the domain's rules; the domain controller checks the real ones either way. Default: on.
     /// </summary>
-    [Display(Name = "Show people their own password rules", Description = "When someone signed in changes their password, the checklist shows the rules of the fine-grained password policy that applies to them (read by the broker, without the policy's name). When off, everyone sees the domain's rules. The domain controller checks the real ones either way.", Order = 20)]
+    [Display(Name = "Show people their own password rules", Description = "When someone signed in changes their password, the checklist shows the rules of the fine-grained password policy that applies to them (read by the broker, without the policy's name). The helpdesk's new passwords follow the policy of the user they help the same way. When off, everyone sees the domain's rules. The domain controller checks the real ones either way.", Order = 20)]
     public bool ShowOwnPolicy { get; set; } = true;
 }

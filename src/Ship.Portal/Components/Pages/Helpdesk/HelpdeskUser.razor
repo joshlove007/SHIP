@@ -231,6 +231,10 @@ else
                                                   Adornment="Adornment.End" AdornmentIcon="@(_showTyped ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
                                                   AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _showTyped = !_showTyped"
                                                   UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
+                                    @if (_fineGrained)
+                                    {
+                                        <MudText Typo="Typo.body2" Class="mud-text-secondary">A fine-grained password policy applies to them; the rules below are its.</MudText>
+                                    }
                                     <PasswordChecklist Check="TypedCheck(card)" Class="mb-2" OnRetry="LoadPolicyAsync" />
                                 }
 
@@ -313,6 +317,7 @@ else
     private bool _mustChange = true;
     private bool _unlock;
     private PasswordPolicy? _policy;
+    private bool _fineGrained;
     private PasswordRefusal? _refusal;
     private string? _shownPassword;
     private bool _partly;
@@ -364,6 +369,8 @@ else
         _answers.Clear();
         _resetting = false;
         _refusal = null;
+        _policy = null;
+        _fineGrained = false;
     }
 
     private async Task<ClaimsPrincipal> GetUserAsync() => (await AuthenticationState).User;
@@ -566,7 +573,33 @@ else
         }
     }
 
-    private async Task LoadPolicyAsync() => _policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+    /// <summary>
+    /// The rules for the shown user's new password (their fine-grained policy's, or the domain's); a broker that doesn't know
+    /// the helpdesk's own rules call gets the domain's. Dropped if the page moved on to someone else meanwhile.
+    /// </summary>
+    private async Task LoadPolicyAsync()
+    {
+        if (Card is not { } card)
+        {
+            return;
+        }
+
+        var shown = card.Summary.Id;
+        var version = _loadVersion;
+        var user = await GetUserAsync();
+        var result = await Helpdesk.GetPasswordRulesAsync(user, shown, CancellationToken.None);
+        var policy = result.Value?.Policy;
+        if (result.ErrorCode == BrokerErrorCodes.UnknownOperation)
+        {
+            policy = (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+        }
+
+        if (version == _loadVersion && Id == shown && Card?.Summary.Id == shown)
+        {
+            _policy = policy;
+            _fineGrained = result.Value?.FineGrained == true;
+        }
+    }
 
     private void CancelReset()
     {

@@ -7,6 +7,7 @@ using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -409,6 +410,31 @@ public partial class HelpdeskTests
         Assert.True((await ResetAsync(again, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).Success);
         Assert.True((await UnlockAsync(again, FakeDirectory.LockedBob)).Success);
         Assert.Empty(QueuedNotices());
+    }
+
+    [Fact]
+    public async Task Generated_passwords_and_the_checklist_follow_the_users_own_fine_grained_policy()
+    {
+        _directory.AddPasswordSettings(960, "Long passwords", 5, (PasswordSettingsText.MinimumLength, "24"));
+        _directory.Object(FakeDirectory.Ann.Summary.Id).Values[PasswordSettingsText.Resultant] = ["CN=Long passwords," + FakeDirectory.PasswordSettingsContainerDn];
+        var kim = await SignInAsync();
+
+        var annRules = (await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.Ann)))).PayloadAs<HelpdeskPasswordRules>()!;
+        var bobRules = (await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.LockedBob)))).PayloadAs<HelpdeskPasswordRules>()!;
+        var joshRules = await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.JoshAsTarget)));
+
+        Assert.Equal((24, true), (annRules.Policy.MinimumLength, annRules.FineGrained));
+        Assert.False(bobRules.FineGrained);
+        Assert.Equal(HelpdeskErrorCodes.Protected, joshRules.ErrorCode);
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        var reset = (await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Generated)).PayloadAs<HelpdeskResetResult>()!;
+        Assert.True(reset.Password!.Length >= 24, $"{reset.Password.Length} characters.");
+
+        // A policy that can't be read falls back to the domain's rules, and says so in the event log.
+        _directory.ResultantPolicyFailure = new InvalidOperationException("The DC is busy.");
+        var fallback = (await SendAsync(HelpdeskOperations.PasswordRules, new HelpdeskUserRequest(kim, Id(FakeDirectory.Ann)))).PayloadAs<HelpdeskPasswordRules>()!;
+        Assert.False(fallback.FineGrained);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7580);
     }
 
     [Fact]

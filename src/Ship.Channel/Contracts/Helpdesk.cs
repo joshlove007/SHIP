@@ -46,6 +46,12 @@ public static class HelpdeskOperations
     public const string ResetAuthenticator = "helpdesk.users.resetAuthenticator";
 
     /// <summary>
+    /// <see cref="HelpdeskUserRequest"/> → <see cref="HelpdeskPasswordRules"/>: the rules a new password for this user must meet
+    /// (their fine-grained password policy's or the domain's, and SHIP's), for the typed password's checklist.
+    /// </summary>
+    public const string PasswordRules = "helpdesk.users.passwordRules";
+
+    /// <summary>
     /// <see cref="HelpdeskLinkRequest"/> → <see cref="HelpdeskLinkInfo"/>. Anonymous: whether a "set your password" link from
     /// the helpdesk still works. Every link that doesn't gets the same answer.
     /// </summary>
@@ -231,6 +237,10 @@ public sealed record HelpdeskResetRequest(SessionRequest Session, string Target,
     public override string ToString() =>
         $"{nameof(HelpdeskResetRequest)} {{ Target = {Target}, Mode = {Mode}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock} }}";
 }
+
+/// <summary>Payload of <see cref="HelpdeskOperations.PasswordRules"/>.</summary>
+/// <param name="FineGrained">The rules are the user's fine-grained password policy's (never named), not the domain's.</param>
+public sealed record HelpdeskPasswordRules(PasswordPolicy Policy, bool FineGrained);
 
 /// <summary>What a reset did.</summary>
 /// <param name="Password">The generated password, to tell the caller; shown once. Null for the other modes.</param>
