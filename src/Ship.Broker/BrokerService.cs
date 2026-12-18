@@ -88,7 +88,7 @@ internal sealed partial class BrokerService(BrokerChannelClient client, BrokerSt
     [LoggerMessage(EventId = 3001, Level = LogLevel.Error, Message = "{Directory} could be changed by users other than SYSTEM and Administrators, so its contents were discarded. Pair the broker again from the SHIP setup page.")]
     private static partial void LogDiscardedUntrustedSettings(ILogger logger, string directory);
 
-    [LoggerMessage(EventId = 3006, Level = LogLevel.Error, Message = "{PolicyPath} can't be used, so the broker is using the default policy until it's fixed (saving the fixed file is enough): {Reason}")]
+    [LoggerMessage(EventId = 3006, Level = LogLevel.Error, Message = "{PolicyPath} can't be read, so every feature that reads the policy refuses until it's fixed (saving the fixed file is enough): {Reason}")]
     private static partial void LogPolicyUnreadable(ILogger logger, string policyPath, string reason);
 
     [LoggerMessage(EventId = 3002, Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]

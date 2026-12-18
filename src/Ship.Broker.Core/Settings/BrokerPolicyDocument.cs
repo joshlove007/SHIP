@@ -14,7 +14,10 @@ public sealed class BrokerPolicyDocument
     private readonly PolicyConfigurationProvider _provider = new();
     private JsonObject _document = [];
 
-    /// <summary>Reads the file. If it can't be used at all, every setting starts at its default and <see cref="Problem"/> says why.</summary>
+    /// <summary>
+    /// Reads the file. If it's there but can't be read at all, every feature refuses (rather than using defaults that may be
+    /// more permissive than the file) until it's fixed, and <see cref="Problem"/> says why.
+    /// </summary>
     public BrokerPolicyDocument(IPolicyFile file)
     {
         ArgumentNullException.ThrowIfNull(file);
@@ -38,7 +41,10 @@ public sealed class BrokerPolicyDocument
         }
         else
         {
+            // Not the defaults: they could be more permissive than what the admin wrote, so every feature refuses until the
+            // file is fixed (a fixed file applies as soon as it's saved).
             Problem ??= problem;
+            _provider.Replace(new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { [BrokerPolicy.UnreadableKey] = Problem });
         }
 
         Configuration = new ConfigurationRoot([_provider]);
@@ -104,6 +110,9 @@ public sealed class BrokerPolicyDocument
             return (JsonObject)_document.DeepClone();
         }
     }
+
+    /// <summary>Whether no good version of the file has been read yet, so every feature refuses (see <see cref="BrokerPolicy.Unreadable"/>).</summary>
+    internal bool IsUnreadable => Configuration[BrokerPolicy.UnreadableKey] is not null;
 
     /// <summary>Applies a document that has been checked: features see it on their next read.</summary>
     internal void Apply(JsonObject document, string? text)

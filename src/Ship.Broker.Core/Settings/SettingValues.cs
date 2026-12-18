@@ -219,14 +219,14 @@ internal static class SettingValues
                 break;
 
             case SettingKind.Duration:
-                if (json.ValueKind == JsonValueKind.String &&
-                    TimeSpan.TryParseExact(json.GetString(), "c", CultureInfo.InvariantCulture, out var span) && span >= TimeSpan.Zero)
+                if (json.ValueKind == JsonValueKind.String && BrokerPolicy.IsDuration(json.GetString()) &&
+                    TimeSpan.TryParseExact(json.GetString(), "c", CultureInfo.InvariantCulture, out var span))
                 {
                     value = span;
                 }
                 else
                 {
-                    message = "Enter a length of time, for example 00:15:00 for 15 minutes.";
+                    message = "Enter a length of time longer than zero as hours:minutes:seconds, for example 00:15:00 for 15 minutes.";
                 }
 
                 break;

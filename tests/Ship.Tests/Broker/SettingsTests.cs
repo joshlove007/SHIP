@@ -319,17 +319,19 @@ public class SettingsTests
     }
 
     [Fact]
-    public async Task A_password_written_into_policy_json_by_hand_is_dropped_on_save()
+    public async Task A_password_or_an_unknown_name_written_into_policy_json_by_hand_is_dropped_on_save()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Mail": { "Host": "mail.example.test", "Password": "oops", "Future": 3 } }""");
         var session = await Broker.SignInAsync(_time);
 
         await SaveAsync(session, "Mail", new Dictionary<string, object?> { ["FromName"] = "SHIP" });
 
+        // Both names are refused when policy.json is read, so the section can't be read until a save rewrites it.
         var mail = File(_file)["Mail"]!.AsObject();
         Assert.False(mail.ContainsKey("Password"));
-        Assert.Equal(3, mail["Future"]!.GetValue<int>());
-        Assert.Equal("mail.example.test", mail["Host"]!.GetValue<string>());
+        Assert.False(mail.ContainsKey("Future"));
+        Assert.Equal("SHIP", mail["FromName"]!.GetValue<string>());
+        Assert.Equal("SHIP", BrokerPolicy.Read<MailPolicy>(BrokerPolicy.Parse(_file.Read()!), MailPolicy.SectionName).FromName);
     }
 
     [Fact]
@@ -407,6 +409,74 @@ public class SettingsTests
         var allowed = (await SectionAsync(session, "Recovery")).Fields.Single(field => field.Key == "AllowedOus").Value!.Value;
         Assert.Equal(["OU=Staff,DC=example,DC=test"], allowed.EnumerateArray().Select(item => item.GetString()));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8003 && record.Message.Contains("Recovery:AllowedOus", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("""{ "Recovery": { "AllowedOus": "" } }""", "Recovery:AllowedOus")]
+    [InlineData("""{ "Recovery": { "AllowedOus": "[]" } }""", "Recovery:AllowedOus")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", [] ] } }""", "Recovery:AllowedOus")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ {} ] } }""", "Recovery:AllowedOus")]
+    [InlineData("""{ "Recovery": { "AllowedOu": [ "OU=Staff,DC=example,DC=test" ] } }""", "Recovery:AllowedOu ")]
+    [InlineData("""{ "Recovery": { "NotifyOnReset": null } }""", "Recovery:NotifyOnReset")]
+    [InlineData("""{ "Recovery": { "Enabled": false, "enabled": true } }""", "Recovery:enabled")]
+    [InlineData("""{ "Recovery": null }""", "Recovery in")]
+    [InlineData("""{ "Recovery": [] }""", "Recovery in")]
+    [InlineData("""{ "Recovry": {} }""", "Recovry")]
+    [InlineData("""{ "Admin": { "Group": "SHIP Admins", "ConsoleEnabled": true } }""", "Admin:ConsoleEnabled")]
+    [InlineData("""{ "Admin": { "Group": "SHIP Admins", "ProtectedActionMaxSignInAge": "15:00" } }""", "Admin:ProtectedActionMaxSignInAge")]
+    [InlineData("""{ "Mail": { "Security": "StartTls, None" } }""", "Mail:Security")]
+    [InlineData("""{ "Mail": { "Security": 2 } }""", "Mail:Security")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ {} ] } }""", "TestProfiles:Profiles")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ [] ] } }""", "TestProfiles:Profiles")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Groups": [ {} ] } ] } }""", "TestProfiles:Profiles:0:Groups")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Methods": null } ] } }""", "TestProfiles:Profiles:0:Methods")]
+    [InlineData("""{ "TestProfiles": { "Profiles": [ { "Name": "Staff", "Nope": 1 } ] } }""", "TestProfiles:Profiles:0:Nope")]
+    [InlineData("""{ "TestProfiles": { "Limits": null } }""", "TestProfiles:Limits")]
+    [InlineData("""{ "TestProfiles": { "Limits": [] } }""", "TestProfiles:Limits")]
+    [InlineData("""{ "TestProfiles": { "Limits": { "Tags": "" } } }""", "TestProfiles:Limits:Tags")]
+    public async Task A_hand_edit_that_policy_json_refuses_keeps_the_last_good_settings(string edit, string named)
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test" ] } }""");
+        var session = await Broker.SignInAsync(_time);
+        var document = File(_file);
+        foreach (var (key, value) in JsonNode.Parse(edit)!.AsObject())
+        {
+            document[key] = value?.DeepClone();
+        }
+
+        _file.Edit(document.ToJsonString());
+
+        var overview = await GetAsync(session, "Recovery");
+        var allowed = Assert.Single(overview.Details).Fields.Single(field => field.Key == "AllowedOus").Value!.Value;
+        Assert.Equal(["OU=Staff,DC=example,DC=test"], allowed.EnumerateArray().Select(item => item.GetString()));
+        Assert.Contains(named, overview.Problem, StringComparison.Ordinal);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 8003);
+    }
+
+    [Fact]
+    public async Task A_policy_file_that_cant_be_read_at_startup_makes_features_refuse_until_it_is_fixed()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RegistrationOperations.GetSettings, null!));
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
+        var fixedFile = await SendAsync(RegistrationOperations.GetSettings, null!);
+
+        Assert.Contains("couldn't be read", refused.Message, StringComparison.Ordinal);
+        Assert.True(fixedFile.PayloadAs<RegistrationSettings>()!.Enabled);
+    }
+
+    [Fact]
+    public async Task Settings_refuse_a_duration_that_isnt_longer_than_zero()
+    {
+        var session = await Broker.SignInAsync(_time);
+
+        var zero = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["ProtectedActionMaxSignInAge"] = "00:00:00" });
+        var days = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["ProtectedActionMaxSignInAge"] = "15" });
+
+        Assert.Equal("ProtectedActionMaxSignInAge", Assert.Single(zero.Errors).Field);
+        Assert.Equal("ProtectedActionMaxSignInAge", Assert.Single(days.Errors).Field);
+        Assert.DoesNotContain("ProtectedActionMaxSignInAge", _file.Read(), StringComparison.Ordinal);
     }
 
     [Fact]

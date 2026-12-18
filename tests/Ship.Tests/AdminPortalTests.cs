@@ -32,7 +32,9 @@ public class AdminPortalTests
     [InlineData(null, "The directory admin console is turned off")]
     public async Task Non_admins_are_refused_and_see_no_directory_data(string? group, string message)
     {
-        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = group });
+        // No group means the key is left out of policy.json entirely; a null value would be refused as malformed.
+        var policy = group is null ? new Dictionary<string, string?>() : new Dictionary<string, string?> { ["Admin:Group"] = group };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
         using var browser = await SignInAsync(portal);
         var ct = TestContext.Current.CancellationToken;
 

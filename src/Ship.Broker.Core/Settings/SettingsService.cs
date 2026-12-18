@@ -123,6 +123,14 @@ public sealed partial class SettingsService : IDisposable
         try
         {
             ReloadLocked();
+            if (_document.IsUnreadable)
+            {
+                // Saving now would replace the whole file with this one section.
+                RecordRefusal(admin, section.Name, $"{BrokerPolicy.FileName} can't be read");
+                return BrokerResponse.Fail(request.Id, SettingsErrorCodes.Conflict,
+                    $"{BrokerPolicy.FileName} can't be read, so nothing can be saved here until it's fixed by hand: {_document.Problem}");
+            }
+
             var document = _document.Snapshot();
             var key = PolicyJson.FindKey(document, section.Name);
             var stored = key is null ? null : document[key];
@@ -312,6 +320,11 @@ public sealed partial class SettingsService : IDisposable
         }
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(data).Build();
+        if (Unusable(configuration) is { } unusable)
+        {
+            return [unusable];
+        }
+
         var problems = new List<string>();
         foreach (var section in _sections.Where(section => only is null || section == only))
         {
@@ -342,14 +355,23 @@ public sealed partial class SettingsService : IDisposable
     private static object Bind(Section section, IConfiguration configuration)
     {
         var policy = Activator.CreateInstance(section.PolicyType)!;
-        BrokerPolicy.Bind(configuration.GetSection(section.Name), policy);
+        BrokerPolicy.Bind(configuration, section.Name, policy);
         return policy;
     }
+
+    // A file that couldn't be read, or a section no feature knows, makes every section refuse.
+    private string? Unusable(IConfiguration configuration) =>
+        BrokerPolicy.Unusable(configuration, _sections.Select(section => section.Name));
 
     /// <summary>The section as it applies now; when it can't be read, its defaults (and why).</summary>
     private object BindOrDefault(Section section, out string? problem)
     {
-        problem = null;
+        problem = Unusable(_document.Configuration);
+        if (problem is not null)
+        {
+            return Activator.CreateInstance(section.PolicyType)!;
+        }
+
         try
         {
             return Bind(section, _document.Configuration);
@@ -442,8 +464,9 @@ public sealed partial class SettingsService : IDisposable
     }
 
     /// <summary>
-    /// The section's new content for policy.json: settings that differ from their defaults, plus anything this broker doesn't
-    /// know (for example a setting from a newer version), but never a secret.
+    /// The section's new content for policy.json: settings that differ from their defaults, plus settings of the policy class
+    /// that Settings doesn't show, but never a secret. Names that aren't settings at all are left out, since policy.json
+    /// refuses them; a null inside a group is left out too (it means "not set", and a null is refused where a value belongs).
     /// </summary>
     private static JsonObject WriteSection(Section section, object policy, JsonObject? stored)
     {
@@ -455,19 +478,49 @@ public sealed partial class SettingsService : IDisposable
             if (!JsonNode.DeepEquals(value, SettingValues.ToJson(setting, setting.Property.GetValue(defaults))))
             {
                 // Cleared text whose default isn't empty is kept as "", because a missing setting means "the default".
-                result[setting.Key] = value ?? (setting.Kind == SettingKind.Text ? JsonValue.Create(string.Empty) : null);
+                result[setting.Key] = WithoutNulls(value) ?? (setting.Kind == SettingKind.Text ? JsonValue.Create(string.Empty) : null);
             }
         }
 
         foreach (var (name, node) in stored ?? [])
         {
-            if (!section.Settings.Any(setting => string.Equals(setting.Key, name, StringComparison.OrdinalIgnoreCase)) && PolicyJson.FindKey(result, name) is null)
+            var property = section.PolicyType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            if (property?.SetMethod is { IsPublic: true } &&
+                !section.Settings.Any(setting => string.Equals(setting.Key, name, StringComparison.OrdinalIgnoreCase)) && PolicyJson.FindKey(result, name) is null)
             {
                 result[name] = node?.DeepClone();
             }
         }
 
         return result;
+    }
+
+    private static JsonNode? WithoutNulls(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject group:
+                foreach (var name in group.Where(entry => entry.Value is null).Select(entry => entry.Key).ToList())
+                {
+                    group.Remove(name);
+                }
+
+                foreach (var (_, child) in group)
+                {
+                    WithoutNulls(child);
+                }
+
+                break;
+            case JsonArray items:
+                foreach (var item in items)
+                {
+                    WithoutNulls(item);
+                }
+
+                break;
+        }
+
+        return node;
     }
 
     /// <summary>What changed, for the audit log: names and new values, but for secrets only that they changed.</summary>

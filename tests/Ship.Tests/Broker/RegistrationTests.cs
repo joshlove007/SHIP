@@ -114,7 +114,7 @@ public class RegistrationTests
     [Fact]
     public async Task With_approval_required_the_account_is_left_disabled_and_marked_pending()
     {
-        var canadian = Ann with { State = "NY", PostalCode = "k1a0b1", Country = "CA" };
+        var canadian = Ann with { State = "ON", PostalCode = "k1a0b1", Country = "CA" };
 
         _policy["Registration:RequireApproval"] = "true";
 
@@ -142,6 +142,7 @@ public class RegistrationTests
         { "Street address", Ann with { StreetAddress = "123 Pine\u0000St" } },
         { "City", Ann with { City = "" } },
         { "State / province", Ann with { State = "ZZ" } },
+        { "State / province", Ann with { Country = "CA", PostalCode = "K1A 0B1" } },
         { "ZIP / postal code", Ann with { PostalCode = "6270" } },
         { "Country / region", Ann with { Country = "MX" } },
         { "Password", Ann with { Password = "" } },
@@ -213,6 +214,21 @@ public class RegistrationTests
         Assert.Equal(BrokerErrorCodes.PasswordRejected, rejectedAgain.ErrorCode);
         Assert.True(created.Success, created.ErrorMessage);
         Assert.Equal(RegistrationErrorCodes.RateLimited, (await RegisterAsync(Ann with { GivenName = "Bea" })).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Accounts_created_and_deleted_again_still_count_toward_a_higher_hourly_cap()
+    {
+        _policy["Registration:MaxPerHour"] = "1";
+        var attempts = RegistrationThrottle.AttemptsPerAllowedAccount;
+
+        for (var i = 0; i < attempts; i++)
+        {
+            Assert.Equal(BrokerErrorCodes.PasswordRejected, (await RegisterAsync(Ann with { Password = $"Ann.Smith-{i}" })).ErrorCode);
+        }
+
+        Assert.Equal(RegistrationErrorCodes.RateLimited, (await RegisterAsync(Ann)).ErrorCode);
+        Assert.Equal(attempts, _directory.CreateRequests.Count);
     }
 
     [Fact]

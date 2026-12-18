@@ -27,18 +27,22 @@ internal sealed class PolicyFile(string path) : IPolicyFile, IDisposable
     public static string DefaultPath { get; } = Path.Combine(BrokerDataDirectory.Path, BrokerPolicy.FileName);
 
     /// <summary>
-    /// Reads the file as configuration, for the command line (the service uses <see cref="IPolicyFile"/>). A file that isn't
-    /// valid JSON leaves the defaults in place and is reported as the error.
+    /// Reads the file. It's optional: without it every feature keeps its defaults, and the optional ones stay off. A file
+    /// that is there but can't be read is reported as the error, and every feature that reads the policy refuses until
+    /// it's fixed (rather than falling back to the defaults, which could be more permissive than what the admin wrote).
     /// </summary>
     public static (IConfiguration Policy, string? Error) Load()
     {
         try
         {
-            return (new ConfigurationBuilder().AddJsonFile(DefaultPath, optional: true, reloadOnChange: false).Build(), null);
+            return File.Exists(DefaultPath)
+                ? (BrokerPolicy.Parse(File.ReadAllText(DefaultPath)), null)
+                : (new ConfigurationBuilder().Build(), null);
         }
-        catch (InvalidDataException exception)
+        catch (FormatException exception)
         {
-            return (new ConfigurationBuilder().Build(), exception.InnerException?.Message ?? exception.Message);
+            // Not the defaults: a broken file must not quietly bring back settings the admin had tightened.
+            return (BrokerPolicy.Unreadable(exception.Message), exception.Message);
         }
     }
 

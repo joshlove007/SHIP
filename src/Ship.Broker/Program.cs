@@ -29,8 +29,8 @@ builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = E
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
 // Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
-// policy (registration OU, admin group, mail, ...) that lives there next to broker.json. A file that can't be used leaves
-// the defaults in place rather than stopping the service; BrokerService reports both. Settings saves changes to the file,
+// policy (registration OU, admin group, mail, ...) that lives there next to broker.json. A file that can't be read makes
+// every feature refuse (never the defaults) rather than stopping the service; BrokerService reports both. Settings saves changes to the file,
 // and edits made by hand apply as soon as the file is saved (a bad edit keeps the last good settings).
 var discardedUntrusted = BrokerDataDirectory.Ensure();
 using var policyFile = new PolicyFile();

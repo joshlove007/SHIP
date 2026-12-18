@@ -56,7 +56,11 @@ A feature folder holds everything that belongs to the feature and nothing else:
   `policy.json` example in its summary, defaults set as property initializers and stated as "Default: ..." in each
   property's summary, and lists typed `IReadOnlyList<string>`. Bind it with `services.AddBrokerPolicy<T>(policy, T.SectionName)`
   so a configured list replaces the default (lists of groups of settings too, at any depth). Document every setting in the feature's table in [broker.md](broker.md).
-  Tests pass policy values as a dictionary, like `["Registration:Enabled"] = "true"`.
+  policy.json is read strictly (unknown section or setting names, a section that isn't an object, null or a list for a
+  single setting, anything but a JSON array for a list, a choice that isn't one of its names, and durations not written as
+  hours:minutes:seconds are refused), so a feature needs no checks of its own for those; [broker.md](broker.md) lists the rules.
+  Tests pass policy values as a dictionary, like `["Registration:Enabled"] = "true"`, with `BrokerPolicy.EmptyList` for an
+  empty list (a null value leaves the setting out).
 - **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
@@ -176,6 +180,9 @@ feature's directory interface, and `TestBroker` serves it automatically. Pass `l
 
 ## Pull requests
 
+- **Review locally before every push.** Before opening a pull request or pushing new commits to one, run a local
+  code-review agent over the branch diff, fix what it finds, and repeat until a review comes back clean. Only then push.
+  Copilot's review on GitHub is the final check, not the first.
 - One feature per branch and pull request, against `main`.
 - Copilot reviews every push. Address each comment (fix it, or reply with the reason it doesn't apply) and resolve the
   thread. The `Build`, `Docker image` and `Owner approval` checks must pass.

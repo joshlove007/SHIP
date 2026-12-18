@@ -43,6 +43,21 @@ public static partial class RegistrationForm
         new("WA", "Washington"), new("WV", "West Virginia"), new("WI", "Wisconsin"), new("WY", "Wyoming"),
     ];
 
+    public static IReadOnlyList<RegionOption> Provinces { get; } =
+    [
+        new("AB", "Alberta"), new("BC", "British Columbia"), new("MB", "Manitoba"), new("NB", "New Brunswick"),
+        new("NL", "Newfoundland and Labrador"), new("NT", "Northwest Territories"), new("NS", "Nova Scotia"), new("NU", "Nunavut"),
+        new("ON", "Ontario"), new("PE", "Prince Edward Island"), new("QC", "Quebec"), new("SK", "Saskatchewan"), new("YT", "Yukon"),
+    ];
+
+    /// <summary>The states, provinces or territories offered for a country (empty for an unknown one).</summary>
+    public static IReadOnlyList<RegionOption> RegionsFor(string? country) => FindCountry(country)?.Code switch
+    {
+        "US" => States,
+        "CA" => Provinces,
+        _ => [],
+    };
+
     public static IReadOnlyList<CountryOption> Countries { get; } =
     [
         new("CA", "Canada", 124),
@@ -142,8 +157,11 @@ public static partial class RegistrationForm
             : null;
     }
 
-    public static string? ValidateState(string? value) =>
-        States.Any(state => string.Equals(state.Code, value?.Trim(), StringComparison.OrdinalIgnoreCase)) ? null : "Choose your state.";
+    /// <summary>The state must belong to the chosen country, so a Canadian address can't end up with a US state.</summary>
+    public static string? ValidateState(string? value, string? country) =>
+        RegionsFor(country).Any(region => string.Equals(region.Code, value?.Trim(), StringComparison.OrdinalIgnoreCase))
+            ? null
+            : FindCountry(country)?.Code == "CA" ? "Choose your province or territory." : "Choose your state.";
 
     public static string? ValidateCountry(string? value) => FindCountry(value) is null ? "Choose your country." : null;
 
@@ -184,7 +202,7 @@ public static partial class RegistrationForm
         Check(nameof(request.MobilePhone), ValidateMobilePhone(request.MobilePhone));
         Check(nameof(request.StreetAddress), ValidateStreetAddress(request.StreetAddress));
         Check(nameof(request.City), ValidateCity(request.City));
-        Check(nameof(request.State), ValidateState(request.State));
+        Check(nameof(request.State), ValidateState(request.State, request.Country));
         Check(nameof(request.PostalCode), ValidatePostalCode(request.PostalCode, request.Country));
         Check(nameof(request.Country), ValidateCountry(request.Country));
 

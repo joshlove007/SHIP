@@ -91,11 +91,25 @@ A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
   (registration, recovery, the admin console) stay off until you turn them on.
-- A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: a plain
-  string where a list belongs is refused rather than guessed at.
-- If a setting can't be read when the service starts (for example `"Enabled": "yes"`), requests that need that section
-  fail, and events 8007 and 2006 in the Application log name the setting. A file that isn't valid JSON at all leaves every
-  setting at its default (event 3006). Either way, saving the fixed file is enough.
+- A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
+  else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]` or `{}` inside the array) is refused
+  rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
+  groups of settings (such as recovery `Profiles`), each item must be an object with at least one setting.
+- A setting name the broker doesn't know (a typo such as `"AllowedOu"`), or a section name it doesn't know (such as
+  `"Profle"`), is refused too, instead of being ignored. Each section, and each group of settings inside one, must be a
+  JSON object (`{}` keeps the defaults); `null`, `[]` or a plain value there is refused.
+- A single setting (a switch, number, text or choice) must be a single value, not `null`, a list or an object.
+  A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations are positive and
+  written with all three parts, hours:minutes:seconds (or days.hours:minutes:seconds), for example `"00:15:00"`: a bare
+  number such as `15` would otherwise be read as 15 days, and `"15:00"` as 15 hours, so both are refused.
+- A file that breaks any of these rules when you edit it by hand isn't applied: the broker keeps the last good settings
+  and logs event 8003 naming the setting. Settings refuses to save such values too.
+- If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), requests that
+  need that section fail, and events 8007 and 2006 in the Application log name the setting; an unknown section name makes
+  every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
+  or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
+  you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
+  Either way, saving the fixed file is enough.
 
 Here is a complete example with every section. Copy the parts you need:
 
@@ -447,7 +461,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3003 | Error | The broker's certificate is missing from `LocalMachine\My`. Pair again |
 | 3004 | Warning | Couldn't reach the portal; retrying |
 | 3005 | Information | The portal closed the connection; reconnecting |
-| 3006 | Error | `policy.json` couldn't be used at all when the service started (for example not valid JSON); every setting is at its default until the file is fixed |
+| 3006 | Error | `policy.json` couldn't be read when the service started (for example not valid JSON); every feature that reads the policy refuses until the file is fixed (saving the fixed file is enough) |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -521,8 +535,9 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 - **The remote certificate is invalid**: the address reaches something other than this SHIP portal (or a different
   container instance). Check the host and port.
 - **A feature stays off after editing `policy.json`**: look for event 8003 (the edit can't be used, so the last good
-  settings stay), 2006 (a setting that can't be read) or 4007 (registration settings that can't be used). Settings shows the
-  same problem at the top of each section.
+  settings stay), 3006 (the file couldn't be read when the service started, so every feature refuses until it's fixed),
+  2006 (a setting that can't be read or a misspelled setting name) or 4007 (registration settings that can't be used).
+  Settings shows the same problem at the top of each section.
 - **mail test fails with a certificate error**: `Host` must match a name on the mail server's certificate, and the DC must
   trust its issuer.
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
