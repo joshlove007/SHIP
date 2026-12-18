@@ -5,6 +5,19 @@ namespace Ship.Tests.Hosting;
 public class PortalPipelineTests
 {
     [Fact]
+    public async Task Change_password_says_so_and_stays_disabled_when_the_rules_cannot_be_loaded()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient();
+
+        var page = await client.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("password rules, so it can", page, StringComparison.Ordinal);
+        Assert.Contains("Try again", page, StringComparison.Ordinal);
+        Assert.Matches("<button[^>]*\\bdisabled\\b[^>]*>(\\s*<span[^>]*>)*\\s*Change password", page);
+    }
+
+    [Fact]
     public async Task Pages_can_only_be_framed_by_ship_itself_by_default()
     {
         using var factory = new PortalFactory();
