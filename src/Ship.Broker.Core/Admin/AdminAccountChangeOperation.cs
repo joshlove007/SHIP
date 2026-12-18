@@ -69,7 +69,9 @@ public sealed partial class AdminAccountChangeOperation(
             }
 
             action = $"change account settings ({string.Join(", ", plan.Changes)})";
-            if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
+            // Checked once, before anything is written: what needs it doesn't change between attempts, and a sign-in that
+            // grows old during a retry mustn't hide that part of the change was already made.
+            if (attempt == 1 && plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
             {
                 return stale;
             }
