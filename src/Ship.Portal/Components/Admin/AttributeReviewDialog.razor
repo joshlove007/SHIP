@@ -1,0 +1,54 @@
+@* The changes waiting in the attribute editor, old values against new, before they're applied together. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.Difference" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">Review changes</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudText Class="mud-text-secondary mb-3">
+            These changes to <b>@ObjectName</b> are applied together, with your own Active Directory permissions. If any of them can't be made, none are.
+        </MudText>
+        @if (Drafts.Any(draft => draft.Attribute.NeedsRecentSignIn))
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">Some of these change how the account signs in or what it may do for others, so they need a recent sign-in.</MudAlert>
+        }
+        <div class="ship-diff">
+            @foreach (var draft in Drafts)
+            {
+                <div class="ship-diff-item">
+                    <code class="ship-diff-name">@draft.Attribute.Name</code>
+                    <ul class="ship-diff-values" aria-label="@($"Changes to {draft.Attribute.Name}")">
+                        @foreach (var value in draft.Removed)
+                        {
+                            <li class="removed"><span class="ship-sr-only">Removed: </span><MudIcon Icon="@Icons.Material.Outlined.Remove" Size="Size.Small" /> <span>@draft.Show(value)</span></li>
+                        }
+                        @foreach (var value in draft.Added)
+                        {
+                            <li class="added"><span class="ship-sr-only">Added: </span><MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" /> <span>@draft.Show(value)</span></li>
+                        }
+                    </ul>
+                </div>
+            }
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Back</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => Dialog.Close(DialogResult.Ok(true))">
+            @(Drafts.Count == 1 ? "Apply the change" : $"Apply {Drafts.Count} changes")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<AttributeDraft> Drafts { get; set; } = [];
+
+    [Parameter]
+    public string ObjectName { get; set; } = "this object";
+}

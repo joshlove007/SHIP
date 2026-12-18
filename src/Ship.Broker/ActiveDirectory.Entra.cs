@@ -37,14 +37,23 @@ internal sealed partial class ActiveDirectory : IEntraDirectory
                     return null;
                 }
 
-                var computed = int.TryParse(Text(entry, "msDS-User-Account-Control-Computed"), CultureInfo.InvariantCulture, out var flags) ? flags : 0;
+                // No password is checked for an Entra sign-in, so whatever can't be read leaves the state unknown, which refuses it.
+                if (AccountAttributeText.ComputedFlags(Text(entry, "msDS-User-Account-Control-Computed")) is not { } computed ||
+                    UserAccountControl(entry) is null ||
+                    !AccountAttributeText.TryAccountExpires(Text(entry, "accountExpires"), out var expires) ||
+                    !AccountAttributeText.IsReadablePwdLastSet(Text(entry, "pwdLastSet")))
+                {
+                    LogEntraStateUnreadable(_logger, account.SamAccountName);
+                    return null;
+                }
+
                 return new EntraAccountState(
-                    FileTime(Text(entry, "accountExpires")),
+                    expires,
                     (computed & ComputedLockout) != 0,
                     (computed & ComputedPasswordExpired) != 0,
                     // As for password sign-in: "password never expires" wins over pwdLastSet = 0, as it does in Windows.
                     PasswordState(entry).MustChange,
-                    int.TryParse(Text(entry, "adminCount"), CultureInfo.InvariantCulture, out var adminCount) ? adminCount : 0,
+                    AccountAttributeText.AdminCount(Text(entry, "adminCount")),
                     TokenGroups(connection, entry.DistinguishedName));
             })
             : null, cancellationToken);
@@ -79,6 +88,9 @@ internal sealed partial class ActiveDirectory : IEntraDirectory
             using var identity = S4UIdentity(account);
             return identity.Groups?.Contains(groupSid) == true;
         }, cancellationToken);
+
+    [LoggerMessage(EventId = 1108, Level = LogLevel.Warning, Message = "The account state of {Account} (lockout, expiry, password) can't all be read, so Sign in with Microsoft was refused.")]
+    private static partial void LogEntraStateUnreadable(ILogger logger, string account);
 
     [LoggerMessage(EventId = 1106, Level = LogLevel.Warning, Message = "The group '{Group}' in EntraSignIn AllowedGroups wasn't found, so it lets nobody sign in.")]
     private static partial void LogEntraGroupMissing(ILogger logger, string group);

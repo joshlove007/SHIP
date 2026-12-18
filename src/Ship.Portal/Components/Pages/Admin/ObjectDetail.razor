@@ -1,0 +1,361 @@
+@page "/admin/objects/{Id:guid}"
+
+<ShipPageTitle Text="@($"{Details?.Summary.Name ?? "Object"} · Directory admin")" />
+
+<MudButton Href="/admin/browse" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">Browse</MudButton>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+}
+else if (Details is not { } details)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading…</MudText>
+    </MudStack>
+}
+else
+{
+    var summary = details.Summary;
+    <MudPaper Class="ship-admin-hero pa-6 mb-4" Outlined="true">
+        <div class="ship-admin-hero-row">
+            <div class="ship-object-avatar" aria-hidden="true"><MudIcon Icon="@AdminObjectUi.Icon(summary.Kind)" Size="Size.Large" /></div>
+            <div class="ship-admin-hero-text">
+                <MudText Typo="Typo.h4" HtmlTag="h1">@summary.Name</MudText>
+                <MudText Class="mud-text-secondary">@(details.Group is not null ? summary.Detail : AdminObjectUi.Label(summary.Kind))@(summary.SamAccountName is { } sam && !string.Equals(sam, summary.Name, StringComparison.OrdinalIgnoreCase) ? $" · {sam}" : null)</MudText>
+                <MudText Typo="Typo.body2" Class="mt-1">@summary.Location</MudText>
+                <div class="mt-3"><ObjectStatusChips Item="summary" IsCritical="details.IsCritical" ProtectedFromDeletion="details.Container?.ProtectedFromAccidentalDeletion" /></div>
+            </div>
+            @if (summary.Kind == AdminObjectKind.Computer && CanAct)
+            {
+                <div class="ship-admin-actions">
+                    @if (summary.Enabled == true)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" Disabled="_busy" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
+                    }
+                    else
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Outlined.CheckCircle" Disabled="_busy" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
+                    }
+                </div>
+            }
+        </div>
+
+        @if (details.IsCritical)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">This object is critical to the domain, so SHIP never changes it. You can still look at everything.</MudAlert>
+        }
+        else if (summary.IsProtected && Capabilities?.AllowProtectedAccounts == false)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">This is protected (adminCount=1). Changes to protected accounts and groups are turned off on this broker.</MudAlert>
+        }
+        else if (summary.IsProtected)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-4">This is protected (adminCount=1). Changes to it, and to its members, need a recent sign-in.</MudAlert>
+        }
+
+        <div class="ship-admin-dn mt-4">
+            <code>@summary.DistinguishedName</code>
+            <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name" OnClick="() => CopyAsync(summary.DistinguishedName)" />
+        </div>
+    </MudPaper>
+
+    <MudTabs Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
+        @foreach (var (key, label) in Tabs)
+        {
+            <MudTabPanel Text="@label" ID="@key">
+                @switch (key)
+                {
+                    case "overview":
+                        @Overview(details)
+                        break;
+                    case "contents":
+                        <ContainerContents ParentId="summary.Id" />
+                        break;
+                    case "members":
+                        <GroupMembersPanel GroupId="summary.Id" GroupName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+                        break;
+                    case "memberof":
+                        <MemberOfPanel TargetId="summary.Id" TargetName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+                        break;
+                    case "attributes":
+                        <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
+                        break;
+                }
+            </MudTabPanel>
+        }
+    </MudTabs>
+}
+
+@code {
+    private const string NotSet = "Not set";
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+
+    [PersistentState]
+    public AdminObjectDetails? Details { get; set; }
+
+    private string? _error;
+    private bool _busy;
+
+    private DateTimeOffset Now => Time.GetUtcNow();
+
+    private bool CanAct => Details is { IsCritical: false } details && (!details.Summary.IsProtected || Capabilities?.AllowProtectedAccounts != false);
+
+    private List<(string Key, string Label)> Tabs
+    {
+        get
+        {
+            var kind = Details?.Summary.Kind;
+            var tabs = new List<(string, string)> { ("overview", "Overview") };
+            if (kind is { } k && AdminObjectUi.IsContainer(k))
+            {
+                tabs.Add(("contents", "Contents"));
+            }
+
+            if (kind == AdminObjectKind.Group)
+            {
+                tabs.Add(("members", "Members"));
+            }
+
+            if (kind is AdminObjectKind.Group or AdminObjectKind.Computer or AdminObjectKind.Contact or AdminObjectKind.ServiceAccount)
+            {
+                tabs.Add(("memberof", "Member of"));
+            }
+
+            tabs.Add(("attributes", "All attributes"));
+            return tabs;
+        }
+    }
+
+    private int TabIndex => Math.Max(0, Tabs.FindIndex(tab => string.Equals(tab.Key, Tab, StringComparison.OrdinalIgnoreCase)));
+
+    private RenderFragment Overview(AdminObjectDetails details) =>
+        @<MudGrid Spacing="3">
+            <MudItem xs="12" md="6">
+                <MudPaper Class="pa-6 ship-card" Outlined="true">
+                    <MudText Typo="Typo.h6" Class="mb-3">General</MudText>
+                    <dl class="ship-details">
+                        <dt>Type</dt>
+                        <dd>@AdminObjectUi.Label(details.Summary.Kind)</dd>
+                        <dt>Description</dt>
+                        <dd>@(details.Summary.Description ?? NotSet)</dd>
+                        <dt>Managed by</dt>
+                        <dd>@Link(details.ManagedBy)</dd>
+                        @if (details.Summary.SamAccountName is { } sam)
+                        {
+                            <dt>Name (pre-Windows 2000)</dt>
+                            <dd>@sam</dd>
+                        }
+                        @if (details.Sid is { } sid)
+                        {
+                            <dt>SID</dt>
+                            <dd><code>@sid</code></dd>
+                        }
+                        <dt>Created</dt>
+                        <dd>@ShipText.DateTime(details.Created, "Unknown")</dd>
+                        <dt>Changed</dt>
+                        <dd>@ShipText.DateTime(details.Modified, "Unknown")</dd>
+                    </dl>
+                </MudPaper>
+            </MudItem>
+            @if (details.Group is { } group)
+            {
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Group</MudText>
+                        <dl class="ship-details">
+                            <dt>Scope</dt>
+                            <dd>@AdminObjectUi.Scope(group.Scope)</dd>
+                            <dt>Type</dt>
+                            <dd>@(group.IsSecurity ? "Security" : "Distribution")</dd>
+                            <dt>Email</dt>
+                            <dd>@(group.Mail ?? NotSet)</dd>
+                            <dt>Direct members</dt>
+                            <dd>@group.MemberCount@(group.MemberCountTruncated ? "+" : null)</dd>
+                            <dt>Notes</dt>
+                            <dd class="ship-attr-text">@(group.Notes ?? NotSet)</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
+            }
+            @if (details.Computer is { } computer)
+            {
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Computer</MudText>
+                        <dl class="ship-details">
+                            <dt>DNS name</dt>
+                            <dd>@(computer.DnsHostName ?? NotSet)</dd>
+                            <dt>Operating system</dt>
+                            <dd>@(computer.OperatingSystem ?? NotSet)</dd>
+                            <dt>Version</dt>
+                            <dd>@(computer.OperatingSystemVersion ?? NotSet)</dd>
+                            <dt>Role</dt>
+                            <dd>@(computer.IsDomainController ? "Domain controller" : "Workstation or member server")</dd>
+                            <dt>Last sign-in</dt>
+                            <dd>
+                                @if (computer.LastLogon is { } lastLogon)
+                                {
+                                    <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
+                                        <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span></span>
+                                    </MudTooltip>
+                                }
+                                else
+                                {
+                                    <span>Never</span>
+                                }
+                            </dd>
+                            <dt>Password last set</dt>
+                            <dd>@ShipText.DateTime(computer.PasswordLastSet)</dd>
+                            <dt>Location</dt>
+                            <dd>@(computer.Location ?? NotSet)</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
+            }
+            @if (details.Container is { } container)
+            {
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Protection</MudText>
+                        <dl class="ship-details">
+                            <dt>Protected from accidental deletion</dt>
+                            <dd>@(container.ProtectedFromAccidentalDeletion switch { true => "Yes", false => "No", null => "Unknown (you can't read its permissions)" })</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
+            }
+            @if (details.Summary.Kind is AdminObjectKind.Computer or AdminObjectKind.ServiceAccount && details.PrimaryGroup is { } primary)
+            {
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
+                        <dl class="ship-details">
+                            <dt>Primary group</dt>
+                            <dd>@Link(primary)</dd>
+                            <dt>Member of</dt>
+                            <dd>@(details.MemberOf.Count == 0 ? "No other groups" : $"{details.MemberOf.Count} group{(details.MemberOf.Count == 1 ? "" : "s")}")</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
+            }
+        </MudGrid>;
+
+    private RenderFragment Link(AdminObjectLink? link) =>
+        @<span>
+            @if (link is null)
+            {
+                @NotSet
+            }
+            else if (link.Id is { } id)
+            {
+                <a href="@AdminObjectUi.Href(id)" title="@link.DistinguishedName">@link.Name</a>
+            }
+            else
+            {
+                <span title="@link.DistinguishedName">@link.Name</span>
+            }
+        </span>;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Details?.Summary.Id == Id)
+        {
+            RedirectUsers(Details);
+            return;
+        }
+
+        var id = Id;
+        Details = null;
+        _error = null;
+        var principal = await GetUserAsync();
+        var result = await Admin.GetObjectAsync(principal, id, CancellationToken.None);
+        if (id != Id)
+        {
+            return;
+        }
+
+        if (result.Value is { } value)
+        {
+            Details = value;
+            RedirectUsers(value);
+        }
+        else if (!TryHandleSessionError(principal, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    // Users have their own page, with password resets and the rest.
+    private void RedirectUsers(AdminObjectDetails details)
+    {
+        if (details.Summary.Kind == AdminObjectKind.User)
+        {
+            var tab = Tab is { Length: > 0 } ? $"?tab={Uri.EscapeDataString(Tab)}" : string.Empty;
+            Navigation.NavigateTo($"/admin/users/{details.Summary.Id:D}{tab}", replace: true);
+        }
+    }
+
+    private void OnTabChanged(int index)
+    {
+        var key = index >= 0 && index < Tabs.Count ? Tabs[index].Key : null;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("tab", key == "overview" ? null : key), replace: true);
+    }
+
+    private async Task ReloadAsync()
+    {
+        var principal = await GetUserAsync();
+        var result = await Admin.GetObjectAsync(principal, Id, CancellationToken.None);
+        if (result.Value is { } value && value.Summary.Id == Id)
+        {
+            Details = value;
+        }
+    }
+
+    private async Task SetEnabledAsync(bool enabled)
+    {
+        if (Details is not { } details || !await EnsureRecentSignInAsync(details.Summary.IsProtected))
+        {
+            return;
+        }
+
+        var name = details.Summary.Name;
+        var (title, message, yes) = enabled
+            ? ("Enable computer?", $"{name} will be able to sign in to the domain again.", "Enable")
+            : ("Disable computer?", $"{name} won't be able to sign in to the domain, and people can't sign in on it with domain accounts until it's enabled again.", "Disable");
+        if (await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var principal = await GetUserAsync();
+            var result = await Admin.SetComputerEnabledAsync(principal, details.Summary.Id, enabled, CancellationToken.None);
+            if (result.Value is { } updated)
+            {
+                if (updated.Summary.Id == Id)
+                {
+                    Details = updated;
+                }
+
+                Snackbar.Add(enabled ? $"{name} is enabled." : $"{name} is disabled.", Severity.Success);
+            }
+            else if (!TryHandleSessionError(principal, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

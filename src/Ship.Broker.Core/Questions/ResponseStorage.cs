@@ -9,7 +9,10 @@ public enum ResponseStorage
     [Display(Name = "An attribute on the user")]
     DirectoryAttribute,
 
-    /// <summary>Encrypted files on the domain controller the broker runs on, one per user, readable only by SYSTEM and Administrators.</summary>
-    [Display(Name = "Encrypted files on the domain controller")]
+    /// <summary>
+    /// Encrypted files, one per user: on the domain controller the broker runs on, readable only by SYSTEM and Administrators,
+    /// or in direct LDAP mode in the portal's key folder, readable only by the app.
+    /// </summary>
+    [Display(Name = "Encrypted files kept by SHIP")]
     BrokerFiles,
 }

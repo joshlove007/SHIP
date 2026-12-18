@@ -1,4 +1,6 @@
 @page "/register"
+@using System.Buffers.Text
+@using System.Security.Cryptography
 @using Ship.Core.Naming
 @using Ship.Core.Registration
 @inject RegistrationClient Registration
@@ -97,7 +99,7 @@
                         <MudTextField @bind-Value="_recoveryEmail" Label="Recovery email" InputType="InputType.Email" Variant="Variant.Outlined"
                                       Immediate="true" Required="true" RequiredError="Enter a recovery email address."
                                       Validation="@(new Func<string?, string?>(ValidateRecoveryEmail))" MaxLength="RegistrationForm.MaxEmailLength"
-                                      HelperText="@($"A personal address (not an @{Settings.UpnSuffix} one) for resetting your password if you forget it.")"
+                                      HelperText="@RecoveryEmailHelp"
                                       UserAttributes="@Autocomplete("email")" />
                     </MudItem>
                     <MudItem xs="12" sm="5">
@@ -167,17 +169,29 @@
                 <PasswordChecklist Check="Check" NameCheckedWhen="checked once you've entered your name" OnRetry="LoadPolicyAsync" />
             }
 
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-6" Disabled="@(!CanSubmit)" OnClick="RegisterAsync">
-                @if (_busy)
-                {
-                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                    <span>Creating your account…</span>
-                }
-                else
-                {
-                    <span>Create account</span>
-                }
-            </MudButton>
+            @if (PendingCode is { } pending)
+            {
+                <div class="mt-6">
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-2">Confirm your recovery email</MudText>
+                    <CodeConfirmation Address="@pending.Address" CodeLength="pending.CodeLength" Lifetime="pending.Lifetime" Busy="@(_verifying || _busy)"
+                                      Error="@_verifyError" Notice="@_verifyNotice" ConfirmText="Confirm and create account" BusyText="Creating your account…"
+                                      CancelText="Change my details" OnConfirm="ConfirmCodeAsync" OnResend="ResendCodeAsync" OnCancel="CancelCode" />
+                </div>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-6" Disabled="@(!CanSubmit)" OnClick="RegisterAsync">
+                    @if (_busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                        <span>@(NeedsCode ? "Sending a code…" : "Creating your account…")</span>
+                    }
+                    else
+                    {
+                        <span>Create account</span>
+                    }
+                </MudButton>
+            }
         </MudPaper>
 
         <div class="ship-page-footer">
@@ -212,6 +226,28 @@
     private bool _unavailable;
     private string? _error;
     private RegistrationResult? _result;
+
+    // Codes and the proof they earn belong to this page, like a sign-in session, so another browser can't use them.
+    private readonly string _portalSessionId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+    private ContactCodeSent? _pendingCode;
+    private RegistrationEmailProof? _proof;
+    private string? _proofFor;
+    private bool _verifying;
+    private string? _verifyError;
+    private string? _verifyNotice;
+
+    private string? TypedEmail => RegistrationForm.Normalize(Request()).RecoveryEmail;
+
+    // The code panel only belongs to the address it was sent to; changing the address goes back to the button.
+    private ContactCodeSent? PendingCode => _pendingCode is { } pending && string.Equals(pending.Address, TypedEmail, StringComparison.Ordinal) ? pending : null;
+
+    private bool HasProof => _proof is not null && string.Equals(_proofFor, TypedEmail, StringComparison.Ordinal);
+
+    private bool NeedsCode => Settings?.VerifiesRecoveryEmail == true && !HasProof;
+
+    private string RecoveryEmailHelp => Settings?.VerifiesRecoveryEmail == true
+        ? $"A personal address (not an @{Settings.UpnSuffix} one) for resetting your password if you forget it. We'll email it a code to confirm it."
+        : $"A personal address (not an @{Settings?.UpnSuffix} one) for resetting your password if you forget it.";
 
     /// <summary>What the broker will most likely generate, so people see their username and the checklist can test the password against it.</summary>
     private GeneratedAccountNames? Preview
@@ -256,9 +292,9 @@
     {
         { PendingApproval: true } => "Your account has been created and is waiting for an administrator to approve it.",
         not null => "Your account is ready. Sign in with your new username and password.",
-        _ when Settings?.RequiresApproval == true =>
-            "Fill in your details and choose a password. Your username and email address are made from your name, and an administrator approves new accounts before they can be used.",
-        _ => "Fill in your details and choose a password. Your username and email address are made from your name.",
+        _ => "Fill in your details and choose a password. Your username and email address are made from your name." +
+             (Settings?.VerifiesRecoveryEmail == true ? " We'll email a code to your recovery email to confirm it." : string.Empty) +
+             (Settings?.RequiresApproval == true ? " An administrator approves new accounts before they can be used." : string.Empty),
     };
 
     private bool CanSubmit => !_busy && Check.AllMet;
@@ -322,11 +358,23 @@
         _error = null;
         try
         {
+            if (NeedsCode)
+            {
+                _error = await SendCodeAsync(request.RecoveryEmail);
+                return;
+            }
+
+            if (HasProof)
+            {
+                request = request with { EmailProof = _proof!.Proof, PortalSessionId = _portalSessionId };
+            }
+
             var result = await Registration.RegisterAsync(request, CancellationToken.None);
             if (result.Value is not null)
             {
                 _result = result.Value;
                 _password = _confirm = null;
+                _proof = null;
                 return;
             }
 
@@ -335,10 +383,19 @@
                 Settings = new RegistrationSettings(false, null, false);
             }
 
+            if (result.ErrorCode == RegistrationErrorCodes.EmailNotVerified && Settings is not null)
+            {
+                // The proof expired, or the broker started asking for one after this page loaded: send a code now.
+                _proof = null;
+                Settings = Settings with { VerifiesRecoveryEmail = true };
+                _error = await SendCodeAsync(request.RecoveryEmail);
+                return;
+            }
+
             _error = result.ErrorCode switch
             {
                 BrokerErrorCodes.PasswordRejected or RegistrationErrorCodes.InvalidFields or RegistrationErrorCodes.RateLimited or
-                    RegistrationErrorCodes.NameUnavailable => result.ErrorMessage,
+                    RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified => result.ErrorMessage,
                 _ => ShipText.Describe(result.ErrorCode, "Your account couldn't be created. Try again later, or ask an administrator."),
             };
         }
@@ -346,6 +403,100 @@
         {
             _busy = false;
         }
+    }
+
+    /// <summary>Asks the broker for a code and shows the code panel; null when that worked, otherwise what to tell the user.</summary>
+    private async Task<string?> SendCodeAsync(string email)
+    {
+        var sent = await Registration.SendEmailCodeAsync(email, _portalSessionId, CancellationToken.None);
+        if (sent.Value is null)
+        {
+            if (sent.ErrorCode == RegistrationErrorCodes.Disabled)
+            {
+                Settings = new RegistrationSettings(false, null, false);
+            }
+
+            return sent.ErrorCode is RegistrationErrorCodes.InvalidFields or ContactVerificationErrorCodes.Unavailable or BrokerErrorCodes.Throttled &&
+                   sent.ErrorMessage is { Length: > 0 } message
+                ? message
+                : ShipText.Describe(sent.ErrorCode, "We couldn't send a code right now. Try again in a moment.");
+        }
+
+        _pendingCode = sent.Value;
+        _verifyError = null;
+        _verifyNotice = null;
+        return null;
+    }
+
+    private async Task ConfirmCodeAsync(string code)
+    {
+        if (PendingCode is not { } pending || _verifying || _busy)
+        {
+            return;
+        }
+
+        _verifying = true;
+        _verifyError = null;
+        _verifyNotice = null;
+        try
+        {
+            var result = await Registration.ConfirmEmailAsync(pending.Address, code, _portalSessionId, CancellationToken.None);
+            if (result.Value is null)
+            {
+                _verifyError = result.ErrorCode == ContactVerificationErrorCodes.InvalidCode && result.ErrorMessage is { Length: > 0 } message
+                    ? message
+                    : ShipText.Describe(result.ErrorCode, "Your code couldn't be checked right now. Try again in a moment.");
+                return;
+            }
+
+            _proof = result.Value;
+            _proofFor = pending.Address;
+            _pendingCode = null;
+        }
+        finally
+        {
+            _verifying = false;
+        }
+
+        await RegisterAsync();
+    }
+
+    private async Task ResendCodeAsync()
+    {
+        if (PendingCode is not { } pending || _verifying || _busy)
+        {
+            return;
+        }
+
+        if (!Limiter.TryAcquire(Client.Value))
+        {
+            _verifyError = "Too many attempts from your connection. Wait 15 minutes and try again.";
+            return;
+        }
+
+        _verifying = true;
+        try
+        {
+            if (await SendCodeAsync(pending.Address) is { } problem)
+            {
+                _verifyError = problem;
+            }
+            else
+            {
+                _verifyNotice = "If that address can get mail, a new code is on its way. Only the newest code works.";
+            }
+        }
+        finally
+        {
+            _verifying = false;
+        }
+    }
+
+    private void CancelCode()
+    {
+        _pendingCode = null;
+        _verifyError = null;
+        _verifyNotice = null;
     }
 
     private RegistrationRequest Request() => new(

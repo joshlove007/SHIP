@@ -1,24 +1,19 @@
 @* Step 3 of setup: how to get the broker onto the domain controller and pair it. One command for portals built from a
-   release (they know which broker belongs to them), the manual steps otherwise. *@
+   release (they know which broker belongs to them), or SHIP runs it for you over WinRM; the manual steps otherwise. *@
+@using Ship.Portal.RemoteInstall
 @inject BrokerRelease Release
+@inject RemoteInstaller Installer
 
-@if (Release.IsConfigured)
+@if (Release.IsConfigured && Installer.IsAvailable)
 {
-    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
-        On the domain controller, open PowerShell with <b>Run as administrator</b> and paste this. It downloads SHIP broker
-        @Release.Version from <code>github.com/@Release.Repository</code>, checks it against the hash this portal expects,
-        installs the service and pairs it. It works once and expires in @Minutes minutes.
-    </MudText>
-    <CommandBlock Command="@Release.InstallCommand(Token)" CopyLabel="Copy install command" />
-    <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-3" OnClick="() => _showManual = !_showManual"
-               EndIcon="@(_showManual ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
-               aria-expanded="@(_showManual ? "true" : "false")">
-        @(_showManual ? "Hide manual steps" : "Show manual steps")
-    </MudButton>
-    @if (_showManual)
-    {
-        @ManualSteps
-    }
+    <MudTabs Elevation="0" ApplyEffectsToContainer="true" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
+        <MudTabPanel Text="Paste a command">@PasteCommand</MudTabPanel>
+        <MudTabPanel Text="Install it for me"><RemoteInstallForm Token="@Token" Client="@Client" UnlockedWith="@UnlockedWith" /></MudTabPanel>
+    </MudTabs>
+}
+else if (Release.IsConfigured)
+{
+    @PasteCommand
 }
 else
 {
@@ -44,7 +39,34 @@ else
     [Parameter, EditorRequired]
     public string Token { get; set; } = default!;
 
+    /// <summary>The browser's address, which the remote install writes to the portal's log.</summary>
+    [Parameter]
+    public string? Client { get; set; }
+
+    /// <summary>Which setup code unlocked the page (passed on to Install it for me).</summary>
+    [Parameter]
+    public long? UnlockedWith { get; set; }
+
     private bool _showManual;
+    private int _tab;
+
+    private RenderFragment PasteCommand => @<div>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            On the domain controller, open PowerShell with <b>Run as administrator</b> and paste this. It downloads SHIP broker
+            @Release.Version from <code>github.com/@Release.Repository</code>, checks it against the hash this portal expects,
+            installs the service and pairs it. It works once and expires in @Minutes minutes.
+        </MudText>
+        <CommandBlock Command="@Release.InstallCommand(Token)" CopyLabel="Copy install command" />
+        <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-3" OnClick="() => _showManual = !_showManual"
+                   EndIcon="@(_showManual ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                   aria-expanded="@(_showManual ? "true" : "false")">
+            @(_showManual ? "Hide manual steps" : "Show manual steps")
+        </MudButton>
+        @if (_showManual)
+        {
+            @ManualSteps
+        }
+    </div>;
 
     private static int Minutes => (int)EnrollmentService.CodeLifetime.TotalMinutes;
 

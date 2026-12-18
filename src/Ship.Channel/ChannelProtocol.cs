@@ -101,6 +101,12 @@ public static class BrokerErrorCodes
     /// <summary>The password was right but has expired or must be changed at next sign-in.</summary>
     public const string PasswordChangeRequired = "password_change_required";
 
+    /// <summary>
+    /// The password was right but has expired, and the directory no longer lets it be used even to change it (OpenLDAP
+    /// with no grace logins left): only a reset (forgotten password, or an administrator) helps. No session is issued.
+    /// </summary>
+    public const string PasswordExpiredNoChange = "password_expired_no_change";
+
     public const string Throttled = "throttled";
 
     /// <summary>The current password was right, but the new one breaks a domain rule (length, complexity, history, minimum age).</summary>

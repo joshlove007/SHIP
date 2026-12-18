@@ -156,9 +156,9 @@ public class RecoveryTests
 
         var response = VerifyAsync("nobody.here", "12345678");
 
-        Assert.False(response.IsCompleted);
-        _time.Advance(_floor);
-        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await response.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ErrorCode);
+        // Never before the floor, however far the request got before it started waiting.
+        Assert.True((await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, response))[0] >= _floor);
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, (await response).ErrorCode);
     }
 
     [Fact]

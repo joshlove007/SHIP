@@ -45,6 +45,35 @@ public static class AdminDirectoryText
         static bool IsDomainComponent(string rdn) => rdn.StartsWith("DC=", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Whether <paramref name="distinguishedName"/> is in the domain's own naming context (<paramref name="domainDn"/>): the
+    /// domain itself or below it, but not in another naming context whose name sits under the domain's. Those are the
+    /// Configuration and Schema partitions (CN=Configuration,...), the DNS application partitions (DC=DomainDnsZones,...,
+    /// DC=ForestDnsZones,...) and child domains: anything whose top part below the domain is CN=Configuration or a DC= name.
+    /// </summary>
+    public static bool IsInDomainNamingContext(string distinguishedName, string domainDn)
+    {
+        ArgumentNullException.ThrowIfNull(distinguishedName);
+        ArgumentNullException.ThrowIfNull(domainDn);
+        if (!People.PeopleDirectoryText.IsWithin(distinguishedName, domainDn))
+        {
+            return false;
+        }
+
+        var parts = SplitRdns(distinguishedName);
+        var below = parts.Count - SplitRdns(domainDn).Count;
+        if (below == 0)
+        {
+            return true;
+        }
+
+        var top = parts[below - 1].Trim();
+        var equals = top.IndexOf('=', StringComparison.Ordinal);
+        var type = equals > 0 ? top[..equals].Trim() : top;
+        return !type.Equals("DC", StringComparison.OrdinalIgnoreCase) &&
+               !(type.Equals("CN", StringComparison.OrdinalIgnoreCase) && DistinguishedNames.FirstValue(top).Equals("Configuration", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Splits a DN into its RDNs at unescaped commas.</summary>
     internal static List<string> SplitRdns(string distinguishedName)
     {

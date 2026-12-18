@@ -1,17 +1,15 @@
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
-using Ship.Broker.Core;
-using Ship.Broker.Core.Mail;
 
-namespace Ship.Broker;
+namespace Ship.Broker.Core.Mail;
 
 /// <summary>Sends the broker's mail over SMTP. The server's certificate is validated normally; there is no way to turn that off.</summary>
 /// <param name="settings">The Mail policy as it is now, read for every message so a change applies to the next one; null while
 /// the Mail section can't be used, which counts as mail not configured.</param>
 /// <param name="passwordFor">The stored password, only for the server it was saved for (see <see cref="MailCredentials"/>).</param>
 /// <param name="hasPassword">Whether a password is stored at all.</param>
-internal sealed class SmtpBrokerMailer(Func<MailPolicy?> settings, Func<MailPolicy, string> passwordFor, Func<bool> hasPassword) : IBrokerMailer
+public sealed class SmtpBrokerMailer(Func<MailPolicy?> settings, Func<MailPolicy, string> passwordFor, Func<bool> hasPassword) : IBrokerMailer
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 

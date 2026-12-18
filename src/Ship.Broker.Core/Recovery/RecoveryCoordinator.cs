@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -10,6 +11,7 @@ namespace Ship.Broker.Core.Recovery;
 public sealed partial class RecoveryCoordinator(
     IOptionsMonitor<RecoveryPolicy> policy,
     IOptionsMonitor<SecurityQuestionsPolicy> questionsPolicy,
+    IOptionsMonitor<AuthenticatorPolicy> authenticatorPolicy,
     IBrokerMailer mailer,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
@@ -24,9 +26,15 @@ public sealed partial class RecoveryCoordinator(
     {
         ArgumentNullException.ThrowIfNull(request);
         // Recovery depends on both sections, so either one being refused fails every recovery request here, before any
-        // account is looked up: the same failure whoever asks. (Mail that can't be used counts as not configured.)
+        // account is looked up: the same failure whoever asks. (Mail that can't be used counts as not configured.) So does
+        // the Authenticator section, but only while a profile takes authenticator codes; otherwise recovery never reads it.
         var current = policy.CurrentValue;
         _ = questionsPolicy.CurrentValue;
+        if (UsesAuthenticator(current))
+        {
+            _ = authenticatorPolicy.CurrentValue;
+        }
+
         var reason = !current.Enabled ? "it is turned off in the broker policy"
             : !mailer.IsConfigured && !WorksWithoutMail(current) ? "mail isn't configured on the broker"
             : null;
@@ -45,6 +53,11 @@ public sealed partial class RecoveryCoordinator(
     /// <summary>Whether any profile lets an account start with security questions. Says nothing about any one account.</summary>
     public bool QuestionsOffered => questionsPolicy.CurrentValue.Enabled &&
         policy.CurrentValue.AllProfiles.Any(profile => profile.SecurityQuestions != RecoveryMethodUse.Off && profile.EmailCode != RecoveryMethodUse.Required);
+
+    /// <summary>Whether any profile takes a code from an authenticator app. Says nothing about any one account.</summary>
+    public bool AuthenticatorOffered => UsesAuthenticator(policy.CurrentValue) && authenticatorPolicy.CurrentValue.Enabled;
+
+    private static bool UsesAuthenticator(RecoveryPolicy current) => current.AllProfiles.Any(profile => profile.Authenticator != RecoveryMethodUse.Off);
 
     public long Now() => timeProvider.GetTimestamp();
 
@@ -79,10 +92,14 @@ public sealed partial class RecoveryCoordinator(
     public Task SendLockoutNoticeInBackground(BrokerMail mail, string account) =>
         mailer.IsConfigured ? Send(mail, account, MailKind.LockoutNotice) : Task.CompletedTask;
 
-    // Without mail some profiles still work, with security questions alone.
-    private bool WorksWithoutMail(RecoveryPolicy current) =>
-        questionsPolicy.CurrentValue.Enabled &&
-        current.AllProfiles.Any(profile => profile.Next(false, false, emailPossible: false, questionsPossible: true) != RecoveryStep.Impossible);
+    // Without mail some profiles still work, with security questions or an authenticator app.
+    private bool WorksWithoutMail(RecoveryPolicy current)
+    {
+        var questions = questionsPolicy.CurrentValue.Enabled;
+        var authenticator = UsesAuthenticator(current) && authenticatorPolicy.CurrentValue.Enabled;
+        return (questions || authenticator) && current.AllProfiles.Any(profile =>
+            profile.Next(false, false, emailPossible: false, questionsPossible: questions, authenticatorPossible: authenticator) != RecoveryStep.Impossible);
+    }
 
     private Task Send(BrokerMail mail, string account, MailKind kind) =>
         Task.Run(async () =>

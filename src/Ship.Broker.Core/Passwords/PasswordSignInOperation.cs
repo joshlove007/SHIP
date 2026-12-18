@@ -1,14 +1,17 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Operations;
-using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Passwords;
 
-/// <summary><see cref="BrokerOperations.SignInWithPassword"/>: checks the password and issues a session ticket.</summary>
+/// <summary>
+/// <see cref="BrokerOperations.SignInWithPassword"/>: checks the password and issues a session ticket, or (when the account
+/// uses an authenticator app) a challenge for the code (<see cref="SignInSecondStep"/>).
+/// </summary>
 public sealed partial class PasswordSignInOperation(
-    CredentialGate gate, IAccountDirectory directory, SessionTicketService tickets, ILogger<PasswordSignInOperation> logger) : IBrokerOperation
+    CredentialGate gate, IAccountDirectory directory, SignInSecondStep secondStep, TimeProvider timeProvider, ILogger<PasswordSignInOperation> logger) : IBrokerOperation
 {
     public string Name => BrokerOperations.SignInWithPassword;
 
@@ -17,7 +20,8 @@ public sealed partial class PasswordSignInOperation(
         if (!BrokerRequests.TryRead<PasswordSignInRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
             !BrokerRequests.IsValidPassword(input.Password) ||
-            !BrokerRequests.IsValidPortalSession(input.PortalSessionId))
+            !BrokerRequests.IsValidPortalSession(input.PortalSessionId) ||
+            !BrokerRequests.IsValidEnrolled(input.Enrolled))
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -33,20 +37,35 @@ public sealed partial class PasswordSignInOperation(
         {
             case PasswordCheckOutcome.Valid:
                 gate.Succeeded(account);
-                var (ticket, expiresAt) = tickets.Issue(account, input.PortalSessionId, "password");
-                LogSignedIn(logger, account.SamAccountName);
-                return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary()));
+                var (response, signedIn) = await secondStep.FinishAsync(
+                    request, account, input.PortalSessionId, "password", timeProvider.GetUtcNow(), provenMfa: false, input.Enrolled, cancellationToken);
+                if (signedIn)
+                {
+                    LogSignedIn(logger, account.SamAccountName);
+                }
+
+                return response;
 
             case PasswordCheckOutcome.ChangeRequired:
                 gate.Succeeded(account);
                 LogSignInRefused(logger, account.SamAccountName, "password must be changed");
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordChangeRequired, "Your password has expired and must be changed.");
 
+            case PasswordCheckOutcome.ExpiredNoChange:
+                // The password was right, so it doesn't count against the account; but there's no session, and no change page.
+                gate.Succeeded(account);
+                LogSignInRefused(logger, account.SamAccountName, "password expired with no grace logins left, so it can't be changed with it");
+                return PasswordExpiredNoChange(request);
+
             default:
                 LogSignInRefused(logger, account.SamAccountName, "wrong password or account unavailable");
                 return await gate.FailAsync(request, entry, cancellationToken);
         }
     }
+
+    internal static BrokerResponse PasswordExpiredNoChange(BrokerRequest request) =>
+        BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordExpiredNoChange,
+            "Your password has expired and can't be used to change it any more. Reset it with \"Forgot password\", or ask an administrator.");
 
     [LoggerMessage(EventId = 1001, Level = LogLevel.Information, Message = "Sign-in succeeded for {Account}.")]
     private static partial void LogSignedIn(ILogger logger, string account);

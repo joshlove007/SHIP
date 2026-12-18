@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -14,7 +15,7 @@ public sealed class RegistrationSettingsOperation(IOptionsMonitor<RegistrationPo
         // Asked by every sign-in page: a Registration section that can't be used just means registration is off here.
         var settings = policy.CurrentOrNull() ?? new RegistrationPolicy();
         var result = settings.IsAvailable
-            ? new RegistrationSettings(true, settings.NormalizedUpnSuffix, settings.RequireApproval)
+            ? new RegistrationSettings(true, settings.NormalizedUpnSuffix, settings.RequireApproval, settings.VerifyRecoveryEmail == VerificationMode.Required)
             : new RegistrationSettings(false, null, false);
         return Task.FromResult(BrokerResponse.Ok(request.Id, result));
     }

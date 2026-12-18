@@ -1,0 +1,269 @@
+@inherits AdminPageBase
+@implements IDisposable
+
+@* The domain as a tree: OUs and containers, loaded one level at a time as they're opened. The filter box finds OUs and
+   containers anywhere by name instead. It loads once the page is interactive, so prerendering never asks the broker. *@
+
+<nav class="ship-tree" aria-label="Directory tree">
+    <div class="ship-tree-tools">
+        <MudTextField T="string" Value="_filter" ValueChanged="OnFilterChanged" Immediate="true" DebounceInterval="300"
+                      Placeholder="Find an OU or container" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        <MudTooltip Text="Also show containers ADUC only shows with Advanced Features, such as System">
+            <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Size="Size.Small" Label="Advanced" Class="ml-1" />
+        </MudTooltip>
+    </div>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="ma-2">
+            @_error
+            <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadRootAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else if (!string.IsNullOrWhiteSpace(_filter))
+    {
+        @if (_found is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-2" />
+        }
+        else if (_found.Items.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary pa-3">No OUs or containers match.</MudText>
+        }
+        else
+        {
+            <ul class="ship-tree-list">
+                @foreach (var item in _found.Items)
+                {
+                    <li>
+                        <a href="@AdminObjectUi.Href(item.Kind, item.Id)" class="ship-tree-item @(item.Id == _current ? "current" : null)"
+                           aria-current="@(item.Id == _current ? "page" : null)">
+                            <MudIcon Icon="@AdminObjectUi.Icon(item.Kind)" Size="Size.Small" />
+                            <span class="ship-tree-text">
+                                <span>@item.Name</span>
+                                <span class="ship-admin-sub">@item.Location</span>
+                            </span>
+                        </a>
+                    </li>
+                }
+            </ul>
+            @if (_found.HasMore)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary px-3">More match; type more to narrow it down.</MudText>
+            }
+        }
+    }
+    else if (_root is null)
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="pa-3" Spacing="2">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText Typo="Typo.body2">Loading the directory…</MudText>
+        </MudStack>
+    }
+    else
+    {
+        <ul class="ship-tree-list">
+            @Node(_root, 0)
+        </ul>
+    }
+</nav>
+
+@code {
+    private const int PageSize = 200;
+
+    private sealed class Branch
+    {
+        public List<AdminObjectSummary> Items { get; } = [];
+
+        public bool Expanded { get; set; } = true;
+
+        public bool Loading { get; set; }
+
+        public bool Failed { get; set; }
+
+        public bool HasMore { get; set; }
+
+        public int Page { get; set; }
+    }
+
+    private readonly Dictionary<Guid, Branch> _branches = [];
+    private AdminObjectSummary? _root;
+    private AdminObjectList? _found;
+    private string? _filter;
+    private string? _error;
+    private bool _advanced;
+    private Guid? _current;
+    private int _filterVersion;
+
+    private RenderFragment Node(AdminObjectSummary item, int depth) =>
+        @<li>
+            @{
+                var branch = _branches.GetValueOrDefault(item.Id);
+                var expanded = branch?.Expanded == true;
+                var listId = $"ship-tree-{item.Id:N}";
+            }
+            <div class="ship-tree-row" style="@($"--ship-tree-depth: {depth}")">
+                <button type="button" class="ship-tree-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@listId"
+                        aria-label="@($"{(expanded ? "Collapse" : "Expand")} {item.Name}")" @onclick="() => ToggleAsync(item)">
+                    <MudIcon Icon="@(expanded ? Icons.Material.Outlined.ExpandMore : Icons.Material.Outlined.ChevronRight)" Size="Size.Small" />
+                </button>
+                <a href="@AdminObjectUi.Href(item.Kind, item.Id)" class="ship-tree-item @(item.Id == _current ? "current" : null)"
+                   aria-current="@(item.Id == _current ? "page" : null)" title="@item.DistinguishedName">
+                    <MudIcon Icon="@AdminObjectUi.Icon(item.Kind)" Size="Size.Small" />
+                    <span class="ship-tree-text"><span>@item.Name</span></span>
+                </a>
+            </div>
+            @if (expanded && branch is not null)
+            {
+                <ul class="ship-tree-list" id="@listId">
+                    @foreach (var child in branch.Items)
+                    {
+                        @Node(child, depth + 1)
+                    }
+                    @if (branch.Loading)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">Loading…</li>
+                    }
+                    else if (branch.Failed)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">
+                            Couldn't load this.
+                            <button type="button" class="ship-tree-more" @onclick="() => LoadAsync(item, branch, 0)">Try again</button>
+                        </li>
+                    }
+                    else if (branch.HasMore)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">
+                            <button type="button" class="ship-tree-more" @onclick="() => LoadAsync(item, branch, branch.Page + 1)">Show more</button>
+                        </li>
+                    }
+                    else if (branch.Items.Count == 0)
+                    {
+                        <li class="ship-tree-note" style="@($"--ship-tree-depth: {depth + 1}")">No OUs or containers inside.</li>
+                    }
+                </ul>
+            }
+        </li>;
+
+    protected override void OnInitialized()
+    {
+        _current = CurrentObject();
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadRootAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadRootAsync()
+    {
+        _error = null;
+        _root = null;
+        _branches.Clear();
+        var user = await GetUserAsync();
+        var result = await Admin.GetChildrenAsync(user, null, containersOnly: true, _advanced, null, 0, PageSize, CancellationToken.None);
+        if (result.Value is { Parent: { } root } value)
+        {
+            var branch = new Branch { HasMore = value.HasMore };
+            branch.Items.AddRange(value.Items);
+            _branches[root.Id] = branch;
+            _root = root;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task ToggleAsync(AdminObjectSummary item)
+    {
+        if (_branches.TryGetValue(item.Id, out var branch))
+        {
+            branch.Expanded = !branch.Expanded;
+            return;
+        }
+
+        branch = new Branch();
+        _branches[item.Id] = branch;
+        await LoadAsync(item, branch, 0);
+    }
+
+    private async Task LoadAsync(AdminObjectSummary item, Branch branch, int page)
+    {
+        branch.Loading = true;
+        branch.Failed = false;
+        var user = await GetUserAsync();
+        var result = await Admin.GetChildrenAsync(user, item.Id, containersOnly: true, _advanced, null, page, PageSize, CancellationToken.None);
+        branch.Loading = false;
+        if (result.Value is { } value)
+        {
+            if (page == 0)
+            {
+                branch.Items.Clear();
+            }
+
+            branch.Items.AddRange(value.Items);
+            branch.HasMore = value.HasMore;
+            branch.Page = page;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            branch.Failed = true;
+        }
+    }
+
+    private async Task OnFilterChanged(string? value)
+    {
+        _filter = value;
+        _found = null;
+        var version = ++_filterVersion;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var user = await GetUserAsync();
+        var result = await Admin.SearchObjectsAsync(user, value.Trim(), AdminObjectFilter.Container, 0, CancellationToken.None, AdminObjectSearchRequest.MaxPageSize);
+        if (version != _filterVersion)
+        {
+            return;
+        }
+
+        if (result.Value is { } found)
+        {
+            _found = found;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _found = new AdminObjectList(null, [], 0, 0, false);
+            Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+        }
+    }
+
+    private async Task OnAdvancedChanged(bool value)
+    {
+        _advanced = value;
+        await LoadRootAsync();
+    }
+
+    private Guid? CurrentObject()
+    {
+        var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
+        return path is ["admin", "objects" or "users", var id, ..] && Guid.TryParse(id, out var guid) ? guid : null;
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => _ = InvokeAsync(() =>
+    {
+        _current = CurrentObject();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

@@ -1,0 +1,336 @@
+@* My profile: an authenticator app for signing in and recovering a forgotten password. The secret only appears while it's set up. *@
+@using System.Security.Claims
+@using Ship.Portal.Profile
+@inject AuthenticatorClient Authenticators
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+
+<MudPaper Class="pa-6 ship-card" Outlined="true" id="authenticator">
+    <div class="ship-card-header">
+        <MudText Typo="Typo.h6">Authenticator app</MudText>
+        @if (_mode == Mode.View && !_busy)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock"
+                       OnClick="BeginSetupAsync">@(Status.IsSet ? "Replace" : "Set up")</MudButton>
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+    }
+
+    @switch (_mode)
+    {
+        case Mode.Setup when _setup is { } setup:
+            <MudText Typo="Typo.body2" Class="mb-3">
+                Install an authenticator app on your phone (for example Microsoft Authenticator, Google Authenticator or 2FAS), add an
+                account in it and scan this QR code. Then enter the code the app shows.
+            </MudText>
+            <div class="ship-qr-box">@((MarkupString)QrCodeSvg.Render(setup.OtpAuthUri, "QR code to scan with your authenticator app"))</div>
+            <details class="ship-auth-details">
+                <summary>Can't scan it? Type in a key instead</summary>
+                <dl class="ship-auth-key">
+                    <dt>Account</dt>
+                    <dd>@setup.AccountName</dd>
+                    <dt>Key</dt>
+                    <dd>
+                        <code class="ship-secret-key">@QrCodeSvg.Grouped(setup.Secret)</code>
+                        <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy the key" OnClick="() => CopyAsync(setup.Secret)" />
+                    </dd>
+                    <dt>Type</dt>
+                    <dd>Time-based, @setup.Digits digits</dd>
+                </dl>
+            </details>
+            <form @onsubmit="ConfirmAsync">
+                <MudTextField @bind-Value="_code" Label="Code from the app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="16"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["spellcheck"] = "false" })" />
+                <div class="ship-form-actions">
+                    <MudButton Variant="Variant.Text" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_code))">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Checking…</span>
+                        }
+                        else
+                        {
+                            <span>Turn on</span>
+                        }
+                    </MudButton>
+                </div>
+            </form>
+            break;
+
+        case Mode.Codes when _codes is { } codes:
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+                Save these recovery codes. Each one works once instead of a code from the app, if your phone is lost. They're shown only now.
+            </MudAlert>
+            <RecoveryCodeList Codes="codes" OnCopy="CopyAsync" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" EndIcon="@Icons.Material.Outlined.ArrowForward"
+                       OnClick="DoneWithCodes">I've saved them</MudButton>
+            break;
+
+        default:
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
+                <MudIcon Icon="@(Status.IsSet ? Icons.Material.Outlined.VerifiedUser : Icons.Material.Outlined.ErrorOutline)" Color="@(Status.IsSet && !Status.Unreadable ? Color.Success : Color.Warning)" />
+                <MudText><b>@StatusText</b></MudText>
+            </MudStack>
+
+            @if (Status.Unreadable)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mb-3">
+                    Your authenticator can't be read (for example it was set up in the old password portal with its own encryption). Set it up again, or ask your administrator to reset it.
+                </MudAlert>
+            }
+            else if (Status.Required && !Status.IsSet)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mb-3">
+                    Your organization requires an authenticator app for your account@(Status.RequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}; after that you'll set it up while signing in." : ".")
+                </MudAlert>
+            }
+
+            @if (Status.IsSet && !Status.Unreadable)
+            {
+                <dl class="ship-details">
+                    <dt>Set up</dt>
+                    <dd>@ShipText.Date(Status.SetAt, "A while ago")</dd>
+                    <dt>Recovery codes left</dt>
+                    <dd>@Status.RecoveryCodesLeft</dd>
+                </dl>
+                @if (Status.RecoveryCodesLeft <= 2)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-3">You're running out of recovery codes. Make new ones.</MudAlert>
+                }
+
+                <div class="ship-form-actions">
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key" Disabled="_busy" OnClick="NewCodesAsync">New recovery codes</MudButton>
+                    @if (!Status.Required)
+                    {
+                        <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Delete" Disabled="_busy" OnClick="RemoveAsync">Remove</MudButton>
+                    }
+                </div>
+            }
+            else if (!Status.IsSet)
+            {
+                <MudText Class="mud-text-secondary">
+                    @(Status.AskedAtSignIn
+                        ? "Add a code from your phone to your sign-in, so a stolen password alone isn't enough. It can also help you reset a forgotten password."
+                        : "Set up an authenticator app so you can reset a forgotten password with a code from your phone.")
+                </MudText>
+            }
+            break;
+    }
+</MudPaper>
+
+@code {
+    private enum Mode
+    {
+        View,
+        Setup,
+        Codes,
+    }
+
+    [Parameter, EditorRequired]
+    public AuthenticatorStatus Status { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<AuthenticatorStatus> StatusChanged { get; set; }
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private Mode _mode;
+    private AuthenticatorSetup? _setup;
+    private IReadOnlyList<string>? _codes;
+    private string? _code;
+    private string? _error;
+    private bool _busy;
+
+    private string StatusText => Status switch
+    {
+        { Unreadable: true } => "Can't be read",
+        { IsSet: true, AskedAtSignIn: true } => "On: signing in asks for a code",
+        { IsSet: true } => "Set up",
+        _ => "Not set up",
+    };
+
+    private async Task BeginSetupAsync()
+    {
+        if (!EnsureRecentSignIn())
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Authenticators.BeginSetupAsync(User, CancellationToken.None);
+            if (result.Value is { } setup)
+            {
+                _setup = setup;
+                _code = null;
+                _mode = Mode.Setup;
+            }
+            else
+            {
+                Handle(result);
+            }
+        });
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_code))
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Authenticators.ConfirmSetupAsync(User, _code.Trim(), CancellationToken.None);
+            _code = null;
+            if (result.Value is { } saved)
+            {
+                _setup = null;
+                await ShowCodesAsync(saved);
+                Snackbar.Add("Your authenticator app is on.", Severity.Success);
+            }
+            else
+            {
+                Handle(result);
+            }
+        });
+    }
+
+    private async Task NewCodesAsync()
+    {
+        if (!EnsureRecentSignIn() ||
+            await Dialogs.ShowMessageBoxAsync("Make new recovery codes?", "Your old recovery codes will stop working.", yesText: "Make new codes", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Authenticators.NewRecoveryCodesAsync(User, CancellationToken.None);
+            if (result.Value is { } saved)
+            {
+                await ShowCodesAsync(saved);
+            }
+            else
+            {
+                Handle(result);
+            }
+        });
+    }
+
+    private async Task RemoveAsync()
+    {
+        if (!EnsureRecentSignIn() ||
+            await Dialogs.ShowMessageBoxAsync("Remove your authenticator app?", "Signing in won't ask for a code any more, and your recovery codes stop working.", yesText: "Remove", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Authenticators.RemoveAsync(User, CancellationToken.None);
+            if (result.Value is { } status)
+            {
+                await StatusChanged.InvokeAsync(status);
+                Snackbar.Add("Your authenticator app was removed.", Severity.Success);
+            }
+            else
+            {
+                Handle(result);
+            }
+        });
+    }
+
+    private async Task ShowCodesAsync(AuthenticatorSaved saved)
+    {
+        await StatusChanged.InvokeAsync(saved.Status);
+        _codes = saved.RecoveryCodes;
+        _mode = _codes.Count > 0 ? Mode.Codes : Mode.View;
+    }
+
+    private void DoneWithCodes()
+    {
+        _codes = null;
+        _mode = Mode.View;
+    }
+
+    private void Cancel()
+    {
+        _setup = null;
+        _code = null;
+        _error = null;
+        _mode = Mode.View;
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", text);
+            Snackbar.Add("Copied.", Severity.Info);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Copying didn't work here. Select the text and copy it yourself.", Severity.Warning);
+        }
+    }
+
+    // Changes need a recent sign-in; ask for it now rather than after the user scanned a code.
+    private bool EnsureRecentSignIn()
+    {
+        if (Status.RecentSignInUntil is { } until && until > Time.GetUtcNow())
+        {
+            return true;
+        }
+
+        Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+        return false;
+    }
+
+    private void Handle<T>(BrokerResult<T> result)
+        where T : class
+    {
+        switch (result.ErrorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                return;
+            case AuthenticatorErrorCodes.ReauthenticationRequired:
+                Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                return;
+            case AuthenticatorErrorCodes.SetupExpired:
+                _setup = null;
+                _mode = Mode.View;
+                break;
+        }
+
+        _error = AuthenticatorClient.Explain(result);
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string SignInAgainUrl =>
+        $"{ShipAuthentication.SignInPath}?error={AuthenticatorErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString("/me#authenticator")}";
+}

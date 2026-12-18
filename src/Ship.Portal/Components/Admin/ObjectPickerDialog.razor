@@ -1,0 +1,198 @@
+@inject AdminClient Admin
+
+@* Finds directory objects by name and returns the ones picked: members to add, groups to join, a DN value. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.PersonSearch" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@Title</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-2" Wrap="Wrap.Wrap">
+            <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" AutoFocus="true"
+                          Placeholder="Type a name" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Class="flex-grow-1"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
+                          UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Type a name", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+            @if (Filters.Count > 1)
+            {
+                <MudSelect T="AdminObjectFilter" Value="_filter" ValueChanged="OnFilterChanged" Variant="Variant.Outlined" Margin="Margin.Dense"
+                           Label="Show" Style="min-width: 10rem" Dense="true">
+                    @foreach (var filter in Filters)
+                    {
+                        <MudSelectItem T="AdminObjectFilter" Value="filter">@FilterLabel(filter)</MudSelectItem>
+                    }
+                </MudSelect>
+            }
+        </MudStack>
+
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@_error</MudAlert>
+        }
+
+        <div class="ship-picker-results" role="group" aria-label="Results" aria-busy="@(_loading ? "true" : "false")">
+            @if (_items.Count == 0 && !_loading)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary pa-3">@(string.IsNullOrWhiteSpace(_query) ? "Type to search the directory." : "Nothing found.")</MudText>
+            }
+            @foreach (var item in _items)
+            {
+                var excluded = Exclude.Contains(item.Id);
+                <label class="ship-picker-row @(excluded ? "excluded" : null)">
+                    <input type="@(Multiple ? "checkbox" : "radio")" name="ship-picker" checked="@_selected.ContainsKey(item.Id)" disabled="@excluded"
+                           @onchange="e => OnPicked(item, e)" />
+                    <MudIcon Icon="@AdminObjectUi.Icon(item.Kind)" Size="Size.Small" />
+                    <span class="ship-picker-text">
+                        <span>@item.Name @(excluded ? " (already there)" : null)</span>
+                        <span class="ship-admin-sub">@(item.Detail ?? item.SamAccountName) · @item.Location</span>
+                    </span>
+                </label>
+            }
+            @if (_loading)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-2" />
+            }
+            else if (_hasMore)
+            {
+                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="MoreAsync" Class="ma-1">Show more</MudButton>
+            }
+        </div>
+
+        @if (Multiple && _selected.Count > 0)
+        {
+            <MudText Typo="Typo.subtitle2" Class="mt-3 mb-1">Selected</MudText>
+            <div class="ship-chips">
+                @foreach (var item in _selected.Values)
+                {
+                    <MudChip T="string" Size="Size.Small" Icon="@AdminObjectUi.Icon(item.Kind)" OnClose="() => _selected.Remove(item.Id)" Class="ma-0">@item.Name</MudChip>
+                }
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_selected.Count == 0)" OnClick="Choose">
+            @(Multiple && _selected.Count > 1 ? $"{ActionText} {_selected.Count}" : ActionText)
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter]
+    public string Title { get; set; } = "Choose";
+
+    [Parameter]
+    public string ActionText { get; set; } = "Choose";
+
+    [Parameter]
+    public IReadOnlyList<AdminObjectFilter> Filters { get; set; } = [AdminObjectFilter.Member];
+
+    [Parameter]
+    public bool Multiple { get; set; }
+
+    /// <summary>Objects that can't be picked, for example the members a group already has.</summary>
+    [Parameter]
+    public IReadOnlySet<Guid> Exclude { get; set; } = new HashSet<Guid>();
+
+    private readonly List<AdminObjectSummary> _items = [];
+    private readonly Dictionary<Guid, AdminObjectSummary> _selected = [];
+    private AdminObjectFilter _filter;
+    private string? _query;
+    private string? _error;
+    private bool _loading;
+    private bool _hasMore;
+    private int _page;
+    private int _version;
+
+    protected override void OnInitialized() => _filter = Filters.Count > 0 ? Filters[0] : AdminObjectFilter.Member;
+
+    private static string FilterLabel(AdminObjectFilter filter) => filter switch
+    {
+        AdminObjectFilter.User => "Users",
+        AdminObjectFilter.Group => "Groups",
+        AdminObjectFilter.Computer => "Computers",
+        AdminObjectFilter.Contact => "Contacts",
+        AdminObjectFilter.Container => "OUs and containers",
+        AdminObjectFilter.Member => "Users, groups, computers and contacts",
+        _ => "Anything",
+    };
+
+    private Task OnQueryChanged(string? value)
+    {
+        _query = value;
+        return SearchAsync(0);
+    }
+
+    private Task OnFilterChanged(AdminObjectFilter value)
+    {
+        _filter = value;
+        return SearchAsync(0);
+    }
+
+    private Task MoreAsync() => SearchAsync(_page + 1);
+
+    private async Task SearchAsync(int page)
+    {
+        var version = ++_version;
+        if (page == 0)
+        {
+            _items.Clear();
+            _hasMore = false;
+        }
+
+        if (string.IsNullOrWhiteSpace(_query))
+        {
+            _loading = false;
+            return;
+        }
+
+        _loading = true;
+        _error = null;
+        var result = await Admin.SearchObjectsAsync(Principal, _query.Trim(), _filter, page, CancellationToken.None);
+        if (version != _version)
+        {
+            return;
+        }
+
+        _loading = false;
+        if (result.Value is { } value)
+        {
+            _items.AddRange(value.Items);
+            _hasMore = value.HasMore;
+            _page = page;
+        }
+        else
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private void Toggle(AdminObjectSummary item, bool on)
+    {
+        if (!Multiple)
+        {
+            _selected.Clear();
+        }
+
+        if (on || !Multiple)
+        {
+            _selected[item.Id] = item;
+        }
+        else
+        {
+            _selected.Remove(item.Id);
+        }
+    }
+
+    private void OnPicked(AdminObjectSummary item, ChangeEventArgs e) => Toggle(item, e.Value is true || e.Value as string == "on");
+
+    private void Choose() => Dialog.Close(DialogResult.Ok(_selected.Values.ToList()));
+}

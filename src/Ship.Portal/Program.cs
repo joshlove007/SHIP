@@ -4,9 +4,11 @@ using MudBlazor.Services;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
+using Ship.Portal.DirectLdap;
 using Ship.Portal.Hosting;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
+using Ship.Portal.RemoteInstall;
 using Ship.Portal.Settings;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
@@ -50,6 +52,9 @@ builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader =
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.AddShipBrokerChannel(hosting, channel);
+builder.AddShipDirectLdap(hosting);
+builder.Services.AddSingleton(services => new EnrolledAuthenticators(
+    hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<EnrolledAuthenticators>>()));
 builder.AddShipAuthentication();
 builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();
@@ -59,6 +64,7 @@ builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminClient>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipPeople();
+builder.AddShipRemoteInstall();
 
 var app = builder.Build();
 
@@ -87,6 +93,7 @@ app.MapShipEntraSignIn();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
 app.MapShipBranding();
+app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()

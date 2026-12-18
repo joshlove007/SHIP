@@ -30,6 +30,45 @@ internal static class TestBroker
     /// <summary>A clock that only moves when the test says so, starting at the same moment in every test.</summary>
     public static FakeTimeProvider Clock() => new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
 
+    /// <summary>
+    /// Moves the fake clock forward in small steps until every task finishes, and returns how far it had gone when each one
+    /// did. A request that waits out a minimum time measures it from when it started, so this works however far it got
+    /// before its delay began (advancing once, before the delay exists, would leave it waiting forever). Fails after
+    /// <paramref name="max"/> of fake time.
+    /// </summary>
+    public static async Task<TimeSpan[]> AdvanceUntilDoneAsync(FakeTimeProvider time, TimeSpan max, params Task[] tasks)
+    {
+        ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(tasks);
+        var step = TimeSpan.FromMilliseconds(100);
+        var advanced = TimeSpan.Zero;
+        var done = new TimeSpan?[tasks.Length];
+        while (true)
+        {
+            // Lets the requests run up to their next wait on the clock before time moves on.
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+            for (var i = 0; i < tasks.Length; i++)
+            {
+                if (done[i] is null && tasks[i].IsCompleted)
+                {
+                    done[i] = advanced;
+                }
+            }
+
+            if (done.All(when => when is not null))
+            {
+                break;
+            }
+
+            Assert.True(advanced <= max, $"Still not done after {advanced} of fake time.");
+            time.Advance(step);
+            advanced += step;
+        }
+
+        await Task.WhenAll(tasks);
+        return [.. done.Select(when => when!.Value)];
+    }
+
     /// <param name="policy">Broker policy settings, like policy.json on a DC, e.g. ["Registration:Enabled"] = "true".</param>
     /// <param name="services">Extra broker services, for example a <see cref="FakeMailer"/> as the <see cref="IBrokerMailer"/>.</param>
     /// <param name="logs">Collects the broker's log messages, for tests about the audit trail.</param>

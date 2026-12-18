@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.JSInterop;
 using MudBlazor;
 using Ship.Channel;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
+using Ship.Portal.Components.Common;
 
 namespace Ship.Portal.Components.Admin;
 
@@ -22,6 +24,12 @@ public abstract class AdminPageBase : ComponentBase
 
     [Inject]
     private protected TimeProvider Time { get; set; } = default!;
+
+    [Inject]
+    private protected IDialogService Dialogs { get; set; } = default!;
+
+    [Inject]
+    private IJSRuntime JS { get; set; } = default!;
 
     [Inject]
     private SessionActivity Activity { get; set; } = default!;
@@ -59,6 +67,80 @@ public abstract class AdminPageBase : ComponentBase
             default:
                 return false;
         }
+    }
+
+    /// <summary>Asks for a fresh sign-in before starting something the broker would refuse with an older one. False when it can't go ahead now.</summary>
+    private protected async Task<bool> EnsureRecentSignInAsync(bool required)
+    {
+        if (!required || HasRecentSignIn)
+        {
+            return true;
+        }
+
+        if (await Dialogs.ShowMessageBoxAsync(
+                "Confirm it's you",
+                "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+
+        return false;
+    }
+
+    private protected async Task CopyAsync(string text, string what = "Copied.")
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.copyText", text);
+            Snackbar.Add(what, Severity.Info);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The browser didn't allow copying.", Severity.Warning);
+        }
+    }
+
+    /// <summary>Opens the object picker; the picked objects, or none when it was cancelled.</summary>
+    private protected async Task<List<AdminObjectSummary>> PickAsync(string title, string actionText, IReadOnlyList<AdminObjectFilter> filters, bool multiple, IReadOnlySet<Guid>? exclude = null)
+    {
+        var dialog = await Dialogs.ShowAsync<ObjectPickerDialog>(title, new DialogParameters<ObjectPickerDialog>
+        {
+            { x => x.Principal, await GetUserAsync() },
+            { x => x.Title, title },
+            { x => x.ActionText, actionText },
+            { x => x.Filters, filters },
+            { x => x.Multiple, multiple },
+            { x => x.Exclude, exclude ?? new HashSet<Guid>() },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        return await dialog.Result is { Canceled: false, Data: List<AdminObjectSummary> picked } ? picked : [];
+    }
+
+    /// <summary>Reports a membership change: one message when it all worked, one per group that didn't. True when anything changed.</summary>
+    private protected bool ReportMembership(ClaimsPrincipal user, BrokerResult<AdminMembershipChangeResult> result, string success)
+    {
+        if (result.Value is not { } value)
+        {
+            if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+
+            return false;
+        }
+
+        var failed = value.Groups.Where(group => !group.Done).ToList();
+        if (failed.Count == 0)
+        {
+            Snackbar.Add(success, Severity.Success);
+        }
+
+        foreach (var group in failed)
+        {
+            Snackbar.Add($"{group.Name}: {ShipText.Describe(group.ErrorCode, group.ErrorMessage)}", Severity.Error);
+        }
+
+        return failed.Count < value.Groups.Count;
     }
 }
 

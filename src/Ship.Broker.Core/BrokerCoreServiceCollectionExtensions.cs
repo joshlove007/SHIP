@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
@@ -9,6 +11,7 @@ using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.PwmImport;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
@@ -58,6 +61,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.TryAddSingleton<IBrokerMailer, UnconfiguredMailer>();
         services.AddSingleton(options);
         services.AddSingleton(document);
+        services.AddSingleton(new WrittenPolicy(policy));
 
         // Shared by every feature: routing requests to operations, session tickets and one-time codes.
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
@@ -73,11 +77,14 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddEntraSignIn(policy);
         services.AddRegistration(policy);
         services.AddQuestions(policy);
+        services.AddAuthenticator(policy);
         services.AddRecovery(policy);
         services.AddProfile(policy);
+        services.AddContactVerification();
         services.AddAdmin(policy);
         services.AddPeople(policy);
         services.AddSettings();
+        services.AddPwmImport();
         return services;
     }
 }

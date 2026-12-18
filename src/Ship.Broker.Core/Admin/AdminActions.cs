@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -9,11 +10,15 @@ namespace Ship.Broker.Core.Admin;
 /// The shared path of every change: admin check, target lookup (as the admin), the protected-account and recent sign-in
 /// rules, the change itself, and one audit event for the outcome.
 /// </summary>
-public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, ILogger<AdminActions> logger)
+public sealed partial class AdminActions(
+    AdminGate gate, IAdminDirectory directory, SecurityQuestions questions, Authenticators authenticators, ILogger<AdminActions> logger)
 {
     public delegate (string Code, string Message, string Reason)? Check(AdminSession admin, AdminUserDetails user);
 
     public delegate Task<AdminChangeOutcome> Change(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken);
+
+    /// <summary>How many times a change that met a conflict (<see cref="AdminChangeOutcome.Conflict"/>) is read and tried again.</summary>
+    private const int MaxAttempts = 3;
 
     public async Task<BrokerResponse> RunAsync(
         BrokerRequest request, SessionRequest? session, string? targetText, string action, bool alwaysNeedsRecentSignIn, Check? check, Change change,
@@ -46,40 +51,58 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
             return BrokerResponse.Fail(request.Id, code, message);
         }
 
-        if (user.IsCritical)
+        // The shared rules, on the user as read now: before the change, and again before each retry after a conflict, so
+        // an account that became critical or protected meanwhile is never changed.
+        BrokerResponse? Checked(AdminUserDetails current)
         {
-            return Refuse(AdminErrorCodes.ProtectedAccount, "SHIP never changes the krbtgt account.", "krbtgt is never changed");
-        }
+            if (current.IsCritical)
+            {
+                return Refuse(AdminErrorCodes.ProtectedAccount, "SHIP never changes the krbtgt account.", "krbtgt is never changed");
+            }
 
-        if (user.Summary.IsProtected && !gate.Policy.AllowProtectedAccounts)
-        {
-            return Refuse(AdminErrorCodes.ProtectedAccount,
-                "Changes to protected accounts (members of groups like Domain Admins) are turned off on this broker.",
-                "protected account (adminCount=1) and the policy doesn't allow it");
-        }
+            if (current.Summary.IsProtected && !gate.Policy.AllowProtectedAccounts)
+            {
+                return Refuse(AdminErrorCodes.ProtectedAccount,
+                    "Changes to protected accounts (members of groups like Domain Admins) are turned off on this broker.",
+                    "protected account (adminCount=1) and the policy doesn't allow it");
+            }
 
-        if ((alwaysNeedsRecentSignIn || user.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
-        {
-            return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
-                admin.Ticket.SignedInAt is { } signedIn
-                    ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
-                    : "the session's sign-in time is unknown (Entra didn't send auth_time), so it doesn't count as recent");
-        }
+            if ((alwaysNeedsRecentSignIn || current.Summary.IsProtected) && !gate.HasRecentSignIn(admin))
+            {
+                return Refuse(AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
+                    admin.Ticket.SignedInAt is { } signedIn
+                        ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"
+                        : "the session's sign-in time is unknown (Entra didn't send auth_time), so it doesn't count as recent");
+            }
 
-        if (check?.Invoke(admin, user) is { } failed)
-        {
-            return Refuse(failed.Code, failed.Message, failed.Reason);
+            return check?.Invoke(admin, current) is { } failed ? Refuse(failed.Code, failed.Message, failed.Reason) : null;
         }
 
         AdminChangeOutcome outcome;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            outcome = await change(admin, user, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogRefused(logger, name, action, label, "the directory call failed: " + ex.GetType().Name);
-            throw;
+            if (Checked(user) is { } refused)
+            {
+                return refused;
+            }
+
+            try
+            {
+                outcome = await change(admin, user, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogRefused(logger, name, action, label, "the directory call failed: " + ex.GetType().Name);
+                throw;
+            }
+
+            // Changed by someone else between the read and the write: read it again and start over, checks included.
+            if (outcome != AdminChangeOutcome.Conflict || attempt >= MaxAttempts || await ReadUserAsync(admin, target, cancellationToken) is not { } reread)
+            {
+                break;
+            }
+
+            user = reread;
         }
 
         switch (outcome)
@@ -99,6 +122,8 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
                 return Refuse(AdminErrorCodes.MustChangeNotPossible,
                     "This account's password is set never to expire, so it can't be made to change it at next sign-in. Untick that option, or turn off \"Password never expires\" in Active Directory first.",
                     "the password never expires, so must change at next sign-in can't apply");
+            case AdminChangeOutcome.Conflict:
+                return Refuse(AdminErrorCodes.ChangedMeanwhile, "It changed since you opened it. Reload and try again.", "the user changed meanwhile");
             case AdminChangeOutcome.PartiallyApplied:
                 LogPartial(logger, name, action, label);
                 return BrokerResponse.Fail(request.Id, AdminErrorCodes.PartiallyApplied,
@@ -109,9 +134,9 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
     }
 
     /// <summary>
-    /// Reads the target as the admin, marking accounts SHIP never changes and, when security questions are on, whether the
-    /// user has answers stored. That one flag is read with the broker's rights, since the answers' attribute is usually
-    /// confidential; the answers themselves never leave the broker.
+    /// Reads the target as the admin, marking accounts SHIP never changes and, when security questions or authenticator apps
+    /// are on, whether the user has answers or an authenticator stored. Those flags are read with the broker's rights, since
+    /// the attributes are usually confidential; the answers and secrets themselves never leave the broker.
     /// </summary>
     public async Task<AdminUserDetails?> ReadUserAsync(AdminSession admin, AdminTarget target, CancellationToken cancellationToken)
     {
@@ -124,7 +149,21 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         }
 
         user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
-        // Only an extra on the details page: a SecurityQuestions section that can't be used mustn't stop it loading.
+        // Extras on the details page: an Authenticator or SecurityQuestions section that can't be used mustn't stop it loading.
+        if (authenticators.PolicyOrNull is { Enabled: true })
+        {
+            try
+            {
+                user = user with { AuthenticatorSet = (await authenticators.ReadWithoutSecretAsync(ToAccount(user), cancellationToken)).IsSet };
+            }
+#pragma warning disable CA1031 // The flag is a nicety; the details page must still load if the store can't be read.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                LogAuthenticatorUnreadable(logger, ex, user.Summary.SamAccountName);
+            }
+        }
+
         if (questions.PolicyOrNull is not { Enabled: true })
         {
             return user;
@@ -163,6 +202,9 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
 
     [LoggerMessage(EventId = 6112, Level = LogLevel.Error, Message = "Couldn't read whether {Account} has security answers stored.")]
     private static partial void LogQuestionsUnreadable(ILogger logger, Exception exception, string account);
+
+    [LoggerMessage(EventId = 1220, Level = LogLevel.Error, Message = "Couldn't read whether {Account} has an authenticator app set up.")]
+    private static partial void LogAuthenticatorUnreadable(ILogger logger, Exception exception, string account);
 
     [LoggerMessage(EventId = 7004, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} for {Target} only partly applied: the password was reset, the rest wasn't.")]
     private static partial void LogPartial(ILogger logger, string admin, string action, string target);

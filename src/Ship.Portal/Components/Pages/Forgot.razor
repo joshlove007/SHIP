@@ -35,7 +35,7 @@
             <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
         }
 
-        @if (_notice is not null && _step is Step.Code or Step.Questions)
+        @if (_notice is not null && _step is Step.Code or Step.Questions or Step.Authenticator)
         {
             <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">@_notice</MudAlert>
         }
@@ -88,6 +88,43 @@
                     {
                         <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
                     }
+                    @if (_authenticatorOffered && !_proven)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
+                    }
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+                </div>
+                break;
+
+            case Step.Authenticator:
+                <form @onsubmit="AuthenticatorCodeAsync">
+                    <MudStack Spacing="3">
+                        <MudTextField @bind-Value="_appCode" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                                      HelperText="Or one of your recovery codes."
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["maxlength"] = "64", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || string.IsNullOrWhiteSpace(_appCode))">
+                            @if (_busy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Checking…</span>
+                            }
+                            else
+                            {
+                                <span>Continue</span>
+                            }
+                        </MudButton>
+                    </MudStack>
+                </form>
+
+                <div class="ship-recovery-actions">
+                    @if (_codeOffered && !_proven)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                    }
+                    @if (_questionsOffered && !_proven)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
+                    }
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
                 </div>
                 break;
@@ -122,6 +159,10 @@
                     @if (_codeOffered && !_proven)
                     {
                         <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                    }
+                    @if (_authenticatorOffered && !_proven)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
                     }
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
                 </div>
@@ -187,11 +228,12 @@
         Account,
         Code,
         Questions,
+        Authenticator,
         Password,
         Done,
     }
 
-    // The progress bar shows three stages; the code and the questions are both "Verify".
+    // The progress bar shows three stages; the code, the questions and the authenticator app are all "Verify".
     private enum Stage
     {
         Account,
@@ -212,6 +254,7 @@
     private Step _step;
     private string? _username;
     private string? _code;
+    private string? _appCode;
     private string? _new;
     private string? _confirm;
     private bool _showNew;
@@ -222,6 +265,7 @@
     private int _codeLength = 8;
     private bool _codeOffered = true;
     private bool _questionsOffered;
+    private bool _authenticatorOffered;
 
     // True once a code or answers were accepted; from then on the broker decides what comes next.
     private bool _proven;
@@ -231,7 +275,7 @@
     private Stage CurrentStage => _step switch
     {
         Step.Account => Stage.Account,
-        Step.Code or Step.Questions => Stage.Verify,
+        Step.Code or Step.Questions or Step.Authenticator => Stage.Verify,
         Step.Password => Stage.Password,
         _ => Stage.Done,
     };
@@ -241,15 +285,17 @@
         Step.Account => "Forgot your password?",
         Step.Code => "Check your email",
         Step.Questions => "Answer your security questions",
+        Step.Authenticator => "Enter a code from your app",
         Step.Password => "Choose a new password",
         _ => "All done",
     };
 
     private string StepSubtitle => _step switch
     {
-        Step.Account => "Enter your username. Then we'll check it's you with a code sent to your recovery email, or with your security questions if your organization uses them.",
+        Step.Account => "Enter your username. Then we'll check it's you with a code sent to your recovery email, or with your security questions or authenticator app if your organization uses them.",
         Step.Code => "Enter the code from the email. It expires 15 minutes after it was sent.",
         Step.Questions => "Answer them the way you did when you set them up.",
+        Step.Authenticator => "Open the authenticator app you set up in My profile and enter the 6-digit code it shows.",
         Step.Password => "Pick something you haven't used before.",
         _ => "You can sign in with your new password now.",
     };
@@ -259,6 +305,7 @@
         Step.Account => Icons.Material.Outlined.LockReset,
         Step.Code => Icons.Material.Outlined.MarkEmailRead,
         Step.Questions => Icons.Material.Outlined.Quiz,
+        Step.Authenticator => Icons.Material.Outlined.PhonelinkLock,
         Step.Password => Icons.Material.Outlined.Password,
         _ => Icons.Material.Outlined.TaskAlt,
     };
@@ -305,16 +352,23 @@
             _codeLength = started.CodeLength;
             _codeOffered = started.CodeOffered;
             _questionsOffered = started.QuestionsOffered;
+            _authenticatorOffered = started.AuthenticatorOffered;
             _proven = false;
             _code = null;
+            _appCode = null;
             if (_codeOffered)
             {
                 _notice = started.Message;
                 _step = Step.Code;
             }
-            else
+            else if (_questionsOffered || !_authenticatorOffered)
             {
                 await LoadQuestionsAsync();
+            }
+            else
+            {
+                _notice = null;
+                _step = Step.Authenticator;
             }
         });
     }
@@ -351,10 +405,35 @@
         _step = Step.Code;
     }
 
+    // Always offered when the policy uses authenticator apps, whatever the username: the broker answers every refusal alike.
+    private void UseAuthenticator()
+    {
+        _error = null;
+        _notice = null;
+        _appCode = null;
+        _step = Step.Authenticator;
+    }
+
+    private async Task AuthenticatorCodeAsync()
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_appCode))
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Recovery.AuthenticatorAsync(Client.Value, _username!.Trim(), _appCode.Trim(), _portalSessionId, CancellationToken.None);
+            _appCode = null;
+            await ContinueAsync(result);
+        });
+    }
+
     private void StartOver()
     {
         _step = Step.Account;
         _code = null;
+        _appCode = null;
         _notice = null;
         _error = null;
         _proven = false;
@@ -428,6 +507,12 @@
             _notice = "Thanks. To finish checking it's you, enter the code we emailed to your recovery address too.";
             _step = Step.Code;
         }
+        else if (step.AuthenticatorNeeded)
+        {
+            _appCode = null;
+            _notice = "Thanks. To finish checking it's you, enter a code from your authenticator app too.";
+            _step = Step.Authenticator;
+        }
         else
         {
             _error = ShipText.SomethingWentWrong;
@@ -489,7 +574,7 @@
     private static string Describe(string? errorCode, string? message) => errorCode switch
     {
         BrokerErrorCodes.InvalidRequest => "Check what you entered and try again.",
-        RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or RecoveryErrorCodes.InvalidAnswers or
+        RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or RecoveryErrorCodes.InvalidAnswers or RecoveryErrorCodes.InvalidAuthenticatorCode or
             RecoveryErrorCodes.MethodUnavailable or BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied
             => message ?? ShipText.SomethingWentWrong,
         _ => ShipText.Describe(errorCode),

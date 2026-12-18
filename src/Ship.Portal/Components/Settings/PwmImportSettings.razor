@@ -1,0 +1,321 @@
+@using System.Security.Claims
+@* Import from PWM: upload PwmConfiguration.xml, see what it would change, save what's picked. The broker reads the file;
+   saving goes through Settings (the broker's checks and audit) and General (the portal's look). *@
+@inject PwmImportService Import
+@inject AntiforgeryStateProvider Antiforgery
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject AdminClient Admin
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<MudText Typo="Typo.h5" HtmlTag="h2">Import from PWM</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Bring your settings over from PWM. SHIP reads PWM's configuration file on the domain controller, shows what it would change, and
+    saves only what you pick, with the same checks as any other change. Passwords in the file are never imported.
+</MudText>
+
+<MudPaper Class="pa-6" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h3">Choose the file</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+        PwmConfiguration.xml, from PWM's application folder (in Docker, the folder mounted at /config). PWM 2.0 files work best;
+        up to @(PwmImportRequest.MaxBytes / (1024 * 1024)) MB. Reading it changes nothing yet.
+    </MudText>
+    <div class="ship-settings-logo">
+        <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-medium ship-upload-button" for="@_inputId">
+            @(_uploading ? "Reading…" : "Choose PwmConfiguration.xml")
+        </label>
+        <input id="@_inputId" type="file" accept=".xml,text/xml,application/xml" class="ship-sr-only" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
+    </div>
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mt-4">@_error</MudAlert>
+    }
+</MudPaper>
+
+@if (PreviewId is not null && _preview is null)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mt-4">This preview has expired or belongs to another session. Choose the file again.</MudAlert>
+}
+
+@if (_preview is { } preview)
+{
+    <form @onsubmit="ApplyAsync">
+        <MudPaper Class="pa-6 mt-4" Outlined="true">
+            <MudText Typo="Typo.h6" HtmlTag="h3">What SHIP would change</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+                @(preview.PwmVersion is { } version ? $"From PWM {version}. " : null)Picked settings are saved when you select Import. Anything that would
+                make SHIP less careful than PWM was, guesses, and values SHIP already has aren't picked to start with.
+            </MudText>
+
+            @if (preview.Changes.Count == 0)
+            {
+                <MudText Class="mt-4">Nothing in this file maps to a SHIP setting. The lists below say why.</MudText>
+            }
+
+            @foreach (var section in preview.Changes.GroupBy(change => change.SectionTitle))
+            {
+                <MudText Typo="Typo.subtitle1" HtmlTag="h4" Class="mt-4">@section.Key</MudText>
+                <ul class="ship-import-list">
+                    @foreach (var change in section)
+                    {
+                        <li class="ship-import-item">
+                            <MudCheckBox T="bool" Value="@_picked.Contains(change.Id)" ValueChanged="@(on => Pick(change.Id, on))" Color="Color.Primary"
+                                         Disabled="@(_applying || change.Unchanged)" Label="@change.Label" Class="ml-n2" />
+                            <div class="ship-import-detail">
+                                <span class="ship-import-value">@change.ValueText</span>
+                                @if (change.Unchanged)
+                                {
+                                    <span class="ship-import-meta">Already set in SHIP.</span>
+                                }
+                                else if (change.CurrentText is { } now)
+                                {
+                                    <span class="ship-import-meta">Now: @now</span>
+                                }
+                                @if (change.Note is { } note)
+                                {
+                                    <span class="ship-import-note">@note</span>
+                                }
+                                <span class="ship-import-meta">From PWM: @string.Join(", ", change.From)</span>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+
+            @if (PicksMail)
+            {
+                <div class="ship-setting mt-4">
+                    <MudTextField T="string" @bind-Value="_smtpPassword" Label="SMTP password" Variant="Variant.Outlined" InputType="InputType.Password"
+                                  Disabled="_applying" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
+                    <div class="ship-setting-help">
+                        <span>PWM's password isn't imported. Enter it to keep sending mail with the new server settings, or leave it empty to keep the one SHIP has.</span>
+                    </div>
+                </div>
+            }
+
+            @if (_outcome is { } outcome)
+            {
+                @foreach (var result in outcome.Sections)
+                {
+                    <MudAlert Severity="@(result.Saved ? Severity.Success : Severity.Warning)" Variant="Variant.Outlined" Dense="true" Class="mt-3">
+                        @if (result.Saved)
+                        {
+                            <span>@result.Title: saved. The changes apply right away.</span>
+                        }
+                        else
+                        {
+                            <span>@result.Title: nothing was saved. @string.Join(" ", result.Problems)</span>
+                        }
+                    </MudAlert>
+                }
+            }
+
+            @if (preview.Changes.Any(change => !change.Unchanged))
+            {
+                <div class="ship-form-actions">
+                    <MudButton Variant="Variant.Text" OnClick="PickNone" Disabled="@(_applying || _picked.Count == 0)">Pick none</MudButton>
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_applying || PickedCount == 0)">
+                        @(_applying ? "Importing…" : PickedCount == 1 ? "Import 1 setting" : $"Import {PickedCount} settings")
+                    </MudButton>
+                </div>
+            }
+        </MudPaper>
+    </form>
+
+    <MudPaper Class="pa-6 mt-4" Outlined="true">
+        <MudText Typo="Typo.h6" HtmlTag="h3">What SHIP doesn't import</MudText>
+        @foreach (var (kind, title, open) in NoteGroups)
+        {
+            var notes = preview.Notes.Where(note => note.Kind == kind).ToList();
+            @if (notes.Count > 0)
+            {
+                <details class="ship-import-notes" open="@open">
+                    <summary>@title (@notes.Count)</summary>
+                    <ul>
+                        @foreach (var note in notes)
+                        {
+                            <li>
+                                <span class="ship-import-meta">@note.Area · @note.PwmSetting@(note.PwmValue is { } value ? $" = {value}" : null)</span>
+                                <span>@note.Reason</span>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
+        }
+        @if (preview.Unused.Count > 0)
+        {
+            <details class="ship-import-notes">
+                <summary>Other PWM settings SHIP has nothing for (@preview.Unused.Count)</summary>
+                <p class="ship-import-meta">@string.Join(", ", preview.Unused)</p>
+            </details>
+        }
+    </MudPaper>
+}
+
+@code {
+    private static readonly (PwmImportNoteKind Kind, string Title, bool Open)[] NoteGroups =
+    [
+        (PwmImportNoteKind.NotImported, "Not imported", true),
+        (PwmImportNoteKind.Secret, "Passwords and keys (never imported)", true),
+        (PwmImportNoteKind.AlreadyMatches, "Already the same in SHIP", false),
+    ];
+
+    private readonly string _inputId = $"ship-pwm-{Guid.NewGuid():N}";
+    private readonly HashSet<string> _picked = new(StringComparer.Ordinal);
+    private ElementReference _input;
+    private PwmImportPreview? _preview;
+    private string? _shownFor;
+    private string? _smtpPassword;
+    private string? _error;
+    private PwmImportOutcome? _outcome;
+    private bool _uploading;
+    private bool _applying;
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    /// <summary>The preview to show, from the page's address after an upload.</summary>
+    [Parameter]
+    public string? PreviewId { get; set; }
+
+    private int PickedCount => _preview?.Changes.Count(change => _picked.Contains(change.Id) && !change.Unchanged) ?? 0;
+
+    private bool PicksMail => _preview?.Changes.Any(change => change.Section == "Mail" && _picked.Contains(change.Id) && !change.Unchanged) == true;
+
+    protected override void OnParametersSet()
+    {
+        if (_shownFor == PreviewId)
+        {
+            return;
+        }
+
+        _shownFor = PreviewId;
+        _preview = Import.Find(User, PreviewId);
+        _outcome = null;
+        _picked.Clear();
+        _picked.UnionWith(_preview?.Changes.Where(change => change.Recommended).Select(change => change.Id) ?? []);
+    }
+
+    private void Pick(string id, bool on)
+    {
+        if (on)
+        {
+            _picked.Add(id);
+        }
+        else
+        {
+            _picked.Remove(id);
+        }
+    }
+
+    private void PickNone() => _picked.Clear();
+
+    private async Task UploadAsync()
+    {
+        if (Antiforgery.GetAntiforgeryToken() is not { } token)
+        {
+            _error = ShipText.PageExpired;
+            return;
+        }
+
+        _uploading = true;
+        _error = null;
+        try
+        {
+            var result = await JS.InvokeAsync<UploadResult>("ship.uploadFile", _input, PwmImportEndpoints.UploadPath, token.FormFieldName, token.Value, PwmImportEndpoints.FileField);
+            if (result is { Ok: true, Id: { } id })
+            {
+                Navigation.NavigateTo($"/settings/import?preview={Uri.EscapeDataString(id)}");
+            }
+            else if (result.Status == StatusCodes.Status401Unauthorized)
+            {
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+            }
+            else if (result.Status == StatusCodes.Status403Forbidden && result.Message?.Contains("recent sign-in", StringComparison.Ordinal) == true)
+            {
+                await AskToSignInAgainAsync("Nothing has been read or changed yet.");
+            }
+            else if (result.Message is not null)
+            {
+                _error = result.Message;
+            }
+        }
+        catch (JSException)
+        {
+            _error = "This browser couldn't upload the file. Try another browser.";
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_preview is not { } preview || PreviewId is not { } id || _applying || PickedCount == 0)
+        {
+            return;
+        }
+
+        var picked = preview.Changes.Where(change => _picked.Contains(change.Id) && !change.Unchanged).ToList();
+        var changes = picked.Select(change => new ChangesDialog.Change($"{change.SectionTitle}: {change.Label}", change.CurrentText, change.ValueText)).ToList();
+        if (PicksMail && !string.IsNullOrEmpty(_smtpPassword))
+        {
+            changes.Add(new ChangesDialog.Change("Mail: SMTP password", null, "will be changed"));
+        }
+
+        var dialog = await Dialogs.ShowAsync<ChangesDialog>($"Import {picked.Count} settings from PWM?",
+            new DialogParameters<ChangesDialog> { { x => x.Changes, changes } },
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false })
+        {
+            return;
+        }
+
+        _applying = true;
+        try
+        {
+            var outcome = await Import.ApplyAsync(User, id, [.. picked.Select(change => change.Id)], PicksMail ? _smtpPassword : null, CancellationToken.None);
+            switch (outcome.ErrorCode)
+            {
+                case BrokerErrorCodes.InvalidSession:
+                    ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                    return;
+                case AdminErrorCodes.ReauthenticationRequired:
+                    await AskToSignInAgainAsync("Sections already imported stay saved; choose the file again afterwards for the rest.");
+                    break;
+                case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled:
+                    Admin.Forget(User);
+                    Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                    return;
+            }
+
+            _outcome = outcome;
+            _preview = Import.Find(User, id);
+            if (outcome.Sections.Any(section => section.Saved))
+            {
+                _smtpPassword = null;
+                _picked.RemoveWhere(picked => _preview?.Changes.FirstOrDefault(change => change.Id == picked) is not { Unchanged: false });
+                Snackbar.Add("Imported. The changes apply right away.", Severity.Success);
+            }
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    private async Task AskToSignInAgainAsync(string detail)
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", $"For your security, importing settings needs a recent sign-in. {detail}",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+    }
+
+    private sealed record UploadResult(bool Ok, int Status, string? Message, string? Id);
+}

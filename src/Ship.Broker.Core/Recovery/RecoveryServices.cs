@@ -9,7 +9,8 @@ internal static class RecoveryServices
 {
     /// <summary>
     /// Forgotten passwords. The host registers an <see cref="IRecoveryDirectory"/> and, for email codes, an
-    /// <see cref="IBrokerMailer"/>. Security questions come from <see cref="Questions.QuestionsServices"/>.
+    /// <see cref="IBrokerMailer"/>. Security questions come from <see cref="Questions.QuestionsServices"/>, authenticator apps from
+    /// <see cref="Authenticator.AuthenticatorServices"/>.
     /// </summary>
     public static IServiceCollection AddRecovery(this IServiceCollection services, IConfiguration policy)
     {
@@ -24,6 +25,7 @@ internal static class RecoveryServices
         services.AddSingleton<IBrokerOperation, RecoveryVerifyOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryQuestionsOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryAnswerOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryAuthenticatorOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryResetOperation>();
         services.AddSingleton<ISettingsAction, RecoveryProfileCheckAction>();
         services.AddSingleton<ISettingsCheck, RecoveryProfileGroupCheck>();

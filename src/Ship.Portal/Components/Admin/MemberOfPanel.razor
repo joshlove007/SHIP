@@ -1,0 +1,183 @@
+@inherits AdminPageBase
+
+@* The groups an account (or group) is a direct member of, with adding to groups (through the picker) and removing. *@
+
+<div class="ship-panel-tools">
+    <MudTextField T="string" @bind-Value="_query" Immediate="true" Placeholder="Filter groups by name"
+                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter groups by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+    @if (CanChange)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd" Disabled="@(_busy || _details is null)" OnClick="AddAsync">Add to groups</MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.GroupRemove" Disabled="@(_busy || _selected.Count == 0)"
+                   OnClick="RemoveAsync">@(_selected.Count > 0 ? $"Remove from {_selected.Count}" : "Remove")</MudButton>
+    }
+</div>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+    </MudAlert>
+}
+
+@if (_details?.PrimaryGroup is { } primary)
+{
+    <MudText Typo="Typo.body2" Class="mb-2">
+        Primary group:
+        @if (primary.Id is { } primaryId)
+        {
+            <a href="@AdminObjectUi.Href(primaryId)">@primary.Name</a>
+        }
+        else
+        {
+            <span>@primary.Name</span>
+        }
+        <span class="ship-admin-sub">&nbsp;(it isn't listed below and can't be removed here)</span>
+    </MudText>
+}
+
+<MudTable T="AdminObjectLink" Items="Filtered" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_details is null && _error is null)"
+          Breakpoint="Breakpoint.Sm" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="25" LoadingProgressColor="Color.Primary">
+    <HeaderContent>
+        <MudTh>Group</MudTh>
+        <MudTh>Location</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Group">
+            <div class="ship-admin-name">
+                <div class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.Groups" Size="Size.Small" /></div>
+                @if (context.Id is { } id)
+                {
+                    <a href="@AdminObjectUi.Href(AdminObjectKind.Group, id)" title="@context.DistinguishedName">@context.Name</a>
+                }
+                else
+                {
+                    <span title="@context.DistinguishedName">@context.Name</span>
+                }
+            </div>
+        </MudTd>
+        <MudTd DataLabel="Location"><span class="ship-admin-sub">@AdminObjectUi.ContainerPath(context.DistinguishedName)</span></MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        @if (_details is not null)
+        {
+            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "Not a direct member of any group." : $"No groups match \u201c{_query}\u201d.")</MudText>
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (Filtered.Count() > 25)
+        {
+            <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }" RowsPerPageString="Rows per page" />
+        }
+    </PagerContent>
+</MudTable>
+
+@if (_details?.MemberOfTruncated == true)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">There are more groups than SHIP reads at once; only the first ones are listed.</MudText>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    [Parameter]
+    public string TargetName { get; set; } = "this account";
+
+    [Parameter]
+    public bool IsProtected { get; set; }
+
+    [Parameter]
+    public bool CanChange { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private AdminObjectDetails? _details;
+    private HashSet<AdminObjectLink> _selected = [];
+    private string? _query;
+    private string? _error;
+    private bool _busy;
+    private Guid _loaded;
+
+    private IEnumerable<AdminObjectLink> Filtered => (_details?.MemberOf ?? [])
+        .Where(link => string.IsNullOrWhiteSpace(_query) || link.Name.Contains(_query.Trim(), StringComparison.CurrentCultureIgnoreCase));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loaded != TargetId)
+        {
+            _loaded = TargetId;
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetObjectAsync(user, TargetId, CancellationToken.None);
+        if (result.Value is { } value)
+        {
+            _details = value;
+            _selected = [];
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        var current = _details?.MemberOf.Select(link => link.Id).OfType<Guid>().ToHashSet() ?? [];
+        current.Add(TargetId);
+        var picked = await PickAsync($"Add {TargetName} to groups", "Add", [AdminObjectFilter.Group], multiple: true, exclude: current);
+        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(group => group.IsProtected)))
+        {
+            return;
+        }
+
+        await ChangeAsync(picked.Select(group => group.Id), add: true,
+            picked.Count == 1 ? $"{TargetName} was added to {picked[0].Name}." : $"{TargetName} was added to {picked.Count} groups.");
+    }
+
+    private async Task RemoveAsync()
+    {
+        var removing = _selected.Where(link => link.Id is not null).ToList();
+        if (removing.Count == 0)
+        {
+            return;
+        }
+
+        var names = removing.Count == 1 ? removing[0].Name : $"{removing.Count} groups";
+        if (await Dialogs.ShowMessageBoxAsync("Remove from groups?", $"{TargetName} will be removed from {names}.", yesText: "Remove", cancelText: "Cancel") != true ||
+            !await EnsureRecentSignInAsync(IsProtected))
+        {
+            return;
+        }
+
+        await ChangeAsync(removing.Select(link => link.Id!.Value), add: false, $"{TargetName} was removed from {names}.");
+    }
+
+    private async Task ChangeAsync(IEnumerable<Guid> groups, bool add, string success)
+    {
+        _busy = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.ChangeMembershipAsync(user, groups, [TargetId], add, CancellationToken.None);
+            if (ReportMembership(user, result, success))
+            {
+                await LoadAsync();
+                await OnChanged.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

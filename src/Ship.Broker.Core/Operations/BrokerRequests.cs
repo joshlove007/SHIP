@@ -44,4 +44,10 @@ public static class BrokerRequests
 
     /// <summary>The portal's id for a browser session, which tickets and reset tokens are bound to.</summary>
     public static bool IsValidPortalSession(string? portalSessionId) => portalSessionId is { Length: >= 16 and <= 128 };
+
+    /// <summary>The accounts a portal saw with an authenticator app, sent with a sign-in (none is fine).</summary>
+    public static bool IsValidEnrolled(RememberedEnrollments? enrolled) =>
+        enrolled is null ||
+        (enrolled.Hashes is { } hashes && hashes.Count <= RememberedEnrollments.MaxEntries && (!enrolled.TooMany || hashes.Count == 0) &&
+         hashes.All(hash => hash is { Length: RememberedEnrollments.HashLength }));
 }

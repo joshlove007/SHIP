@@ -1,7 +1,6 @@
 @page "/admin/users/{Id:guid}"
-@inject IDialogService Dialogs
 @inject BrokerClient Broker
-@inject IJSRuntime JS
+@inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
 
 <ShipPageTitle Text="@($"{User?.Summary.DisplayName ?? "User"} · Directory admin")" />
 
@@ -30,7 +29,7 @@ else
                 {
                     <MudText Typo="Typo.body2" Class="mt-1">@job</MudText>
                 }
-                <div class="mt-3"><UserStatusChips Summary="user.Summary" Details="user" /></div>
+                <div class="mt-3"><UserStatusChips Summary="user.Summary" Details="user" AuthenticatorLost="@AuthenticatorLost(user)" /></div>
             </div>
             <div class="ship-admin-actions">
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
@@ -55,8 +54,25 @@ else
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Quiz"
                                Disabled="@(!CanAct || _busy)" OnClick="ClearQuestionsAsync">Clear security questions</MudButton>
                 }
+                @if (user.AuthenticatorSet == true || AuthenticatorLost(user))
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PhonelinkLock"
+                               Disabled="@(!CanAct || _busy)" OnClick="ResetAuthenticatorAsync">Reset authenticator app</MudButton>
+                }
             </div>
         </div>
+
+        @if (AuthenticatorLost(user))
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mt-4" Icon="@Icons.Material.Outlined.PhonelinkLock">
+                <MudText Typo="Typo.subtitle1" HtmlTag="h2">Authenticator lost: this person can't sign in until you reset it</MudText>
+                <MudText Class="mt-1">
+                    This portal saw @user.Summary.DisplayName use an authenticator app, but the broker no longer has it (for example
+                    after a rebuilt server or a lost data folder). So that a password alone isn't enough, their sign-ins are refused.
+                    Check it's really them, then reset the authenticator app; they set up a new one afterwards.
+                </MudText>
+            </MudAlert>
+        }
 
         @if (user.IsCritical)
         {
@@ -76,115 +92,129 @@ else
         }
     </MudPaper>
 
-    <MudGrid Spacing="3">
-        <MudItem xs="12" md="6">
-            <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Account</MudText>
-                <dl class="ship-details">
-                    <dt>Username</dt>
-                    <dd>@user.Summary.SamAccountName</dd>
-                    <dt>Sign-in name</dt>
-                    <dd>@user.Summary.UserPrincipalName</dd>
-                    <dt>Location</dt>
-                    <dd>@user.Summary.OrganizationalUnit</dd>
-                    <dt>Description</dt>
-                    <dd>@(user.Description ?? NotSet)</dd>
-                    <dt>Created</dt>
-                    <dd>@ShipText.DateTime(user.Created, "Unknown")</dd>
-                    <dt>Last sign-in</dt>
-                    <dd>
-                        @if (user.LastLogon is { } lastLogon)
-                        {
-                            <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
-                                <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span></span>
-                            </MudTooltip>
-                        }
-                        else
-                        {
-                            <span>Never</span>
-                        }
-                    </dd>
-                </dl>
-                <div class="ship-admin-dn">
-                    <code>@user.DistinguishedName</code>
-                    <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name"
-                                   OnClick="() => CopyAsync(user.DistinguishedName)" />
-                </div>
-            </MudPaper>
-        </MudItem>
+    <MudTabs Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
+        <MudTabPanel Text="Overview" ID="@("overview")">
+            <MudGrid Spacing="3">
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Account</MudText>
+                        <dl class="ship-details">
+                            <dt>Username</dt>
+                            <dd>@user.Summary.SamAccountName</dd>
+                            <dt>Sign-in name</dt>
+                            <dd>@user.Summary.UserPrincipalName</dd>
+                            <dt>Location</dt>
+                            <dd>@user.Summary.OrganizationalUnit</dd>
+                            <dt>Description</dt>
+                            <dd>@(user.Description ?? NotSet)</dd>
+                            <dt>Created</dt>
+                            <dd>@ShipText.DateTime(user.Created, "Unknown")</dd>
+                            <dt>Last sign-in</dt>
+                            <dd>
+                                @if (user.LastLogon is { } lastLogon)
+                                {
+                                    <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
+                                        <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span></span>
+                                    </MudTooltip>
+                                }
+                                else
+                                {
+                                    <span>Never</span>
+                                }
+                            </dd>
+                        </dl>
+                        <div class="ship-admin-dn">
+                            <code>@user.DistinguishedName</code>
+                            <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name"
+                                           OnClick="() => CopyAsync(user.DistinguishedName)" />
+                        </div>
+                    </MudPaper>
+                </MudItem>
 
-        <MudItem xs="12" md="6">
-            <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Password and sign-in</MudText>
-                <dl class="ship-details">
-                    <dt>Last changed</dt>
-                    <dd>@ShipText.DateTime(user.PasswordLastSet)</dd>
-                    <dt>Expires</dt>
-                    <dd>@ExpiryText</dd>
-                    <dt>Account</dt>
-                    <dd>@(user.Summary.Enabled ? "Enabled" : "Disabled")</dd>
-                    <dt>Lockout</dt>
-                    <dd>@(user.Summary.LockedOut ? $"Locked out since {ShipText.DateTime(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
-                </dl>
-            </MudPaper>
-        </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Password and sign-in</MudText>
+                        <dl class="ship-details">
+                            <dt>Last changed</dt>
+                            <dd>@ShipText.DateTime(user.PasswordLastSet)</dd>
+                            <dt>Expires</dt>
+                            <dd>@ExpiryText</dd>
+                            <dt>Account</dt>
+                            <dd>@(user.Summary.Enabled ? "Enabled" : "Disabled")</dd>
+                            <dt>Lockout</dt>
+                            <dd>@(user.Summary.LockedOut ? $"Locked out since {ShipText.DateTime(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
 
-        <MudItem xs="12" md="6">
-            <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Contact</MudText>
-                <dl class="ship-details">
-                    <dt>Email</dt>
-                    <dd>@(user.Summary.Mail ?? NotSet)</dd>
-                    <dt>Phone</dt>
-                    <dd>@(user.TelephoneNumber ?? NotSet)</dd>
-                    <dt>Mobile phone</dt>
-                    <dd>@(user.Mobile ?? NotSet)</dd>
-                    <dt>Office</dt>
-                    <dd>@(user.Office ?? NotSet)</dd>
-                </dl>
-            </MudPaper>
-        </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Contact</MudText>
+                        <dl class="ship-details">
+                            <dt>Email</dt>
+                            <dd>@(user.Summary.Mail ?? NotSet)</dd>
+                            <dt>Phone</dt>
+                            <dd>@(user.TelephoneNumber ?? NotSet)</dd>
+                            <dt>Mobile phone</dt>
+                            <dd>@(user.Mobile ?? NotSet)</dd>
+                            <dt>Office</dt>
+                            <dd>@(user.Office ?? NotSet)</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
 
-        <MudItem xs="12" md="6">
-            <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Organization</MudText>
-                <dl class="ship-details">
-                    <dt>First name</dt>
-                    <dd>@(user.GivenName ?? NotSet)</dd>
-                    <dt>Last name</dt>
-                    <dd>@(user.Surname ?? NotSet)</dd>
-                    <dt>Job title</dt>
-                    <dd>@(user.Title ?? NotSet)</dd>
-                    <dt>Department</dt>
-                    <dd>@(user.Department ?? NotSet)</dd>
-                    <dt>Company</dt>
-                    <dd>@(user.Company ?? NotSet)</dd>
-                </dl>
-            </MudPaper>
-        </MudItem>
-
-        <MudItem xs="12">
-            <MudPaper Class="pa-6" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
+                <MudItem xs="12" md="6">
+                    <MudPaper Class="pa-6 ship-card" Outlined="true">
+                        <MudText Typo="Typo.h6" Class="mb-3">Organization</MudText>
+                        <dl class="ship-details">
+                            <dt>First name</dt>
+                            <dd>@(user.GivenName ?? NotSet)</dd>
+                            <dt>Last name</dt>
+                            <dd>@(user.Surname ?? NotSet)</dd>
+                            <dt>Job title</dt>
+                            <dd>@(user.Title ?? NotSet)</dd>
+                            <dt>Department</dt>
+                            <dd>@(user.Department ?? NotSet)</dd>
+                            <dt>Company</dt>
+                            <dd>@(user.Company ?? NotSet)</dd>
+                        </dl>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+        <MudTabPanel Text="Groups" ID="@("groups")">
+            @if (ObjectsOffered)
+            {
+                <MemberOfPanel TargetId="user.Summary.Id" TargetName="@user.Summary.DisplayName" IsProtected="user.Summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+            }
+            else
+            {
+                @* Direct LDAP mode: the groups as read with the account, without changes (they need the broker). *@
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    Changing group membership needs the SHIP broker on a domain controller, so in direct LDAP mode the groups are shown only.
+                </MudText>
                 @if (user.Groups.Count == 0)
                 {
-                    <MudText Class="mud-text-secondary">Only the primary group (usually Domain Users).</MudText>
+                    <MudText>Not a member of any groups.</MudText>
                 }
                 else
                 {
-                    <div class="ship-chips">
+                    <ul class="ship-admin-group-list">
                         @foreach (var group in user.Groups)
                         {
-                            <MudTooltip Text="@group.DistinguishedName">
-                                <MudChip T="string" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Class="ma-0"
-                                         Icon="@Icons.Material.Outlined.Groups">@group.Name</MudChip>
-                            </MudTooltip>
+                            <li title="@group.DistinguishedName">@group.Name</li>
                         }
-                    </div>
+                    </ul>
                 }
-            </MudPaper>
-        </MudItem>
-    </MudGrid>
+            }
+        </MudTabPanel>
+        @if (ObjectsOffered)
+        {
+            <MudTabPanel Text="All attributes" ID="@("attributes")">
+                <AttributeEditor TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
+            </MudTabPanel>
+        }
+    </MudTabs>
 }
 
 @code {
@@ -193,8 +223,34 @@ else
     [Parameter]
     public Guid Id { get; set; }
 
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+
     [PersistentState]
     public AdminUserDetails? User { get; set; }
+
+    private static readonly string[] AllTabs = ["overview", "groups", "attributes"];
+
+    // Brokers that don't report it offer everything; direct LDAP mode has no attribute editor.
+    private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
+
+    private string[] Tabs => ObjectsOffered ? AllTabs : AllTabs[..2];
+
+    private int TabIndex => Math.Max(0, Array.FindIndex(Tabs, tab => string.Equals(tab, Tab, StringComparison.OrdinalIgnoreCase)));
+
+    private void OnTabChanged(int index) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("tab", index > 0 && index < Tabs.Length ? Tabs[index] : null), replace: true);
+
+    /// <summary>Reads the user again after a change made in the Groups or All attributes tab.</summary>
+    private async Task ReloadAsync()
+    {
+        var principal = await GetUserAsync();
+        var result = await Admin.GetUserAsync(principal, Id, CancellationToken.None);
+        if (result.Value is { } value && value.Summary.Id == Id)
+        {
+            User = value;
+        }
+    }
 
     private PasswordPolicy? _policy;
     private string? _error;
@@ -311,23 +367,21 @@ else
             $"{user.Summary.DisplayName}'s security questions were cleared.");
     }
 
-    /// <summary>Asks for a fresh sign-in before starting something the broker would refuse with an older one.</summary>
-    private async Task<bool> EnsureRecentSignInAsync(bool required)
+    private bool AuthenticatorLost(AdminUserDetails user) => user.AuthenticatorSet == false && EnrolledAuthenticators.Contains(user.Summary.Sid);
+
+    private async Task ResetAuthenticatorAsync()
     {
-        if (!required || HasRecentSignIn)
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: true) ||
+            await Dialogs.ShowMessageBoxAsync(
+                "Reset authenticator app?",
+                $"{user.Summary.DisplayName}'s authenticator app and recovery codes will be removed, for example after a lost phone. They set up a new one in My profile, or while signing in if your organization requires one.",
+                yesText: "Reset", cancelText: "Cancel") != true)
         {
-            return true;
+            return;
         }
 
-        if (await Dialogs.ShowMessageBoxAsync(
-                "Confirm it's you",
-                "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
-                yesText: "Sign in again", cancelText: "Cancel") == true)
-        {
-            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
-        }
-
-        return false;
+        await RunAsync(user.Summary.Id, principal => Admin.ResetAuthenticatorAsync(principal, user.Summary.Id, CancellationToken.None),
+            $"{user.Summary.DisplayName}'s authenticator app was reset.");
     }
 
     private async Task RunAsync(Guid target, Func<System.Security.Claims.ClaimsPrincipal, Task<BrokerResult<AdminUserDetails>>> action, string success)
@@ -378,19 +432,6 @@ else
 
             User = reread.Value;
             _error = reread.Value is null ? ShipText.Describe(reread.ErrorCode, reread.ErrorMessage) : null;
-        }
-    }
-
-    private async Task CopyAsync(string text)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("ship.copyText", text);
-            Snackbar.Add("Copied.", Severity.Info);
-        }
-        catch (JSException)
-        {
-            Snackbar.Add("The browser didn't allow copying.", Severity.Warning);
         }
     }
 }

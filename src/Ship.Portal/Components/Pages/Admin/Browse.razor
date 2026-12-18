@@ -1,0 +1,22 @@
+@page "/admin/browse"
+
+<ShipPageTitle Text="Browse · Directory admin" />
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Browse</MudText>
+    <MudText Class="mud-text-secondary">Everything at the top of the domain. Open an OU to see what's in it, or use the tree.</MudText>
+    @if (_domain is { } domain)
+    {
+        <MudButton Href="@AdminObjectUi.Href(domain.Id)" Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Domain" Class="mt-1 ml-n2">
+            @domain.Location: details and attributes
+        </MudButton>
+    }
+</div>
+
+<MudPaper Outlined="true" Class="pa-4">
+    <ContainerContents ParentId="null" OnParent="parent => _domain = parent" />
+</MudPaper>
+
+@code {
+    private AdminObjectSummary? _domain;
+}

@@ -27,6 +27,7 @@ proof from the person asking (a password, an Entra sign-in, or a one-time code t
 | `Ship.Channel` | both | The broker channel and the messages exchanged over it |
 | `Ship.Broker.Core` | broker (tested in CI) | The broker's decisions: who may do what, checked before anything reaches AD |
 | `Ship.Core` | both | Shared rules: account naming, password policy checks, form definitions |
+| `Ship.Ldap` | portal, direct LDAP mode only | The directory over plain LDAP, so the portal can run Ship.Broker.Core itself when there's no broker ([ldap.md](ldap.md)) |
 
 ## Why not just store the password more cleverly?
 
@@ -47,10 +48,10 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 
 | Flow | Proof the broker checks | Acts as |
 |---|---|---|
-| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, nonce, `onprem_sid`; see below) | n/a, the broker issues a signed session ticket |
+| Sign-in | AD password (broker validates it), or an Entra ID token (signature, tenant, audience, expiry, nonce, `onprem_sid`; see below), then a code from the account's authenticator app when the policy asks for one | n/a, the broker issues a signed session ticket |
 | Change own password | Session ticket + current password | the user |
 | Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the broker (LocalSystem on the DC), limited by that list |
-| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, and/or security answers the broker checks against peppered hashes it keeps | the broker (LocalSystem on the DC), limited by policy: only accounts in the configured OUs, never built-in accounts, and protected accounts only through a recovery profile that names them |
+| Forgot password | What the account's recovery profile asks for: a one-time code generated and sent **by the broker** to the recovery address stored in AD, security answers the broker checks against peppered hashes it keeps, and/or a code from the account's authenticator app, whose secret only the broker can read | the broker (LocalSystem on the DC), limited by policy: only accounts in the configured OUs, never built-in accounts, and protected accounts only through a recovery profile that names them |
 | New user registration | Optional email verification and optional admin approval (both configurable) | the broker (LocalSystem on the DC), limited by policy: plain users in the registration OU only |
 | Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (a password, or an Entra sign-in whose `auth_time` is recent) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
 | People search | Session ticket | the user, via S4U impersonation, so people only see what AD lets them read; the policy narrows which people and attributes are shown |
@@ -64,6 +65,16 @@ Domain Admins) are kept out of the anonymous flows by policy, unless the broker 
 them and allows it (for example "a code by email and security answers, both required"). Because the broker on the DC does
 this work, no domain admin credential has to live in the portal. Admins resetting other admins happens through the admin
 console as the signed-in admin, and can be turned off.
+
+## Direct LDAP mode: the exception
+
+Some people can't install a service on a domain controller, or run Samba AD or OpenLDAP. For them the portal can run the
+broker's logic itself and talk to the directory over LDAPS or StartTLS with a service account whose password comes from a
+file (a Docker secret). Setup offers it as the second choice, with the trade-off spelled out: **the container then holds a
+directory credential**, everything runs with that account's rights instead of each user's (there's no S4U over LDAP), and
+the policy's allow-lists are the only thing narrowing them (for example the admin console may only change accounts in
+the OUs the policy names). The decisions, proofs and refusals are the same code as on a DC. [ldap.md](ldap.md) has the
+details and the least-privilege rights to delegate. The broker stays the default and the recommendation.
 
 ## Why the broker checks Entra tokens
 
@@ -109,15 +120,25 @@ a broker release, and knows the SHA-256 of that release's `install-broker.ps1` a
 downloads both from the GitHub release, refuses either one if its hash differs, installs and starts the service, and
 enrolls it with the one-time code. Builds outside a release show the manual steps instead.
 
-Later, the setup wizard may also do this over **WinRM**. It would ask for a domain admin account once, keep the credentials
-in memory for the install only, and:
+The setup page can also do this over **WinRM** ("Install it for me", [broker.md](broker.md#let-ship-install-it-for-you-winrm)).
+The admin enters the DC's name and a domain admin account once; the portal keeps the password in memory for that install
+only, signs in to the DC and runs the same pinned command, streaming its output to the page:
 
-1. Find the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`).
-2. Connect to the chosen DC with WinRM (enabled by default on Windows Server; HTTP with Negotiate message encryption, or
-   HTTPS) and run the same install script. As future hardening it could also create a `SHIP-SelfService` gMSA with
-   delegations on only the OUs you picked (and the KDS root key if the domain has none, with confirmation), so the anonymous
-   flows no longer need the DC's own rights.
-3. Fall back to the one-line command when WinRM is unreachable.
+- HTTPS (port 5986) first. A certificate the container doesn't trust is used only after the admin confirmed its thumbprint,
+  and the connection is pinned to it. HTTP (port 5985) only when HTTPS doesn't answer and the admin allowed it up front, and
+  then every message is encrypted with the NTLM session key.
+- The sign-in is NTLMv2 from .NET's own implementation (the container has no Kerberos libraries), naming the DC and, over
+  HTTPS, bound to the TLS channel. The WS-Management client (`Ship.Portal/RemoteInstall`) is small: create a shell, run one
+  command, read its output, delete the shell.
+
+This is a one-time convenience, not a standing credential: the portal stores nothing from it, so a portal compromised later
+gets nothing from it. It does widen what a portal that is already compromised *during* setup could take: the domain admin
+password, while the install runs. Admins who don't want to accept that paste the command instead, and
+`Ship__RemoteInstall__Enabled=false` removes the option.
+
+Still to come: finding the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`), and, as future hardening,
+creating a `SHIP-SelfService` gMSA with delegations on only the OUs you picked in the same step (and the KDS root key if the
+domain has none, with confirmation), so the anonymous flows no longer need the DC's own rights.
 
 ## Data and configuration
 

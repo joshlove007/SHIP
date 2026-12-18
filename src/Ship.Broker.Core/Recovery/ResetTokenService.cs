@@ -16,8 +16,9 @@ namespace Ship.Broker.Core.Recovery;
 public sealed class ResetTokenService
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
-    // r3 tokens carry the proofs, with how many answers were right; older tokens can't be checked against the profile and are refused.
-    private const string Prefix = "r3.";
+    // r4 tokens carry the proofs: the emailed code, how many answers were right, and the authenticator app. Older tokens
+    // can't be checked against a profile that asks for an authenticator, so they're refused (they only live 10 minutes).
+    private const string Prefix = "r4.";
     private const int MaxTokenLength = 2048;
     internal const int MaxTracked = 100_000;
 
@@ -36,7 +37,8 @@ public sealed class ResetTokenService
 
     /// <param name="emailProven">The account proved it reads its recovery email (an emailed code).</param>
     /// <param name="correctAnswers">How many of its security answers the account got right (0: none were checked).</param>
-    public (string Token, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId, bool emailProven, int correctAnswers)
+    /// <param name="authenticatorProven">The account entered a right code from its authenticator app (or a recovery code).</param>
+    public (string Token, DateTimeOffset ExpiresAt) Issue(DirectoryAccount account, string portalSessionId, bool emailProven, int correctAnswers, bool authenticatorProven = false)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
@@ -48,7 +50,8 @@ public sealed class ResetTokenService
             (now + Lifetime).ToUnixTimeSeconds(),
             Base64Url.EncodeToString(HashSession(portalSessionId)),
             emailProven,
-            Math.Max(0, correctAnswers));
+            Math.Max(0, correctAnswers),
+            authenticatorProven);
         var body = Prefix + Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(wire, ChannelProtocol.JsonOptions));
         return (body + "." + Base64Url.EncodeToString(Sign(body)), DateTimeOffset.FromUnixTimeSeconds(wire.Exp));
     }
@@ -142,7 +145,7 @@ public sealed class ResetTokenService
         var now = _timeProvider.GetUtcNow();
         var issued = DateTimeOffset.FromUnixTimeSeconds(wire.Iat);
         var expires = DateTimeOffset.FromUnixTimeSeconds(wire.Exp);
-        return expires <= now || issued > now + ReplayGuard.AllowedClockSkew ? null : new ResetGrant(wire.Sid, wire.Jti, expires, wire.Email, Math.Max(0, wire.Correct));
+        return expires <= now || issued > now + ReplayGuard.AllowedClockSkew ? null : new ResetGrant(wire.Sid, wire.Jti, expires, wire.Email, Math.Max(0, wire.Correct), wire.Otp);
     }
 
     private byte[] Sign(string body) => HMACSHA256.HashData(_key, Encoding.UTF8.GetBytes(body));
@@ -160,5 +163,5 @@ public sealed class ResetTokenService
         return _claimed.Count < MaxTracked;
     }
 
-    private sealed record Wire(string Sid, string Jti, long Iat, long Exp, string Psh, bool Email, int Correct);
+    private sealed record Wire(string Sid, string Jti, long Iat, long Exp, string Psh, bool Email, int Correct, bool Otp);
 }

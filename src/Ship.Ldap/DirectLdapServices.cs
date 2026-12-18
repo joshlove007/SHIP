@@ -1,0 +1,82 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.People;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Questions;
+using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.Settings;
+using Ship.Ldap.Client;
+using Ship.Ldap.Directory;
+
+namespace Ship.Ldap;
+
+/// <summary>What direct LDAP mode plugs into the broker core, in place of the broker's Active Directory class.</summary>
+public static class DirectLdapServices
+{
+    /// <summary>
+    /// One <see cref="LdapDirectory"/> serves <see cref="IAccountDirectory"/> and every feature's directory interface, and
+    /// the <see cref="DirectLdapPolicy"/> section joins the policy. A new feature adds its interface here and in the broker's
+    /// BrokerServices.
+    /// </summary>
+    /// <param name="policy">The same policy the broker core was given (<see cref="BrokerPolicyDocument.Configuration"/>).</param>
+    public static IServiceCollection AddDirectLdap(this IServiceCollection services, LdapConnectionSettings settings, BindPasswordFile password, IConfiguration policy)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(password);
+        services.TryAddSingleton<ILdapConnector>(provider => new NovellLdapConnector(
+            settings, password, provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NovellLdapConnector>>()));
+        return services.AddDirectLdapDirectory(settings, policy);
+    }
+
+    /// <summary>The directory over an <see cref="ILdapConnector"/> the caller registered (a fake one in tests).</summary>
+    internal static IServiceCollection AddDirectLdapDirectory(this IServiceCollection services, LdapConnectionSettings settings, IConfiguration policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        services.AddSingleton(settings);
+        services.AddBrokerPolicy<DirectLdapPolicy>(policy, DirectLdapPolicy.SectionName);
+        services.AddSingleton<LdapDirectory>();
+        services.AddSingleton<IAccountDirectory>(Instance);
+        services.AddSingleton<IEntraDirectory>(Instance);
+        services.AddSingleton<IRegistrationDirectory>(Instance);
+        services.AddSingleton<IQuestionsDirectory>(Instance);
+        services.AddSingleton<IAuthenticatorDirectory>(Instance);
+        services.AddSingleton<IRecoveryDirectory>(Instance);
+        services.AddSingleton<IProfileDirectory>(Instance);
+        services.AddSingleton<IAdminDirectory>(Instance);
+        services.AddSingleton<IAdminObjectDirectory>(Instance);
+        services.AddSingleton<IPeopleDirectory>(Instance);
+        services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();
+        return services;
+
+        static LdapDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<LdapDirectory>();
+    }
+
+    /// <summary>
+    /// Keeps authenticator apps in files in <paramref name="folder"/> (SHIP's encrypted files; the attribute storage needs the
+    /// broker). The host registers the authenticator key itself, before the broker core, as it does the answer key.
+    /// </summary>
+    public static IServiceCollection AddDirectLdapAuthenticatorFiles(this IServiceCollection services, string folder)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        return services.AddSingleton<IAuthenticatorStore>(provider => new LdapAuthenticatorFiles(folder, provider.GetRequiredService<LdapDirectory>()));
+    }
+
+    /// <summary>
+    /// Keeps security answers in files in <paramref name="folder"/> when <c>SecurityQuestions:Storage</c> is
+    /// <c>BrokerFiles</c>, each encrypted with <paramref name="protect"/> (the host's data protection).
+    /// </summary>
+    public static IServiceCollection AddDirectLdapResponseFiles(this IServiceCollection services, string folder, Func<byte[], byte[]> protect, Func<byte[], byte[]> unprotect)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        ArgumentNullException.ThrowIfNull(protect);
+        ArgumentNullException.ThrowIfNull(unprotect);
+        return services.AddSingleton<IResponseStore>(provider => new LdapResponseFiles(folder, provider.GetRequiredService<LdapDirectory>(), protect, unprotect));
+    }
+}

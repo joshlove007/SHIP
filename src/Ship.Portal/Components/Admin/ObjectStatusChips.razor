@@ -1,0 +1,38 @@
+@* Status at a glance for any object: enabled or disabled, protected, and SHIP's own limits. *@
+
+<div class="ship-chips">
+    @if (Item.Enabled is { } enabled)
+    {
+        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(enabled ? Color.Success : Color.Default)"
+                 Icon="@(enabled ? Icons.Material.Outlined.CheckCircle : Icons.Material.Outlined.Block)" Class="ma-0">@(enabled ? "Enabled" : "Disabled")</MudChip>
+    }
+    @if (IsCritical)
+    {
+        <MudTooltip Text="SHIP never changes this object.">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default" Icon="@Icons.Material.Outlined.Shield" Class="ma-0">System object</MudChip>
+        </MudTooltip>
+    }
+    @if (Item.IsProtected)
+    {
+        <MudTooltip Text="adminCount=1: a protected account or group, such as Domain Admins. Changes need a recent sign-in.">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Icon="@Icons.Material.Outlined.VerifiedUser" Class="ma-0">Protected</MudChip>
+        </MudTooltip>
+    }
+    @if (ProtectedFromDeletion == true)
+    {
+        <MudTooltip Text="Its permissions deny everyone the right to delete it (ADUC's &quot;Protect object from accidental deletion&quot;).">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Info" Icon="@Icons.Material.Outlined.Lock" Class="ma-0">Protected from deletion</MudChip>
+        </MudTooltip>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminObjectSummary Item { get; set; } = default!;
+
+    [Parameter]
+    public bool IsCritical { get; set; }
+
+    [Parameter]
+    public bool? ProtectedFromDeletion { get; set; }
+}

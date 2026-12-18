@@ -24,17 +24,25 @@ public static class RegistrationErrorCodes
 
     /// <summary>The broker-wide limit on new accounts per hour was reached.</summary>
     public const string RateLimited = "registration_rate_limited";
+
+    /// <summary>The recovery email has to be confirmed with a code first, and the request had no valid proof for it.</summary>
+    public const string EmailNotVerified = "registration_email_not_verified";
 }
 
 /// <summary>Whether self-registration is offered, and what the portal needs to describe it.</summary>
 /// <param name="UpnSuffix">The domain new accounts sign in with (for example <c>example.com</c>); null when disabled.</param>
-public sealed record RegistrationSettings(bool Enabled, string? UpnSuffix, bool RequiresApproval);
+/// <param name="VerifiesRecoveryEmail">The recovery email has to be confirmed with a code before the account is created.</param>
+public sealed record RegistrationSettings(bool Enabled, string? UpnSuffix, bool RequiresApproval, bool VerifiesRecoveryEmail = false);
 
 /// <summary>
 /// Payload of <see cref="RegistrationOperations.Register"/>: what a person types into the registration form. There is
 /// deliberately nothing here for the login, email address, display name, OU, groups or account flags; the broker
 /// generates or decides all of those.
 /// </summary>
+/// <param name="EmailProof">
+/// When the broker confirms recovery emails: the <see cref="RegistrationEmailProof.Proof"/> for <paramref name="RecoveryEmail"/>.
+/// </param>
+/// <param name="PortalSessionId">The portal session the proof was issued to.</param>
 public sealed record RegistrationRequest(
     string GivenName,
     string? Initials,
@@ -46,7 +54,9 @@ public sealed record RegistrationRequest(
     string State,
     string PostalCode,
     string Country,
-    string Password)
+    string Password,
+    string? EmailProof = null,
+    string? PortalSessionId = null)
 {
     // Records print every property by default; the password must never reach a log line.
     public override string ToString() => $"{nameof(RegistrationRequest)} {{ GivenName = {GivenName}, Surname = {Surname} }}";

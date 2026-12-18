@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Channel;
@@ -52,6 +53,8 @@ public class RecoveryProfileTests
         }
     }
 
+    private readonly FakeAuthenticatorFiles _authenticators = new();
+    private readonly FixedAuthenticatorKey _authenticatorKey = new(5);
     private SecurityQuestions? _questions;
     private Action<Ship.Broker.Core.Operations.BrokerOperationOptions>? _options;
 
@@ -59,7 +62,31 @@ public class RecoveryProfileTests
     {
         services.AddSingleton<IBrokerMailer>(_mailer);
         services.AddSingleton(_answerPepper ?? _pepper);
+        services.AddSingleton<IAuthenticatorStore>(_authenticators);
+        services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
     }, _logs, built: provider => _questions = provider.GetRequiredService<SecurityQuestions>(), options: _options);
+
+    /// <summary>Gives an account an authenticator, as if set up in My profile, and returns its secret.</summary>
+    private byte[] Enroll(string sam)
+    {
+        var sid = _directory.Named(sam).Sid;
+        var secret = Authenticators.NewSecret();
+        var code = new StoredRecoveryCode(ShipOtpFormat.HashRecoveryCode("abcdefghjk", sid, _authenticatorKey.Value.Span), false);
+        _authenticators.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [code], OtpFormat.Ship), sid, _authenticatorKey.Value.Span);
+        return secret;
+    }
+
+    private void AuthenticatorOnly()
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        _policy["Recovery:EmailCode"] = "Off";
+        _policy["Recovery:Authenticator"] = "Required";
+    }
+
+    private string CodeFor(byte[] secret) => Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()));
+
+    private Task<BrokerResponse> AuthenticatorAsync(string username, string code, string session = PortalSession) =>
+        SendAsync(RecoveryOperations.Authenticator, new RecoveryAuthenticatorRequest(username, session, code));
 
     private void Seed(string sam) =>
         _directory.Responses[_directory.Named(sam).Sid] =
@@ -378,12 +405,9 @@ public class RecoveryProfileTests
         var questions = SendAsync(RecoveryOperations.Questions, new RecoveryQuestionsRequest(username, PortalSession));
         var answers = AnswerAsync(username, ["What was the make of your first car?"], _ => "wrong");
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        Assert.False(questions.IsCompleted);
-        Assert.False(answers.IsCompleted);
-        _time.Advance(_floor);
-        Assert.True((await questions.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Success);
-        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await answers.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ErrorCode);
+        Assert.All(await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, questions, answers), took => Assert.True(took >= _floor, $"{took}"));
+        Assert.True((await questions).Success);
+        Assert.Equal(RecoveryErrorCodes.InvalidAnswers, (await answers).ErrorCode);
     }
 
     [Fact]
@@ -477,6 +501,51 @@ public class RecoveryProfileTests
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
         Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
+    public async Task A_reset_token_counts_the_authenticator_only_when_it_was_used_to_get_it()
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        _policy["Recovery:Profiles:0:Name"] = "Kids";
+        _policy["Recovery:Profiles:0:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:0:Authenticator"] = "Required";
+        Enroll("josh.lovelace");
+        var token = Step(await VerifyAsync("josh.lovelace")).ResetToken!;
+
+        // The account moves to an OU whose profile also asks for the authenticator app before the token is used.
+        _directory.Replace(FakeDirectory.Josh with { DistinguishedName = "CN=Josh Lovelace,OU=Kids,DC=example,DC=test" });
+        var reset = await ResetAsync(token);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, reset.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6007 && record.Message.Contains("'Kids' now asks for more", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("josh.lovelace")]
+    [InlineData("nobody.here")]
+    public async Task An_authenticator_section_that_cant_be_used_fails_every_recovery_request_alike_while_a_profile_takes_codes(string username)
+    {
+        // The name shown in the app can't contain a colon, which breaks the section's rules.
+        _policy["Authenticator:Issuer"] = "SHIP: Example";
+        _policy["Recovery:Authenticator"] = "Optional";
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => StartAsync(username));
+        await TestBroker.RefusedForBrokenRulesAsync(() => AuthenticatorAsync(username, "123456"));
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
+    public async Task An_authenticator_section_that_cant_be_used_doesnt_matter_to_recovery_without_authenticator_codes()
+    {
+        _policy["Authenticator:Issuer"] = "SHIP: Example";
+
+        var verified = Step(await VerifyAsync("josh.lovelace"));
+
+        Assert.NotNull(verified.ResetToken);
     }
 
     [Fact]
@@ -852,5 +921,138 @@ public class RecoveryProfileTests
         _policy["Recovery:Profiles:0:AllowProtectedAccounts"] = allowProtected ? "true" : "false";
         _policy["Recovery:Profiles:0:EmailCode"] = "Required";
         _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+    }
+
+    [Fact]
+    public async Task An_authenticator_only_profile_resets_with_a_code_from_the_app_and_sends_no_email_code()
+    {
+        AuthenticatorOnly();
+        var secret = Enroll("josh.lovelace");
+
+        var start = (await StartAsync("josh.lovelace")).PayloadAs<RecoveryStartResult>()!;
+        var verified = Step(await AuthenticatorAsync("josh.lovelace", CodeFor(secret)));
+        var reset = await ResetAsync(verified.ResetToken!);
+
+        Assert.True(start is { CodeOffered: false, QuestionsOffered: false, AuthenticatorOffered: true });
+        Assert.Equal(RecoveryStartOperation.AuthenticatorOnlyMessage, start.Message);
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+        var notice = await _mailer.NextAsync();
+        Assert.Contains("a code from the account's authenticator app", notice.TextBody, StringComparison.Ordinal);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1214);
+    }
+
+    [Fact]
+    public async Task A_recovery_code_works_once_for_recovery()
+    {
+        AuthenticatorOnly();
+        Enroll("josh.lovelace");
+
+        var first = await AuthenticatorAsync("josh.lovelace", "abcde-fghjk");
+        var again = await AuthenticatorAsync("josh.lovelace", "abcde-fghjk", OtherSession);
+
+        Assert.NotNull(Step(first).ResetToken);
+        Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, again.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("josh.lovelace", "wrong code")]
+    [InlineData("nobody.here", "no such user")]
+    [InlineData("no.answers", "no authenticator set up")]
+    [InlineData("domain.admin", "protected account")]
+    [InlineData("josh.lovelace", "lookup fails")]
+    public async Task Every_refused_authenticator_code_gets_the_same_answer_after_the_same_time(string username, string why)
+    {
+        AuthenticatorOnly();
+        _floor = TimeSpan.FromSeconds(3.5);
+        var secret = Enroll("josh.lovelace");
+        Enroll("domain.admin");
+        _directory.FailRecoveryLookups = why == "lookup fails";
+        var code = why == "wrong code" ? "000000" : CodeFor(secret);
+
+        var answer = AuthenticatorAsync(username, code);
+
+        Assert.True((await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, answer))[0] >= _floor);
+        var refused = await answer;
+        Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, refused.ErrorCode);
+        Assert.Equal(RecoveryAuthenticatorOperation.InvalidCodeMessage, refused.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_profile_can_ask_for_the_emailed_code_and_the_authenticator_in_either_order()
+    {
+        _policy["Authenticator:Enabled"] = "true";
+        _policy["Recovery:Authenticator"] = "Required";
+        var secret = Enroll("josh.lovelace");
+
+        var codeFirst = Step(await VerifyAsync("josh.lovelace"));
+        var thenApp = Step(await AuthenticatorAsync("josh.lovelace", CodeFor(secret)));
+        _time.Advance(TimeSpan.FromSeconds(Totp.PeriodSeconds));
+        var appFirst = Step(await AuthenticatorAsync("josh.lovelace", CodeFor(secret), OtherSession));
+
+        Assert.True(codeFirst is { ResetToken: null, AuthenticatorNeeded: true, CodeNeeded: false });
+        Assert.NotNull(thenApp.ResetToken);
+        Assert.True(appFirst is { ResetToken: null, CodeNeeded: true });
+    }
+
+    [Fact]
+    public async Task Wrong_codes_during_recovery_pause_recovery_but_not_signing_in()
+    {
+        AuthenticatorOnly();
+        var secret = Enroll("josh.lovelace");
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, (await AuthenticatorAsync("josh.lovelace", "000000")).ErrorCode);
+        }
+
+        var paused = await AuthenticatorAsync("josh.lovelace", CodeFor(secret));
+        var challenge = (await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession)))
+            .PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        var signIn = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, PortalSession, CodeFor(secret)));
+
+        Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, paused.ErrorCode);
+        Assert.True(signIn.Success, signIn.ErrorMessage);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1207);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task An_authenticator_the_user_could_have_written_themselves_is_never_used_for_recovery_in_either_format(bool userCanWrite, bool shipFormat)
+    {
+        AuthenticatorOnly();
+        _policy["Authenticator:Storage"] = "DirectoryAttribute";
+        var secret = Base32.Decode("JBSWY3DPEHPK3PXP")!;
+        // A bare PWM secret is what someone with the password could put there over LDAP if AD let the account write it; SHIP's
+        // own format can't be made without the broker's key, but an older value of it (recovery codes not yet used, a replaced
+        // secret) could be written back just the same.
+        _directory.AuthenticatorValues[FakeDirectory.Josh.Sid] = shipFormat
+            ? ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), FakeDirectory.Josh.Sid, _authenticatorKey.Value.Span)
+            : "JBSWY3DPEHPK3PXP";
+        if (userCanWrite)
+        {
+            _directory.MayWriteOwnAuthenticator.Add(FakeDirectory.Josh.Sid);
+        }
+
+        var answer = await AuthenticatorAsync("josh.lovelace", CodeFor(Base32.Decode("JBSWY3DPEHPK3PXP")!));
+
+        var trusted = !userCanWrite;
+        Assert.Equal(trusted ? null : RecoveryErrorCodes.InvalidAuthenticatorCode, answer.ErrorCode);
+        Assert.Equal(!trusted, _logs.GetSnapshot().Any(record => record.Id.Id == 1212));
+    }
+
+    [Fact]
+    public async Task Without_authenticator_apps_turned_on_the_method_is_never_offered_or_accepted()
+    {
+        _policy["Recovery:Authenticator"] = "Optional";
+        var secret = Enroll("josh.lovelace");
+
+        var start = (await StartAsync("josh.lovelace")).PayloadAs<RecoveryStartResult>()!;
+        var refused = await AuthenticatorAsync("josh.lovelace", CodeFor(secret));
+
+        Assert.False(start.AuthenticatorOffered);
+        Assert.Equal(RecoveryErrorCodes.InvalidAuthenticatorCode, refused.ErrorCode);
     }
 }

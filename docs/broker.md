@@ -4,7 +4,8 @@ The broker is a small Windows service that runs on a domain controller. It conne
 needs no inbound firewall rule. It runs as `LocalSystem` because it performs directory changes on behalf of signed-in users
 (see [architecture.md](architecture.md)).
 
-Installing it is one command, pasted into PowerShell on the DC. (A later version may offer to do that for you over WinRM.)
+Installing it is one command, pasted into PowerShell on the DC, or the setup page can run that command for you over WinRM
+with a domain admin account you type in once ([below](#let-ship-install-it-for-you-winrm)).
 
 ## 1. Make the channel port reachable from the DC
 
@@ -22,9 +23,10 @@ The portal answers only `/broker/channel` on this port, and only to clients pres
 ## 2. Install and pair the broker
 
 1. Open `https://<your SHIP site>/setup` and enter the setup code from the container log (`docker logs ship`).
-2. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
+2. Choose **A broker on a domain controller** (the other choice, direct LDAP, is in [ldap.md](ldap.md)).
+3. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
    create the pairing command.
-3. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
+4. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
    PowerShell 7) and paste the command. It looks like this, all on one line:
 
 ```powershell
@@ -80,6 +82,67 @@ What pairing does:
 
 Sign-in, password changes and viewing your own profile work as soon as the broker is paired. Everything else is set up in
 the policy below.
+
+### Let SHIP install it for you (WinRM)
+
+Instead of pasting the command, you can open **Install it for me** in step 4 and enter the DC's name and a domain admin's
+username and password once. The portal signs in to the DC with WinRM, runs exactly the same pinned command there (with this
+setup's pairing token), and shows what the installer prints as it goes. The broker pairs itself as usual, and the setup page
+shows **Connected**.
+
+The password is held in the portal's memory only while that install runs. It is never written to disk, the log or the
+page, and SHIP drops it when the install ends, however it ends (finished, failed, cancelled, or five minutes without an
+answer to the certificate question below). Only someone who entered the setup code sees the option, and only one install runs
+at a time. It's part of the broker choice in step 2: while it runs, setup can't switch to [direct LDAP](ldap.md), and once
+direct LDAP is chosen (or being set up) nothing is installed for you, so a portal never ends up with both. A setup page
+unlocked with an older setup code (a new one is made when a broker is unpaired or direct LDAP is turned off) can't start
+an install either: reload it and enter the new code.
+
+What the DC needs:
+
+- **WinRM**, which runs on every Windows Server by default. **HTTPS (port 5986) is strongly preferred**: SHIP always tries it
+  first. If you don't have an HTTPS listener yet, create one on the DC from an elevated PowerShell window. A certificate from
+  your enterprise CA for the DC's name is best; a self-signed one works too, because SHIP shows you its thumbprint to check:
+
+  ```powershell
+  $fqdn = [System.Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName
+  $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
+      $_.HasPrivateKey -and $_.DnsNameList.Unicode -contains $fqdn -and $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.1'
+  } | Sort-Object NotAfter -Descending | Select-Object -First 1
+  if (-not $cert) { $cert = New-SelfSignedCertificate -DnsName $fqdn -CertStoreLocation Cert:\LocalMachine\My }
+  New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force
+  New-NetFirewallRule -DisplayName 'WinRM over HTTPS' -Direction Inbound -Protocol TCP -LocalPort 5986 -Action Allow
+  ```
+
+  If the portal doesn't trust the certificate (self-signed, or from a CA the container doesn't know, which is usual), the
+  setup page shows its thumbprint and SHA-256 and waits. Compare the thumbprint with what
+  `winrm enumerate winrm/config/listener` shows on the DC for the HTTPS listener, then choose **It matches, continue**. SHIP
+  then only signs in if the DC presents exactly that certificate.
+- **HTTP (port 5985)** only if you tick *If HTTPS isn't set up on the DC, use HTTP with encryption*, and only when HTTPS
+  doesn't answer. WinRM's default listener and firewall rule already allow it. Every message is encrypted with the NTLM
+  session key (WinRM's own message encryption, which SHIP insists on), but nothing proves the portal reached the real DC,
+  and NTLM's encryption is RC4. Use it only on a network you trust, and prefer setting up HTTPS.
+- **An account in Domain Admins** (anyone in the DC's Administrators group), typed as `DOMAIN\username` or
+  `username@domain`. WinRM only lets administrators in by default.
+- **NTLM** for incoming sign-ins on the DC, which Windows allows by default. The container has no Kerberos libraries or
+  Kerberos configuration, so SHIP signs in with .NET's own NTLMv2. It names the DC (`HTTP/<name>`) and, over HTTPS, binds the
+  sign-in to the TLS connection (extended protection), so the DC can refuse a sign-in relayed from somewhere else. If your
+  domain blocks incoming NTLM (*Network security: Restrict NTLM: Incoming NTLM traffic*), paste the command instead.
+- The portal container must reach the DC on port 5986 (or 5985). The DC still needs what the pasted command needs: github.com
+  over HTTPS and the portal's channel port.
+
+What SHIP runs is `powershell.exe -NoProfile -NonInteractive -Command ...` with the command from the *Paste a command* tab
+inside (sent as base64 and decoded on the DC), plus `-Unattended`, which makes the script end with exit code 1 when
+something fails so the setup page can tell. So the hash checks, the attestation check and the event log entries are the same
+as when you paste it (the installer's events name the domain admin account as who ran it). The portal writes its side to its
+own log (events 3301 to 3309, see [section 7](#7-event-ids)), never the password or the pairing token.
+
+To turn the option off, set `Ship__RemoteInstall__Enabled=false` in the container's environment. It is only offered by portal
+images built from a release, like the one-paste command.
+
+Why WinRM and not SSH: WinRM is on every Windows Server out of the box, while the OpenSSH server has to be added and
+enabled before Windows Server 2025, and SSH would need its own host key check and a third-party SSH library in the portal.
+Signing in to WinRM needs nothing in the container beyond .NET itself.
 
 ### Checking a release yourself
 
@@ -187,7 +250,7 @@ How Settings is protected:
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console, people search, Entra sign-in) stay off until you turn them on.
+  (registration, recovery, the admin console, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
   else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]`, `{}` or blank text inside the array) is refused
   rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
@@ -208,13 +271,21 @@ A few rules apply to every section:
   setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. Other features
   keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
   while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
-  mail not configured, and the admin console's user page leaves out whether security answers are set. Recovery needs
-  both `Recovery` and `SecurityQuestions`, so if either can't be used every recovery request fails the same way, before
-  any account is looked up; name-matched Entra sign-ins are refused while `Admin` can't be used, since nobody can be
-  shown not to be an admin. An unknown section name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
-  or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
-  you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
-  Either way, saving the fixed file is enough.
+  mail not configured, and the admin console's user page leaves out whether security answers or an authenticator app
+  are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
+  `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
+  can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
+  are refused while `Admin` can't be used, since nobody can be shown not to be an admin. An `Authenticator` section that
+  can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` out
+  or `false`, or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft
+  sign-ins are refused (event 1221) until it's fixed. `Enabled` or `SignIn` written as `null`, an object or a list
+  counts as "can't tell", not as off. Likewise, while `SecurityQuestions` or `Authenticator` can't be used, an
+  `Attribute` written as something other than a name stops the admin console reading attributes, since it can't tell
+  which one to keep hidden. An unknown section name makes every feature refuse. If the file can't be read at
+  all when the service starts (not valid JSON, a setting written twice, or `"[]"` / `"{}"` in quotes), the broker doesn't
+  fall back to the defaults, which could be more permissive than what you wrote: every feature that reads the policy
+  refuses (event 2006 on each request) and event 3006 names the problem. Signing in is refused then too, since the file
+  might ask for authenticator codes. Either way, saving the fixed file is enough.
 
 Here is a complete example with every section. Copy the parts you need:
 
@@ -225,6 +296,7 @@ Here is a complete example with every section. Copy the parts you need:
     "CreateIn": "OU=Registered,DC=example,DC=com",
     "UpnSuffix": "example.com",
     "RequireApproval": false,
+    "VerifyRecoveryEmail": "Required",
     "MaxPerHour": 10
   },
   "Recovery": {
@@ -247,6 +319,12 @@ Here is a complete example with every section. Copy the parts you need:
     "Storage": "DirectoryAttribute",
     "Attribute": "pwmResponseSet"
   },
+  "Authenticator": {
+    "Enabled": true,
+    "SignIn": "RequiredForAdmins",
+    "EnrollmentDeadline": "2027-03-31",
+    "Storage": "BrokerFiles"
+  },
   "Mail": {
     "Host": "mail.example.com",
     "Port": 587,
@@ -257,13 +335,18 @@ Here is a complete example with every section. Copy the parts you need:
   },
   "Profile": {
     "EditableAttributes": [ "otherMailbox", "mobile" ],
+    "VerifyRecoveryEmail": "Required",
+    "NotifyPreviousRecoveryEmail": true,
     "PhotoEnabled": true,
     "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
   },
   "Admin": {
     "Group": "SHIP Admins",
     "ProtectedActionMaxSignInAge": "00:15:00",
-    "AllowProtectedAccounts": true
+    "AllowProtectedAccounts": true,
+    "AllowAttributeEditing": true,
+    "ReadOnlyAttributes": [],
+    "HiddenAttributes": []
   },
   "People": {
     "Enabled": true,
@@ -293,6 +376,7 @@ Here is a complete example with every section. Copy the parts you need:
 | `CreateIn` | none | Distinguished name of the OU new accounts are created in. Create that OU first; nothing else in the directory is touched |
 | `UpnSuffix` | none | The domain part of new logins and email addresses (`first.last@example.com`) |
 | `RequireApproval` | `false` | Leaves new accounts disabled, with the description *Pending approval (SHIP self-registration)*, until you enable them in ADUC |
+| `VerifyRecoveryEmail` | `Off` | `Required` emails a code to the recovery email people enter and creates the account only once the code is entered (see [Confirming a new recovery email](#confirming-a-new-recovery-email)). Needs [mail](#mail-sending-codes-and-notices); without it, registration refuses |
 | `MaxPerHour` | `10` | New accounts for everyone together per hour. The portal also limits attempts per visitor |
 
 - `UpnSuffix` doesn't have to be the AD domain's DNS name; if it isn't, list it as an alternative UPN suffix in *Active
@@ -306,8 +390,9 @@ Here is a complete example with every section. Copy the parts you need:
 
 Users enter their username, prove who they are, and choose a new password. How they prove it is decided by **recovery
 profiles**: a code the broker emails to the account's recovery email (the `otherMailbox` attribute), [security
-questions](#securityquestions-security-questions), or both. Out of the box there are no profiles and everyone uses the
-settings at the top of the section: an emailed code, never for protected accounts. That's how recovery has always worked.
+questions](#securityquestions-security-questions), a code from their [authenticator app](#authenticator-authenticator-apps),
+or a combination. Out of the box there are no profiles and everyone uses the settings at the top of the section: an
+emailed code, never for protected accounts. That's how recovery has always worked.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -316,13 +401,14 @@ settings at the top of the section: an emailed code, never for protected account
 | `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
 | `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
 | `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
-| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones. With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
+| `Authenticator` | `Off` | For everyone no profile matches: a code from an authenticator app (or a recovery code), `Off`, `Optional` or `Required`. Needs `Authenticator:Enabled` |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones (0 to 3). With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
 | `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
 | `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
 
 Each profile has a `Name` (for the event log) and the same method settings (`EmailCode`, `SecurityQuestions`,
-`MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
+`Authenticator`, `MinimumOptionalMethods`, `CorrectAnswersRequired`, `UnlockOnReset`, `NotifyOnReset`), plus who it's for:
 
 | Profile setting | Default | Meaning |
 |---|---|---|
@@ -369,7 +455,7 @@ How it's protected:
 - **No account discovery.** Asking to start always gets the same answer after the same time, whether or not the account
   exists, may use recovery, has a recovery email or answers, and whichever profile it matches. The address is never shown,
   not even masked. The answer only says what the policy as a whole offers (whether any profile uses email codes, whether
-  any can start with questions), never anything about the account.
+  any can start with questions, whether any takes authenticator codes), never anything about the account.
 - **Questions without telling who has them.** When a profile lets an account start with questions (its `EmailCode` isn't
   `Required`), asking for the questions always returns `SecurityQuestions:QuestionsToAsk` questions after the same time:
   the account's own when it can use them, otherwise decoys from the admin's list, picked with a key only the broker has
@@ -398,19 +484,29 @@ How it's protected:
   try is reserved before the answers are checked, so parallel requests can't get around the limit. The recovery email, if
   there is one, is told once when a pause starts. This budget is separate from sign-in. A profile always needs at least
   one right answer, whatever `CorrectAnswersRequired` says.
+- **Authenticator codes:** the portal offers "Use my authenticator app" to everyone when any profile takes it, and every
+  refusal (unknown account, a profile without it, none set up, a wrong or used code, paused) gets the same answer after
+  the same time (event 1215 says which). A code can be given before or after the emailed code; it never shows the
+  account's questions on its own when the profile requires the emailed code. Recovery codes count too, once each. Wrong
+  codes count against the account's own recovery budget (`Authenticator:MaxWrongCodes`), separate from sign-in, so
+  strangers trying codes here can't lock the owner out of signing in. A try is reserved before the code is checked and only
+  given back when nothing was decided (a right recovery code that couldn't be marked used). Every refused code is answered
+  no sooner than the recovery floor; checking a code is cheap, so it doesn't wait for one of the answer-check slots.
 - **Reset:** a satisfied profile gives the portal a reset token that works once, for 10 minutes, only in the browser
-  session that proved it and only for that account. Each account also gets at most 10 recovery attempts per 15 minutes,
+  session that proved it and only for that account. The token records what was proven to get it (the emailed code, how
+  many answers were right, a code from the authenticator app), and the reset checks those proofs still satisfy the
+  profile that matches the account then; if not, recovery starts over. Each account also gets at most 10 recovery attempts per 15 minutes,
   and each visitor 10 per 5 minutes on the portal; setting the new password also counts against the portal's per-visitor
   limit for password attempts (shared with sign-in and password changes).
 - The broker sets the password with its own rights (over a signed and sealed LDAP connection), and the domain's length,
   complexity and history rules apply.
-- Without mail, recovery still works for profiles that can be satisfied with security questions alone.
+- Without mail, recovery still works for profiles that can be satisfied with security questions or an authenticator app alone.
 - **Directory errors look like any other refusal.** If looking up the account, the groups the profiles name, or the
-  stored answers fails, the request gets the same answer after the same time as an ineligible account (decoy questions,
-  no code), and events 6012, 6115 or 6116 record it. A failed group lookup refuses recovery rather than falling through
-  to another profile that might ask for less, and so does a group that isn't in the directory: while a profile names one,
-  accounts that profile (or one listed before it) would decide on can't recover, and event 6107 names the group.
-  Settings refuses to save a profile with such a group, and **Check a user** says which group is missing.
+  stored answers or authenticator fails, the request gets the same answer after the same time as an ineligible account
+  (decoy questions, no code), and events 6012, 6115, 6116 or 1219 record it. A failed group lookup refuses recovery rather
+  than falling through to another profile that might ask for less, and so does a group that isn't in the directory: while
+  a profile names one, accounts that profile (or one listed before it) would decide on can't recover, and event 6107 names
+  the group. Settings refuses to save a profile with such a group, and **Check a user** says which group is missing.
 
 ### SecurityQuestions: security questions
 
@@ -429,7 +525,7 @@ profiles decide who may use them. Answers are never shown again, and changing th
 | `MinimumAnswerLength` | `4` | Shortest answer when setting up |
 | `MaximumAnswerLength` | `200` | Longest answer when setting up |
 | `CaseInsensitive` | `true` | Ignores upper and lower case in answers saved from now on |
-| `Storage` | `DirectoryAttribute` | `DirectoryAttribute`: an attribute on the user. `BrokerFiles`: encrypted files on this DC |
+| `Storage` | `DirectoryAttribute` | `DirectoryAttribute`: an attribute on the user. `BrokerFiles`: encrypted files on this DC (in [direct LDAP mode](ldap.md), in the portal's key folder) |
 | `Attribute` | `pwmResponseSet` | The attribute for `DirectoryAttribute` |
 | `MaxWrongAnswers` | `5` | Wrong answers during recovery before answers are paused |
 | `LockoutDuration` | `00:30:00` | How long answers are refused after that |
@@ -493,6 +589,129 @@ says whether the pepper exists on this DC and when it was created.
 **Admins** see a "Questions set" or "Questions not set" chip on a user's page in the admin console, and can clear a user's
 answers there (with a recent sign-in), for example when they forgot them.
 
+### Authenticator: authenticator apps
+
+Users set up an authenticator app (Microsoft Authenticator, Google Authenticator, 2FAS, a password manager: anything that
+does time-based codes, RFC 6238) in **My profile** by scanning a QR code, or typing the key, and entering a code to
+confirm. They get one-time **recovery codes** with it, for when their phone is lost. The policy decides whether signing in
+asks for a code, and [recovery profiles](#recovery-forgotten-passwords) decide whether a code can reset a forgotten
+password (`Authenticator` on the profile).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Lets users set up an authenticator app, and turns on everything below |
+| `SignIn` | `Optional` | Who signing in asks for a code: `Off` (never; authenticators are only for recovery), `Optional` (everyone who has set one up), `RequiredForAdmins` (and admins must set one up), `RequiredForEveryone` (everyone must) |
+| `EnrollmentDeadline` | none | When one is required: until the end of this day (UTC, written `2027-03-31`), people without one still sign in with their password and are reminded on Home and in My profile; after it they set one up while signing in. Without a deadline they set it up at their next sign-in |
+| `TrustEntraMfa` | `true` | Doesn't ask again after Sign in with Microsoft when the token shows Microsoft already asked for a second factor (`amr` contains `mfa`) |
+| `SaveMaxSignInAge` | `00:15:00` | Setting one up, removing it and new recovery codes need a sign-in at most this old |
+| `Issuer` | `SHIP` | The name the app shows next to the codes |
+| `RecoveryCodes` | `10` | Recovery codes created with each authenticator (0 to 20; 0 turns them off) |
+| `MaxWrongCodes` | `5` | Wrong codes per account before codes are refused for `LockoutDuration`. Sign-in and recovery count separately |
+| `LockoutDuration` | `00:15:00` | How long codes are refused after too many wrong ones |
+| `Storage` | `BrokerFiles` | `BrokerFiles`: encrypted files on this DC (in [direct LDAP mode](ldap.md), in the portal's key folder). `DirectoryAttribute`: an attribute on the user (not in direct LDAP mode) |
+| `Attribute` | `pwmOtpSecret` | The attribute for `DirectoryAttribute` (PWM's, so authenticators set up in PWM keep working). Users must not be able to write it themselves (see below) |
+| `PwmFormat` | `false` | With `DirectoryAttribute`: writes PWM's own format, so PWM can keep using authenticators set up in SHIP. The secret is then stored unencrypted |
+
+"Admins" for `RequiredForAdmins` are members of `Admin:Group` and protected accounts (`adminCount=1`, or a member of a
+protected group such as Domain Admins, nested included). If that can't be worked out, the account counts as an admin
+(event 1217).
+
+**Signing in.** After the password (or Microsoft) checks out, the broker doesn't issue a session yet: it hands the portal
+a challenge, bound to that browser session and valid for 10 minutes, and the portal asks for the code. Only a right code
+turns it into a session. When one is required and the account has none (after the deadline), the same page shows a QR
+code to set one up, and the sign-in finishes with the first code from it; the recovery codes are shown once afterwards.
+Each challenge allows 5 wrong codes, and the account `MaxWrongCodes` per `LockoutDuration`, after which right codes are
+refused too (event 1207). A stored authenticator that can't be read, a store that can't be reached, or (with
+`DirectoryAttribute`) an account that could change its own attribute refuses the sign-in (events 1208, 1218, 1212): it
+never quietly skips the code. Signing in again for an action that needs a recent sign-in asks for
+a code again.
+
+How it's protected:
+
+- **Each code works once.** A code (and any earlier one) can't be used again for that account, at sign-in or in recovery,
+  even within its 90 seconds. Codes from one step either side of now are accepted, for phones whose clock is a little off.
+  The record of used codes is kept in memory, so a broker restart reopens at most that 90-second window.
+- **Recovery codes** are ten characters (about 50 bits), stored only as keyed hashes, and each is marked used in the store
+  before it counts. Changes to one account's authenticator are made one at a time, each from what's stored at that
+  moment, so codes used at the same time (or while new ones are made) can't undo each other.
+- **The secret never leaves the broker after set-up.** The portal sees it only while it's being set up (the QR code is drawn
+  on the portal, nothing is sent to another site), and never again; admins can't read it either.
+- **Where it's kept.** `BrokerFiles` keeps each user's authenticator in `C:\ProgramData\SHIP Broker\authenticators\<SID>.bin`,
+  encrypted with DPAPI for this machine (plus SHIP's own entropy) and readable only by SYSTEM and Administrators, around a
+  value whose secret is encrypted again (AES-256-GCM) with the broker's own key, `authenticator-key.bin`, which is bound to
+  the user's SID. `DirectoryAttribute` stores that same inner value (`shipotp1#...`) in the attribute, so someone who can
+  read the attribute learns nothing they can use, and copying it onto another account doesn't work. Neither is
+  replicated, so a rebuilt DC, or the folder discarded as untrusted (event 3001), loses them. What happens then:
+  - **The key is lost but an account's value is still there** (in the attribute, or a file restored without the key): it
+    can't be read, so that account's sign-ins are refused (event 1208) until an admin resets it.
+  - **Nothing is stored for the account any more** (the files went with the folder): the broker can't tell that from
+    someone who never set one up, so the portal remembers it. It keeps `authenticators.json` in its own config folder,
+    a list of the accounts (SID and names, nothing secret) it saw the broker confirm with an authenticator: set up,
+    asked for a code at sign-in, or reported in My profile; removing one or an admin's reset takes the account off. Every
+    password and Microsoft sign-in carries the whole list (each SID as a short hash, up to 100,000 accounts; past that
+    the portal says "too many" and every account the broker has nothing for is refused). The broker checks the account
+    it resolved, whatever name or alias was typed, and refuses it when it has nothing for it but it's on the list
+    (event 1208), whether the policy
+    requires an authenticator or not, so it can neither sign in with just the password nor set up a new app with only
+    the password. The user's page in the admin console says "Authenticator lost: this person can't sign in until you
+    reset it" and offers **Reset authenticator app**; the reset works with nothing stored, is audited like any other
+    (event 7001), and takes the account off the list, so the next sign-in goes through and the user sets one up again.
+    If the admin console can't be used (for example no other admin can sign in), stop the portal, remove the account's
+    entry (its `Sid`) from `authenticators.json` by hand, and start it again. The list can only make sign-in stricter: a wrong
+    entry (or a hash collision, about one in 2^64) means a refusal, never a way in. An account the portal never saw with one (set up before this portal kept
+    the list, and not used since) signs in with just its password where the policy allows that, and has to set one up
+    where it requires one. If the portal's config folder is lost too, or `authenticators.json` can't be read (event
+    1223; it's set aside as `authenticators.json.unreadable`), nothing is remembered.
+  - **The key doesn't exist when the broker starts** while authenticator apps are on: event 1222, and a warning on the
+    Authenticator app page in Settings until the broker restarts with a key. That's expected before anyone set one up;
+    otherwise check who used one and reset them.
+
+  **Check the authenticator key** in Settings says whether the key exists and since when. In
+  [direct LDAP mode](ldap.md#authenticator-apps) the files and the key are in the portal's key folder (`/config/keys`)
+  instead, and `DirectoryAttribute` is refused; the same applies when that folder is lost, and `authenticators.json`
+  (in `/config`, outside `keys`) still remembers who had one unless the whole of `/config` is lost.
+- **A set-up replaces only what it started from.** One set up while signing in (with just the password) is only ever the
+  first: once the account has one, every other sign-in still waiting to set one up has to start over and give a code
+  from it. One set up in My profile replaces only the authenticator stored when that set-up began; if it changed
+  meanwhile (set up, replaced or removed in another browser), confirming is refused and the user starts again.
+- **Changes need a recent sign-in** (`SaveMaxSignInAge`), so a session left open on a shared computer can't add someone
+  else's phone. A required authenticator can't be removed in My profile, only replaced.
+- **Admins** see an "Authenticator set", "No authenticator" or "Authenticator lost" chip on a user's page in the admin console and can reset it
+  (with a recent sign-in, as the admin, event 7001), for example after a lost phone. The user then sets up a new one in My
+  profile, or while signing in when one is required.
+
+**PWM compatibility.** SHIP reads `pwmOtpSecret` the way PWM does (`AbstractOtpOperator.decomposeOtpAttribute`): PWM's JSON
+(`OTPUserRecord`), an `otpauth://` URL, PAM text (the google-authenticator file format) or a bare base32 secret, all for
+time-based codes (HMAC-SHA1, 6 digits, 30 seconds, as PWM). PWM's recovery codes keep working too: PWM stores them as
+`hashCount` rounds of the `hashMethod` digest (SHA1 and 1000 by default) over the salt followed by the code, in base64, and
+SHIP checks them the same way and marks them used in PWM's format. Without `PwmFormat`, an authenticator from PWM keeps
+working in SHIP, and setting one up again (or new recovery codes) stores it in SHIP's encrypted format, which PWM can't
+read. With `PwmFormat`, SHIP writes PWM's JSON (the secret in base32, recovery codes hashed like PWM with a new 32-character
+salt), so PWM can still use it; turn it off once PWM is gone. Recovery codes are hashed exactly as SHIP shows them
+(`abcde-fghij`), since PWM compares what is typed; SHIP accepts them with or without the dash. Counter-based (HOTP)
+records and values PWM encrypted with its own key (`otp.secret.encrypt`) can't be read. Because SHIP can't tell such a
+second factor from none, users with one can't sign in while signing in asks for codes (`SignIn` isn't `Off`), whether or
+not one is required for them, until an admin resets them (event 1208 names each). Before you switch a directory PWM used
+to `DirectoryAttribute`, check that PWM didn't encrypt `pwmOtpSecret`, or clear those values first.
+
+**Make the attribute confidential** when you use `DirectoryAttribute` (and always while PWM's plain format is in it), the
+same way as `pwmResponseSet` above: `Set-ADObject "CN=pwmOtpSecret,$schema" -Replace @{ searchFlags = 129 }`.
+
+**Users must not be able to write the attribute.** Anyone with a user's password could otherwise bind to LDAP as them and
+clear the attribute (so signing in stops asking for a code) or put in a secret of their own. So the broker writes a user's
+authenticator itself, only on their own entry and only after SHIP checked them (a recent sign-in and a code from the new
+secret, or a recovery code), and admins resetting one use their own rights. Before a sign-in that can ask for codes
+(`SignIn` isn't `Off`), the broker checks, as the user, whether Active Directory lets them write the attribute
+(`allowedAttributesEffective`); if it does, the sign-in is refused (event 1212) until you remove that permission. Password
+recovery only uses an authenticator in the attribute after the same check passes, in either format: SHIP's own format
+can't be made without the broker's key, but someone with the password could write back an older value of it (with
+recovery codes it has since marked used, or an authenticator since replaced). That check is a logon as the user, which
+Windows refuses for a locked-out account, so with `DirectoryAttribute` storage a locked-out user can't recover with their
+authenticator (event 1219) until the lockout ends; `BrokerFiles` storage needs no such check. PWM's setup usually gives users (SELF) write
+access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
+with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
+`dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
+
 ### Mail: sending codes and notices
 
 The broker sends mail itself (one-time codes, notices), so the portal never sees a code. Use a dedicated, low-privilege
@@ -523,12 +742,39 @@ turn that off. A few things worth knowing:
 | Setting | Default | Meaning |
 |---|---|---|
 | `EditableAttributes` | `[ "otherMailbox", "mobile" ]` | Details users may edit on their own account. SHIP knows how to check `otherMailbox` (password reset email) and `mobile`; other names are ignored. `[]` turns editing off |
+| `VerifyRecoveryEmail` | `Off` | `Required` emails a code to a new recovery email and saves it only once the code is entered in My profile (see [below](#confirming-a-new-recovery-email)). Removing the address needs no code. Needs mail; without it, users can't set a new one |
+| `NotifyPreviousRecoveryEmail` | `true` | Emails the old recovery address when a user changes or removes it, so its owner notices a change they didn't make. Needs mail |
 | `PhotoEnabled` | `true` | Lets users set and remove their own photo (`jpegPhoto`, plus a 96x96 `thumbnailPhoto`) |
 | `BrokerWritableAttributes` | `[ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]` | Attributes the broker may write with its own rights when AD doesn't let the user write them. `[]` means users can only change what AD already lets them change |
 
 Changes are always made as the signed-in user first, so AD's own permissions apply. Only when AD says the user may not
 write an attribute, and it's on `BrokerWritableAttributes`, does the broker write it with its own rights, and only on that
 user's own account. Events in the 5000 range record who changed which attributes (never the values).
+
+#### Confirming a new recovery email
+
+With `Profile:VerifyRecoveryEmail` or `Registration:VerifyRecoveryEmail` set to `Required`, a recovery email is only used
+once its owner proves they read it: the broker emails a code to the **new** address (with the [mail settings](#mail-sending-codes-and-notices)
+and the same one-time codes as password recovery), and the address is written, or the account created, only after the code
+comes back. Mobile phone numbers aren't confirmed: SHIP has no way to send a text message yet.
+
+- **Codes:** 8 digits, valid 15 minutes, 5 wrong tries, one active code per account, only in the broker's memory as
+  keyed hashes. A code for a different address (a corrected typo) replaces it at once; the same address can be sent a
+  new code once a minute, and asking sooner uses up nothing. A code works once, and only for the account (or, during
+  registration, the browser session) and the exact address it was sent for: a code for one address can't save another.
+- **Limits:** each account gets 5 codes per hour and each address 3 per hour, whoever asks, so SHIP can't be used to
+  flood someone's mailbox. Self-registration codes also share `Registration:MaxPerHour` x 5 per hour for everyone.
+- **My profile** writes the confirmed address the same way as any other change (as the user, then with the broker's
+  rights if `BrokerWritableAttributes` allows). Saving a new address directly is refused while confirming is required.
+- **Self-registration** asks for the code before anything is created. The answer to "send a code" is the same, after the
+  same time, whether a code went out or an hourly limit held it back (only asking again for the same address within a
+  minute, from the same browser, is told to wait), and a wrong, expired or foreign code always gets the same message. The confirmed address earns a proof that works for 30 minutes, in that browser session only, for that address
+  only, and creates one account (a rejected password doesn't use it up).
+- **The old address is told** (`Profile:NotifyPreviousRecoveryEmail`, on by default) when a recovery email is changed or
+  removed in My profile, with the new address partly hidden (`j***@example.net`). Notices have their own limits of 5 per
+  account and 3 per address per hour, so changing the address back and forth can't flood anyone's mailbox; past them the
+  change is still saved, without a notice (event 5110).
+- Events 5101 to 5116 record codes sent, refused and confirmed, and notices sent; they never contain codes or addresses.
 
 ### Admin: the directory admin console
 
@@ -538,11 +784,63 @@ The console is off until you name the AD group whose members may use it.
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
-| `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts (members of groups like Domain Admins) from the console |
+| `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
+| `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
+| `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
 change and refusal.
+
+Besides users, the console has:
+
+- **A tree of the domain** (OUs and containers, loaded a level at a time; Advanced shows what ADUC hides without Advanced
+  Features, such as System) and each container's contents, a page at a time.
+- **Groups:** search, details (scope and type decoded from `groupType`, email, notes, `managedBy`), members a page at a
+  time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
+  group's members, or the groups a user or computer is in). Each group changes in one LDAP modify that ignores members
+  already there or already gone. You can't remove yourself from the admin group here.
+- **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
+  enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
+- **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
+  permissions; shown as unknown when the admin can't read them).
+- **All attributes** for any object: every attribute its classes allow (from the schema, with superclasses and auxiliary
+  classes, plus `allowedAttributes`), set or not, decoded by syntax (SIDs, GUIDs, FILETIME and generalized times as dates,
+  intervals, `userAccountControl`, `groupType`, `msDS-SupportedEncryptionTypes` and `sAMAccountType` as named flags, DN
+  values as links, binary as hex). "Only ones I can change" uses `allowedAttributesEffective`, read as the admin. Edits wait
+  as pending changes, are shown old against new, and are applied together in one LDAP modify as the admin: values to
+  remove must still be there (otherwise nothing changes and the admin is asked to reload), and DN values to add are picked
+  by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour.
+
+What the console never does, whatever AD would allow:
+
+- **Leave the domain.** Everything it shows, lists and changes is in the domain's own naming context. An object found by
+  objectGUID or SID in the Configuration or Schema partitions, the DNS application partitions (`DomainDnsZones`,
+  `ForestDnsZones`) or another domain reads as not found, and searches and the tree leave such objects out.
+
+- **Read secrets.** `unicodePwd`, `userPassword`, `supplementalCredentials`, password history, trust and gMSA passwords,
+  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), the KDS
+  root key that every gMSA password is derived from (`msKds-RootKeyData`), TPM owner
+  information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
+  (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
+  attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and
+  `Authenticator:Attribute`, whether or not authenticators are kept there now) and `HiddenAttributes` are never requested
+  from the directory; they're listed but can't be edited. Authenticators kept in the broker's files aren't attributes, so
+  the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
+- **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
+  RDN attribute (renaming isn't available yet), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
+  constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
+  Members tab, where every member is checked), and binary, SID and DN-with-data values (shown only).
+- **Change critical objects:** `krbtgt` accounts, domain controllers, the domain object, `AdminSDHolder`, and containers
+  Windows marks as critical (Users, Builtin, Domain Controllers, System). Critical users and groups such as Administrator
+  and Domain Admins are protected accounts instead: they follow `AllowProtectedAccounts` and need a recent sign-in.
+
+A recent sign-in (`ProtectedActionMaxSignInAge`) is also needed for changes to `servicePrincipalName`, delegation
+(`msDS-AllowedToDelegateTo`, `msDS-AllowedToActOnBehalfOfOtherIdentity`), `userAccountControl`, `sIDHistory`, `adminCount`,
+`msDS-KeyCredentialLink`, `altSecurityIdentities`, `primaryGroupID`, `msDS-SupportedEncryptionTypes`, `dNSHostName`,
+`msDS-AdditionalDnsHostName` and `scriptPath`, and for adding or removing protected members or members of protected
+groups. Events 7101 to 7103 record every change and refusal, naming the attributes but never their values.
 
 ### People: finding colleagues
 
@@ -620,6 +918,87 @@ How it's protected:
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
+### DirectLdap: direct LDAP mode only
+
+Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itself with a service account and its policy is
+`/config/policy.json` in the portal's config folder. A broker on a DC doesn't know this section and refuses it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AdminOus` | `[]` (the console only looks) | Distinguished names of the OUs, sub-OUs included, whose accounts the admin console may change (reset password, unlock, enable, disable, clear security questions, reset authenticator app) with the service account's rights. Changes to anyone else are refused (event 3207) |
+| `ProtectedGroups` | `[]` | Groups (sAMAccountName, or cn in OpenLDAP, or distinguished name) whose members, nested ones included, count as protected accounts like `adminCount=1`. Members of the admin group always count. If one can't be found, every account counts as protected until it can (event 3206) |
+| `RecoveryEmailAttribute` | none (`otherMailbox` in Active Directory and Samba, none in OpenLDAP) | The attribute that holds users' recovery email address, wherever SHIP reads or writes `otherMailbox` |
+
+### Importing settings from PWM
+
+Settings has an **Import from PWM** page. Upload PWM's `PwmConfiguration.xml` (PWM 2.0; 1.9 files mostly work too, up to
+2 MB) and SHIP shows which of its settings the file would set, with the value SHIP has now, and every PWM setting it read
+but doesn't import, with the reason. Pick what you want and select **Import**: each section is saved through Settings like
+a change made by hand, with the same checks, the same refusal of a section changed meanwhile, and event 8001 for each
+section saved. The site name, accent color and logo are saved like the General page saves them. Nothing is saved by
+reading the file. It adds no settings to `policy.json`.
+
+| PWM | SHIP |
+|---|---|
+| `challenge.enable`, `challenge.randomChallenges`, `challenge.requiredChallenges` | `SecurityQuestions`: `Enabled`, `Questions` (the default language's admin-defined questions), `AllowCustomQuestions` (when PWM let users write their own) |
+| `challenge.minRandomsSetup`, `challenge.minRandomRequired` | `QuestionsToSet` and `QuestionsToAsk` (PWM's required questions plus that many random ones; PWM's defaults, 4 and 2, when the file doesn't set them), and `Recovery:CorrectAnswersRequired` (PWM needed every answer right) |
+| Each question's `minLength` and `maxLength` | `MinimumAnswerLength` (the longest minimum) and `MaximumAnswerLength` |
+| `challenge.caseInsensitive`, `challenge.forceSetup`, `challenge.userAttribute`, `recovery.response.readPreference` | `CaseInsensitive`, `PromptAfterSignIn`, `Storage` and `Attribute` (only when PWM read answers from LDAP) |
+| `recovery.enable`, `recovery.queryMatch` | `Recovery`: `Enabled` and `AllowedOus` (everyone, or the bases of match-all LDAP queries) |
+| `recovery.verificationMethods`, `challenge.token.sendMethod` | `EmailCode` (`TOKEN`, sent by email), `SecurityQuestions` (`CHALLENGE_RESPONSES`), `Authenticator` (`OTP`), `MinimumOptionalMethods` |
+| `challenge.allowUnlock` | `UnlockOnReset` |
+| `newUser.enable`, `newUser.createContext` | `Registration`: `Enabled`, `CreateIn`, and `UpnSuffix` guessed from the OU's domain |
+| `newUser.email.verification` (on by default in PWM) | `Registration:VerifyRecoveryEmail`: `Required`, so a code goes to the recovery email before the account is created |
+| `updateAttributes.enable`, `updateAttributes.form` | `Profile`: `EditableAttributes` (`otherMailbox`, `mobile`) and `PhotoEnabled` (a `jpegPhoto` photo field) |
+| `updateAttributes.email.verification` | `Profile:VerifyRecoveryEmail`: `Required`, so a new recovery email is confirmed with a code before it's saved |
+| `otp.enabled`, `otp.secret.recoveryCodes` | `Authenticator`: `Enabled` and `RecoveryCodes` |
+| `otp.secret.readPreference`, `otp.secret.writePreference`, `otp.secret.encrypt`, `otp.secret.ldap.attribute` | `Authenticator`: `Storage` (`DirectoryAttribute`) and `Attribute`, only when PWM kept unencrypted secrets in LDAP, and never picked for you (see below) |
+| `email.smtp.address`, `email.smtp.port`, `email.smtp.type`, `email.smtp.username`, `email.default.fromAddress` | `Mail`: `Host`, `Port`, `Security`, `Username`, `From` and `FromName` |
+| Display text `Title_Application`, a background color and a `data:` image in `display.css.customStyle` | General: site name, accent color and logo |
+
+The preview also says what doesn't carry over and why: password rules (SHIP uses the domain's password policy), the idle
+timeout (SHIP's is 30 minutes), code length and lifetime (SHIP's codes are 8 digits for 15 minutes), registration form
+fields SHIP's fixed form doesn't have, profile fields other than recovery email, mobile phone and photo, recovery methods
+SHIP can't check yet (SMS, attributes, OAuth), phone number checks, authenticators PWM kept in its database or encrypted
+with its own key (people set them up again), extra PWM profiles (only the first is imported), other languages, and logos
+linked from other sites (SHIP never downloads them).
+
+How it's protected:
+
+- **The broker reads the file, not the portal.** The portal only passes it on, after its own size and antiforgery checks.
+  The broker needs an admin with a recent sign-in, like any change, and reads the XML with DTDs and external entities
+  refused, size and count limits, and PWM's lenient JSON values parsed strictly (a name written twice, or anything that
+  isn't JSON, is refused).
+- **Secrets never come across.** Settings that hold secrets (`PASSWORD`, keys, certificates, files, actions, web services)
+  are only ever known by name; their values are dropped as the file is read, and the file is wiped from memory afterwards.
+  The SMTP password in particular is never imported: enter it on the import page (or later under Mail). Changing the mail
+  server needs it entered again anyway. Values of PWM settings SHIP doesn't use are never sent back to the portal, only
+  their names. Authenticator secrets aren't in the file at all: offering PWM's attribute as the place to keep them (only
+  when PWM stored them there unencrypted) is never picked for you, because PWM usually saved that attribute as the user, and
+  SHIP refuses authenticator sign-ins for anyone who can write it. Check that permission first.
+- **Nothing less careful is picked for you.** A change is offered but not picked when it would make SHIP ask for less than
+  PWM did (a recovery method SHIP can't check was required, which also leaves recovery itself unpicked; mail without
+  encryption; registration where PWM checked phone numbers or asked an outside service first; profile
+  editing PWM only allowed for some people; question counts when some of PWM's questions aren't imported or it used its own
+  sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain,
+  when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
+  save would refuse it (the reason is shown). Recovery isn't offered at all when PWM limited it to a group or an LDAP filter
+  that `AllowedOus` can't express.
+- **Only the first PWM profile.** For each kind of PWM profile (recovery, challenge, new user, update profile, email), only
+  the first in PWM's list is read, and a setting that profile doesn't have counts as PWM's default, never another
+  profile's value. The preview names the other profiles.
+- **Nothing newer is overwritten.** Each section is saved with the version it had when the file was read, so if someone
+  changed it since (in Settings or policy.json), that section is refused and nothing in it is saved; read the file again
+  to see the difference. The same goes for the site name, color and logo.
+- The preview is kept on the portal for 30 minutes, for the browser session that uploaded the file only.
+- Events 8101 and 8102 record each file read and each refusal, naming the admin. Saved changes are event 8001, as always.
+
+To see the same preview on the DC without the portal (nothing is saved):
+
+```powershell
+& "$env:ProgramFiles\SHIP Broker\ship-broker.exe" import-pwm C:\path\to\PwmConfiguration.xml --dry-run
+```
+
 ## 6. Mail password
 
 The SMTP password is **not** in `policy.json`. Set it in Settings (Mail, Password: Set or Change), then use **Send test
@@ -669,6 +1048,33 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
 | 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
 | 1107 | Warning | At startup: `EntraSignIn` is turned on but its settings can't be used (for example name matching without `AllowedGroups`), so it stays off |
+| 1108 | Warning | Entra sign-in refused because the account's state can't all be read (`msDS-User-Account-Control-Computed`, `userAccountControl`, `accountExpires`, `pwdLastSet`; in direct OpenLDAP mode, no password policy SHIP can read, a `pwdChangedTime` that isn't a time, or a `pwdStartTime`/`pwdEndTime` it can't parse): lockout, expiry and password state would otherwise be guessed |
+| **1200s** | | **Authenticator apps** |
+| 1200 | Information | A password (or Microsoft) sign-in checked out and now waits for a code from the authenticator app, or for one to be set up |
+| 1201 | Information | A sign-in finished with a code from the authenticator app |
+| 1202 | Warning | A sign-in's code was refused, with the reason (wrong, already used, paused, expired or from another browser session, the stored authenticator can't be used) |
+| 1203 | Information | A user set up an authenticator app in My profile, with where and in which format it's stored |
+| 1204 | Information | A user removed their authenticator app |
+| 1205 | Information | A user created new recovery codes |
+| 1206 | Warning | Setting up, removing or new recovery codes refused, with the reason (old sign-in, wrong code, required by the policy, the store refused) |
+| 1207 | Warning | Codes for an account are paused after too many wrong ones, at sign-in or during recovery |
+| 1208 | Error | An account's stored authenticator can't be used (damaged, an unknown or encrypted PWM value, the authenticator key doesn't fit, or the portal saw one that the broker no longer has); an admin can reset it |
+| 1209 | Information | A sign-in finished with a recovery code, with how many are left |
+| 1210 | Information | Someone who must use an authenticator signed in without one, before `EnrollmentDeadline` |
+| 1211 | Information | A user set up an authenticator app while signing in, because the policy requires one |
+| 1212 | Error | An account's authenticator wasn't trusted because Active Directory lets the account write its own authenticator attribute, so anyone with its password could replace, clear or roll it back: the sign-in was refused, or recovery didn't use it. Remove that permission |
+| 1213 | Warning | Active Directory refused writing the authenticator attribute, with its result code |
+| 1214 | Information | A code from the authenticator app was accepted during password recovery, with the profile |
+| 1215 | Warning | A code from the authenticator app was refused during password recovery, with the reason (wrong or used code, none set up, profile without it, paused, unknown or ineligible account) |
+| 1216 | Warning | An admin couldn't reset a user's authenticator because the store refused |
+| 1217 | Error | Whether an account is an admin who must use an authenticator couldn't be worked out, so it was treated as one |
+| 1218 | Error | Reading an account's authenticator at sign-in failed, so the sign-in was refused |
+| 1219 | Error | Reading an account's authenticator during recovery failed, so it was treated as not set up |
+| 1220 | Error | The admin console couldn't read whether a user has an authenticator app |
+| 1221 | Error | A sign-in was refused because the `Authenticator` settings (or `policy.json` as a whole) can't be used and may ask for a code at sign-in, naming the account |
+| 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
+| 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
+| 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -689,6 +1095,31 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
 | 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators, or it couldn't be checked) and moved it aside, or couldn't move it and installed nothing; or a failed install left the service stopped and disabled because the folder it would run from isn't known to be trusted |
+| **3200s** | | **Direct LDAP mode** (in the portal's container log; see [ldap.md](ldap.md)) |
+| 3201 | Information | Direct LDAP mode started: the kind of directory, server, port, encryption, service account and password file |
+| 3202 | Error | Direct LDAP mode can't start: its settings can't be used, or a broker is paired too |
+| 3203 | Warning | The directory server's certificate was refused, with why (wrong name, untrusted chain, not from the configured CA) |
+| 3204 | Warning | The directory refused a sign-in for a reason other than a wrong password (Active Directory's "data" code, such as 533 for disabled or 775 for locked out), or the bind failed with an error |
+| 3205 | Warning | The directory refused a password change with an unexpected result |
+| 3206 | Warning | A group in `DirectLdap:ProtectedGroups` (or the admin group) wasn't found, so every account counts as protected |
+| 3207 | Warning | An admin change was refused because the account isn't in `DirectLdap:AdminOus` |
+| 3208 | Error | The service account's password file can't be read (missing, empty, more than one line); never its content |
+| 3209 | Information | Direct LDAP mode was turned on from the setup page, from which address |
+| 3210 | Information | Direct LDAP mode was turned off in Settings, by which admin; setup is open again |
+| 3211 | Warning | A connection test from the setup page failed, with why |
+| 3212 | Warning | Direct LDAP: an account's groups nest deeper than 10 levels or number more than 2000, so they count as unknown: the account counts as protected, and admin, recovery-profile and sign-in group checks for it are refused |
+| 3213 | Warning | Direct LDAP (OpenLDAP): `uniqueMember` values couldn't be used. Either a value that could name an account (or a group it's in) can't be read (not a DN, or a malformed unique identifier `dn#'bits'B`): that account's groups count as unknown, other accounts aren't affected. Or the read of all of them found more than 1,000,000 values or took over 2 minutes: everyone's groups count as unknown until a later read succeeds. Accounts whose groups are unknown count as protected, and group checks for them are refused |
+| 3214 | Warning | Direct LDAP: an account's groups count as unknown for another reason: it has more than 20 `uid` values or a `gidNumber` that isn't a number (OpenLDAP), or, when `tokenGroups` can't be read (Active Directory, Samba), its primary group can't be told (no readable `primaryGroupID`) or found by its SID, or a group it's in (or its primary group is in) has no readable `objectSid` or a `tokenGroups` value isn't a SID; in OpenLDAP, a `posixAccount` without a readable numeric `gidNumber` or an account whose `objectClass` can't be read. The account counts as protected, and group checks for it are refused |
+| **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
+| 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
+| 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |
+| 3303 | Warning | A remote install failed, with the reason (no HTTPS and HTTP not allowed, the sign-in was refused, the certificate changed, the installer's exit code, a timeout) |
+| 3304 | Warning | The DC's HTTPS certificate isn't trusted by the portal, with its SHA-256; the install waits for the admin to confirm it |
+| 3305 | Information | The admin confirmed the DC's HTTPS certificate, with its SHA-256 |
+| 3306 | Warning | HTTPS didn't answer, so the install uses HTTP with message encryption, as the admin allowed |
+| 3307 | Warning | A remote install was refused before connecting, with the reason (invalid name or account, a broker is already paired, another install is running, turned off) |
+| 3308 | Information | The admin cancelled a remote install |
+| 3309 | Error | A remote install failed with an unexpected error, including the exception |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -705,6 +1136,23 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 5004 | Warning | A profile update named an attribute that isn't editable |
 | 5005 | Warning | A photo upload was refused, with the reason |
 | 5006 | Warning | Active Directory refused a profile change, with its result code |
+| **5100s** | | **Confirming a new recovery email** |
+| 5101 | Information | A code to confirm a new recovery email was sent (My profile) |
+| 5102 | Warning | No code was sent, with the reason (not editable, invalid address, no mail, hourly limit, asked less than a minute ago) |
+| 5103 | Error | The mail server refused the code; the user was told and the code dropped |
+| 5104 | Information | A new recovery email was confirmed with its code and saved |
+| 5105 | Warning | Confirming refused, with the reason (wrong, expired or used-up code, or a code for another address) |
+| 5106 | Warning | A profile update tried to save a new recovery email directly while `Profile:VerifyRecoveryEmail` is `Required` |
+| 5107 | Information | The previous recovery email was told it was changed or removed |
+| 5108 | Error | Sending that notice failed |
+| 5109 | Warning | After a partly saved change the new recovery email couldn't be read back, so the old address was told it may have changed |
+| 5110 | Warning | The previous recovery email wasn't told about a change because of the hourly notice limits |
+| 5111 | Information | A code to confirm a registrant's recovery email was sent |
+| 5112 | Warning | No code was sent to a registrant, with the reason (hourly limit, or the same address asked again within a minute) |
+| 5113 | Error | Sending a registrant's code failed |
+| 5114 | Information | A registrant confirmed their recovery email |
+| 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
+| 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
 | 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |
@@ -744,6 +1192,10 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7004 | Warning | A password reset only partly applied (must change or unlock failed) |
 | 7005 | Warning | Active Directory refused an admin's change, with its result code |
 | 7006 | Warning | The admin group from `policy.json` wasn't found |
+| 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
+| 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
+| 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
+| 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
@@ -753,6 +1205,9 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 8006 | Warning | A test email failed, with the mail server's error |
 | 8007 | Error | At startup, settings in `policy.json` can't be read or break their rules; requests that need them may fail |
 | 8008 | Warning | The SMTP password wasn't sent because the Mail settings now name a different server or username than it was saved for. Enter it again |
+| **8100s** | | **Importing settings from PWM** |
+| 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
+| 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |
@@ -772,6 +1227,17 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
 - **The GitHub attestation didn't verify**: `gh` on the DC couldn't confirm the file was built by SHIP's release workflow.
   If `gh` simply can't reach GitHub from the DC, run the command again with `-SkipAttestation` added.
 - **Couldn't download**: the DC can't reach github.com over HTTPS. Use the offline install in [section 2](#2-install-and-pair-the-broker).
+- **Install it for me: WinRM over HTTPS isn't available**: nothing answered TLS on port 5986. Create an HTTPS listener and
+  open the firewall ([section 2](#let-ship-install-it-for-you-winrm)), or tick *use HTTP with encryption* on a network you
+  trust, or paste the command.
+- **Install it for me: the domain controller didn't accept that username and password**: check the password, that the
+  account is in Domain Admins, and that it's typed as `DOMAIN\username` or `username@domain`. If the domain blocks incoming
+  NTLM, paste the command instead.
+- **Install it for me: showed a different HTTPS certificate than the one you confirmed**: the certificate changed between
+  the check and the sign-in, or something between the portal and the DC answered instead. SHIP didn't sign in. Check the
+  listener's certificate on the DC and start again.
+- **Install it for me: couldn't connect**: the name doesn't resolve from the container, or a firewall blocks port 5986 or
+  5985 between the portal's host and the DC.
 - **Installed and running, but hasn't connected**: the installer shows the broker's latest warning (usually event 3004).
   Check the channel address and that the DC can reach the portal's channel port.
 - **Pairing failed: ... 403**: the command was already used, is older than 30 minutes, or a newer one was created. Create
@@ -786,9 +1252,14 @@ Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002
   trust its issuer.
 - **mail test fails with a chain or revocation error**: the DC can't download the CA's revocation list. Allow outbound HTTP
   from the DC to the CA's CRL host (for Let's Encrypt, `*.lencr.org`). Don't pin certificates to work around it.
-- **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused).
+- **Users say they never got a code**: look for event 6002 (why no code was sent) or 6003 (the mail server refused). For
+  codes that confirm a new recovery email, 5102 or 5112 (why none was sent) and 5103 or 5113 (the mail server refused).
 - **Users say their security answers don't work**: look for event 6102 (why they were refused), 6110 (whether they were
   shown their own questions or decoys, and why) and 6108 (answers SHIP can't read, such as PWM's bcrypt format).
+- **Codes from the authenticator app don't work**: almost always the phone's clock (codes are accepted one 30-second step
+  either side of the DC's time, so check the DC's time too). Event 1202 or 1215 says why a code was refused, 1207 that codes
+  are paused for a while, and 1208 that the stored authenticator can't be read (for example a PWM value encrypted with
+  PWM's key, or a lost `authenticator-key.bin`). An admin can reset the user's authenticator in the admin console.
 - **Sign in with Microsoft fails**: event 1104 means the DC can't reach `login.microsoftonline.com`; 1103 usually means a
   wrong `TenantId` or `ClientId` or a DC clock that's off; 1102 *no AD account matches its on-premises SID* means the
   `onprem_sid` optional claim is missing from the app registration or the user isn't synced. [entra.md](entra.md#troubleshooting)

@@ -27,6 +27,12 @@ public static class AdminOperations
 
     /// <summary><see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes the user's security answers. Always needs a recent sign-in.</summary>
     public const string ClearQuestions = "admin.users.clearQuestions";
+
+    /// <summary>
+    /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: removes the user's authenticator app (and its recovery
+    /// codes), for example after a lost phone. Always needs a recent sign-in.
+    /// </summary>
+    public const string ResetAuthenticator = "admin.users.resetAuthenticator";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -61,6 +67,27 @@ public static class AdminErrorCodes
 
     /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
     public const string MustChangeNotPossible = "admin_must_change_not_possible";
+
+    /// <summary>The object isn't the kind the operation works on (for example adding members to something that isn't a group).</summary>
+    public const string WrongKind = "admin_wrong_kind";
+
+    /// <summary>The object changed since it was read (a value to remove is gone, or a single value was set meanwhile). Reload and try again.</summary>
+    public const string ChangedMeanwhile = "admin_changed_meanwhile";
+
+    /// <summary>Active Directory refused a value (it breaks a rule of the attribute or the object).</summary>
+    public const string ValueRejected = "admin_value_rejected";
+
+    /// <summary>A value doesn't fit the attribute (wrong type, too long, an unknown object). The message names the attribute.</summary>
+    public const string InvalidValue = "admin_invalid_value";
+
+    /// <summary>The attribute can't be changed here: SHIP never edits it, it's computed by Active Directory, or the broker policy makes it read-only.</summary>
+    public const string NotEditable = "admin_not_editable";
+
+    /// <summary>Editing attributes is turned off in the broker policy.</summary>
+    public const string EditingDisabled = "admin_editing_disabled";
+
+    /// <summary>Groups, computers, OUs, the tree and the attribute editor aren't available with this directory connection (direct LDAP mode).</summary>
+    public const string ObjectsUnavailable = "admin_objects_unavailable";
 }
 
 /// <summary>What the signed-in user may do in the console. The broker still checks every call.</summary>
@@ -68,11 +95,13 @@ public static class AdminErrorCodes
 /// <param name="RecentSignInUntil">
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
+/// <param name="DirectoryObjects">Whether groups, computers, OUs, the tree and the attribute editor are offered (not in direct LDAP mode).</param>
 public sealed record AdminCapabilities(
     bool IsAdmin,
     bool ConsoleEnabled,
     DateTimeOffset? RecentSignInUntil,
-    bool AllowProtectedAccounts);
+    bool AllowProtectedAccounts,
+    bool DirectoryObjects = true);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)
@@ -119,6 +148,7 @@ public sealed record AdminGroupMembership(string Name, string DistinguishedName)
 /// <param name="IsProtected">adminCount=1: a member (or former member) of a protected group such as Domain Admins.</param>
 /// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
 /// <param name="SecurityQuestionsSet">Whether the user has security answers stored; null when security questions are off.</param>
+/// <param name="AuthenticatorSet">Whether the user has an authenticator app set up; null when authenticator apps are off.</param>
 public sealed record AdminUserDetails(
     AdminUserSummary Summary,
     string DistinguishedName,
@@ -141,4 +171,5 @@ public sealed record AdminUserDetails(
     DateTimeOffset? LastLogon,
     DateTimeOffset? Created,
     bool IsCritical,
-    bool? SecurityQuestionsSet = null);
+    bool? SecurityQuestionsSet = null,
+    bool? AuthenticatorSet = null);

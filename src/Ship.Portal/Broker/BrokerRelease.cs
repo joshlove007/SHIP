@@ -60,9 +60,10 @@ internal sealed partial class BrokerRelease
     /// One line to paste into an elevated PowerShell window (5.1 or 7) on the domain controller. It downloads the release's
     /// install script, refuses to run it unless its hash is the one this portal was built with, and runs it with the
     /// version and the hash the script must find on <c>ship-broker.exe</c>. Without <paramref name="token"/> it upgrades an
-    /// already paired broker.
+    /// already paired broker. <paramref name="unattended"/> (for running it over WinRM) makes a failure end PowerShell with
+    /// exit code 1, which would close a console window.
     /// </summary>
-    public string InstallCommand(string? token)
+    public string InstallCommand(string? token, bool unattended = false)
     {
         if (!IsConfigured)
         {
@@ -78,6 +79,11 @@ internal sealed partial class BrokerRelease
         if (!string.IsNullOrEmpty(token))
         {
             arguments += $" -Token '{token}'";
+        }
+
+        if (unattended)
+        {
+            arguments += " -Unattended";
         }
 
         // Windows PowerShell 5.1 on older servers doesn't offer TLS 1.2 by default, and GitHub requires it (3072 = Tls12).

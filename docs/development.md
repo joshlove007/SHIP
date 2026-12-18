@@ -11,6 +11,7 @@ security model there is not optional.
 | `src/Ship.Core` | Shared logic with no I/O: naming, password rules, form validation |
 | `src/Ship.Broker.Core` | The broker's decisions, one folder per feature (see below). Cross-platform so CI can test it |
 | `src/Ship.Broker` | Windows-only. `ActiveDirectory` is a partial class: `ActiveDirectory.cs` holds what every feature shares, and each feature has `ActiveDirectory.<Feature>.cs` implementing its directory interface. `BrokerServices` registers it for every interface |
+| `src/Ship.Ldap` | Direct LDAP mode ([ldap.md](ldap.md)): `LdapDirectory` implements every directory interface over plain LDAP (Active Directory, Samba, OpenLDAP) for the portal to run Ship.Broker.Core in process. Cross-platform; the LDAP client sits behind `ILdapConnector`/`ILdapSession` |
 | `src/Ship.Portal` | The website. Feature pages in `Components/Pages`, feature-specific broker calls in a small client class that wraps `BrokerClient.CallAsync` |
 | `deploy` | `install-broker.ps1`, the broker installer the setup page's one-line command runs (published with each release) |
 | `tests/Ship.Tests` | Tests. Broker tests live in `Broker/`, one `<Feature>Tests` class per feature folder; `PortalWithBroker` runs the real portal against the real broker logic |
@@ -34,11 +35,14 @@ Ship.Broker.Core/
   Entra/           sign-in with Microsoft Entra ID: token checks, signing keys, account matching
   Registration/    self-registration
   Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
+  Authenticator/   authenticator apps (TOTP): formats (PWM's and SHIP's), storage, setting one up, the second sign-in step
   Recovery/        forgotten passwords and recovery profiles
   Profile/         reading and editing your own profile and photo
-  Admin/           the directory admin console
+  ContactVerification/  confirming a new recovery email with a code (My profile and self-registration)
+  Admin/           the directory admin console: users, groups, computers, OUs, the tree and the attribute editor
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
+  PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
 ```
 
@@ -84,6 +88,12 @@ Every feature file in `src/Ship.Broker` works the same way:
   (`private static string[] X => field ??= [...]`): static field initializers in different partial files run in no
   guaranteed order.
 - Keep it thin. No decisions here: what may be done, to whom, is decided in Ship.Broker.Core where it can be tested.
+- **Direct LDAP mode** implements the same interfaces in `src/Ship.Ldap/Directory/LdapDirectory.<Feature>.cs` and registers
+  them in `DirectLdapServices`, so a new directory interface goes into both. There is no `AsUser` there: every call is
+  `AsServiceAccount`, and a write the broker would make as the user returns `InsufficientRights` (or `AccessDenied`) so
+  Ship.Broker.Core's allow-lists decide, as they do when AD refuses the user. Filters from Ship.Broker.Core are written for
+  AD; `OpenLdapFilter` rewrites them for OpenLDAP and refuses anything it can't express. Test with `FakeLdapServer` and
+  `LdapBroker` (`tests/Ship.Tests/Ldap`).
 
 ## Logging
 
@@ -99,13 +109,17 @@ Never log passwords, codes, tokens or attribute values.
 | 2000s | Channel |
 | 3000s | Service |
 | 4000s | Self-registration |
-| 5000s | Profile editing |
+| 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console |
+| 7000s | Directory admin console (7100s and 7200s: groups, computers, OUs and the attribute editor) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199 and the broker installer 3100 to 3199.
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199, direct LDAP mode
+3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
+its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
+the events they both write (for example 7005 when the directory refuses an admin change).
 
 ## Settings
 
@@ -154,7 +168,10 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
   Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
-  `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. Never listen on anything but 127.0.0.1 during development.
+  `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. A second method serves
+  it in direct LDAP mode over `FakeLdapServer` (`SHIP_DEV_LDAP_FLAVOR`, and `SHIP_DEV_LDAP_SETUP=1` to click through setup).
+  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me". Never
+  listen on anything but 127.0.0.1 during development.
 
 ## Tests
 

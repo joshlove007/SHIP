@@ -9,7 +9,7 @@ namespace Ship.Portal.Broker;
 /// Calls for the directory admin console. The broker checks admin rights on every call; the cached capabilities here only
 /// decide what the portal shows (the app bar link, the console pages).
 /// </summary>
-internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider)
+internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthenticators enrolled, TimeProvider timeProvider)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
@@ -88,6 +88,46 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
 
     public Task<BrokerResult<AdminUserDetails>> ClearQuestionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.ClearQuestions, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    /// <summary>One level of the tree (or a container's contents); <paramref name="parent"/> null is the domain.</summary>
+    public Task<BrokerResult<AdminObjectList>> GetChildrenAsync(
+        ClaimsPrincipal user, Guid? parent, bool containersOnly, bool advanced, string? query, int page, int pageSize, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminObjectList>(AdminObjectOperations.Children,
+            new AdminChildrenRequest(ShipClaims.ToSessionRequest(user), parent is { } id ? Target(id) : null, containersOnly, advanced, query, page, pageSize), cancellationToken);
+
+    public Task<BrokerResult<AdminObjectList>> SearchObjectsAsync(
+        ClaimsPrincipal user, string? query, AdminObjectFilter filter, int page, CancellationToken cancellationToken, int pageSize = AdminObjectSearchRequest.DefaultPageSize) =>
+        broker.CallAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(ShipClaims.ToSessionRequest(user), query, filter, page, pageSize), cancellationToken);
+
+    public Task<BrokerResult<AdminObjectDetails>> GetObjectAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminObjectList>> GetMembersAsync(ClaimsPrincipal user, Guid group, string? query, int page, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminObjectList>(AdminObjectOperations.Members, new AdminMembersRequest(ShipClaims.ToSessionRequest(user), Target(group), query, page), cancellationToken);
+
+    public Task<BrokerResult<AdminMembershipChangeResult>> ChangeMembershipAsync(
+        ClaimsPrincipal user, IEnumerable<Guid> groups, IEnumerable<Guid> members, bool add, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminMembershipChangeResult>(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(ShipClaims.ToSessionRequest(user), [.. groups.Select(Target)], [.. members.Select(Target)], add), cancellationToken);
+
+    public Task<BrokerResult<AdminObjectDetails>> SetComputerEnabledAsync(ClaimsPrincipal user, Guid id, bool enabled, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminObjectDetails>(AdminObjectOperations.SetComputerEnabled, new AdminSetEnabledRequest(ShipClaims.ToSessionRequest(user), Target(id), enabled), cancellationToken);
+
+    public Task<BrokerResult<AdminAttributeSheet>> GetAttributesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.Attributes, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), edits), cancellationToken);
+    public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+        if (result.Value is { } details)
+        {
+            enrolled.Removed(details.Summary.Sid);
+        }
+
+        return result;
+    }
 
     private static string Target(Guid id) => id.ToString("D");
 

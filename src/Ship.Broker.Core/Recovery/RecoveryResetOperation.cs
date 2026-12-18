@@ -63,7 +63,7 @@ public sealed partial class RecoveryResetOperation(
             // The token says what was proven to get it; the profile may have changed since (another profile now matches, or
             // its requirements were raised). Those proofs must still be enough on their own, or recovery starts over.
             var answersSuffice = profile.AnswersSuffice(grant.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
-            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false) != RecoveryStep.Done)
+            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false, grant.AuthenticatorProven) != RecoveryStep.Done)
             {
                 tokens.Spend(grant);
                 spent = true;
@@ -120,13 +120,7 @@ public sealed partial class RecoveryResetOperation(
                 }
             }
 
-            var how = (grant.EmailProven, grant.QuestionsProven) switch
-            {
-                (true, true) => "using a code sent to this address and the account's security questions",
-                (true, false) => "using a code sent to this address",
-                (false, true) => "using the account's security questions",
-                _ => "through password recovery",
-            };
+            var how = HowProven(grant);
             LogPasswordReset(logger, name, how, profile.Name, unlocked ? " Any lockout was cleared." : string.Empty);
             if (profile.NotifyOnReset && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
             {
@@ -142,6 +136,23 @@ public sealed partial class RecoveryResetOperation(
                 tokens.Release(grant);
             }
         }
+    }
+
+    /// <summary>"using a code sent to this address and the account's security questions", for the log and the notice.</summary>
+    internal static string HowProven(ResetGrant proven)
+    {
+        var parts = new[]
+        {
+            proven.EmailProven ? "a code sent to this address" : null,
+            proven.QuestionsProven ? "the account's security questions" : null,
+            proven.AuthenticatorProven ? "a code from the account's authenticator app" : null,
+        }.OfType<string>().ToList();
+        return parts.Count switch
+        {
+            0 => "through password recovery",
+            1 => "using " + parts[0],
+            _ => "using " + string.Join(", ", parts[..^1]) + " and " + parts[^1],
+        };
     }
 
     [LoggerMessage(EventId = 6006, Level = LogLevel.Information, Message = "Password of {Account} reset through recovery {How} (recovery profile '{Profile}').{Unlocked}")]

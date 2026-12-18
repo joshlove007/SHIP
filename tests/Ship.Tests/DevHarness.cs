@@ -1,7 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Mail;
+using Ship.Ldap;
+using Ship.Portal.DirectLdap;
 using Ship.Tests.Broker;
+using Ship.Tests.Ldap;
 
 namespace Ship.Tests.Hosting;
 
@@ -12,7 +15,11 @@ namespace Ship.Tests.Hosting;
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
-/// chart around josh.lovelace.
+/// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
+/// attribute schema, and a "Big Group" with 2,500 members.
+/// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
+/// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
+/// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// </summary>
 public class DevHarness
 {
@@ -25,11 +32,13 @@ public class DevHarness
             ["Registration:Enabled"] = "true",
             ["Registration:CreateIn"] = "OU=Registered,DC=example,DC=test",
             ["Registration:UpnSuffix"] = "example.test",
+            ["Registration:VerifyRecoveryEmail"] = "Required",
             ["Recovery:Enabled"] = "true",
             ["Recovery:AllowedOus:0"] = "OU=Staff,DC=example,DC=test",
             ["Recovery:AllowedOus:1"] = "CN=Users,DC=example,DC=test",
             ["Recovery:EmailCode"] = "Optional",
             ["Recovery:SecurityQuestions"] = "Optional",
+            ["Recovery:Authenticator"] = "Optional",
             ["Recovery:Profiles:0:Name"] = "Administrators",
             ["Recovery:Profiles:0:Groups:0"] = "Domain Admins",
             ["Recovery:Profiles:0:AllowProtectedAccounts"] = "true",
@@ -44,12 +53,16 @@ public class DevHarness
             ["SecurityQuestions:Questions:2"] = "What was the name of your first school?",
             ["SecurityQuestions:Questions:3"] = "In what city were you born?",
             ["SecurityQuestions:Questions:4"] = "What was the make of your first car?",
+            // Authenticator apps: admins (josh.lovelace, dana.admin) set one up while signing in; jane.doe may in My profile.
+            ["Authenticator:Enabled"] = "true",
+            ["Authenticator:SignIn"] = "RequiredForAdmins",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
             ["Mail:Username"] = "ship@example.test",
             ["Profile:EditableAttributes:0"] = "otherMailbox",
             ["Profile:EditableAttributes:1"] = "mobile",
+            ["Profile:VerifyRecoveryEmail"] = "Required",
             ["People:Enabled"] = "true",
             ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
         };
@@ -66,13 +79,75 @@ public class DevHarness
             {
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
             },
             factory: factory);
+        // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
+        portal.Directory.AddBigGroup(2500);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
+    /// Not a test: serves the portal in direct LDAP mode against an in-memory directory server on http://127.0.0.1:5400 (or
+    /// $SHIP_DEV_PORT). $SHIP_DEV_LDAP_FLAVOR picks ActiveDirectory (the default), Samba or OpenLdap. Sign in as josh.lovelace
+    /// (an admin; the console may change accounts in OU=Staff) or jane.doe with <see cref="LdapBroker.Password"/>. With
+    /// $SHIP_DEV_LDAP_SETUP=1 it starts unconfigured instead, so /setup can be clicked through: the setup code is in the
+    /// test output, and any server name connects to the same fake directory. Run it with
+    /// <c>dotnet test --project tests/Ship.Tests -- --filter-method "*direct_LDAP_mode_for_manual_testing*" --xunit-info --explicit only</c>.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task Serve_the_portal_in_direct_LDAP_mode_for_manual_testing()
+    {
+        var flavor = Enum.TryParse<DirectoryFlavor>(Environment.GetEnvironmentVariable("SHIP_DEV_LDAP_FLAVOR"), ignoreCase: true, out var chosen) ? chosen : DirectoryFlavor.ActiveDirectory;
+        var server = LdapBroker.Sample(flavor);
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
+        using var secrets = new TempDirectory();
+        var passwordFile = Path.Combine(secrets.Path, "ship_ldap_bind_password");
+        await File.WriteAllTextAsync(passwordFile, FakeLdapServer.ServicePassword, TestContext.Current.CancellationToken);
+        (string, string)[] settings =
+        [
+            ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Hosting:ListenAddress", "127.0.0.1"),
+        ];
+        if (Environment.GetEnvironmentVariable("SHIP_DEV_LDAP_SETUP") != "1")
+        {
+            settings =
+            [
+                .. settings,
+                ("Ship:Ldap:Flavor", flavor.ToString()),
+                ("Ship:Ldap:Server", "dc1.example.test"),
+                ("Ship:Ldap:BaseDn", FakeLdapServer.BaseDn),
+                ("Ship:Ldap:BindDn", server.ServiceDn),
+            ];
+        }
+
+        var factory = new PortalFactory(settings)
+        {
+            TestServices = services =>
+            {
+                var original = (DirectLdapOptions)services.Last(service => service.ServiceType == typeof(DirectLdapOptions)).ImplementationInstance!;
+                File.WriteAllText(Path.Combine(original.DataPath, BrokerPolicy.FileName), $$"""
+                    {
+                      "Admin": { "Group": "{{LdapBroker.AdminGroup}}" },
+                      "DirectLdap": { "AdminOus": [ "{{LdapBroker.Staff}}" ] },
+                      "Profile": { "EditableAttributes": [ "mobile" ], "BrokerWritableAttributes": [ "mobile", "jpegPhoto", "thumbnailPhoto" ] },
+                      "People": { "Enabled": true }
+                    }
+                    """);
+                services.AddSingleton(original with { PasswordFile = new BindPasswordFile(passwordFile), Connector = (_, _) => server });
+            },
+        };
+        factory.UseKestrel();
+        await using (factory)
+        {
+            factory.StartServer();
+            await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+        }
     }
 
     private sealed class FileMailer : IBrokerMailer

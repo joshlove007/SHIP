@@ -4,6 +4,7 @@
     <Project Path="src/Ship.Broker.Core/Ship.Broker.Core.csproj" />
     <Project Path="src/Ship.Channel/Ship.Channel.csproj" />
     <Project Path="src/Ship.Core/Ship.Core.csproj" />
+    <Project Path="src/Ship.Ldap/Ship.Ldap.csproj" />
     <Project Path="src/Ship.Portal/Ship.Portal.csproj" />
   </Folder>
   <Folder Name="/tests/">

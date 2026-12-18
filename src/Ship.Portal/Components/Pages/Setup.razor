@@ -4,24 +4,38 @@
 @implements IDisposable
 @inject BrokerHub Hub
 @inject BrokerTrustStore Trust
+@inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
 @inject SetupCodeService SetupCode
 @inject EnrollmentService Enrollment
 @inject BrokerChannelOptions ChannelOptions
 @inject PortalChannelIdentity Identity
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
+@inject Ship.Portal.RemoteInstall.RemoteInstaller RemoteInstall
 
 <ShipPageTitle Text="Setup" />
 
 <MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-2">Set up SHIP</MudText>
 <MudText Class="mud-text-secondary mb-6">
-    SHIP never stores a directory password. Instead, a small broker service on a domain controller does the work and
-    connects out to this portal. Setup installs and pairs that broker.
+    With a small broker service on a domain controller, SHIP never stores a directory password: the broker does the work and
+    connects out to this portal. Setup installs and pairs that broker. If you can't install one, or use Samba or OpenLDAP,
+    SHIP can connect to the directory itself over LDAP instead.
 </MudText>
 
 <MudGrid Spacing="3">
     <MudItem xs="12" md="7">
-        @if (!SetupCode.IsSetupOpen)
+        @if (!SetupCode.IsSetupOpen && LdapMode.IsConfigured)
+        {
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+                SHIP connects to the directory directly over LDAP. To change that, <a href="/settings/broker">sign in as an admin and
+                open Settings, Directory connection</a>.
+            </MudAlert>
+            @if (_connected)
+            {
+                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in</MudButton>
+            }
+        }
+        else if (!SetupCode.IsSetupOpen)
         {
             <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
                 A broker is paired with this portal. To pair a different one, <a href="/settings/broker">sign in as an admin and open
@@ -54,33 +68,75 @@
         else
         {
             <MudPaper Class="pa-6 mb-4" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-1">2. Where can the domain controller reach SHIP?</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
-                    Use this server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
-                    Don't route this port through your reverse proxy.
-                </MudText>
-                <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
-                              HelperText="For example wss://192.168.1.10:8443/broker/channel" />
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="CreateEnrollment"
-                           StartIcon="@Icons.Material.Outlined.Key">Create pairing command</MudButton>
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">2. How should SHIP reach your directory?</MudText>
+                <MudRadioGroup T="SetupMode" @bind-Value="_mode">
+                    <MudRadio Value="SetupMode.Broker" Color="Color.Primary">
+                        <b>A broker on a domain controller (recommended)</b>
+                    </MudRadio>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary ms-9 mb-3">
+                        For Active Directory. SHIP holds no directory password; the broker checks every request and acts as the
+                        signed-in person, so Active Directory's own permissions apply.
+                        @(RemoteInstall.IsAvailable
+                            ? "You paste one command on the domain controller, or SHIP installs it for you over WinRM."
+                            : "You paste one command on the domain controller.")
+                    </MudText>
+                    <MudRadio Value="SetupMode.DirectLdap" Color="Color.Primary" Disabled="@InstallRunning">
+                        <b>Direct LDAP</b>
+                    </MudRadio>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary ms-9">
+                        For Samba, OpenLDAP, or when you can't install a service on a domain controller. SHIP connects with a
+                        service account whose password this container has to hold. The admin console then manages users only.
+                        @if (InstallRunning)
+                        {
+                            <span class="d-block mt-1">SHIP is installing the broker for you right now. Wait for it to finish, or cancel it, to choose this instead.</span>
+                        }
+                    </MudText>
+                </MudRadioGroup>
             </MudPaper>
 
-            @if (_token is not null)
+            @if (_mode == SetupMode.DirectLdap)
             {
-                <MudPaper Class="pa-6" Outlined="true">
-                    <MudText Typo="Typo.h6" Class="mb-1">3. Install and pair the broker</MudText>
-                    <BrokerInstallSteps Token="@_token" />
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
-                        The broker checks it is talking to this portal by its certificate fingerprint:
-                        <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
+                <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" />
+            }
+            else
+            {
+                <MudPaper Class="pa-6 mb-4" Outlined="true">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">3. Where can the domain controller reach SHIP?</MudText>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+                        Use this server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
+                        Don't route this port through your reverse proxy.
                     </MudText>
+                    <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
+                                  HelperText="For example wss://192.168.1.10:8443/broker/channel" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="CreateEnrollment"
+                               StartIcon="@Icons.Material.Outlined.Key">Create pairing command</MudButton>
                 </MudPaper>
+
+                @if (_token is not null)
+                {
+                    <MudPaper Class="pa-6" Outlined="true">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">4. Install and pair the broker</MudText>
+                        <BrokerInstallSteps Token="@_token" Client="@Client" UnlockedWith="@_unlockedWith" />
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
+                            The broker checks it is talking to this portal by its certificate fingerprint:
+                            <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
+                        </MudText>
+                    </MudPaper>
+                }
+                else if (RemoteInstall.Current is { IsFinished: false })
+                {
+                    @* Back after a reload while "Install it for me" runs: show it, with the pairing command it already carries. *@
+                    <MudPaper Class="pa-6" Outlined="true">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">4. Install and pair the broker</MudText>
+                        <RemoteInstallForm Token="" Client="@Client" UnlockedWith="@_unlockedWith" />
+                    </MudPaper>
+                }
             }
         }
     </MudItem>
 
     @* Broker details describe the internal network, so only someone who entered the setup code sees them. *@
-    @if (Unlocked)
+    @if (Unlocked && _mode == SetupMode.Broker)
     {
         <MudItem xs="12" md="5">
             <MudPaper Class="pa-6" Outlined="true">
@@ -142,6 +198,23 @@
     private bool Unlocked => SetupCode.IsUnlocked(_unlockedWith);
     private string? _channelUrl;
     private string? _token;
+    private SetupMode _mode = SetupMode.Broker;
+    private bool _connected;
+
+    // "Install it for me" pairs a broker, so direct LDAP can't be chosen while it runs (the service refuses it too).
+    private bool InstallRunning => RemoteInstall.Current is { IsFinished: false };
+
+    private enum SetupMode
+    {
+        Broker,
+        DirectLdap,
+    }
+
+    private void OnLdapConnected()
+    {
+        _connected = true;
+        _unlockedWith = null;
+    }
 
     protected override void OnInitialized()
     {
@@ -194,7 +267,21 @@
             return;
         }
 
-        _token = Enrollment.Create(url).Encode();
+        // A new pairing command cancels the one a running remote install has already passed to the DC.
+        if (RemoteInstall.Current is { IsFinished: false })
+        {
+            Snackbar.Add("SHIP is installing the broker right now. Wait for it to finish, or cancel it, before creating a new pairing command.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _token = Enrollment.Create(url).Encode();
+        }
+        catch (InvalidOperationException)
+        {
+            Snackbar.Add("A broker can't be paired while direct LDAP is being set up.", Severity.Warning);
+        }
     }
 
     public void Dispose() => Hub.StatusChanged -= OnStatusChanged;

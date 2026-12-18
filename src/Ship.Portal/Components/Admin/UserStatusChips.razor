@@ -1,4 +1,4 @@
-@* Status at a glance: account state, lockout, password, security questions and protection. *@
+@* Status at a glance: account state, lockout, password, security questions, authenticator app and protection. *@
 
 <div class="ship-chips">
     @foreach (var chip in Chips)
@@ -16,6 +16,10 @@
     /// <summary>When given, the password state is shown too.</summary>
     [Parameter]
     public AdminUserDetails? Details { get; set; }
+
+    /// <summary>The portal saw an authenticator for this user that the broker no longer has, so their sign-ins are refused.</summary>
+    [Parameter]
+    public bool AuthenticatorLost { get; set; }
 
     [Inject]
     private TimeProvider Time { get; set; } = default!;
@@ -51,6 +55,18 @@
                 yield return questionsSet
                     ? new("Questions set", Color.Success, Icons.Material.Outlined.Quiz, "Can reset a forgotten password with security questions, if a recovery profile allows it.")
                     : new("Questions not set", Color.Default, Icons.Material.Outlined.Quiz, "Hasn't set up security questions.");
+            }
+
+            if (Details?.AuthenticatorSet is false && AuthenticatorLost)
+            {
+                yield return new("Authenticator lost", Color.Error, Icons.Material.Outlined.PhonelinkLock,
+                    "Had an authenticator app that the broker no longer has, so signing in is refused until it's reset.");
+            }
+            else if (Details?.AuthenticatorSet is { } authenticatorSet)
+            {
+                yield return authenticatorSet
+                    ? new("Authenticator set", Color.Success, Icons.Material.Outlined.PhonelinkLock, "Has an authenticator app for signing in and, if a recovery profile allows it, password recovery.")
+                    : new("No authenticator", Color.Default, Icons.Material.Outlined.PhonelinkLock, "Hasn't set up an authenticator app.");
             }
 
             if (Summary.IsProtected)

@@ -5,7 +5,8 @@ using Ship.Channel;
 
 namespace Ship.Portal.Broker;
 
-internal sealed record BrokerStatus(bool IsConnected, BrokerHello? Hello, DateTimeOffset? ConnectedAt)
+/// <param name="IsDirectLdap">The broker logic runs inside the portal against the directory over LDAP (direct LDAP mode), not on a DC.</param>
+internal sealed record BrokerStatus(bool IsConnected, BrokerHello? Hello, DateTimeOffset? ConnectedAt, bool IsDirectLdap = false)
 {
     public static BrokerStatus Disconnected { get; } = new(false, null, null);
 }
@@ -30,15 +31,21 @@ public sealed class BrokerUnavailableException : Exception
 
 /// <summary>
 /// Portal side of the channel. Holds the connection of the (single) trusted broker and turns
-/// <see cref="SendAsync"/> calls into requests, matching responses by id.
+/// <see cref="SendAsync"/> calls into requests, matching responses by id. In direct LDAP mode it hands requests to the
+/// broker logic running in this process instead (<see cref="AttachLocal"/>), the same requests with the same checks.
 /// </summary>
 internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<BrokerHub> logger)
 {
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(30);
 
+    // As many requests at once as a broker on a DC serves (BrokerChannelClient); more are answered "busy".
+    private const int MaxLocalRequests = 16;
+
     private readonly Lock _gate = new();
     private Session? _session;
+    private LocalBroker? _local;
+    private int _localInFlight;
 
     // Bumped by Disconnect (unpairing), so a connection whose handshake started before can't take over the channel after.
     private long _generation;
@@ -51,7 +58,9 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         {
             lock (_gate)
             {
-                return _session is { } session ? new BrokerStatus(true, session.Hello, session.ConnectedAt) : BrokerStatus.Disconnected;
+                return _local is { } local ? new BrokerStatus(true, local.Hello, local.Since, IsDirectLdap: true)
+                    : _session is { } session ? new BrokerStatus(true, session.Hello, session.ConnectedAt)
+                    : BrokerStatus.Disconnected;
             }
         }
     }
@@ -98,23 +107,34 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
 
         var session = new Session(connection, hello, timeProvider.GetUtcNow());
         Session? replaced = null;
+        bool direct;
         bool stale;
         lock (_gate)
         {
+            direct = _local is not null;
             stale = generation != _generation || isTrusted?.Invoke() == false;
-            if (!stale)
+            if (!direct && !stale)
             {
                 replaced = _session;
                 _session = session;
             }
         }
 
-        if (stale)
+        if (direct || stale)
         {
-            LogStaleHandshake(logger, hello.MachineName);
+            if (direct)
+            {
+                // Direct LDAP mode: no broker is trusted, so this can only be a leftover; never let it take over.
+                LogBrokerRefusedInDirectMode(logger, hello.MachineName);
+            }
+            else
+            {
+                LogStaleHandshake(logger, hello.MachineName);
+            }
+
             try
             {
-                await connection.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Not paired", cancellationToken);
+                await connection.CloseAsync(WebSocketCloseStatus.PolicyViolation, direct ? "This portal uses direct LDAP" : "Not paired", cancellationToken);
             }
             catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
             {
@@ -178,6 +198,37 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         session?.Connection.Socket.Abort();
     }
 
+    /// <summary>
+    /// Direct LDAP mode: from now on requests go to <paramref name="handler"/>, the broker logic running in this process, and
+    /// any broker connection is dropped.
+    /// </summary>
+    public void AttachLocal(IBrokerRequestHandler handler, BrokerHello hello)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        ArgumentNullException.ThrowIfNull(hello);
+        Session? replaced;
+        lock (_gate)
+        {
+            _local = new LocalBroker(handler, hello, timeProvider.GetUtcNow());
+            replaced = _session;
+            _session = null;
+        }
+
+        replaced?.Connection.Socket.Abort();
+        StatusChanged?.Invoke();
+    }
+
+    /// <summary>Leaves direct LDAP mode: requests fail as "unavailable" until a broker is paired again.</summary>
+    public void DetachLocal()
+    {
+        lock (_gate)
+        {
+            _local = null;
+        }
+
+        StatusChanged?.Invoke();
+    }
+
     /// <summary>Sends a request to the broker and waits for its answer.</summary>
     /// <exception cref="BrokerUnavailableException">No broker is connected, or it didn't answer in time.</exception>
     public async Task<BrokerResponse> SendAsync(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null)
@@ -188,10 +239,16 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
             throw new ArgumentOutOfRangeException(nameof(timeout));
         }
 
-        Session session;
+        Session? session;
+        LocalBroker? local;
         lock (_gate)
         {
-            session = _session ?? throw new BrokerUnavailableException();
+            local = _local;
+            session = _session;
+            if (local is null && session is null)
+            {
+                throw new BrokerUnavailableException();
+            }
         }
 
         var now = timeProvider.GetUtcNow();
@@ -202,7 +259,12 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
             now + lifetime,
             payload is null ? null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions));
 
-        var pending = session.Register(request.Id);
+        if (local is not null)
+        {
+            return await SendLocalAsync(local, request, lifetime, cancellationToken);
+        }
+
+        var pending = session!.Register(request.Id);
         // One deadline covers both the send (which can stall if the broker stops reading) and the wait for the answer.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(lifetime);
@@ -224,6 +286,41 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
             session.Unregister(request.Id);
         }
     }
+
+    /// <summary>
+    /// Runs a request on the in-process broker logic the way <see cref="BrokerChannelClient"/> runs one on a DC: a limit on
+    /// requests at once, the same deadline, and an exception becomes a generic error (logged here) rather than a crash.
+    /// </summary>
+    private async Task<BrokerResponse> SendLocalAsync(LocalBroker local, BrokerRequest request, TimeSpan lifetime, CancellationToken cancellationToken)
+    {
+        if (Interlocked.Increment(ref _localInFlight) > MaxLocalRequests)
+        {
+            Interlocked.Decrement(ref _localInFlight);
+            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is busy. Try again in a moment.");
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(lifetime);
+        try
+        {
+            return (await local.Handler.HandleAsync(request, deadline.Token).WaitAsync(deadline.Token)) with { Id = request.Id };
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new BrokerUnavailableException("The directory didn't answer in time.", ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogLocalRequestFailed(logger, ex, request.Operation, request.Id);
+            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError, "SHIP couldn't complete the request. Details are in its log.");
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _localInFlight);
+        }
+    }
+
+    private sealed record LocalBroker(IBrokerRequestHandler Handler, BrokerHello Hello, DateTimeOffset Since);
 
     private sealed class Session(ChannelConnection connection, BrokerHello hello, DateTimeOffset connectedAt)
     {
@@ -281,6 +378,12 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Ignoring an unexpected {Type} message from the broker.")]
     private static partial void LogUnexpectedMessage(ILogger logger, ChannelMessageType type);
+
+    [LoggerMessage(EventId = 2006, Level = LogLevel.Error, Message = "{Operation} request {RequestId} failed.")]
+    private static partial void LogLocalRequestFailed(ILogger logger, Exception exception, string operation, Guid requestId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Refused a broker connection from {MachineName}: this portal uses direct LDAP.")]
+    private static partial void LogBrokerRefusedInDirectMode(ILogger logger, string machineName);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Broker connection ended: {Reason}")]
     private static partial void LogConnectionEnded(ILogger logger, string reason);

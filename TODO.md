@@ -34,17 +34,23 @@ Legend: **[x]** done (merged) · **[~]** built, in review or not merged yet · *
 
 ## Wave 3 (building)
 
-- [ ] Directory admin: Groups, Computers and OUs, with a tree navigator (A3), full group membership (A11), computer
+- [~] Directory admin: Groups, Computers and OUs, with a tree navigator (A3), full group membership (A11), computer
       details (A25)
-- [ ] **All-attributes view and editor** for any object (A1): every attribute the class allows, set or not; editors by
+- [~] **All-attributes view and editor** for any object (A1): every attribute the class allows, set or not; editors by
       syntax (multi-valued, integers, large integers, booleans, timestamps as dates, DN pickers, binary as hex, SIDs and
       GUIDs decoded, userAccountControl/groupType/encryption types decoded); "writable only" filter from
       allowedAttributesEffective; never unicodePwd or krbtgt; recent sign-in for SPNs, delegation, sIDHistory, adminCount
-- [ ] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
-- [ ] Import from PWM: question pool, profile/registration fields, branding from PwmConfiguration.xml
-- [ ] Verify a new recovery email or phone number with a code before saving it
-- [ ] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker
-- [ ] "Install the broker for me" over WinRM from the setup page
+- [~] Authenticator app (TOTP) for sign-in and as a recovery method (optionally pwmOtpSecret)
+- [~] Import from PWM: question pool, recovery methods, registration OU, profile fields, email checks, authenticator
+      settings, mail, branding from PwmConfiguration.xml (preview, then saved through Settings; `import-pwm --dry-run` on
+      the broker)
+- [~] Verify a new recovery email with a code before saving it, in My profile and registration; notice to the old address
+      (phone numbers wait for a text-message channel, B18)
+- [~] Direct LDAP mode (service account from a Docker secret; AD, Samba, OpenLDAP) as an alternative to the broker; the
+      console manages users only there, and authenticators live in SHIP's own files (groups, computers, OUs and the
+      attribute editor without S4U are a follow-up)
+- [~] "Install the broker for me" over WinRM from the setup page (HTTPS first with certificate confirmation, HTTP with
+      message encryption only when allowed; NTLM from .NET itself, no Kerberos libraries in the container)
 
 ## Next up (wave 4 candidates, best value first)
 
@@ -119,7 +125,25 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding
 - [ ] People search as the user; Entra sign-in end to end with the real tenant
 - [ ] One-paste installer, upgrade, uninstall from a real release
+- [ ] Install it for me: HTTPS listener with an enterprise CA certificate, with a self-signed one (confirm the thumbprint),
+      HTTP with encryption, a wrong password, NTLM blocked; from the Linux container (managed NTLM)
 - [ ] uPNSuffixes read from CN=Partitions; UPN-wins tie-break
+- [ ] Admin objects: tree and contents as a delegated admin, ranged member/memberOf (5,000+), add/remove members with
+      permissive modify, computer enable/disable swap, protected-from-deletion read, schema read and allowedAttributes /
+      allowedAttributesEffective as the admin, extended DN links, attribute edits (strings, flags, FILETIME, DN by GUID)
+- [ ] Recovery email confirmation: code mail arrives at the new address, otherMailbox written as the user (and with
+      BrokerWritableAttributes), old-address notice, registration with a confirmed address
+- [ ] PWM import with the real PwmConfiguration.xml: preview, import, then recovery with imported questions and pwmResponseSet answers; `import-pwm --dry-run` on the DC
+- [ ] Authenticator apps: broker write of pwmOtpSecret and admin reset as the admin, allowedAttributesEffective check as the
+      user (SELF write on pwmOtpSecret refuses sign-in), DPAPI key and files under ProgramData, PWM-written pwmOtpSecret
+      values (JSON with recovery codes) signing in, Entra amr=mfa skip, forced set-up after the deadline
+- [ ] Wave 3 together: import the real PwmConfiguration.xml's email checks and OTP settings, then register and change a
+      recovery email with a code; pwmOtpSecret listed but never shown in All attributes; direct LDAP authenticator set-up,
+      sign-in and an admin reset inside and outside AdminOus, security answers with BrokerFiles in /config/keys; Install it
+      for me against a real DC, then direct LDAP refused; a half set up Authenticator section with and without SignIn Off
+- [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
+      sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
+      Authorization Access Group, paging and referrals from the domain root
 
 ## Follow-ups
 
@@ -129,3 +153,5 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done
 - [ ] Offer the Renew-Certificate.ps1 fix (re-apply MailPlus package certificate assignments)
+- [ ] Install it for me: find DCs through DNS SRV records; create the KDS root key and the SHIP-SelfService gMSA in the
+      same step; offer remote upgrades from the broker update notice

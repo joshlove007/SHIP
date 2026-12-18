@@ -1,0 +1,174 @@
+@using System.Security.Claims
+@using Ship.Ldap
+@using Ship.Portal.DirectLdap
+@* Direct LDAP mode's connection: which directory, how it's reached, the service account, and turning it off. *@
+@implements IDisposable
+@inject BrokerHub Hub
+@inject LdapModeStore LdapMode
+@inject DirectLdapHost Host
+@inject DirectLdapSetupService DirectLdap
+@inject AdminClient Admin
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+
+<MudText Typo="Typo.h5" HtmlTag="h2">Directory connection</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    SHIP connects to the directory itself over LDAP, with a service account, instead of through a broker on a domain
+    controller. The Direct LDAP section limits what it does with that account's rights.
+</MudText>
+
+@if (_stopped)
+{
+    <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+        Direct LDAP is off. To set SHIP up again, open setup with the new setup code from the container log
+        (<code>docker logs ship</code>). It isn't shown here, because the service account's password file is still mounted
+        and setup could send it to any server. Until then, nobody can sign in.
+    </MudAlert>
+    <MudButton Href="/setup" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Open setup</MudButton>
+}
+else
+{
+    @if ((Host.Problem ?? LdapMode.Problem) is { } problem)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">Direct LDAP can't be used: @problem</MudAlert>
+    }
+
+    <MudPaper Class="pa-6" Outlined="true">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
+            @if (_status is { IsConnected: true, IsDirectLdap: true })
+            {
+                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                <MudText><b>In use</b></MudText>
+            }
+            else
+            {
+                <MudIcon Icon="@Icons.Material.Outlined.CloudOff" Color="Color.Default" />
+                <MudText><b>Not running</b></MudText>
+            }
+        </MudStack>
+        @if (LdapMode.Current is { } settings)
+        {
+            <dl class="ship-details">
+                <dt>Directory</dt>
+                <dd>@FlavorName(settings.Flavor)</dd>
+                <dt>Server</dt>
+                <dd>@settings.Server:@settings.EffectivePort (@(settings.Security == LdapSecurity.Ldaps ? "LDAPS" : "StartTLS"))</dd>
+                <dt>Base DN</dt>
+                <dd><code>@settings.BaseDn</code></dd>
+                <dt>Service account</dt>
+                <dd><code>@settings.BindDn</code></dd>
+                <dt>Password file</dt>
+                <dd><code>@DirectLdap.PasswordFile.Path</code> @(_passwordProblem is null ? "(found)" : $"({_passwordProblem})")</dd>
+                <dt>Certificate authority</dt>
+                <dd>@(settings.CaCertificateFile is { } ca ? ca : "The container's trusted roots")</dd>
+                <dt>Settings from</dt>
+                <dd>@(LdapMode.FromEnvironment ? "The container's environment (Ship__Ldap__…)" : $"Setup ({LdapModeStore.FileName} in the config folder)")</dd>
+            </dl>
+        }
+    </MudPaper>
+
+    <MudPaper Class="pa-6 mt-4" Outlined="true">
+        <MudText Typo="Typo.h6" HtmlTag="h3">Stop using direct LDAP</MudText>
+        @if (LdapMode.FromEnvironment)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                These settings come from the container's environment. Remove the <code>Ship__Ldap__…</code> variables and restart
+                the container to stop using direct LDAP.
+            </MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+                Setup opens again, so you can pair a broker or connect differently. Nobody can sign in until that's done. The
+                policy and the service account's password file stay where they are.
+            </MudText>
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+            }
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.LinkOff" OnClick="StopAsync"
+                       Disabled="@_busy">@(_busy ? "Stopping…" : "Stop using direct LDAP")</MudButton>
+        }
+    </MudPaper>
+}
+
+@code {
+    private BrokerStatus _status = BrokerStatus.Disconnected;
+    private bool _stopped;
+    private string? _error;
+    private string? _passwordProblem;
+    private bool _busy;
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        _status = Hub.Status;
+        _passwordProblem = DirectLdap.PasswordFile.Problem();
+        Hub.StatusChanged += OnStatusChanged;
+    }
+
+    private static string FlavorName(DirectoryFlavor flavor) => flavor switch
+    {
+        DirectoryFlavor.Samba => "Samba Active Directory",
+        DirectoryFlavor.OpenLdap => "OpenLDAP",
+        _ => "Active Directory",
+    };
+
+    private void OnStatusChanged() => _ = InvokeAsync(() =>
+    {
+        _status = Hub.Status;
+        StateHasChanged();
+    });
+
+    private async Task StopAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Stop using direct LDAP?",
+                "Nobody can sign in until SHIP is set up again from the setup page, with a new setup code from the container log.",
+                yesText: "Stop using it", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var (allowed, errorCode) = await Admin.AuthorizeChangeAsync(User, CancellationToken.None);
+            if (!allowed)
+            {
+                switch (errorCode)
+                {
+                    case BrokerErrorCodes.InvalidSession:
+                        ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                        return;
+                    case AdminErrorCodes.ReauthenticationRequired:
+                        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you",
+                                "For your security, this needs a recent sign-in. Sign in again and you'll come straight back here.",
+                                yesText: "Sign in again", cancelText: "Cancel") == true)
+                        {
+                            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+                        }
+
+                        return;
+                    default:
+                        _error = errorCode == AdminErrorCodes.NotAdmin
+                            ? "Your account can no longer change settings."
+                            : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";
+                        return;
+                }
+            }
+
+            DirectLdap.Stop(User.Identity?.Name ?? User.FindFirstValue(ShipClaims.UserPrincipalName) ?? "an admin");
+            _stopped = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => Hub.StatusChanged -= OnStatusChanged;
+}

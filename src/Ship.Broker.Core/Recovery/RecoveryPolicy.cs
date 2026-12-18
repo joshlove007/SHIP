@@ -58,22 +58,26 @@ public sealed class RecoveryPolicy : IValidatableObject
     [Display(Name = "Security questions", GroupName = DefaultProfileName, Order = 21)]
     public RecoveryMethodUse SecurityQuestions { get; set; } = RecoveryMethodUse.Off;
 
+    /// <summary>For accounts no profile matches: a code from an authenticator app. Default: off.</summary>
+    [Display(Name = "Code from an authenticator app", GroupName = DefaultProfileName, Order = 22)]
+    public RecoveryMethodUse Authenticator { get; set; } = RecoveryMethodUse.Off;
+
     /// <summary>For accounts no profile matches: optional methods needed on top of the required ones. Default: 0.</summary>
-    [Display(Name = "Optional methods needed", GroupName = DefaultProfileName, Order = 22)]
-    [Range(0, 2)]
+    [Display(Name = "Optional methods needed", GroupName = DefaultProfileName, Order = 23)]
+    [Range(0, 3)]
     public int MinimumOptionalMethods { get; set; }
 
     /// <summary>For accounts no profile matches: right answers needed out of the questions asked. Default: 2.</summary>
-    [Display(Name = "Right answers needed", GroupName = DefaultProfileName, Order = 23)]
+    [Display(Name = "Right answers needed", GroupName = DefaultProfileName, Order = 24)]
     [Range(1, 10)]
     public int CorrectAnswersRequired { get; set; } = 2;
 
     /// <summary>For accounts no profile matches: clears a lockout when the password is reset. Default: on.</summary>
-    [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = DefaultProfileName, Order = 24)]
+    [Display(Name = "Unlock the account on reset", Description = "Clears a lockout when the password is reset.", GroupName = DefaultProfileName, Order = 25)]
     public bool UnlockOnReset { get; set; } = true;
 
     /// <summary>For accounts no profile matches: emails the recovery address after a reset. Default: on.</summary>
-    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = DefaultProfileName, Order = 25)]
+    [Display(Name = "Email the user after a reset", Description = "So they notice a reset they didn't make.", GroupName = DefaultProfileName, Order = 26)]
     public bool NotifyOnReset { get; set; } = true;
 
     /// <summary>The profile for accounts no other profile matches. It never applies to protected accounts.</summary>
@@ -82,6 +86,7 @@ public sealed class RecoveryPolicy : IValidatableObject
         Name = DefaultProfileName,
         EmailCode = EmailCode,
         SecurityQuestions = SecurityQuestions,
+        Authenticator = Authenticator,
         MinimumOptionalMethods = MinimumOptionalMethods,
         CorrectAnswersRequired = CorrectAnswersRequired,
         UnlockOnReset = UnlockOnReset,
@@ -94,7 +99,7 @@ public sealed class RecoveryPolicy : IValidatableObject
     /// <summary>The rule between the default profile's settings: no more optional methods asked for than are turned on.</summary>
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (RecoveryProfile.OptionalMethodsProblem(EmailCode, SecurityQuestions, MinimumOptionalMethods) is { } problem)
+        if (RecoveryProfile.OptionalMethodsProblem(EmailCode, SecurityQuestions, Authenticator, MinimumOptionalMethods) is { } problem)
         {
             yield return problem;
         }

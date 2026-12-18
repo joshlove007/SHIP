@@ -50,16 +50,20 @@ public sealed class RecoveryProfile : IValidatableObject
     [Display(Name = "Security questions", GroupName = "How", Order = 11)]
     public RecoveryMethodUse SecurityQuestions { get; set; } = RecoveryMethodUse.Off;
 
+    /// <summary>A code from the authenticator app the user set up (or one of its recovery codes). Default: off.</summary>
+    [Display(Name = "Code from an authenticator app", Description = "Needs authenticator apps turned on (Authenticator app settings).", GroupName = "How", Order = 12)]
+    public RecoveryMethodUse Authenticator { get; set; } = RecoveryMethodUse.Off;
+
     /// <summary>
     /// How many optional methods are needed on top of the required ones. With no required method at least one is always
     /// needed. Default: 0.
     /// </summary>
-    [Display(Name = "Optional methods needed", GroupName = "How", Order = 12)]
-    [Range(0, 2)]
+    [Display(Name = "Optional methods needed", GroupName = "How", Order = 13)]
+    [Range(0, 3)]
     public int MinimumOptionalMethods { get; set; }
 
     /// <summary>How many of the questions asked must be answered right. Default: 2.</summary>
-    [Display(Name = "Right answers needed", Description = "Out of the questions asked during recovery (see Security questions).", GroupName = "How", Order = 13)]
+    [Display(Name = "Right answers needed", Description = "Out of the questions asked during recovery (see Security questions).", GroupName = "How", Order = 14)]
     [Range(1, 10)]
     public int CorrectAnswersRequired { get; set; } = 2;
 
@@ -76,9 +80,9 @@ public sealed class RecoveryProfile : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (EmailCode == RecoveryMethodUse.Off && SecurityQuestions == RecoveryMethodUse.Off)
+        if (EmailCode == RecoveryMethodUse.Off && SecurityQuestions == RecoveryMethodUse.Off && Authenticator == RecoveryMethodUse.Off)
         {
-            yield return new ValidationResult("Turn on at least one way to prove who you are.", [nameof(EmailCode), nameof(SecurityQuestions)]);
+            yield return new ValidationResult("Turn on at least one way to prove who you are.", [nameof(EmailCode), nameof(SecurityQuestions), nameof(Authenticator)]);
         }
 
         if (AllowProtectedAccounts && !IsExplicit)
@@ -86,7 +90,7 @@ public sealed class RecoveryProfile : IValidatableObject
             yield return new ValidationResult("Name the groups or OUs of the protected accounts this profile is for.", [nameof(AllowProtectedAccounts)]);
         }
 
-        if (OptionalMethodsProblem(EmailCode, SecurityQuestions, MinimumOptionalMethods) is { } problem)
+        if (OptionalMethodsProblem(EmailCode, SecurityQuestions, Authenticator, MinimumOptionalMethods) is { } problem)
         {
             yield return problem;
         }
@@ -94,11 +98,12 @@ public sealed class RecoveryProfile : IValidatableObject
 
     /// <summary>
     /// Why <paramref name="minimum"/> optional methods can never be met with these settings (more than are set to Optional),
-    /// or null. Both methods off is a different problem (or, for everyone no profile matches, a way of turning recovery off).
+    /// or null. Every method off is a different problem (or, for everyone no profile matches, a way of turning recovery off).
     /// </summary>
-    internal static ValidationResult? OptionalMethodsProblem(RecoveryMethodUse emailCode, RecoveryMethodUse securityQuestions, int minimum)
+    internal static ValidationResult? OptionalMethodsProblem(
+        RecoveryMethodUse emailCode, RecoveryMethodUse securityQuestions, RecoveryMethodUse authenticator, int minimum)
     {
-        RecoveryMethodUse[] uses = [emailCode, securityQuestions];
+        RecoveryMethodUse[] uses = [emailCode, securityQuestions, authenticator];
         var optional = uses.Count(use => use == RecoveryMethodUse.Optional);
         var required = uses.Count(use => use == RecoveryMethodUse.Required);
         if (required + optional == 0 || minimum <= optional)
@@ -118,12 +123,14 @@ public sealed class RecoveryProfile : IValidatableObject
     public bool AnswersSuffice(int correctAnswers, int asked) => correctAnswers > 0 && correctAnswers >= CorrectAnswersNeeded(asked);
 
     /// <summary>What the account has to do next, given what it has proven and which methods it can use at all.</summary>
-    public RecoveryStep Next(bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible)
+    public RecoveryStep Next(
+        bool emailProven, bool questionsProven, bool emailPossible, bool questionsPossible, bool authenticatorProven = false, bool authenticatorPossible = false)
     {
         var methods = new[]
         {
             (Step: RecoveryStep.Code, Use: EmailCode, Proven: emailProven, Possible: emailPossible),
             (Step: RecoveryStep.Questions, Use: SecurityQuestions, Proven: questionsProven, Possible: questionsPossible),
+            (Step: RecoveryStep.Authenticator, Use: Authenticator, Proven: authenticatorProven, Possible: authenticatorPossible),
         };
         var required = methods.Where(method => method.Use == RecoveryMethodUse.Required).ToList();
         var optional = methods.Where(method => method.Use == RecoveryMethodUse.Optional).ToList();

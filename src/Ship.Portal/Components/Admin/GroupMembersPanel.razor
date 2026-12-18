@@ -1,0 +1,194 @@
+@inherits AdminPageBase
+
+@* A group's direct members, a page at a time, with adding (through the picker) and removing. *@
+
+<div class="ship-panel-tools">
+    <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Placeholder="Filter members by name"
+                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter members by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+    @if (CanChange)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd" Disabled="_busy" OnClick="AddAsync">Add members</MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.PersonRemove" Disabled="@(_busy || _selected.Count == 0)"
+                   OnClick="RemoveAsync">@(_selected.Count > 0 ? $"Remove {_selected.Count}" : "Remove")</MudButton>
+    }
+</div>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+    </MudAlert>
+}
+
+<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
+          Breakpoint="Breakpoint.Sm" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="AdminMembersRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+    <HeaderContent>
+        <MudTh>Name</MudTh>
+        <MudTh>Type</MudTh>
+        <MudTh>Location</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Name">
+            @if (context.Id == Guid.Empty)
+            {
+                <span title="@context.DistinguishedName">@context.Name</span>
+            }
+            else
+            {
+                <ObjectName Item="context" Sub="@(context.Detail ?? context.SamAccountName)" />
+            }
+        </MudTd>
+        <MudTd DataLabel="Type">@AdminObjectUi.Label(context.Kind)</MudTd>
+        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Location</span></MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        @if (!_loading && _error is null && _list is not null)
+        {
+            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "This group has no direct members." : $"No members match \u201c{_query}\u201d.")</MudText>
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (_list is { } list && (list.Page > 0 || list.HasMore))
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">
+                    @(list.Page * list.PageSize + 1)–@(list.Page * list.PageSize + list.Items.Count)@(list.Total is { } total ? $" of {total}" : string.Empty)
+                </MudText>
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(list.Page == 0 || _loading)" OnClick="() => GoToAsync(list.Page - 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!list.HasMore || _loading)" OnClick="() => GoToAsync(list.Page + 1)" />
+            </MudStack>
+        }
+    </PagerContent>
+</MudTable>
+
+@if (_list?.Truncated == true)
+{
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+        @(string.IsNullOrWhiteSpace(_query)
+            ? "This group has more members than SHIP reads at once, so only the first ones are listed and there's no total. Type part of a name to search all of its members."
+            : "More members match than SHIP lists at once. Type more of the name to narrow it down.")
+    </MudText>
+}
+<MudText Typo="Typo.caption" Class="mud-text-secondary mt-2 d-block">
+    Accounts whose primary group is this group (as with Domain Users) aren't listed, just as in Active Directory Users and Computers.
+</MudText>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid GroupId { get; set; }
+
+    [Parameter]
+    public string GroupName { get; set; } = "the group";
+
+    [Parameter]
+    public bool IsProtected { get; set; }
+
+    [Parameter]
+    public bool CanChange { get; set; }
+
+    /// <summary>Raised after members were added or removed, so the page can refresh counts.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private AdminObjectList? _list;
+    private HashSet<AdminObjectSummary> _selected = [];
+    private string? _query;
+    private string? _error;
+    private bool _loading;
+    private bool _busy;
+    private Guid _loaded;
+    private int _version;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loaded != GroupId)
+        {
+            _loaded = GroupId;
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private Task LoadAsync() => GoToAsync(0);
+
+    private async Task GoToAsync(int page)
+    {
+        var version = ++_version;
+        _loading = true;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetMembersAsync(user, GroupId, _query?.Trim(), page, CancellationToken.None);
+        if (version != _version)
+        {
+            return;
+        }
+
+        _loading = false;
+        if (result.Value is { } value)
+        {
+            _list = value;
+            _selected = [];
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private Task OnQueryChanged(string? value)
+    {
+        _query = value;
+        return LoadAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        var current = _list?.Items.Select(item => item.Id).ToHashSet() ?? [];
+        var picked = await PickAsync($"Add members to {GroupName}", "Add", [AdminObjectFilter.Member, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer, AdminObjectFilter.Contact],
+            multiple: true, exclude: current.Append(GroupId).ToHashSet());
+        if (picked.Count == 0 || !await EnsureRecentSignInAsync(IsProtected || picked.Any(item => item.IsProtected)))
+        {
+            return;
+        }
+
+        await ChangeAsync(picked, add: true, picked.Count == 1 ? $"{picked[0].Name} was added to {GroupName}." : $"{picked.Count} members were added to {GroupName}.");
+    }
+
+    private async Task RemoveAsync()
+    {
+        var removing = _selected.Where(item => item.Id != Guid.Empty).ToList();
+        if (removing.Count == 0)
+        {
+            return;
+        }
+
+        var names = removing.Count == 1 ? removing[0].Name : $"{removing.Count} members";
+        if (await Dialogs.ShowMessageBoxAsync("Remove from group?", $"{names} will be removed from {GroupName}. Their accounts aren't changed otherwise.", yesText: "Remove", cancelText: "Cancel") != true ||
+            !await EnsureRecentSignInAsync(IsProtected || removing.Any(item => item.IsProtected)))
+        {
+            return;
+        }
+
+        await ChangeAsync(removing, add: false, $"{names} {(removing.Count == 1 ? "was" : "were")} removed from {GroupName}.");
+    }
+
+    private async Task ChangeAsync(List<AdminObjectSummary> members, bool add, string success)
+    {
+        _busy = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.ChangeMembershipAsync(user, [GroupId], members.Select(member => member.Id), add, CancellationToken.None);
+            if (ReportMembership(user, result, success))
+            {
+                await GoToAsync(_list?.Page ?? 0);
+                await OnChanged.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

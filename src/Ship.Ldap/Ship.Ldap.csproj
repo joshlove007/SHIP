@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Ship.Ldap</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Novell.Directory.Ldap.NETStandard" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ship.Broker.Core\Ship.Broker.Core.csproj" />
+    <ProjectReference Include="..\Ship.Channel\Ship.Channel.csproj" />
+    <ProjectReference Include="..\Ship.Core\Ship.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ship.Tests" />
+    <InternalsVisibleTo Include="Ship.Portal" />
+  </ItemGroup>
+
+</Project>

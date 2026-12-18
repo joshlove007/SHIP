@@ -1,4 +1,12 @@
 using System.Net;
+using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
+using Ship.Channel;
+using Ship.Portal.Auth;
+using Ship.Portal.Broker;
+using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -6,6 +14,8 @@ namespace Ship.Tests;
 
 public class AdminPortalTests
 {
+    private const string AdminSession = "portal-session-0123456789";
+
     private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
 
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
@@ -41,11 +51,14 @@ public class AdminPortalTests
         using var response = await browser.GetAsync(new Uri("/admin/users?q=ann", UriKind.Relative), ct);
         var page = await response.Content.ReadAsStringAsync(ct);
         var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+        using var objectPage = await browser.GetAsync(new Uri($"/admin/objects/{FakeDirectory.StaffGroupId:D}", UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, objectPage.StatusCode);
         Assert.Contains(message, page, StringComparison.Ordinal);
         Assert.DoesNotContain("Ann Example", page, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.AdminCalls);
+        Assert.Empty(portal.Directory.RequestedAttributes);
         Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);
     }
 
@@ -69,6 +82,135 @@ public class AdminPortalTests
         Assert.Contains("ann.example@example.test", details, StringComparison.Ordinal);
         Assert.Contains("Reset password", details, StringComparison.Ordinal);
         Assert.All(portal.Directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Admins_get_group_and_computer_lists_and_object_pages_with_the_directory_tree()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var groups = await GetAsync("/admin/groups?q=all");
+        var computers = await GetAsync("/admin/computers");
+        var group = await GetAsync($"/admin/objects/{FakeDirectory.StaffGroupId:D}");
+        var ou = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}");
+        var workstation = await GetAsync($"/admin/objects/{FakeDirectory.WorkstationId:D}");
+        var dc = await GetAsync($"/admin/objects/{FakeDirectory.DomainControllerId:D}");
+        var browse = await GetAsync("/admin/browse");
+
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.AllStaffListId:D}\"", groups, StringComparison.Ordinal);
+        Assert.Contains("Universal distribution group", groups, StringComparison.Ordinal);
+        Assert.DoesNotContain("SHIP Admins", groups, StringComparison.Ordinal);
+        Assert.Contains("ws-ann.example.test", computers, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Directory tree\"", group, StringComparison.Ordinal);
+        Assert.Contains("Global security group", group, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.JoshAsTarget.Summary.Id:D}\"", group, StringComparison.Ordinal);
+        Assert.Contains("All attributes", group, StringComparison.Ordinal);
+        Assert.Contains("Protected from deletion", ou, StringComparison.Ordinal);
+        Assert.Contains("Windows 11 Pro", workstation, StringComparison.Ordinal);
+        Assert.Contains("Disable", workstation, StringComparison.Ordinal);
+        Assert.Contains("critical to the domain", dc, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Disable<", dc, StringComparison.Ordinal);
+        Assert.Contains("Everything at the top of the domain", browse, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Where_groups_computers_and_OUs_are_not_offered_the_console_manages_users_only()
+    {
+        // As in direct LDAP mode, which can't act as the admin.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.ObjectsAvailable = false;
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+        var ann = FakeDirectory.Ann.Summary.Id.ToString("D");
+
+        var users = await GetAsync("/admin/users");
+        var groupsTab = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{ann}?tab=groups"));
+        var attributesTab = await GetAsync($"/admin/users/{ann}?tab=attributes");
+        var groups = WebUtility.HtmlDecode(await GetAsync("/admin/groups"));
+
+        Assert.Contains($"href=\"/admin/users/{ann}\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/groups\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Browse the directory", users, StringComparison.Ordinal);
+        Assert.Contains("the groups are shown only", groupsTab, StringComparison.Ordinal);
+        Assert.DoesNotContain("All attributes", attributesTab, StringComparison.Ordinal);
+        Assert.Contains("ann.example@example.test", attributesTab, StringComparison.Ordinal);
+        Assert.Contains("need the SHIP broker on a domain controller", groups, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.ObjectSearches);
+        Assert.Empty(portal.Directory.RequestedAttributes);
+    }
+
+    [Fact]
+    public async Task A_users_page_shows_their_authenticator_app_and_offers_to_reset_it()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "true", ["Authenticator:Storage"] = "DirectoryAttribute" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        portal.Directory.AuthenticatorValues[FakeDirectory.Ann.Summary.Sid] = "JBSWY3DPEHPK3PXP";
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var ann = await browser.GetStringAsync(new Uri($"/admin/users/{FakeDirectory.Ann.Summary.Id:D}", UriKind.Relative), ct);
+        var bob = await browser.GetStringAsync(new Uri($"/admin/users/{FakeDirectory.LockedBob.Summary.Id:D}", UriKind.Relative), ct);
+
+        Assert.Contains("Authenticator set", ann, StringComparison.Ordinal);
+        Assert.Contains("Reset authenticator app", ann, StringComparison.Ordinal);
+        Assert.DoesNotContain("JBSWY3DPEHPK3PXP", ann, StringComparison.Ordinal);
+        Assert.Contains("No authenticator", bob, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reset authenticator app", bob, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_authenticator_the_broker_lost_shows_on_the_users_page_and_a_reset_lets_them_sign_in_again()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Authenticator:Enabled"] = "true" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy, brokerServices: services =>
+        {
+            services.AddSingleton<IAuthenticatorStore>(new FakeAuthenticatorFiles());
+            services.AddSingleton<IAuthenticatorKey>(new FixedAuthenticatorKey(5));
+        });
+        var ann = FakeDirectory.Ann.Summary;
+        portal.Directory.Replace(new DirectoryAccount(ann.Sid, ann.SamAccountName, ann.UserPrincipalName, ann.DisplayName, "CN=Ann Example,CN=Users,DC=example,DC=test", true));
+        // The portal saw Ann's authenticator; the broker has nothing for her (its data folder was rebuilt).
+        var enrolled = portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>();
+        enrolled.Enrolled(ann.Sid, ann.SamAccountName, ann.UserPrincipalName);
+        var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
+        var admin = portal.Factory.Services.GetRequiredService<AdminClient>();
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var page = new Uri($"/admin/users/{ann.Id:D}", UriKind.Relative);
+
+        var refused = await broker.SignInWithPasswordAsync("ann.example", FakeDirectory.Password, AdminSession, ct);
+        var lost = WebUtility.HtmlDecode(await browser.GetStringAsync(page, ct));
+        var josh = (await broker.SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, AdminSession, ct)).Value!;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, josh.Ticket), new Claim(ShipClaims.PortalSession, AdminSession)], "test"));
+        var reset = await admin.ResetAuthenticatorAsync(principal, ann.Id, ct);
+        var signedIn = await broker.SignInWithPasswordAsync("ann.example", FakeDirectory.Password, AdminSession, ct);
+        var after = WebUtility.HtmlDecode(await browser.GetStringAsync(page, ct));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, refused.ErrorCode);
+        Assert.Contains("Authenticator lost: this person can't sign in until you reset it", lost, StringComparison.Ordinal);
+        Assert.Contains("Reset authenticator app", lost, StringComparison.Ordinal);
+        Assert.NotNull(reset.Value);
+        Assert.False(enrolled.Contains(ann.Sid));
+        Assert.NotEmpty(signedIn.Value!.Ticket);
+        Assert.DoesNotContain("Authenticator lost", after, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reset authenticator app", after, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Users_opened_as_objects_land_on_their_own_page()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ann = FakeDirectory.Ann.Summary.Id;
+
+        using var response = await browser.GetAsync(new Uri($"/admin/objects/{ann:D}?tab=attributes", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal($"http://localhost/admin/users/{ann:D}?tab=attributes", response.Headers.Location?.ToString());
     }
 
     [Fact]

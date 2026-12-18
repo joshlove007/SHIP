@@ -19,28 +19,31 @@ internal sealed partial class SetupCodeService
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private readonly BrokerTrustStore _trustStore;
+    private readonly DirectLdap.LdapModeStore? _ldap;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SetupCodeService> _logger;
     private byte[] _codeHash;
     private long _generation;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, FailureCount> _failures = new(StringComparer.Ordinal);
+    private bool _shownInWebsite;
 
-    public SetupCodeService(BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger)
+    public SetupCodeService(BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger, DirectLdap.LdapModeStore? ldap = null)
     {
         _trustStore = trustStore;
+        _ldap = ldap;
         _timeProvider = timeProvider;
         _logger = logger;
         var code = NewCode();
         _codeHash = Hash(code);
-        if (trustStore.Current is null)
+        if (IsSetupOpen)
         {
             LogSetupCode(logger, code);
         }
     }
 
     /// <summary>
-    /// After an admin unpaired the broker: a fresh setup code (also written to the log), so setup can be opened again. The
+    /// After an admin unpaired the broker (or turned direct LDAP off): a fresh setup code (also written to the log), so setup can be opened again. The
     /// admin who unpaired is shown it, since they just proved to the broker they may change settings.
     /// </summary>
     public string Reopen()
@@ -52,16 +55,49 @@ internal sealed partial class SetupCodeService
             // Pages unlocked with the old code (before the broker was paired) don't stay unlocked.
             _generation++;
             _failures.Clear();
+            _shownInWebsite = true;
         }
 
         LogSetupCode(_logger, code);
         return code;
     }
 
+    /// <summary>A fresh setup code that is only written to the log (direct LDAP was turned off).</summary>
+    public void ReopenInLogOnly()
+    {
+        var code = NewCode();
+        lock (_gate)
+        {
+            _codeHash = Hash(code);
+            // As with Reopen: pages unlocked with an older code (before direct LDAP was turned on) don't stay unlocked.
+            _generation++;
+            _failures.Clear();
+            _shownInWebsite = false;
+        }
+
+        LogSetupCode(_logger, code);
+    }
+
+    /// <summary>
+    /// The current code was shown on the website (to an admin who unpaired the broker), not only written to the log. Such a
+    /// code can pair a broker but not turn on direct LDAP: that would let a website admin choose where the service
+    /// account's password is sent.
+    /// </summary>
+    public bool CodeShownInWebsite
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _shownInWebsite;
+            }
+        }
+    }
+
     private static string NewCode() => string.Join('-', Enumerable.Range(0, 3).Select(_ => RandomNumberGenerator.GetString(Alphabet, 4)));
 
-    /// <summary>True until a broker has been enrolled.</summary>
-    public bool IsSetupOpen => _trustStore.Current is null;
+    /// <summary>True until a broker has been enrolled or direct LDAP mode configured.</summary>
+    public bool IsSetupOpen => _trustStore.Current is null && _ldap?.IsConfigured != true;
 
     /// <summary>True while <paramref name="client"/> has used up its wrong attempts for the current window.</summary>
     public bool IsThrottled(string client)
@@ -110,6 +146,24 @@ internal sealed partial class SetupCodeService
         lock (_gate)
         {
             return generation == _generation && IsSetupOpen;
+        }
+    }
+
+    /// <summary>Why something setup allows can't be done with a page unlocked by <paramref name="generation"/>, or null when it can.</summary>
+    public string? LockedReason(long? generation) =>
+        !IsSetupOpen ? "Setup is closed."
+        : !IsUnlocked(generation) ? "The setup code has changed since this page was unlocked. Reload the page and enter the new code from the container log."
+        : null;
+
+    /// <summary>The current code's generation, as <see cref="Unlock"/> returns it for the right code. For tests.</summary>
+    internal long CurrentGeneration
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _generation;
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
@@ -12,6 +13,8 @@ namespace Ship.Broker.Core.Profile;
 /// <code>
 /// "Profile": {
 ///   "EditableAttributes": [ "otherMailbox", "mobile" ],
+///   "VerifyRecoveryEmail": "Required",
+///   "NotifyPreviousRecoveryEmail": true,
 ///   "PhotoEnabled": true,
 ///   "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
 /// }
@@ -30,6 +33,17 @@ public sealed class ProfilePolicy
     [SettingEditor(SettingEditor.LdapAttribute)]
     [MaxLength(50)]
     public IReadOnlyList<string> EditableAttributes { get; set; } = [ProfileAttributes.RecoveryEmail, ProfileAttributes.Mobile];
+
+    /// <summary>
+    /// Whether a new recovery email (<c>otherMailbox</c>) is saved only after a code emailed to it comes back. Needs mail.
+    /// Removing the address never needs a code. Default: <c>Off</c>.
+    /// </summary>
+    [Display(Name = "Confirm a new recovery email", Description = "Emails a code to the new address and saves it only once the code is entered in My profile. Needs mail, set up under Mail.", Order = 12)]
+    public VerificationMode VerifyRecoveryEmail { get; set; } = VerificationMode.Off;
+
+    /// <summary>Emails the previous recovery address when a user changes or removes it in My profile. Needs mail. Default: on.</summary>
+    [Display(Name = "Tell the old recovery email about a change", Description = "So the owner notices if someone else changed it. Needs mail.", Order = 14)]
+    public bool NotifyPreviousRecoveryEmail { get; set; } = true;
 
     /// <summary>Lets users set and remove their own photo (jpegPhoto and thumbnailPhoto). Default: on.</summary>
     [Display(Name = "Let users change their photo", Description = "Sets jpegPhoto, plus a 96 by 96 thumbnailPhoto.", Order = 20)]

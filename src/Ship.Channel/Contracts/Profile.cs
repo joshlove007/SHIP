@@ -33,6 +33,9 @@ public static class ProfileErrorCodes
 
     /// <summary>Part of an update was written before the rest failed; reload the profile to see what changed.</summary>
     public const string PartlySaved = "profile_partly_saved";
+
+    /// <summary>A new recovery email has to be confirmed with a code (<see cref="ContactVerificationOperations.SendProfileCode"/>) instead.</summary>
+    public const string VerificationRequired = "profile_verification_required";
 }
 
 /// <summary>LDAP names of the attributes this feature writes.</summary>
@@ -63,7 +66,8 @@ public static class ProfilePhotoLimits
 }
 
 /// <summary>The attributes (from <see cref="ProfileAttributes"/>) the signed-in user may edit, and whether they may change their photo.</summary>
-public sealed record ProfileEditingOptions(IReadOnlyList<string> EditableAttributes, bool PhotoEnabled);
+/// <param name="VerifiesRecoveryEmail">A new recovery email is saved only after a code sent to it comes back.</param>
+public sealed record ProfileEditingOptions(IReadOnlyList<string> EditableAttributes, bool PhotoEnabled, bool VerifiesRecoveryEmail = false);
 
 /// <summary>
 /// Payload of <see cref="ProfileOperations.Update"/>: new values by attribute name. An empty or null value clears the

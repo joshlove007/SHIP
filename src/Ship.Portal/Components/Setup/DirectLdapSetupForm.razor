@@ -1,0 +1,178 @@
+@* Setup's other way in: SHIP talks to the directory itself over LDAP with a service account. Says plainly what that
+   costs, takes the connection settings (never the password, which only comes from a file), tests them and turns it on. *@
+@using Ship.Ldap
+@using Ship.Portal.DirectLdap
+@inject DirectLdapSetupService DirectLdap
+
+<MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+    <b>With direct LDAP, this container holds a directory password.</b> Anyone who takes over the container or reads its
+    secrets can do whatever the service account can. Everything runs with that account's rights instead of each person's
+    own, so give it only what SHIP needs (delegated rights on the OUs you use), never Domain Admins. A broker on a domain
+    controller avoids all of this.
+    <a href="@DocsUrl" target="_blank" rel="noopener">What direct LDAP can and can't do</a>
+</MudAlert>
+
+@if (_refusal is { } refusal)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@refusal</MudAlert>
+}
+
+<MudPaper Class="pa-6" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">3. Connect to your directory</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+        SHIP only connects with LDAPS or StartTLS and checks the server's certificate.
+    </MudText>
+
+    <form @onsubmit="UseAsync" @onsubmit:preventDefault="true" aria-label="Direct LDAP connection">
+        <MudStack Spacing="3">
+            <MudSelect T="DirectoryFlavor" @bind-Value="_flavor" Label="Directory" Variant="Variant.Outlined">
+                <MudSelectItem Value="DirectoryFlavor.ActiveDirectory">Active Directory</MudSelectItem>
+                <MudSelectItem Value="DirectoryFlavor.Samba">Samba Active Directory</MudSelectItem>
+                <MudSelectItem Value="DirectoryFlavor.OpenLdap">OpenLDAP</MudSelectItem>
+            </MudSelect>
+            <MudTextField @bind-Value="_server" Label="Server" Variant="Variant.Outlined" Required="true" Immediate="true"
+                          HelperText="Its name as the certificate shows it, for example dc1.example.com" autocomplete="off" spellcheck="false" />
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="7">
+                    <MudSelect T="LdapSecurity" @bind-Value="_security" Label="Encryption" Variant="Variant.Outlined">
+                        <MudSelectItem Value="LdapSecurity.Ldaps">LDAPS (usually port 636)</MudSelectItem>
+                        <MudSelectItem Value="LdapSecurity.StartTls">StartTLS (usually port 389)</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="5">
+                    <MudNumericField T="int?" @bind-Value="_port" Label="Port" Variant="Variant.Outlined" Min="1" Max="65535"
+                                     HelperText="Leave empty for the usual one" HideSpinButtons="true" />
+                </MudItem>
+            </MudGrid>
+            <MudTextField @bind-Value="_baseDn" Label="Base DN" Variant="Variant.Outlined" Required="true" Immediate="true"
+                          HelperText="Where your users and groups are, for example DC=example,DC=com" spellcheck="false" />
+            <MudTextField @bind-Value="_bindDn" Label="Service account DN" Variant="Variant.Outlined" Required="true" Immediate="true"
+                          HelperText="For example CN=svc-ship,OU=Service Accounts,DC=example,DC=com" spellcheck="false" />
+            <MudTextField @bind-Value="_caFile" Label="CA certificate file (optional)" Variant="Variant.Outlined" Immediate="true"
+                          HelperText="A PEM file in the container, for a private CA, for example /config/ldap-ca.pem" spellcheck="false" />
+            @if (_flavor == DirectoryFlavor.OpenLdap)
+            {
+                <MudTextField @bind-Value="_passwordPolicyDn" Label="Password policy entry (optional)" Variant="Variant.Outlined" Immediate="true"
+                              HelperText="ppolicy's default policy, for example cn=default,ou=policies,dc=example,dc=com" spellcheck="false" />
+            }
+            <MudTextField @bind-Value="_adminGroup" Label="Admin group (optional)" Variant="Variant.Outlined" Immediate="true"
+                          HelperText="Its members can use the admin console and Settings. You can also set it later in policy.json." spellcheck="false" />
+
+            <div class="ship-setup-password" role="status">
+                <MudText Typo="Typo.subtitle2" HtmlTag="h3">Service account password</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    SHIP reads it from <code>@DirectLdap.PasswordFile.Path</code>, never from a form or a setting. Mount it as a
+                    Docker secret, or name another file in <code>@BindPasswordFile.EnvironmentVariable</code>.
+                </MudText>
+                @if (_passwordProblem is { } problem)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Error" Class="mt-1">@problem</MudText>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Success" Class="mt-1">The file is there.</MudText>
+                }
+            </div>
+
+            @if (_result is { Succeeded: false, Problem: { } failure })
+            {
+                <MudAlert Severity="Severity.Error" Dense="true">@failure</MudAlert>
+            }
+            else if (_result is { Succeeded: true } && !_used)
+            {
+                <MudAlert Severity="Severity.Success" Dense="true">The connection works.</MudAlert>
+            }
+
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2">
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="TestAsync" Disabled="@(_busy || _refusal is not null)">
+                    @(_busy && _testing ? "Testing…" : "Test connection")
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _refusal is not null)">
+                    @(_busy && !_testing ? "Connecting…" : "Use direct LDAP")
+                </MudButton>
+            </MudStack>
+        </MudStack>
+    </form>
+</MudPaper>
+
+@code {
+    public const string DocsUrl = "https://github.com/joshlove007/SHIP/blob/main/docs/ldap.md";
+
+    /// <summary>The browser's address, for the log.</summary>
+    [Parameter, EditorRequired]
+    public string Client { get; set; } = "unknown";
+
+    /// <summary>Which setup code unlocked the page; testing and saving are refused once a newer code exists.</summary>
+    [Parameter, EditorRequired]
+    public long? UnlockedWith { get; set; }
+
+    /// <summary>Called once direct LDAP is in use.</summary>
+    [Parameter]
+    public EventCallback OnConnected { get; set; }
+
+    private DirectoryFlavor _flavor = DirectoryFlavor.ActiveDirectory;
+    private LdapSecurity _security = LdapSecurity.Ldaps;
+    private string? _server;
+    private int? _port;
+    private string? _baseDn;
+    private string? _bindDn;
+    private string? _caFile;
+    private string? _passwordPolicyDn;
+    private string? _adminGroup;
+    private string? _passwordProblem;
+    private string? _refusal;
+    private LdapConnectionTestResult? _result;
+    private bool _busy;
+    private bool _testing;
+    private bool _used;
+
+    protected override void OnInitialized()
+    {
+        _passwordProblem = DirectLdap.PasswordFile.Problem();
+        _refusal = DirectLdap.Refusal;
+    }
+
+    private LdapConnectionSettings Settings() => new()
+    {
+        Flavor = _flavor,
+        Server = _server?.Trim() ?? string.Empty,
+        Port = _port ?? 0,
+        Security = _security,
+        BaseDn = _baseDn?.Trim() ?? string.Empty,
+        BindDn = _bindDn?.Trim() ?? string.Empty,
+        CaCertificateFile = string.IsNullOrWhiteSpace(_caFile) ? null : _caFile.Trim(),
+        PasswordPolicyDn = _flavor == DirectoryFlavor.OpenLdap && !string.IsNullOrWhiteSpace(_passwordPolicyDn) ? _passwordPolicyDn.Trim() : null,
+    };
+
+    private Task TestAsync() => RunAsync(testing: true);
+
+    private Task UseAsync() => RunAsync(testing: false);
+
+    private async Task RunAsync(bool testing)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _testing = testing;
+        _result = null;
+        try
+        {
+            _passwordProblem = DirectLdap.PasswordFile.Problem();
+            _result = testing
+                ? await DirectLdap.TestAsync(Settings(), _adminGroup, UnlockedWith, CancellationToken.None)
+                : await DirectLdap.UseAsync(Settings(), _adminGroup, Client, UnlockedWith, CancellationToken.None);
+            if (!testing && _result.Succeeded)
+            {
+                _used = true;
+                await OnConnected.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

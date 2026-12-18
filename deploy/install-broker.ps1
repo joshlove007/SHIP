@@ -47,6 +47,11 @@ Removes the broker instead of installing it.
 .PARAMETER RemoveData
 With -Uninstall, also deletes "C:\ProgramData\SHIP Broker" (pairing, policy.json and the stored mail password).
 
+.PARAMETER Unattended
+Ends PowerShell with exit code 1 when something fails, even when this runs as a script block. The setup page's "Install it
+for me" adds it, because it runs this over WinRM and can only tell a failure by the exit code. Leave it out when you paste
+the command into a console: exit would close the window.
+
 .EXAMPLE
 .\install-broker.ps1 -Token SHIP1.eyJ1cmwiOi... -Version 1.2.3 -Sha256 0123...cdef
 
@@ -84,11 +89,14 @@ param(
     [switch] $Uninstall,
 
     [Parameter(ParameterSetName = 'Uninstall')]
-    [switch] $RemoveData
+    [switch] $RemoveData,
+
+    [switch] $Unattended
 )
 
 # This usually runs as a script block pasted into a console, where exit would close the window. So failures throw, the
-# message says what happened and what to do next, and only a script run from a file reports them with an exit code.
+# message says what happened and what to do next, and only a script run from a file (or with -Unattended) reports them
+# with an exit code.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $dryRun = [bool]$WhatIfPreference
@@ -902,5 +910,5 @@ try {
 catch {
     Write-Host ''
     Write-Host $_.Exception.Message -ForegroundColor Red
-    if ($runAsFile) { exit 1 }
+    if ($runAsFile -or $Unattended) { exit 1 }
 }

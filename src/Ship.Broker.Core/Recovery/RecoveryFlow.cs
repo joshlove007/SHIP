@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -6,12 +7,14 @@ namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
 /// The step after a proof succeeded: a reset token when the account's profile is satisfied, otherwise the next method to
-/// use (its questions, or the emailed code). Only reached after the caller proved something, so it may say what's next.
+/// use (its questions, the emailed code, or the authenticator app). Only reached after the caller proved something, so it
+/// may say what's next.
 /// </summary>
-public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenService tokens, SecurityQuestions questions, IBrokerMailer mailer, ILogger<RecoveryFlow> logger)
+public sealed partial class RecoveryFlow(
+    RecoveryProgress progress, ResetTokenService tokens, SecurityQuestions questions, Authenticators authenticators, IBrokerMailer mailer, ILogger<RecoveryFlow> logger)
 {
     public const string MethodUnavailableMessage =
-        "Your account needs another way of proving it's you that isn't set up yet (security questions or a recovery email). Contact your administrator to reset your password.";
+        "Your account needs another way of proving it's you that isn't set up yet (security questions, a recovery email or an authenticator app). Contact your administrator to reset your password.";
 
     /// <summary>Whether this account can get an emailed code under <paramref name="profile"/>.</summary>
     public bool CanUseEmail(RecoveryAccount candidate, RecoveryProfile profile)
@@ -48,6 +51,60 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
         }
     }
 
+    /// <summary>
+    /// The account's authenticator when <paramref name="profile"/> takes one and it can be used; otherwise null. A store or
+    /// key that can't be read counts as none, so the failure looks like any other account. One in an attribute the account
+    /// could have written itself counts as none too (<see cref="Authenticators.UserCanChangeItAsync"/>), in either format:
+    /// anyone with the password could have put a PWM value there, and while SHIP's own format can't be forged without the
+    /// broker's key, an older value of it (with recovery codes not yet marked used, or an authenticator since replaced) can
+    /// be written back. The check is a logon as the user, which fails for a locked-out account: then it counts as none.
+    /// </summary>
+    public async Task<AuthenticatorRecord?> AuthenticatorAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(profile);
+        // Only reached for a profile that uses authenticator apps, and recovery refuses every request while their section
+        // can't be used (RecoveryCoordinator.RefuseIfUnavailable); should it break in between, it counts as none set up.
+        if (profile.Authenticator == RecoveryMethodUse.Off || authenticators.PolicyOrNull is not { Enabled: true })
+        {
+            return null;
+        }
+
+        AuthenticatorRecord? record = null;
+        try
+        {
+            record = (await authenticators.ReadAsync(candidate.Account, cancellationToken)).Record;
+            if (record is not null && await authenticators.UserCanChangeItAsync(candidate.Account, "it isn't used for password recovery", cancellationToken))
+            {
+                record.Wipe();
+                return null;
+            }
+
+            return record;
+        }
+#pragma warning disable CA1031 // Any store failure gets the same treatment as an account without an authenticator.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            record?.Wipe();
+            LogAuthenticatorUnreadable(logger, ex, candidate.Account.SamAccountName);
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            record?.Wipe();
+            throw;
+        }
+    }
+
+    /// <summary>Whether the account can use its authenticator under <paramref name="profile"/> (<see cref="AuthenticatorAsync"/>), without keeping the secret.</summary>
+    public async Task<bool> HasAuthenticatorAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        var record = await AuthenticatorAsync(candidate, profile, cancellationToken);
+        record?.Wipe();
+        return record is not null;
+    }
+
     public async Task<BrokerResponse> ContinueAsync(
         BrokerRequest request, RecoveryAccount candidate, RecoveryProfile profile, RecoveryProgress.State state, string portalSessionId, CancellationToken cancellationToken)
     {
@@ -59,17 +116,18 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
         var canUseEmail = CanUseEmail(candidate, profile);
         // Answers only count when enough of them were right for this profile (it may have changed since they were checked).
         var questionsProven = state.Questions && profile.AnswersSuffice(state.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
-        var next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: true);
+        var canUseAuthenticator = !state.Authenticator && await HasAuthenticatorAsync(candidate, profile, cancellationToken);
+        var next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: true, state.Authenticator, canUseAuthenticator);
         (IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)? asked = null;
         if (next == RecoveryStep.Questions && (asked = await QuestionsAsync(candidate, profile, cancellationToken)) is null)
         {
-            next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: false);
+            next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: false, state.Authenticator, canUseAuthenticator);
         }
 
         switch (next)
         {
             case RecoveryStep.Done:
-                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0);
+                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0, state.Authenticator);
                 progress.Record(portalSessionId, account.Sid, keepUntil: expiresAt);
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
             case RecoveryStep.Questions:
@@ -77,6 +135,8 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
                     null, state.ExpiresAt, account.SamAccountName, account.DisplayName, [.. asked!.Value.Asked.Select(response => new RecoveryQuestion(response.Question))]));
             case RecoveryStep.Code:
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(null, state.ExpiresAt, account.SamAccountName, account.DisplayName, CodeNeeded: true));
+            case RecoveryStep.Authenticator:
+                return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(null, state.ExpiresAt, account.SamAccountName, account.DisplayName, AuthenticatorNeeded: true));
             default:
                 return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.MethodUnavailable, MethodUnavailableMessage);
         }
@@ -84,4 +144,7 @@ public sealed partial class RecoveryFlow(RecoveryProgress progress, ResetTokenSe
 
     [LoggerMessage(EventId = 6116, Level = LogLevel.Error, Message = "Reading or using the security answers of {Account} for recovery failed (the store or the answer key), so they were treated as not set up.")]
     private static partial void LogAnswersUnreadable(ILogger logger, Exception exception, string account);
+
+    [LoggerMessage(EventId = 1219, Level = LogLevel.Error, Message = "Reading the authenticator of {Account} for recovery failed, so it was treated as not set up.")]
+    private static partial void LogAuthenticatorUnreadable(ILogger logger, Exception exception, string account);
 }
