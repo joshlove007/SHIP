@@ -1,11 +1,6 @@
 using Microsoft.Extensions.Logging.EventLog;
-using Microsoft.Extensions.Options;
 using Ship.Broker;
 using Ship.Broker.Core;
-using Ship.Broker.Core.Admin;
-using Ship.Broker.Core.Profile;
-using Ship.Broker.Core.Recovery;
-using Ship.Broker.Core.Registration;
 using Ship.Channel;
 
 switch (args)
@@ -32,18 +27,12 @@ builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker
 builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = EventLogSource.Name);
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
+// Broker policy (registration OU, admin group, mail, ...) lives in the locked-down settings folder, next to broker.json.
+var policy = PolicyFile.Load();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
-builder.Services.AddSingleton<ActiveDirectory>();
-builder.Services.AddSingleton<IAccountDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-builder.Services.AddSingleton<IRegistrationDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-builder.Services.AddSingleton<IProfileDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-builder.Services.AddSingleton<IAdminDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-// Broker policy (registration OU, admin group, ...) lives in the locked-down settings folder, next to broker.json.
-var policy = PolicyFile.Load();
-builder.Services.AddSingleton<IRecoveryDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-builder.Services.AddBrokerPolicy<MailPolicy>(policy, MailPolicy.SectionName);
-builder.Services.AddSingleton<IBrokerMailer>(services => new SmtpBrokerMailer(services.GetRequiredService<IOptions<MailPolicy>>()));
+builder.Services.AddActiveDirectory();
+builder.Services.AddSmtpMail(policy);
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
