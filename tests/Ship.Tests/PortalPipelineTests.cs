@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Ship.Tests.Hosting;
 
 public class PortalPipelineTests
@@ -30,14 +32,30 @@ public class PortalPipelineTests
         Assert.False(response.Headers.Contains("X-Frame-Options"));
     }
 
-    [Fact]
-    public async Task The_broker_channel_is_not_reachable_on_the_website_port()
+    [Theory]
+    [InlineData("/broker/channel")]
+    [InlineData("/broker/channel/")]
+    [InlineData("/BROKER/Channel")]
+    public async Task The_broker_channel_is_not_reachable_on_the_website_port(string path)
     {
         using var factory = new PortalFactory();
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync(new Uri("/broker/channel", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public void The_setup_code_is_logged_at_startup_before_anyone_opens_setup()
+    {
+        using var factory = new PortalFactory();
+        var logs = new Microsoft.Extensions.Logging.Testing.FakeLogCollector();
+        using var configured = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(new Microsoft.Extensions.Logging.Testing.FakeLoggerProvider(logs))));
+
+        _ = configured.Services;
+
+        Assert.Contains(logs.GetSnapshot(), record => record.Message.Contains("setup code", StringComparison.Ordinal));
     }
 }

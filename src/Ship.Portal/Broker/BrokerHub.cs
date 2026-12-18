@@ -154,12 +154,15 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
             payload is null ? null : JsonSerializer.SerializeToElement(payload, ChannelProtocol.JsonOptions));
 
         var pending = session.Register(request.Id);
+        // One deadline covers both the send (which can stall if the broker stops reading) and the wait for the answer.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(lifetime);
         try
         {
-            await session.Connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Request, Request = request }, cancellationToken);
-            return await pending.WaitAsync(lifetime, timeProvider, cancellationToken);
+            await session.Connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Request, Request = request }, deadline.Token);
+            return await pending.WaitAsync(deadline.Token);
         }
-        catch (TimeoutException ex)
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             throw new BrokerUnavailableException("The broker didn't answer in time.", ex);
         }

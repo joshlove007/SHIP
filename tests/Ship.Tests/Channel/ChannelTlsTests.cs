@@ -79,6 +79,39 @@ public sealed class ChannelTlsTests : IDisposable
     }
 
     [Fact]
+    public async Task Retrying_a_pairing_with_the_same_certificate_works_after_the_code_was_used()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var certificate = CreateClientCertificate();
+        var token = _factory.Services.GetRequiredService<EnrollmentService>().Create(_channelUrl);
+        using (var first = await BrokerChannelClient.ConnectAsync(_channelUrl, token.PortalFingerprint, certificate, token.Code, ct))
+        {
+            first.Abort();
+        }
+
+        using var retry = await BrokerChannelClient.ConnectAsync(_channelUrl, token.PortalFingerprint, certificate, token.Code, ct);
+
+        Assert.Equal(WebSocketState.Open, retry.State);
+        retry.Abort();
+    }
+
+    [Fact]
+    public async Task The_website_is_still_served_when_the_channel_is_turned_off()
+    {
+        var httpPort = FreePort();
+        using var factory = new PortalFactory(
+            ("Ship:Hosting:HttpPort", httpPort.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Broker:ChannelPort", "0"));
+        factory.UseKestrel();
+        factory.StartServer();
+        using var http = new HttpClient();
+
+        var health = await http.GetStringAsync(new Uri($"http://127.0.0.1:{httpPort}/healthz"), TestContext.Current.CancellationToken);
+
+        Assert.Equal("Healthy", health);
+    }
+
+    [Fact]
     public async Task The_broker_refuses_a_portal_whose_certificate_does_not_match_the_pin()
     {
         using var certificate = CreateClientCertificate();

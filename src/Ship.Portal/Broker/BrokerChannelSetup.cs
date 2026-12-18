@@ -21,14 +21,14 @@ internal static partial class BrokerChannelSetup
         builder.Services.AddSingleton<SetupCodeService>();
         builder.Services.AddSingleton<BrokerHub>();
 
-        if (channel.ChannelPort <= 0)
-        {
-            return;
-        }
-
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.ListenAnyIP(hosting.HttpPort);
+            if (channel.ChannelPort <= 0)
+            {
+                return;
+            }
+
             kestrel.ListenAnyIP(channel.ChannelPort, listen => listen.UseHttps(https =>
             {
                 https.ServerCertificate = identity.Certificate;
@@ -46,9 +46,7 @@ internal static partial class BrokerChannelSetup
     public static IApplicationBuilder UseShipChannelPortIsolation(this IApplicationBuilder app, BrokerChannelOptions channel) =>
         app.Use((context, next) =>
         {
-            var onChannelPort = channel.ChannelPort > 0 && context.Connection.LocalPort == channel.ChannelPort;
-            var isChannelPath = context.Request.Path.Equals(ChannelProtocol.Path, StringComparison.OrdinalIgnoreCase);
-            if (onChannelPort != isChannelPath)
+            if (IsOnChannelPort(context, channel) != IsChannelPath(context.Request.Path))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return Task.CompletedTask;
@@ -57,9 +55,22 @@ internal static partial class BrokerChannelSetup
             return next(context);
         });
 
+    private static bool IsOnChannelPort(HttpContext context, BrokerChannelOptions channel) =>
+        channel.ChannelPort > 0 && context.Connection.LocalPort == channel.ChannelPort;
+
+    // Routing treats "/broker/channel/" like "/broker/channel", so the isolation check has to as well.
+    internal static bool IsChannelPath(PathString path) =>
+        string.Equals(path.Value?.TrimEnd('/'), ChannelProtocol.Path, StringComparison.OrdinalIgnoreCase);
+
     public static void MapShipBrokerChannel(this WebApplication app) =>
-        app.Map(ChannelProtocol.Path, async (HttpContext context, BrokerHub hub, BrokerTrustStore trust, EnrollmentService enrollment, ILogger<BrokerHub> logger) =>
+        app.Map(ChannelProtocol.Path, async (HttpContext context, BrokerHub hub, BrokerTrustStore trust, EnrollmentService enrollment, BrokerChannelOptions channel, ILogger<BrokerHub> logger) =>
         {
+            // Second line of defence behind UseShipChannelPortIsolation: never serve the channel on the website port.
+            if (!IsOnChannelPort(context, channel))
+            {
+                return Results.NotFound();
+            }
+
             // Errors here are for the broker, not a browser: don't re-execute them into the website's error pages.
             if (context.Features.Get<IStatusCodePagesFeature>() is { } statusCodePages)
             {

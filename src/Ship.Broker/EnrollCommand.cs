@@ -29,9 +29,7 @@ internal static class EnrollCommand
             return 1;
         }
 
-        var existing = BrokerSettings.Load(BrokerSettings.DefaultPath);
-        var certificate = (existing is null ? null : BrokerIdentity.Find(existing.CertificateThumbprint)) ?? BrokerIdentity.Create();
-        using (certificate)
+        using (var certificate = BrokerIdentity.GetOrCreate(BrokerIdentity.DefaultIdentityPath))
         {
             Console.WriteLine($"Pairing with the SHIP portal at {token.ChannelUrl} ...");
             Console.WriteLine($"Expecting portal certificate {CertificateFingerprint.Format(token.PortalFingerprint)}");
@@ -46,7 +44,7 @@ internal static class EnrollCommand
             catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or HttpRequestException)
             {
                 await Console.Error.WriteLineAsync($"Pairing failed: {ex.Message}");
-                await Console.Error.WriteLineAsync("Check that this server can reach the address, that the port isn't blocked, and that the command is less than 30 minutes old and hasn't been used.");
+                await Console.Error.WriteLineAsync("Check that this server can reach the address and the port isn't blocked. It's safe to run the same command again; if it keeps failing, create a new command (they expire after 30 minutes and work once).");
                 return 2;
             }
 

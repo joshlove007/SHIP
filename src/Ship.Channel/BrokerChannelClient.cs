@@ -35,7 +35,9 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
             // The portal uses a self-signed certificate; trust comes from the pinned fingerprint, not a CA or the name.
             socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
                 CertificateFingerprint.Matches(certificate, portalFingerprint);
+            // Ping every 30 s and give up if no pong arrives within 30 s, so a stalled portal triggers a reconnect.
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+            socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
             if (enrollmentCode is not null)
             {
                 socket.Options.SetRequestHeader(ChannelProtocol.EnrollmentHeader, enrollmentCode);
@@ -56,14 +58,16 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
     {
         using var connection = new ChannelConnection(socket);
         using var concurrency = new SemaphoreSlim(MaxConcurrentRequests);
+        // Work for this connection stops when the connection ends, not only when the service stops.
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var inFlight = new List<Task>();
 
-        await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Hello, Hello = hello }, cancellationToken);
+        await connection.SendAsync(new ChannelMessage { Type = ChannelMessageType.Hello, Hello = hello }, session.Token);
         LogConnected(logger);
 
         try
         {
-            while (await connection.ReceiveAsync(cancellationToken) is { } message)
+            while (await connection.ReceiveAsync(session.Token) is { } message)
             {
                 if (message is not { Type: ChannelMessageType.Request, Request: { } request })
                 {
@@ -71,13 +75,14 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
                     continue;
                 }
 
-                await concurrency.WaitAsync(cancellationToken);
+                await concurrency.WaitAsync(session.Token);
                 inFlight.RemoveAll(task => task.IsCompleted);
-                inFlight.Add(HandleAndReplyAsync(connection, request, concurrency, cancellationToken));
+                inFlight.Add(HandleAndReplyAsync(connection, request, concurrency, session.Token));
             }
         }
         finally
         {
+            await session.CancelAsync();
             await Task.WhenAll(inFlight);
         }
     }

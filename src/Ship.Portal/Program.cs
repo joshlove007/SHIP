@@ -46,6 +46,9 @@ builder.AddShipBrokerChannel(hosting, channel);
 
 var app = builder.Build();
 
+// Created now rather than on first use so the setup code is in the log before anyone opens /setup.
+_ = app.Services.GetRequiredService<SetupCodeService>();
+
 app.UseShipChannelPortIsolation(channel);
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
@@ -57,7 +60,7 @@ if (!app.Environment.IsDevelopment())
 app.UseShipSecurityHeaders(hosting);
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
-app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(30) });
 
 app.MapHealthChecks("/healthz");
 app.MapShipBrokerChannel();

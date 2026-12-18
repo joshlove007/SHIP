@@ -17,7 +17,28 @@ internal static class BrokerIdentity
         return matches.FirstOrDefault(certificate => certificate.HasPrivateKey);
     }
 
-    public static X509Certificate2 Create()
+    public static string DefaultIdentityPath { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SHIP Broker", "identity.txt");
+
+    /// <summary>
+    /// Returns the broker's certificate, creating it on first use. The thumbprint is saved before the certificate is
+    /// ever presented, so a pairing that succeeded on the portal but lost its reply can be retried with the same
+    /// (already trusted) certificate.
+    /// </summary>
+    public static X509Certificate2 GetOrCreate(string identityPath)
+    {
+        if (File.Exists(identityPath) && Find(File.ReadAllText(identityPath).Trim()) is { } existing)
+        {
+            return existing;
+        }
+
+        var created = Create();
+        Directory.CreateDirectory(Path.GetDirectoryName(identityPath)!);
+        File.WriteAllText(identityPath, created.Thumbprint);
+        return created;
+    }
+
+    private static X509Certificate2 Create()
     {
         var keyName = $"SHIP Broker channel {Guid.NewGuid():N}";
         using var key = CngKey.Create(CngAlgorithm.ECDsaP256, keyName, new CngKeyCreationParameters

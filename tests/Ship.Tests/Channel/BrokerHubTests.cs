@@ -58,7 +58,9 @@ public class BrokerHubTests
 
         await Assert.ThrowsAsync<BrokerUnavailableException>(() => pending);
         await hubTask;
-        _ = brokerTask.ContinueWith(_ => { }, TaskScheduler.Default);
+
+        // The broker's session must end too (so its service can reconnect), even though the handler never finished.
+        await brokerTask.ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
     [Fact]
