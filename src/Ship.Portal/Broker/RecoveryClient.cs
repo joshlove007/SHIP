@@ -1,0 +1,52 @@
+using System.Threading.RateLimiting;
+using Ship.Channel;
+using Ship.Portal.Auth;
+
+namespace Ship.Portal.Broker;
+
+/// <summary>
+/// The forgotten-password calls. On top of the broker's own per-account limits, each client (by IP address, as seen
+/// through the trusted reverse proxy) gets <see cref="PermitLimit"/> recovery calls per <see cref="Window"/>, so one
+/// visitor can't spray codes or usernames at the broker. Setting a new password also takes an attempt from the shared
+/// <see cref="PasswordAttemptLimiter"/>, like every other flow that sends a password.
+/// </summary>
+internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter passwordAttempts) : IDisposable
+{
+    public const int PermitLimit = 10;
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
+    public const string ThrottledMessage = "Too many attempts from your network. Wait a few minutes and try again.";
+
+    private readonly PartitionedRateLimiter<string> _limiter = PartitionedRateLimiter.Create<string, string>(client =>
+        RateLimitPartition.GetFixedWindowLimiter(client, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = PermitLimit,
+            Window = Window,
+            QueueLimit = 0,
+        }));
+
+    public Task<BrokerResult<RecoveryStartResult>> StartAsync(string? client, string username, string portalSessionId, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryStartResult>(client, RecoveryOperations.Start, new RecoveryStartRequest(username, portalSessionId), cancellationToken);
+
+    public Task<BrokerResult<RecoveryVerifyResult>> VerifyAsync(string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Verify, new RecoveryVerifyRequest(username, code, portalSessionId), cancellationToken);
+
+    public Task<BrokerResult<RecoveryResetResult>> ResetAsync(string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken) =>
+        passwordAttempts.TryAcquire(client)
+            ? CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken)
+            : Task.FromResult(new BrokerResult<RecoveryResetResult>(null, BrokerErrorCodes.Throttled, ThrottledMessage));
+
+    public void Dispose() => _limiter.Dispose();
+
+    private async Task<BrokerResult<T>> CallAsync<T>(string? client, string operation, object payload, CancellationToken cancellationToken)
+        where T : class
+    {
+        // Clients whose address isn't known share one budget, so leaving it out never buys more attempts.
+        using var lease = _limiter.AttemptAcquire(string.IsNullOrEmpty(client) ? "unknown" : client);
+        if (!lease.IsAcquired)
+        {
+            return new BrokerResult<T>(null, BrokerErrorCodes.Throttled, ThrottledMessage);
+        }
+
+        return await broker.CallAsync<T>(operation, payload, cancellationToken);
+    }
+}

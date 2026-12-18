@@ -7,11 +7,17 @@ switch (args)
 {
     case ["enroll", var token]:
         return await EnrollCommand.RunAsync(token);
-    case ["enroll", ..] or ["help" or "--help" or "-h" or "/?", ..]:
+    case ["mail", "set-password"]:
+        return await MailCommand.SetPasswordAsync();
+    case ["mail", "test", var address]:
+        return await MailCommand.TestAsync(address);
+    case ["enroll" or "mail", ..] or ["help" or "--help" or "-h" or "/?", ..]:
         Console.WriteLine("Usage:");
-        Console.WriteLine("  ship-broker enroll <token>   Pair with a SHIP portal (copy the command from its setup page)");
-        Console.WriteLine("  ship-broker                  Run the broker (normally started as the 'SHIP Broker' Windows service)");
-        return args is ["enroll", ..] ? 1 : 0;
+        Console.WriteLine("  ship-broker enroll <token>        Pair with a SHIP portal (copy the command from its setup page)");
+        Console.WriteLine("  ship-broker mail set-password     Store the SMTP password (encrypted, readable only by SYSTEM and Administrators)");
+        Console.WriteLine("  ship-broker mail test <address>   Send a test message with the Mail settings from policy.json");
+        Console.WriteLine("  ship-broker                       Run the broker (normally started as the 'SHIP Broker' Windows service)");
+        return args is ["enroll" or "mail", ..] ? 1 : 0;
 }
 
 EventLogSource.EnsureRegistered();
@@ -21,29 +27,15 @@ builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker
 builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = EventLogSource.Name);
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
 
+// Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
+// policy (registration OU, admin group, mail, ...) that lives there next to broker.json. BrokerService reports both.
+var discardedUntrusted = BrokerDataDirectory.Ensure();
+var (policy, policyError) = PolicyFile.Load();
+builder.Services.AddSingleton(new BrokerStartup(discardedUntrusted, policyError));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
-builder.Services.AddSingleton<ActiveDirectory>();
-builder.Services.AddSingleton<IAccountDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-// Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
-// policy (registration OU, admin group, ...) that lives there next to broker.json. A file that isn't valid JSON leaves
-// the defaults in place rather than stopping the service; BrokerService logs both cases.
-var discardedUntrusted = BrokerDataDirectory.Ensure();
-IConfiguration policy;
-string? policyError = null;
-try
-{
-    policy = new ConfigurationBuilder()
-        .AddJsonFile(Path.Combine(BrokerDataDirectory.Path, "policy.json"), optional: true, reloadOnChange: false)
-        .Build();
-}
-catch (InvalidDataException exception)
-{
-    policy = new ConfigurationBuilder().Build();
-    policyError = exception.InnerException?.Message ?? exception.Message;
-}
-
-builder.Services.AddSingleton(new BrokerStartup(discardedUntrusted, policyError));
+builder.Services.AddActiveDirectory();
+builder.Services.AddSmtpMail(policy);
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();

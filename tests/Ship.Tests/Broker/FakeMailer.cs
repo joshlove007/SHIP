@@ -1,0 +1,42 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using Ship.Broker.Core;
+
+namespace Ship.Tests.Broker;
+
+/// <summary>Records mail instead of sending it.</summary>
+internal sealed partial class FakeMailer : IBrokerMailer
+{
+    private readonly System.Threading.Channels.Channel<BrokerMail> _queue = System.Threading.Channels.Channel.CreateUnbounded<BrokerMail>();
+    private readonly ConcurrentQueue<BrokerMail> _sent = new();
+
+    public bool IsConfigured { get; set; } = true;
+
+    public IReadOnlyCollection<BrokerMail> Sent => _sent;
+
+    public Task SendAsync(BrokerMail mail, CancellationToken cancellationToken)
+    {
+        _sent.Enqueue(mail);
+        _queue.Writer.TryWrite(mail);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The next message sent (mail goes out in the background, so it may arrive just after the broker answered).</summary>
+    public async Task<BrokerMail> NextAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        return await _queue.Reader.ReadAsync(timeout.Token);
+    }
+
+    /// <summary>Gives background sends a moment to happen, for tests that check nothing was sent.</summary>
+    public async Task<int> CountAfterSettlingAsync()
+    {
+        await Task.Delay(100);
+        return _sent.Count;
+    }
+
+    public static string CodeIn(BrokerMail mail) => Code().Match(mail.TextBody).Value;
+
+    [GeneratedRegex(@"\b\d{8}\b")]
+    private static partial Regex Code();
+}

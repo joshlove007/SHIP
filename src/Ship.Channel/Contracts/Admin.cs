@@ -1,0 +1,139 @@
+namespace Ship.Channel;
+
+/// <summary>
+/// The directory admin console. Every operation takes the admin's <see cref="SessionRequest"/>; the broker checks that the
+/// session belongs to a member of the configured admin group and then acts as that admin, so Active Directory's own
+/// permissions decide what each admin can do.
+/// </summary>
+public static class AdminOperations
+{
+    /// <summary><see cref="SessionRequest"/> → <see cref="AdminCapabilities"/>. Never fails for non-admins; it says so instead.</summary>
+    public const string Capabilities = "admin.capabilities";
+
+    /// <summary><see cref="AdminUserSearchRequest"/> → <see cref="AdminUserSearchResult"/>.</summary>
+    public const string SearchUsers = "admin.users.search";
+
+    /// <summary><see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>.</summary>
+    public const string GetUser = "admin.users.get";
+
+    /// <summary><see cref="AdminPasswordResetRequest"/> → <see cref="AdminUserDetails"/>. Always needs a recent sign-in.</summary>
+    public const string ResetPassword = "admin.users.resetPassword";
+
+    /// <summary><see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>.</summary>
+    public const string Unlock = "admin.users.unlock";
+
+    /// <summary><see cref="AdminSetEnabledRequest"/> → <see cref="AdminUserDetails"/>.</summary>
+    public const string SetEnabled = "admin.users.setEnabled";
+}
+
+/// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
+public static class AdminErrorCodes
+{
+    /// <summary>No admin group is configured on the broker, so the console is switched off.</summary>
+    public const string ConsoleDisabled = "admin_disabled";
+
+    /// <summary>The signed-in user isn't a member of the admin group.</summary>
+    public const string NotAdmin = "admin_not_allowed";
+
+    /// <summary>The action needs a more recent sign-in. The portal sends the admin back through sign-in and returns them.</summary>
+    public const string ReauthenticationRequired = "admin_reauth_required";
+
+    /// <summary>No such user, or the admin can't see it.</summary>
+    public const string NotFound = "admin_not_found";
+
+    /// <summary>SHIP never acts on this account (krbtgt), or the broker policy turns off actions on protected accounts.</summary>
+    public const string ProtectedAccount = "admin_protected_account";
+
+    /// <summary>Active Directory refused the change because the admin lacks the permission.</summary>
+    public const string AccessDenied = "admin_access_denied";
+
+    /// <summary>The new password breaks the domain's length or complexity rules.</summary>
+    public const string PasswordRejected = "admin_password_rejected";
+
+    /// <summary>The password was reset, but the follow-up change (must change at next sign-in, unlock) wasn't applied.</summary>
+    public const string PartiallyApplied = "admin_partially_applied";
+
+    /// <summary>Admins can't disable their own account from the console.</summary>
+    public const string SelfAction = "admin_self_action";
+
+    /// <summary>"Must change at next sign-in" can't apply because the account's password is set never to expire.</summary>
+    public const string MustChangeNotPossible = "admin_must_change_not_possible";
+}
+
+/// <summary>What the signed-in user may do in the console. The broker still checks every call.</summary>
+/// <param name="ConsoleEnabled">False when the broker has no admin group configured.</param>
+/// <param name="RecentSignInUntil">
+/// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
+/// </param>
+public sealed record AdminCapabilities(
+    bool IsAdmin,
+    bool ConsoleEnabled,
+    DateTimeOffset? RecentSignInUntil,
+    bool AllowProtectedAccounts);
+
+/// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
+public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)
+{
+    public const int DefaultPageSize = 25;
+    public const int MaxPageSize = 50;
+    public const int MaxQueryLength = 128;
+}
+
+public sealed record AdminUserSearchResult(IReadOnlyList<AdminUserSummary> Users, int Page, int PageSize, bool HasMore);
+
+/// <summary>
+/// One user in a result list. <see cref="Id"/> (the objectGUID) is how the portal names this user in later requests; the
+/// broker never acts on a distinguished name the portal sends.
+/// </summary>
+public sealed record AdminUserSummary(
+    Guid Id,
+    string Sid,
+    string DisplayName,
+    string SamAccountName,
+    string UserPrincipalName,
+    string? Mail,
+    string OrganizationalUnit,
+    bool Enabled,
+    bool LockedOut,
+    bool IsProtected);
+
+/// <summary>Payload of <see cref="AdminOperations.GetUser"/> and <see cref="AdminOperations.Unlock"/>.</summary>
+/// <param name="Target">The user's objectGUID or SID, as returned in an earlier result.</param>
+public sealed record AdminUserRequest(SessionRequest Session, string Target);
+
+public sealed record AdminSetEnabledRequest(SessionRequest Session, string Target, bool Enabled);
+
+/// <summary>Payload of <see cref="AdminOperations.ResetPassword"/>.</summary>
+public sealed record AdminPasswordResetRequest(SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock)
+{
+    public override string ToString() =>
+        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock} }}";
+}
+
+public sealed record AdminGroupMembership(string Name, string DistinguishedName);
+
+/// <summary>A user's details as the admin can read them.</summary>
+/// <param name="IsProtected">adminCount=1: a member (or former member) of a protected group such as Domain Admins.</param>
+/// <param name="IsCritical">An account SHIP never changes (krbtgt).</param>
+public sealed record AdminUserDetails(
+    AdminUserSummary Summary,
+    string DistinguishedName,
+    string? GivenName,
+    string? Surname,
+    string? Initials,
+    string? Description,
+    string? Title,
+    string? Department,
+    string? Company,
+    string? Office,
+    string? TelephoneNumber,
+    string? Mobile,
+    IReadOnlyList<AdminGroupMembership> Groups,
+    DateTimeOffset? PasswordLastSet,
+    DateTimeOffset? PasswordExpires,
+    bool PasswordNeverExpires,
+    bool PasswordMustChange,
+    DateTimeOffset? LockedOutSince,
+    DateTimeOffset? LastLogon,
+    DateTimeOffset? Created,
+    bool IsCritical);

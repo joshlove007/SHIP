@@ -15,6 +15,7 @@
         <MudSpacer />
         <AuthorizeView>
             <Authorized>
+                <AdminNavButton />
                 <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
                            Class="ship-user-button">@ShipClaims.DisplayNameOf(context.User)</MudButton>
                 <form method="post" action="/auth/signout" class="ship-inline-form">

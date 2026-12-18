@@ -1,0 +1,83 @@
+@* Status at a glance: account state, lockout, password and protection. *@
+
+<div class="ship-chips">
+    @foreach (var chip in Chips)
+    {
+        <MudTooltip Text="@chip.Hint" Disabled="@(chip.Hint is null)">
+            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="chip.Color" Icon="@chip.Icon" Class="ma-0">@chip.Text</MudChip>
+        </MudTooltip>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminUserSummary Summary { get; set; } = default!;
+
+    /// <summary>When given, the password state is shown too.</summary>
+    [Parameter]
+    public AdminUserDetails? Details { get; set; }
+
+    [Inject]
+    private TimeProvider Time { get; set; } = default!;
+
+    private sealed record Chip(string Text, Color Color, string Icon, string? Hint = null);
+
+    private IEnumerable<Chip> Chips
+    {
+        get
+        {
+            if (Details?.IsCritical == true)
+            {
+                yield return new("System account", Color.Default, Icons.Material.Outlined.Shield, "SHIP never changes this account.");
+            }
+
+            yield return Summary.Enabled
+                ? new("Enabled", Color.Success, Icons.Material.Outlined.CheckCircle)
+                : new("Disabled", Color.Default, Icons.Material.Outlined.Block);
+
+            if (Summary.LockedOut)
+            {
+                yield return new("Locked out", Color.Error, Icons.Material.Outlined.Lock,
+                    Details?.LockedOutSince is { } since ? $"Since {ShipText.DateTime(since)}" : null);
+            }
+
+            if (Details is { } details && PasswordChip(details) is { } password)
+            {
+                yield return password;
+            }
+
+            if (Summary.IsProtected)
+            {
+                yield return new("Protected", Color.Warning, Icons.Material.Outlined.VerifiedUser,
+                    "adminCount=1: a member, or former member, of a protected group such as Domain Admins.");
+            }
+        }
+    }
+
+    private Chip? PasswordChip(AdminUserDetails details)
+    {
+        if (details.PasswordMustChange)
+        {
+            return new("Must change password", Color.Warning, Icons.Material.Outlined.Password, "Set to change at next sign-in.");
+        }
+
+        if (details.PasswordNeverExpires)
+        {
+            return new("Password never expires", Color.Default, Icons.Material.Outlined.AllInclusive);
+        }
+
+        if (details.PasswordExpires is not { } expires)
+        {
+            return null;
+        }
+
+        var now = Time.GetUtcNow();
+        var hint = ShipText.DateTime(expires);
+        return (expires - now).TotalDays switch
+        {
+            <= 0 => new("Password expired", Color.Error, Icons.Material.Outlined.ErrorOutline, hint),
+            < 14 => new($"Password expires {ShipText.Relative(expires, now)}", Color.Warning, Icons.Material.Outlined.Schedule, hint),
+            _ => new($"Password expires {ShipText.Relative(expires, now)}", Color.Default, Icons.Material.Outlined.Schedule, hint),
+        };
+    }
+}

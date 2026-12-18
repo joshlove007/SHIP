@@ -83,6 +83,18 @@ h1:focus {
   white-space: pre-wrap;
 }
 
+/* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
+.mud-button-filled.mud-button-filled-primary:not(:disabled),
+.ship-auth-form button {
+  color: var(--mud-palette-primary-text);
+  background: linear-gradient(135deg, var(--mud-palette-primary), var(--mud-palette-secondary));
+}
+
+.mud-button-filled.mud-button-filled-primary:not(:disabled):hover,
+.ship-auth-form button:hover {
+  filter: brightness(1.08);
+}
+
 /* App bar user area */
 .ship-inline-form {
   display: inline-flex;
@@ -160,13 +172,7 @@ h1:focus {
   border-radius: 10px;
   font: inherit;
   font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, #2563eb, #0d9488);
   cursor: pointer;
-}
-
-.ship-auth-form button:hover {
-  filter: brightness(1.08);
 }
 
 .ship-auth-alert {
@@ -261,6 +267,481 @@ h1:focus {
 
 .ship-auth-link + .ship-auth-link {
   margin-left: 1rem;
+}
+
+.ship-auth-register {
+  margin: 1.5rem 0 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--mud-palette-lines-default);
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-auth-register a {
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+}
+
+/* Registration */
+.ship-register {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.ship-register-section {
+  margin: 1.5rem 0 .5rem;
+  font-weight: 600;
+}
+
+.ship-register-section:first-child {
+  margin-top: 0;
+}
+
+/* Sign-in: "Forgot password?" next to the password label */
+.ship-auth-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: .5rem;
+}
+
+.ship-auth-label-row label {
+  margin-top: 0;
+}
+
+.ship-auth-label-row a {
+  font-size: .8rem;
+  color: var(--mud-palette-primary);
+  text-decoration: none;
+}
+
+.ship-auth-label-row a:hover {
+  text-decoration: underline;
+}
+
+/* Page header and footer shared by every page */
+.ship-page-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.ship-steps {
+  display: flex;
+  gap: .5rem;
+  list-style: none;
+  margin: 0 0 1.25rem;
+  padding: 0;
+}
+
+.ship-steps li {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding-top: .6rem;
+  border-top: 3px solid var(--mud-palette-lines-default);
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+  transition: border-color .2s ease, color .2s ease;
+}
+
+.ship-steps li.current,
+.ship-steps li.done {
+  border-top-color: var(--mud-palette-primary);
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-step-dot {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  font-size: .8rem;
+  font-weight: 600;
+  border: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-steps li.current .ship-step-dot {
+  border-color: var(--mud-palette-primary);
+  color: var(--mud-palette-primary);
+}
+
+.ship-steps li.done .ship-step-dot {
+  border-color: transparent;
+  color: #fff;
+  background: var(--mud-palette-primary);
+}
+
+.ship-code-input input {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 1.4rem;
+  letter-spacing: .35em;
+}
+
+.ship-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.ship-page-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .5rem 1.5rem;
+  margin-top: 1.25rem;
+}
+
+@media (max-width: 600px) {
+  .ship-page-head h1 {
+    font-size: 1.6rem;
+  }
+
+  .ship-step-label {
+    display: none;
+  }
+
+  .ship-steps li.current .ship-step-label {
+    display: inline;
+  }
+}
+
+/* Profile editing */
+.ship-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  min-height: 36px;
+  margin-bottom: .75rem;
+}
+
+.ship-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.ship-avatar-button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+img.ship-avatar {
+  display: block;
+}
+
+.ship-avatar-button .ship-avatar {
+  transition: filter .15s ease;
+}
+
+.ship-avatar-button:hover .ship-avatar {
+  filter: brightness(.88);
+}
+
+.ship-avatar-button:focus-visible {
+  outline: 3px solid var(--mud-palette-primary);
+  outline-offset: 4px;
+}
+
+.ship-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--mud-palette-primary-text);
+  background: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px var(--mud-palette-surface);
+}
+
+.ship-photo-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 240px;
+  padding: 2rem 1rem;
+  border: 2px dashed var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+.ship-photo-drop:hover,
+.ship-photo-drop:focus-within,
+.ship-photo-drop.dragging {
+  border-color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+}
+
+.ship-photo-drop-title {
+  font-weight: 600;
+}
+
+.ship-photo-drop-hint {
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-photo-crop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .75rem;
+}
+
+.ship-photo-drop[hidden],
+.ship-photo-crop[hidden] {
+  display: none !important;
+}
+
+.ship-photo-canvas {
+  width: min(320px, 100%);
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: var(--mud-palette-background-gray);
+  touch-action: none;
+  cursor: grab;
+}
+
+.ship-photo-canvas:active {
+  cursor: grabbing;
+}
+
+.ship-photo-canvas:focus-visible {
+  outline: 3px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.ship-photo-zoom {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: min(320px, 100%);
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-photo-zoom input {
+  flex: 1;
+  accent-color: var(--mud-palette-primary);
+}
+
+.ship-photo-actions {
+  flex-wrap: wrap;
+  row-gap: .25rem;
+}
+
+.ship-photo-actions .mud-button-root {
+  white-space: nowrap;
+}
+
+/* Directory admin */
+.ship-hide-sm {
+  display: inline;
+}
+
+@media (max-width: 600px) {
+  .ship-hide-sm {
+    display: none;
+  }
+}
+
+.ship-admin-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.ship-admin-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  color: var(--mud-palette-tertiary);
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+
+.ship-admin-tabs {
+  display: flex;
+  gap: .25rem;
+  padding: .25rem;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 12px;
+  border: 1px solid var(--mud-palette-lines-default);
+  background: var(--mud-palette-background);
+}
+
+.ship-admin-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .4rem .9rem;
+  border-radius: 9px;
+  font-size: .875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mud-palette-text-secondary);
+  text-decoration: none;
+  transition: background-color .15s ease, color .15s ease;
+}
+
+.ship-admin-tab:hover:not(.soon) {
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-admin-tab.active {
+  color: var(--mud-palette-primary);
+  background: var(--mud-palette-surface);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .15);
+}
+
+.ship-admin-tab.soon {
+  opacity: .5;
+  cursor: default;
+}
+
+.ship-admin-title {
+  margin-bottom: 1rem;
+}
+
+.ship-admin-search {
+  border-radius: 14px;
+}
+
+.ship-admin-search:focus-within {
+  border-color: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 18%, transparent);
+}
+
+.ship-admin-search input {
+  font-size: 1.05rem;
+}
+
+.ship-admin-table .ship-admin-row {
+  cursor: pointer;
+}
+
+.ship-admin-name {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.ship-admin-name a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ship-admin-name a:hover {
+  color: var(--mud-palette-primary);
+}
+
+.ship-admin-sub {
+  font-size: .8rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-avatar.ship-avatar-sm {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  font-size: .85rem;
+  box-shadow: none;
+}
+
+.ship-avatar.ship-avatar-md {
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  font-size: 1.5rem;
+}
+
+.ship-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.ship-admin-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--mud-palette-tertiary) 10%, transparent), color-mix(in srgb, var(--mud-palette-primary) 8%, transparent));
+}
+
+.ship-admin-hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.25rem;
+}
+
+.ship-admin-hero-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.ship-admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.ship-admin-dn {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .5rem .75rem;
+  border-radius: 10px;
+  background: var(--mud-palette-background);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: .8rem;
+}
+
+.ship-admin-dn code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.ship-admin-gate {
+  text-align: center;
+}
+
+.ship-admin-password input {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  letter-spacing: .03em;
+}
+
+@media (max-width: 600px) {
+  .ship-admin-actions {
+    width: 100%;
+  }
+
+  .ship-admin-actions .mud-button-root {
+    flex: 1 1 auto;
+  }
 }
 
 .ship-sr-only {

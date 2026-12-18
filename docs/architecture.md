@@ -24,7 +24,8 @@ proof from the person asking (a password, an Entra sign-in, or a one-time code t
 |---|---|---|
 | `Ship.Portal` | Docker (Linux, non-root, read-only root filesystem) | UI, sessions, setup wizard, admin console, rate limiting |
 | `Ship.Broker` | Windows service on a DC (`LocalSystem`) | Verifies proof, performs directory operations, sends one-time codes, writes the audit log |
-| `Ship.Contracts` | both | Messages exchanged over the broker channel |
+| `Ship.Channel` | both | The broker channel and the messages exchanged over it |
+| `Ship.Broker.Core` | broker (tested in CI) | The broker's decisions: who may do what, checked before anything reaches AD |
 | `Ship.Core` | both | Shared rules: account naming, password policy checks, form definitions |
 
 ## Why not just store the password more cleverly?
@@ -51,7 +52,7 @@ So SHIP removes the powerful credential from the web host instead of hiding it:
 | Update own profile and photo | Session ticket | the user; attributes the user may not write themselves come from a configurable allow-list and are written by the gMSA |
 | Forgot password | One-time code generated and sent **by the broker** to the recovery address stored in AD | `SHIP-SelfService` gMSA (reset right on chosen OUs only) |
 | New user registration | Optional email verification and optional admin approval (both configurable) | `SHIP-SelfService` gMSA (create users in the registration OU only) |
-| Admin console (ADUC features) | Session ticket of an admin; for sensitive actions a recent Entra sign-in with MFA can be required | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
+| Admin console (ADUC features) | Session ticket of a member of the admin group in the broker policy; password resets and changes to protected accounts need a recent sign-in (later: a recent Entra sign-in with MFA) | the admin, via S4U impersonation, so AD's own permissions decide exactly what each admin can do |
 
 Because admin actions run as the admin's own identity, SHIP never needs Domain Admin rights of its own and never
 re-implements AD permission checks. If someone can do it in ADUC, they can do it in SHIP, and nothing more.
@@ -96,4 +97,22 @@ stored. The wizard then:
 - The portal's private files in `/config/keys` are created with mode `0600`: the channel key and the ASP.NET data
   protection keys for cookies. Neither can change AD.
 - No automatic configuration backups are written. Export is an explicit admin action, and exports never contain keys.
-- Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC.
+- Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC, in
+  `C:\ProgramData\SHIP Broker\policy.json`. [broker.md](broker.md#5-policy-policyjson) documents every setting.
+
+## How the broker code is organized
+
+Each broker feature (sign-in and passwords, self-registration, forgotten passwords, profile editing, the admin console) is
+built the same way, so a new one can copy any of them:
+
+- **Contracts** in `Ship.Channel/Contracts/<Feature>.cs`: operation names, error codes, requests and responses. (Sign-in and
+  passwords came first and use `BrokerOperations` and `BrokerErrorCodes` in `ChannelProtocol.cs`, with records in
+  `CoreContracts.cs`.)
+- **Decisions** in a `Ship.Broker.Core/<Feature>/` folder: one class per operation, the feature's policy section, and a
+  small directory interface listing the only AD calls it needs. This is where proof is checked and allow-lists are applied,
+  and it's what the tests exercise.
+- **Directory calls** in `Ship.Broker/ActiveDirectory.<Feature>.cs`, which implements that interface and states for each
+  call whether it runs as the user (`AsUser`, S4U) or as the broker (`AsBroker`).
+- **Policy** in its own section of `policy.json`, bound the same way for every feature, and an event ID range of its own.
+
+[development.md](development.md) has the details and the checklist for adding a feature.

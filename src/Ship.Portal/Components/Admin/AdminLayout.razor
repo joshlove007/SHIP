@@ -1,0 +1,123 @@
+@inherits LayoutComponentBase
+@layout MainLayout
+@inject AdminClient Admin
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+
+@switch (_state)
+{
+    case State.Loading:
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Opening the directory admin console…</MudText>
+        </MudStack>
+        break;
+
+    case State.Allowed:
+        <div class="ship-admin-header">
+            <div>
+                <MudText Typo="Typo.overline" Class="ship-admin-eyebrow">
+                    <MudIcon Icon="@Icons.Material.Outlined.AdminPanelSettings" Size="Size.Small" /> Directory admin
+                </MudText>
+            </div>
+            <nav class="ship-admin-tabs" aria-label="Directory admin sections">
+                <a href="/admin/users" class="ship-admin-tab @(IsActive("admin/users") ? "active" : null)"
+                   aria-current="@(IsActive("admin/users") ? "page" : null)">
+                    <MudIcon Icon="@Icons.Material.Outlined.Person" Size="Size.Small" /> Users
+                </a>
+                @foreach (var (label, icon) in ComingSoon)
+                {
+                    <span class="ship-admin-tab soon" title="Coming soon">
+                        <MudIcon Icon="@icon" Size="Size.Small" /> @label
+                    </span>
+                }
+            </nav>
+        </div>
+        <CascadingValue Value="_capabilities">
+            @Body
+        </CascadingValue>
+        break;
+
+    default:
+        <div class="ship-narrow">
+            <MudPaper Outlined="true" Class="pa-8 mt-6 ship-admin-gate">
+                <MudIcon Icon="@GateIcon" Size="Size.Large" Color="Color.Default" />
+                <MudText Typo="Typo.h5" HtmlTag="h1" Class="mt-3 mb-2">@GateTitle</MudText>
+                <MudText Class="mud-text-secondary mb-6">@GateText</MudText>
+                <MudButton Href="/" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Home">Back to start</MudButton>
+            </MudPaper>
+        </div>
+        break;
+}
+
+@code {
+    private enum State
+    {
+        Loading,
+        Allowed,
+        NotAdmin,
+        Disabled,
+        Unavailable,
+    }
+
+    private static readonly (string Label, string Icon)[] ComingSoon =
+    [
+        ("Groups", Icons.Material.Outlined.Groups),
+        ("Computers", Icons.Material.Outlined.Computer),
+        ("OUs", Icons.Material.Outlined.AccountTree),
+    ];
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private State _state;
+    private AdminCapabilities? _capabilities;
+
+    private string GateIcon => _state == State.Unavailable ? Icons.Material.Outlined.CloudOff : Icons.Material.Outlined.Lock;
+
+    private string GateTitle => _state switch
+    {
+        State.Disabled => "The directory admin console is turned off",
+        State.Unavailable => "Can't reach the domain controller",
+        _ => "Directory admins only",
+    };
+
+    private string GateText => _state switch
+    {
+        State.Disabled => "An administrator can turn it on by choosing an admin group in the SHIP broker's policy on the domain controller.",
+        State.Unavailable => "SHIP can't reach the domain controller right now, so the console can't check your access. Try again shortly.",
+        _ => "Your account isn't in the group that may use the directory admin console. Ask your administrator if you need access.",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthenticationState).User;
+        var result = await Admin.GetCapabilitiesAsync(user, CancellationToken.None);
+        if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+        {
+            ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+            return;
+        }
+
+        _capabilities = result.Value;
+        _state = result.Value switch
+        {
+            { IsAdmin: true } => State.Allowed,
+            { ConsoleEnabled: false } => State.Disabled,
+            not null => State.NotAdmin,
+            null => State.Unavailable,
+        };
+
+        // A plain page load gets a real status code, not a 200 with a "no access" message.
+        if (_state != State.Allowed && HttpContext is { Response.HasStarted: false } http)
+        {
+            http.Response.StatusCode = _state == State.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
+        }
+    }
+
+    private bool IsActive(string prefix) =>
+        Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+}

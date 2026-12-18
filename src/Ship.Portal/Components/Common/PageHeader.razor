@@ -1,0 +1,28 @@
+@* The title block at the top of a page: the feature's icon (as on its Home tile), the heading and a short explanation. *@
+<header class="ship-page-head">
+    <MudAvatar Color="Color" Variant="Variant.Outlined" Size="Size.Large" aria-hidden="true">
+        <MudIcon Icon="@Icon" />
+    </MudAvatar>
+    <div>
+        <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
+        @if (ChildContent is not null)
+        {
+            <MudText Class="mud-text-secondary">@ChildContent</MudText>
+        }
+    </div>
+</header>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Icon { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = default!;
+
+    [Parameter]
+    public Color Color { get; set; } = Color.Primary;
+
+    /// <summary>The explanation under the heading.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

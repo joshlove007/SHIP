@@ -41,6 +41,21 @@ public class PasswordRulesTests
     }
 
     [Fact]
+    public void Generated_passwords_meet_the_domain_rules_and_differ_each_time()
+    {
+        var strict = new PasswordPolicy(20, true, 0, TimeSpan.Zero, null);
+
+        var passwords = Enumerable.Range(0, 50).Select(_ => PasswordGenerator.Generate(strict, "ann", "Ann Example")).ToList();
+
+        Assert.All(passwords, password =>
+        {
+            Assert.Equal(20, password.Length);
+            Assert.True(PasswordRules.AllMet(PasswordRules.Evaluate(strict, password, "ann", "Ann Example")), password);
+        });
+        Assert.Equal(passwords.Count, passwords.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
     public void The_name_rule_is_left_to_the_domain_controller_when_the_account_is_not_known()
     {
         var results = PasswordRules.Evaluate(Policy, "Josh.Lovelace-2026!", null, null);

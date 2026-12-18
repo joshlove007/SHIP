@@ -1,12 +1,12 @@
 @page "/"
+@attribute [Authorize]
+@inject AdminClient Admin
 
 <PageTitle>SHIP</PageTitle>
 
 <section class="ship-hero">
-    <MudText Typo="Typo.h4" HtmlTag="h1">Your account, your way</MudText>
-    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">
-        Reset a forgotten password, keep your profile up to date, or manage the directory.
-    </MudText>
+    <MudText Typo="Typo.h4" HtmlTag="h1">@(View?.FirstName is { } name ? $"Hi {name}" : "Welcome")</MudText>
+    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">Keep your profile up to date and your password fresh.</MudText>
 </section>
 
 <MudGrid Spacing="3">
@@ -18,13 +18,14 @@
                     <MudAvatar Color="feature.Color" Variant="Variant.Outlined" Class="mb-3">
                         <MudIcon Icon="@feature.Icon" />
                     </MudAvatar>
-                    <MudText Typo="Typo.h6">@feature.Title</MudText>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">@feature.Title</MudText>
                     <MudText Typo="Typo.body2" Class="mud-text-secondary">@feature.Description</MudText>
                 </MudCardContent>
                 <MudCardActions>
                     @if (feature.Href is { } href)
                     {
-                        <MudButton Href="@href" Variant="Variant.Text" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Open</MudButton>
+                        <MudButton Href="@href" Variant="Variant.Text" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward"
+                                   aria-label="@($"Open {feature.Title}")">Open</MudButton>
                     }
                     else
                     {
@@ -37,15 +38,48 @@
 </MudGrid>
 
 @code {
-    private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
+    // Each feature keeps the icon and color its own page header uses. Signed-out visitors land on the sign-in page,
+    // which links to forgot password, change password and registration.
+    private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
+    private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
+    private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
+    private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 
-    private static readonly Feature[] Features =
-    [
-        new("Forgot password", "Get a one-time code at your recovery email and choose a new password.", Icons.Material.Outlined.LockReset, Color.Primary),
-        new("Change password", "Change your password with a live checklist of the domain's rules, even if it has expired.", Icons.Material.Outlined.Password, Color.Primary, "/password"),
-        new("My profile", "See your account, password expiry and groups. Editing your details and photo is coming soon.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me"),
-        new("Create an account", "Register a new account in a couple of minutes.", Icons.Material.Outlined.PersonAddAlt, Color.Secondary),
-        new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary),
-        new("Directory admin", "Users, groups, computers and OUs: everything you'd do in ADUC, in the browser.", Icons.Material.Outlined.AccountTree, Color.Tertiary),
-    ];
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    // Worked out once while prerendering and handed to the interactive session, so the broker is asked once per visit.
+    [PersistentState]
+    public HomeView? View { get; set; }
+
+    private IEnumerable<Feature> Features
+    {
+        get
+        {
+            yield return MyProfile;
+            yield return ChangePassword;
+            yield return People;
+            if (View?.IsAdmin == true)
+            {
+                yield return DirectoryAdmin;
+            }
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (View is not null)
+        {
+            return;
+        }
+
+        var user = (await AuthenticationState).User;
+        var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
+        View = new HomeView(firstName, isAdmin);
+    }
+
+    public sealed record HomeView(string? FirstName, bool IsAdmin);
+
+    private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

@@ -1,0 +1,165 @@
+@page "/admin/users"
+
+<PageTitle>Users · Directory admin · SHIP</PageTitle>
+
+<div class="ship-admin-title">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Users</MudText>
+    <MudText Class="mud-text-secondary">Find someone by name, username, sign-in name or email, then open them to manage the account.</MudText>
+</div>
+
+<MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
+    <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
+                  Placeholder="Search users" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
+                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search users", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+</MudPaper>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+}
+
+<MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
+          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table" LoadingProgressColor="Color.Primary">
+    <HeaderContent>
+        <MudTh>Name</MudTh>
+        <MudTh>Username</MudTh>
+        <MudTh>Email</MudTh>
+        <MudTh>Location</MudTh>
+        <MudTh>Status</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Name">
+            <div class="ship-admin-name">
+                <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@ShipText.Initials(context.DisplayName)</div>
+                <div>
+                    <a href="/admin/users/@context.Id.ToString("D")">@context.DisplayName</a>
+                    <div class="ship-admin-sub">@context.UserPrincipalName</div>
+                </div>
+            </div>
+        </MudTd>
+        <MudTd DataLabel="Username">@context.SamAccountName</MudTd>
+        <MudTd DataLabel="Email">@(context.Mail ?? "–")</MudTd>
+        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.OrganizationalUnit</span></MudTd>
+        <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        @if (!_loading && _error is null)
+        {
+            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
+                <MudIcon Icon="@Icons.Material.Outlined.PersonSearch" Size="Size.Large" Color="Color.Default" />
+                <MudText>@(string.IsNullOrWhiteSpace(_query) ? "No users you can see." : $"No users match \u201c{_query}\u201d.")</MudText>
+            </MudStack>
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (Results is { } results && (results.Page > 0 || results.HasMore))
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">Page @(results.Page + 1)</MudText>
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(results.Page == 0 || _loading)"
+                               OnClick="() => GoToPage(results.Page - 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!results.HasMore || _loading)"
+                               OnClick="() => GoToPage(results.Page + 1)" />
+            </MudStack>
+        }
+    </PagerContent>
+</MudTable>
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminUserSearchResult? Results { get; set; }
+
+    [PersistentState]
+    public string? ResultsKey { get; set; }
+
+    private string? _query;
+    private bool _loading;
+    private string? _error;
+    private int _searchVersion;
+
+    private string Key => $"{Query?.Trim()}\n{PageQuery ?? 0}";
+
+    protected override void OnInitialized() => _query = Query;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Back/forward or a pasted link changed the query; typing doesn't come through here until the URL catches up.
+        if (!string.Equals(Query ?? string.Empty, _query?.Trim() ?? string.Empty, StringComparison.Ordinal))
+        {
+            _query = Query;
+        }
+
+        if (Results is not null && ResultsKey == Key)
+        {
+            // Back on the results already shown: a search still running for another query must not replace them.
+            _searchVersion++;
+            _loading = false;
+            return;
+        }
+
+        await SearchAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        var version = ++_searchVersion;
+        var key = Key;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.SearchUsersAsync(user, Query?.Trim(), Math.Max(PageQuery ?? 0, 0), CancellationToken.None);
+            if (version != _searchVersion || key != Key)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Results = value;
+                ResultsKey = key;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _searchVersion)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private void OnQueryChanged(string? value)
+    {
+        _query = value;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim(),
+            ["page"] = null,
+        }), replace: true);
+    }
+
+    private void GoToPage(int page) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null), replace: false);
+
+    private void OnRowClick(TableRowClickEventArgs<AdminUserSummary> args)
+    {
+        if (args.Item is { } user)
+        {
+            Navigation.NavigateTo($"/admin/users/{user.Id:D}");
+        }
+    }
+}

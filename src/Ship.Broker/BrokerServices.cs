@@ -1,0 +1,37 @@
+using Microsoft.Extensions.Options;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.Registration;
+
+namespace Ship.Broker;
+
+/// <summary>What the Windows service plugs into the broker core.</summary>
+internal static class BrokerServices
+{
+    /// <summary>
+    /// One <see cref="ActiveDirectory"/> serves <see cref="IAccountDirectory"/> and every feature's directory interface.
+    /// A new feature adds its interface here, in the same order as <see cref="BrokerCoreServiceCollectionExtensions.AddShipBrokerCore"/>.
+    /// </summary>
+    public static IServiceCollection AddActiveDirectory(this IServiceCollection services)
+    {
+        services.AddSingleton<ActiveDirectory>();
+        services.AddSingleton<IAccountDirectory>(Instance);
+        services.AddSingleton<IRegistrationDirectory>(Instance);
+        services.AddSingleton<IRecoveryDirectory>(Instance);
+        services.AddSingleton<IProfileDirectory>(Instance);
+        services.AddSingleton<IAdminDirectory>(Instance);
+        return services;
+
+        static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
+    }
+
+    /// <summary>Mail over SMTP, configured by the <c>Mail</c> section of policy.json.</summary>
+    public static IServiceCollection AddSmtpMail(this IServiceCollection services, IConfiguration policy)
+    {
+        services.AddBrokerPolicy<MailPolicy>(policy, MailPolicy.SectionName);
+        services.AddSingleton<IBrokerMailer>(provider => new SmtpBrokerMailer(provider.GetRequiredService<IOptions<MailPolicy>>()));
+        return services;
+    }
+}

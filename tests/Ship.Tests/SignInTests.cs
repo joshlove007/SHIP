@@ -30,9 +30,14 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
 
     public FakeDirectory Directory { get; }
 
-    public static async Task<PortalWithBroker> StartAsync(TimeProvider? portalTime = null)
+    /// <param name="policy">Broker policy, as for <see cref="TestBroker.Create"/>.</param>
+    /// <param name="brokerServices">Broker-side registrations such as a fake mailer.</param>
+    /// <param name="factory">A pre-configured portal, for example one served by Kestrel for the dev harness.</param>
+    public static async Task<PortalWithBroker> StartAsync(
+        TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null, Action<IServiceCollection>? brokerServices = null,
+        PortalFactory? factory = null)
     {
-        var factory = new PortalFactory
+        factory ??= new PortalFactory
         {
             TestServices = portalTime is null ? null : services => services.AddSingleton(portalTime),
         };
@@ -41,7 +46,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         var (server, client) = WebSocketPair.Create();
         // Portal and broker share one clock, as they effectively do in real life.
         var time = portalTime ?? TimeProvider.System;
-        var handler = TestBroker.Create(directory, time);
+        var handler = TestBroker.Create(directory, time, policy: policy, services: brokerServices);
         var broker = new BrokerChannelClient(handler, new ReplayGuard(time), NullLogger<BrokerChannelClient>.Instance);
         var hubTask = hub.RunConnectionAsync(server, CancellationToken.None);
         var brokerTask = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, "test", "DC1", "example.test"), CancellationToken.None);
@@ -273,6 +278,18 @@ public class SignInTests
     }
 
     [Fact]
+    public async Task Signed_out_visitors_land_on_the_sign_in_page()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        using var response = await browser.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/signin", response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
     public async Task One_client_gets_a_limited_number_of_password_attempts_per_minute()
     {
         await using var portal = await PortalWithBroker.StartAsync();
@@ -297,6 +314,17 @@ public class SignInTests
         var page = await browser.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Contains("(checked when you submit)", page, StringComparison.Ordinal);
-        Assert.Contains("at most once every 1 day", page, StringComparison.Ordinal);
+        Assert.Contains("You can change it again 1 day after the last change", page, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(20, "1 minute")]
+    [InlineData(30 * 60, "30 minutes")]
+    [InlineData(60 * 60, "1 hour")]
+    [InlineData(90 * 60, "1 hour")]
+    [InlineData(2 * 24 * 60 * 60, "2 days")]
+    public void Durations_use_the_largest_whole_unit(int seconds, string expected)
+    {
+        Assert.Equal(expected, Ship.Portal.Components.Common.ShipText.Duration(TimeSpan.FromSeconds(seconds)));
     }
 }
