@@ -23,6 +23,10 @@ public static class ChangePasswordRights
     internal const byte AccessDeniedObject = 0x06;
     internal const byte InheritedAce = 0x10;
     internal const int ObjectTypePresent = 0x1;
+    internal const byte InheritOnly = 0x08;
+
+    /// <summary>GENERIC_ALL, which covers every extended right; stored descriptors usually hold it mapped to the specific rights.</summary>
+    internal const int GenericAll = 0x10000000;
 
     private const ushort SelfRelative = 0x8000;
     private const ushort DaclPresent = 0x0004;
@@ -33,6 +37,9 @@ public static class ChangePasswordRights
     internal static readonly byte[] Everyone = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 
     internal static readonly byte[] Self = [1, 1, 0, 0, 0, 0, 0, 5, 10, 0, 0, 0];
+
+    /// <summary>S-1-5-11, which every signed-in user has too.</summary>
+    internal static readonly byte[] AuthenticatedUsers = [1, 1, 0, 0, 0, 0, 0, 5, 11, 0, 0, 0];
 
     /// <summary>One access control entry as read: its type, flags, access mask, object type (for object entries) and trustee.</summary>
     internal sealed record Entry(byte Type, byte Flags, int Mask, Guid? ObjectType, bool HasInheritedObjectType, byte[] Sid, byte[] Raw)
@@ -45,19 +52,34 @@ public static class ChangePasswordRights
         public bool IsChangePassword =>
             Type is AccessAllowedObject or AccessDeniedObject && (Mask & ControlAccess) != 0 && ObjectType == ChangePassword &&
             (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self));
+
+        /// <summary>
+        /// A deny entry that stops the user changing their own password, whoever wrote it: for Everyone, SELF or
+        /// Authenticated Users (which every user signing in has), in effect on the account itself (not only passed on to
+        /// children), and covering the Change Password right: that right alone, all extended rights (no object type), or
+        /// full control.
+        /// </summary>
+        public bool BlocksChangePassword =>
+            IsDeny && (Flags & InheritOnly) == 0 && (Mask & (ControlAccess | GenericAll)) != 0 &&
+            (ObjectType is null || ObjectType == ChangePassword) &&
+            (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self) || Sid.AsSpan().SequenceEqual(AuthenticatedUsers));
     }
 
-    /// <summary>Whether Everyone or SELF is denied changing the password, by the account's own entries or inherited ones.</summary>
+    /// <summary>
+    /// Whether the account's permissions deny the user changing their password, by any entry that does (see
+    /// <see cref="Entry.BlocksChangePassword"/>): its own or inherited, ADUC's or broader ones.
+    /// </summary>
     public static bool IsDenied(byte[] descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-        return Read(descriptor).Dacl.Any(entry => entry.IsDeny && entry.IsChangePassword);
+        return Read(descriptor).Dacl.Any(entry => entry.BlocksChangePassword);
     }
 
     /// <summary>
     /// What <see cref="Apply"/> makes, but only when the result says what was asked by the same rule <see cref="IsDenied"/>
-    /// reads it with; null otherwise. Clearing the option can't remove an inherited deny entry, or one for more rights than
-    /// this one, so then the account would still read as unable to change its password, and nothing should be written.
+    /// reads it with; null otherwise. Clearing the option removes only ADUC's own entries, never an inherited deny entry,
+    /// one for more rights than this one (all extended rights, full control) or one for another group, so when one of those
+    /// stays the account still can't change its password, and nothing should be written.
     /// </summary>
     public static byte[]? Change(byte[] descriptor, bool deny)
     {

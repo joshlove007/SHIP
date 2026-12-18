@@ -575,13 +575,20 @@ public class AdminAccountTests
     }
 
     [Theory]
-    [InlineData(ChangePasswordRights.InheritedAce, 0x100)]
-    [InlineData(0, 0x130)]
-    public async Task Cannot_change_password_isnt_cleared_when_a_deny_SHIP_doesnt_remove_would_stay(byte flags, int mask)
+    [InlineData(ChangePasswordRights.AccessDeniedObject, ChangePasswordRights.InheritedAce, 0x100, true, 0)]
+    [InlineData(ChangePasswordRights.AccessDeniedObject, 0, 0x130, true, 0)]
+    [InlineData(ChangePasswordRights.AccessDeniedObject, 0, 0x100, false, 0)]
+    [InlineData(ChangePasswordRights.AccessDenied, 0, 0x100, false, 0)]
+    [InlineData(ChangePasswordRights.AccessDenied, 0, 0xF01FF, false, 0)]
+    [InlineData(ChangePasswordRights.AccessDenied, 0, 0x10000000, false, 0)]
+    [InlineData(ChangePasswordRights.AccessDeniedObject, 0, 0x100, true, 11)]
+    public async Task Cannot_change_password_isnt_cleared_when_a_deny_SHIP_doesnt_remove_would_stay(byte type, byte flags, int mask, bool changePasswordOnly, uint wellKnown)
     {
-        // Denied by an inherited entry, or by Ann's own entry for more rights than this one: SHIP's allow wouldn't change what
-        // the tab reads, so must change at next logon would be set on an account that still can't change its password.
-        var deny = Entry(ChangePasswordRights.AccessDeniedObject, flags, mask, ChangePasswordRights.ChangePassword, ChangePasswordRights.Everyone);
+        // Denied by an inherited entry, by Ann's own entry for more rights than this one (all extended rights when there's no
+        // object type, full control), or for Authenticated Users: SHIP's allow wouldn't change what the tab reads, so must
+        // change at next logon would be set on an account that still can't change its password.
+        var trustee = wellKnown == 0 ? ChangePasswordRights.Everyone : Sid(1, 5, wellKnown);
+        var deny = Entry(type, flags, mask, changePasswordOnly ? ChangePasswordRights.ChangePassword : null, trustee);
         _directory.Descriptors[Ann] = Descriptor(Sid(1, 5, 32, 544), deny);
         var session = await SignInAsync();
         var seen = (await TabAsync(session, Ann)).State;
@@ -639,6 +646,7 @@ public class AdminAccountTests
     private static byte[] Entry(byte type, byte flags, int mask, Guid? objectType, byte[] sid)
     {
         var isObject = type is ChangePasswordRights.AccessAllowedObject or ChangePasswordRights.AccessDeniedObject;
+        Assert.True(isObject || objectType is null);
         var bytes = new byte[8 + (isObject ? 4 + (objectType is null ? 0 : 16) : 0) + sid.Length];
         bytes[0] = type;
         bytes[1] = flags;
