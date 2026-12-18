@@ -6,8 +6,29 @@ namespace Ship.Broker.Core.Admin;
 /// that from nesting SHIP may not see, the admin's membership is checked again after a removal, the way the DC computes
 /// it, and the members are put back when it's gone.
 /// </summary>
-public sealed class AdminConsoleAccess(IAdminDirectory directory, AdminGate gate)
+public sealed class AdminConsoleAccess(IAdminDirectory directory, AdminGate gate, AdminLifecycle.IAdminLifecycleDirectory lifecycle)
 {
+    /// <summary>
+    /// Whether the admin is in the group with <paramref name="groupSid"/>, directly or through other groups, as the DC computes
+    /// it; their access to the console may run through it. Unknown (an unreadable SID or token) counts as yes.
+    /// </summary>
+    public async Task<bool> MayRunThroughAsync(AdminSession admin, string? groupSid, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        try
+        {
+            return groupSid is null || (await lifecycle.GroupSidsAsync(admin.Account, cancellationToken)).Contains(groupSid);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Why a group's type isn't changed when the admin is in it: a distribution group isn't in anyone's sign-in token.</summary>
+    public const string GroupTypeMessage =
+        "You're a member of this group (perhaps through another group), and changing its type could take away your access to the directory admin console, so SHIP doesn't change it. Ask another admin.";
+
     /// <summary>What happened to the admin's own access after a removal.</summary>
     public enum Kept
     {

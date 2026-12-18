@@ -952,7 +952,8 @@ Besides users, the console has:
   remove must still be there (otherwise nothing changes and the admin is asked to reload), and DN values to add are picked
   by objectGUID and looked up as the admin, never taken from the portal as text. The schema is read once an hour. On the
   admin group (`Admin:Group`) `groupType` is never changed here or in bulk actions (a distribution group isn't in anyone's
-  sign-in token), nor `sAMAccountName` while the policy names the group by it.
+  sign-in token), nor `sAMAccountName` while the policy names the group by it; nor is the type of any group the acting
+  admin is in, directly or through other groups (their access may run through it; unknown counts as in).
 - **A user's Account tab**, like ADUC's: "User must change password at next logon" (pwdLastSet 0, or -1 to clear it),
   "User cannot change password", "Password never expires", reversible encryption, disabled, smart card required, "Account
   is sensitive and cannot be delegated", "Do not require Kerberos preauthentication", Kerberos AES 128 and 256

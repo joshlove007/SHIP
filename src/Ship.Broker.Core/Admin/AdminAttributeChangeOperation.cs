@@ -10,7 +10,8 @@ namespace Ship.Broker.Core.Admin;
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
 public sealed partial class AdminAttributeChangeOperation(
-    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, IAdminAccountDirectory accounts, AdminAccountLocks locks) : IBrokerOperation
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, IAdminAccountDirectory accounts, AdminAccountLocks locks,
+    AdminConsoleAccess access) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -55,6 +56,12 @@ public sealed partial class AdminAttributeChangeOperation(
         if (plan.Refusal is { } refused)
         {
             return actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
+        }
+
+        if (state.Details.Summary.Kind == AdminObjectKind.Group && plan.Modifications.Any(modification => modification.Name.Equals("groupType", StringComparison.OrdinalIgnoreCase)) &&
+            await access.MayRunThroughAsync(admin, state.Details.Sid, cancellationToken))
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminConsoleAccess.GroupTypeMessage, "the type of a group the admin is in");
         }
 
         if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)

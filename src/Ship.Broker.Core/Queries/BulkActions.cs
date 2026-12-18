@@ -418,6 +418,12 @@ internal sealed partial class BulkActions(
             return Result(AdminBulkItemState.Skip, refusal.Message, refusal.Code);
         }
 
+        if (summary.Kind == AdminObjectKind.Group && attribute.Equals("groupType", StringComparison.OrdinalIgnoreCase) &&
+            await consoleAccess.MayRunThroughAsync(admin, AdminObjectText.SidText(sheet.Head.Bytes("objectSid")), cancellationToken))
+        {
+            return Result(AdminBulkItemState.Skip, AdminConsoleAccess.GroupTypeMessage, AdminErrorCodes.SelfAction);
+        }
+
         var detail = (current.Count, value.Length) switch
         {
             (0, _) => $"{attribute} will be set to \"{Short(value)}\".",
