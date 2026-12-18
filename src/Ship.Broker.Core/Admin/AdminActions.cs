@@ -124,7 +124,8 @@ public sealed partial class AdminActions(AdminGate gate, IAdminDirectory directo
         }
 
         user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
-        if (!questions.Policy.Enabled)
+        // Only an extra on the details page: a SecurityQuestions section that can't be used mustn't stop it loading.
+        if (questions.PolicyOrNull is not { Enabled: true })
         {
             return user;
         }

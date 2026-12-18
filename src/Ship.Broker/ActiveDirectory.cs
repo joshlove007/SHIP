@@ -178,8 +178,9 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
 
     /// <summary>
     /// The AD DNS domain, the forest's alternate UPN suffixes (uPNSuffixes on CN=Partitions, read as the broker and kept for
-    /// an hour) and the registration suffix. If the forest's list can't be read, the rest is used and the read is retried
-    /// a few minutes later; the failure is logged once until a read works again.
+    /// an hour) and the registration suffix while registration is available (<see cref="DirectorySuffixes.Known"/>). If the
+    /// forest's list can't be read, the rest is used and the read is retried a few minutes later; the failure is logged once
+    /// until a read works again.
     /// </summary>
     private string[] UpnSuffixes(LdapConnection? connection)
     {
@@ -221,9 +222,7 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
 
         return Combine(forest);
 
-        string[] Combine(string[] fromForest) =>
-            [.. new[] { _dnsDomain, _registration.CurrentValue.NormalizedUpnSuffix }.Concat(fromForest)
-                .Where(suffix => !string.IsNullOrWhiteSpace(suffix)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        string[] Combine(string[] fromForest) => DirectorySuffixes.Known(_dnsDomain, _registration, fromForest);
     }
 
     private static string[] ReadForestUpnSuffixes(LdapConnection connection)

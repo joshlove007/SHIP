@@ -246,6 +246,7 @@ public class EntraSignInTests
     [InlineData("nested in Domain Admins")]
     [InlineData("groups unreadable")]
     [InlineData("SHIP admin")]
+    [InlineData("Admin settings unusable")]
     public async Task Name_matching_never_reaches_an_account_that_can_administer_anything(string kind)
     {
         AllowNameMatching(EntraAccountMatching.OnPremisesSidOrUserPrincipalName);
@@ -256,6 +257,8 @@ public class EntraSignInTests
             case "nested in Domain Admins": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = [.. ordinary.GroupSids!, "S-1-5-21-100-200-300-512"] }; break;
             case "groups unreadable": _directory.EntraStates[FakeDirectory.Josh.Sid] = ordinary with { GroupSids = null }; break;
             case "SHIP admin": _policy["Admin:Group"] = FakeDirectory.AdminGroup; break;
+            // Out of range, so the Admin section is refused and nobody can be shown not to be an admin.
+            case "Admin settings unusable": _policy["Admin:ProtectedActionMaxSignInAge"] = "7.00:00:00"; break;
         }
 
         var byName = await SignInAsync(ClaimsWithoutSid());

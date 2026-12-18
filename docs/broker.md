@@ -205,8 +205,13 @@ A few rules apply to every section:
 - If a setting can't be read when the service starts (for example `"Enabled": "yes"`, or an unknown name), or a section
   breaks the rules Settings checks (a number out of range, an OU that isn't a distinguished name, settings that contradict
   each other), that section isn't used: requests that need it fail, events 8007 and 2006 in the Application log name the
-  setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. An unknown section
-  name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
+  setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. Other features
+  keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
+  while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
+  mail not configured, and the admin console's user page leaves out whether security answers are set. Recovery needs
+  both `Recovery` and `SecurityQuestions`, so if either can't be used every recovery request fails the same way, before
+  any account is looked up; name-matched Entra sign-ins are refused while `Admin` can't be used, since nobody can be
+  shown not to be an admin. An unknown section name makes every feature refuse. If the file can't be read at all when the service starts (not valid JSON, a setting written twice,
   or `"[]"` / `"{}"` in quotes), the broker doesn't fall back to the defaults, which could be more permissive than what
   you wrote: every feature that reads the policy refuses (event 2006 on each request) and event 3006 names the problem.
   Either way, saving the fixed file is enough.

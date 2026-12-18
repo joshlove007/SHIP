@@ -40,6 +40,9 @@ public sealed partial class SecurityQuestions(
 
     public SecurityQuestionsPolicy Policy => policy.CurrentValue;
 
+    /// <summary><see cref="Policy"/>, or null while the section can't be used, for features that only show it as an extra.</summary>
+    public SecurityQuestionsPolicy? PolicyOrNull => policy.CurrentOrNull();
+
     public IResponseStore Store => stores.Current;
 
     /// <summary>The user's stored answers and the raw value they came from, or nulls when there are none (or SHIP can't read them).</summary>

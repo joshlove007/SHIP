@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core;
 using Ship.Broker.Core.Entra;
 using Ship.Channel;
 
@@ -28,7 +29,8 @@ internal sealed partial class BrokerService(
             LogPolicyUnreadable(logger, Path.Combine(BrokerDataDirectory.Path, "policy.json"), policyError);
         }
 
-        if (CurrentOrNull(entraSignIn) is { Enabled: true, ConfigurationProblem: { } entraProblem })
+        // A policy that can't be read is already reported (3006 or 8007); it mustn't stop the service from starting.
+        if (entraSignIn.CurrentOrNull() is { Enabled: true, ConfigurationProblem: { } entraProblem })
         {
             LogEntraSignInUnusable(logger, entraProblem);
         }
@@ -114,17 +116,4 @@ internal sealed partial class BrokerService(
     [LoggerMessage(EventId = 1107, Level = LogLevel.Warning, Message = "Sign in with Microsoft is turned on but stays off because the EntraSignIn settings in policy.json can't be used: {Problem}.")]
     private static partial void LogEntraSignInUnusable(ILogger logger, string problem);
 
-    // A policy that can't be read is already reported (3006 or 8007); it mustn't stop the service from starting.
-    private static T? CurrentOrNull<T>(IOptionsMonitor<T> monitor)
-        where T : class
-    {
-        try
-        {
-            return monitor.CurrentValue;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
-        {
-            return null;
-        }
-    }
 }

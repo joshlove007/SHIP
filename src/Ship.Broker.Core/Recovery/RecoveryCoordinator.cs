@@ -23,7 +23,10 @@ public sealed partial class RecoveryCoordinator(
     public BrokerResponse? RefuseIfUnavailable(BrokerRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Recovery depends on both sections, so either one being refused fails every recovery request here, before any
+        // account is looked up: the same failure whoever asks. (Mail that can't be used counts as not configured.)
         var current = policy.CurrentValue;
+        _ = questionsPolicy.CurrentValue;
         var reason = !current.Enabled ? "it is turned off in the broker policy"
             : !mailer.IsConfigured && !WorksWithoutMail(current) ? "mail isn't configured on the broker"
             : null;

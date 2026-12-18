@@ -507,6 +507,20 @@ public class RecoveryProfileTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData("josh.lovelace")]
+    [InlineData("nobody.here")]
+    public async Task A_security_questions_section_that_cant_be_used_fails_every_recovery_request_alike(string username)
+    {
+        // More questions asked than set up breaks the section's rules; recovery depends on it, so it refuses for anyone.
+        _policy["SecurityQuestions:QuestionsToAsk"] = "5";
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => StartAsync(username));
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(RecoveryOperations.Questions, new RecoveryQuestionsRequest(username, PortalSession)));
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+    }
+
     [Fact]
     public async Task A_profile_allowing_protected_accounts_without_naming_them_is_not_used_at_all()
     {

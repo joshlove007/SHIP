@@ -11,7 +11,8 @@ public sealed class RegistrationSettingsOperation(IOptionsMonitor<RegistrationPo
 
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
-        var settings = policy.CurrentValue;
+        // Asked by every sign-in page: a Registration section that can't be used just means registration is off here.
+        var settings = policy.CurrentOrNull() ?? new RegistrationPolicy();
         var result = settings.IsAvailable
             ? new RegistrationSettings(true, settings.NormalizedUpnSuffix, settings.RequireApproval)
             : new RegistrationSettings(false, null, false);

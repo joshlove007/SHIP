@@ -609,7 +609,7 @@ public class SettingsTests
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RegistrationOperations.GetSettings, null!));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(EntraOperations.GetSettings, null!));
         _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
         var fixedFile = await SendAsync(RegistrationOperations.GetSettings, null!);
 
@@ -623,7 +623,7 @@ public class SettingsTests
         var file = new LockablePolicyFile("""{ "Admin": { "Group": "SHIP Admins" }, "Registration": { "Enabled": true, "CreateIn": "OU=R,DC=example,DC=test", "UpnSuffix": "example.test" } }""");
         var broker = TestBroker.Create(_directory, _time, logs: _logs, policyFile: file);
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, RegistrationOperations.GetSettings, null!));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, EntraOperations.GetSettings, null!));
         file.Unlock();
         var settings = await broker.SendAsync(_time, RegistrationOperations.GetSettings, null!);
 
@@ -635,7 +635,7 @@ public class SettingsTests
     public async Task Deleting_a_policy_file_that_couldnt_be_read_at_startup_applies_the_defaults()
     {
         _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Profile": { "PhotoEnabled": false, "photoEnabled": true } }""");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(RegistrationOperations.GetSettings, null!));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(EntraOperations.GetSettings, null!));
 
         _file.Edit(null);
         var settings = await SendAsync(RegistrationOperations.GetSettings, null!);

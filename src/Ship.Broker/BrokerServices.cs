@@ -59,7 +59,7 @@ internal static class BrokerServices
         {
             var policy = provider.GetRequiredService<IOptionsMonitor<MailPolicy>>();
             var credentials = provider.GetRequiredService<MailCredentials>();
-            return new SmtpBrokerMailer(() => policy.CurrentValue, credentials.PasswordFor, () => credentials.IsSet);
+            return new SmtpBrokerMailer(() => policy.CurrentOrNull(), credentials.PasswordFor, () => credentials.IsSet);
         });
         return services;
     }
