@@ -21,6 +21,11 @@ public sealed class AdminGetObjectOperation(AdminGate gate, AdminObjects objects
             return refusal!;
         }
 
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return unavailable;
+        }
+
         return await objects.ReadAsync(admin.Account, target, cancellationToken) is { } state
             ? BrokerResponse.Ok(request.Id, state.Details)
             : AdminObjectActions.NotFound(request);

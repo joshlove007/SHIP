@@ -29,6 +29,11 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             return refusal!;
         }
 
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return unavailable;
+        }
+
         // Check everything before changing anything, so a refusal never leaves half the groups changed.
         var members = new List<AdminObjectState>();
         foreach (var target in memberTargets)

@@ -5,7 +5,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Capabilities"/>: whether this session may use the console. Non-admins get a "no", not an error.</summary>
-public sealed class AdminCapabilitiesOperation(AdminGate gate) : IBrokerOperation
+public sealed class AdminCapabilitiesOperation(AdminGate gate, AdminObjects objects) : IBrokerOperation
 {
     public string Name => AdminOperations.Capabilities;
 
@@ -27,6 +27,7 @@ public sealed class AdminCapabilitiesOperation(AdminGate gate) : IBrokerOperatio
             isAdmin,
             access != AdminAccess.ConsoleDisabled,
             isAdmin ? gate.RecentSignInUntil(session!.Ticket) : null,
-            gate.Policy.AllowProtectedAccounts));
+            gate.Policy.AllowProtectedAccounts,
+            objects.IsAvailable));
     }
 }

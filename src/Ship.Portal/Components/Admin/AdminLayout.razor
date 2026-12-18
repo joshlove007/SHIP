@@ -23,7 +23,7 @@
                 </MudText>
             </div>
             <nav class="ship-admin-tabs" aria-label="Directory admin sections">
-                @foreach (var (href, label, icon, prefixes) in Sections)
+                @foreach (var (href, label, icon, prefixes) in VisibleSections)
                 {
                     var active = prefixes.Any(IsActive);
                     <a href="@href" class="ship-admin-tab @(active ? "active" : null)" aria-current="@(active ? "page" : null)">
@@ -33,27 +33,47 @@
             </nav>
         </div>
         <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
-        <MudButton Class="ship-admin-tree-open mb-3" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AccountTree"
-                   OnClick="() => _treeOpen = true" aria-controls="ship-admin-tree" aria-expanded="@(_treeOpen ? "true" : "false")">Browse the directory</MudButton>
-        <div class="ship-admin-shell">
-            @if (_treeOpen)
-            {
-                <div class="ship-admin-tree-backdrop" @onclick="() => _treeOpen = false" aria-hidden="true"></div>
-            }
-            <aside id="ship-admin-tree" class="ship-admin-tree-pane @(_treeOpen ? "open" : null)" @onkeydown="OnTreeKeyDown">
-                <div class="ship-admin-tree-head">
-                    <MudText Typo="Typo.subtitle2">Directory</MudText>
-                    <MudIconButton Class="ship-admin-tree-close" Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="Close the directory tree"
-                                   OnClick="() => _treeOpen = false" />
-                </div>
-                <DirectoryTree />
-            </aside>
-            <div class="ship-admin-main">
-                <CascadingValue Value="_capabilities">
+        @if (!ObjectsOffered)
+        {
+            @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
+            <CascadingValue Value="_capabilities">
+                @if (Sections.Skip(1).Any(section => section.Prefixes.Any(IsActive)))
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                        Groups, computers, OUs and the attribute editor need the SHIP broker on a domain controller, because it makes
+                        changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
+                    </MudAlert>
+                }
+                else
+                {
                     @Body
-                </CascadingValue>
+                }
+            </CascadingValue>
+        }
+        else
+        {
+            <MudButton Class="ship-admin-tree-open mb-3" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AccountTree"
+                       OnClick="() => _treeOpen = true" aria-controls="ship-admin-tree" aria-expanded="@(_treeOpen ? "true" : "false")">Browse the directory</MudButton>
+            <div class="ship-admin-shell">
+                @if (_treeOpen)
+                {
+                    <div class="ship-admin-tree-backdrop" @onclick="() => _treeOpen = false" aria-hidden="true"></div>
+                }
+                <aside id="ship-admin-tree" class="ship-admin-tree-pane @(_treeOpen ? "open" : null)" @onkeydown="OnTreeKeyDown">
+                    <div class="ship-admin-tree-head">
+                        <MudText Typo="Typo.subtitle2">Directory</MudText>
+                        <MudIconButton Class="ship-admin-tree-close" Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="Close the directory tree"
+                                       OnClick="() => _treeOpen = false" />
+                    </div>
+                    <DirectoryTree />
+                </aside>
+                <div class="ship-admin-main">
+                    <CascadingValue Value="_capabilities">
+                        @Body
+                    </CascadingValue>
+                </div>
             </div>
-        </div>
+        }
         break;
 
     default:
@@ -87,6 +107,11 @@
     ];
 
     private bool _treeOpen;
+
+    // Brokers that don't report it offer everything.
+    private bool ObjectsOffered => _capabilities?.DirectoryObjects != false;
+
+    private IEnumerable<(string Href, string Label, string Icon, string[] Prefixes)> VisibleSections => ObjectsOffered ? Sections : Sections.Take(1);
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;

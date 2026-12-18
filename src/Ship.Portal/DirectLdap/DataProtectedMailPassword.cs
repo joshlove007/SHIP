@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Ship.Broker.Core.Mail;
+using Ship.Ldap;
 
 namespace Ship.Portal.DirectLdap;
 

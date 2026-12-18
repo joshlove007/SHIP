@@ -28,6 +28,11 @@ public sealed class AdminObjectSearchOperation(AdminGate gate, AdminObjects obje
             return refusal!;
         }
 
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return unavailable;
+        }
+
         return BrokerResponse.Ok(request.Id, await objects.SearchAsync(admin.Account, input.Filter, input.Query?.Trim() ?? string.Empty, input.Page, pageSize, cancellationToken));
     }
 }

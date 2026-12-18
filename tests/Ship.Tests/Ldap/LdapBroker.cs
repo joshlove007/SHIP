@@ -43,6 +43,9 @@ internal sealed class LdapBroker
 
     public TimeProvider Time { get; }
 
+    /// <summary>Where this broker keeps authenticators (SHIP's encrypted files in direct LDAP mode).</summary>
+    public string AuthenticatorFolder { get; private init; } = string.Empty;
+
     /// <summary>Josh (an admin) and Jane in Staff, Ann in Other, the admin group; AD names or OpenLDAP ones as the flavor has them.</summary>
     public static FakeLdapServer Sample(DirectoryFlavor flavor)
     {
@@ -63,9 +66,22 @@ internal sealed class LdapBroker
 
     public static string Ann(FakeLdapServer server) => server.IsAd ? $"CN=Ann Other,{Other}" : $"uid=ann.other,{Other}";
 
-    public static LdapBroker Create(FakeLdapServer server, IDictionary<string, string?>? policy = null, FakeLogCollector? logs = null)
+    /// <param name="services">Extra services, for example a <see cref="FakeMailer"/> as the <see cref="IBrokerMailer"/>.</param>
+    /// <param name="policyFile">The policy as a file Settings saves to; replaces <paramref name="policy"/>.</param>
+    public static LdapBroker Create(
+        FakeLdapServer server,
+        IDictionary<string, string?>? policy = null,
+        FakeLogCollector? logs = null,
+        Action<IServiceCollection>? services = null,
+        IPolicyFile? policyFile = null)
     {
-        var services = new ServiceCollection();
+        var collection = new ServiceCollection();
+        services?.Invoke(collection);
+        return Build(server, policy, logs, collection, policyFile);
+    }
+
+    private static LdapBroker Build(FakeLdapServer server, IDictionary<string, string?>? policy, FakeLogCollector? logs, ServiceCollection services, IPolicyFile? policyFile)
+    {
         if (logs is null)
         {
             services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
@@ -85,14 +101,19 @@ internal sealed class LdapBroker
         var clock = TestBroker.Clock();
         services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton<ILdapConnector>(server);
-        var document = BrokerPolicyDocument.FromConfiguration(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
+        var document = policyFile is null
+            ? BrokerPolicyDocument.FromConfiguration(new ConfigurationBuilder().AddInMemoryCollection(settings).Build())
+            : new BrokerPolicyDocument(policyFile);
         services.AddShipBrokerCore(document, options =>
         {
             options.MinimumFailureDuration = TimeSpan.Zero;
             options.AnswerHashIterations = TestBroker.AnswerHashIterations;
         });
         services.AddDirectLdapDirectory(server.Settings, document.Configuration);
-        return new LdapBroker(server, services.BuildServiceProvider(), clock);
+        // As the portal keeps them: in files of its own (here under the test's output folder, created on first use).
+        var authenticators = Path.Combine(AppContext.BaseDirectory, "ldap-authenticators", Guid.NewGuid().ToString("N"));
+        services.AddDirectLdapAuthenticatorFiles(authenticators);
+        return new LdapBroker(server, services.BuildServiceProvider(), clock) { AuthenticatorFolder = authenticators };
     }
 
     public Task<BrokerResponse> SendAsync(string operation, object? payload) => Handler.SendAsync(Time, operation, payload);

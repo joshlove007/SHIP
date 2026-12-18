@@ -1,4 +1,4 @@
-namespace Ship.Portal.DirectLdap;
+namespace Ship.Ldap;
 
 /// <summary>Files only the app's own user may read or write: the key folder's files in direct LDAP mode.</summary>
 internal static class PrivateFile

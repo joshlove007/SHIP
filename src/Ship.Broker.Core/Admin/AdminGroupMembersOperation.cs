@@ -28,6 +28,11 @@ public sealed class AdminGroupMembersOperation(AdminGate gate, AdminObjects obje
             return refusal!;
         }
 
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return unavailable;
+        }
+
         if (await objects.ReadAsync(admin.Account, target, cancellationToken) is not { } group)
         {
             return AdminObjectActions.NotFound(request);

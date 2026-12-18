@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Ship.Broker.Core.Questions;
+using Ship.Ldap;
 
 namespace Ship.Portal.DirectLdap;
 

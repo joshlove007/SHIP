@@ -79,7 +79,7 @@ public sealed class AuthenticatorPolicy : IValidatableObject
     public TimeSpan LockoutDuration { get; set; } = TimeSpan.FromMinutes(15);
 
     /// <summary>Where secrets are kept. Default: <see cref="AuthenticatorStorage.BrokerFiles"/>.</summary>
-    [Display(Name = "Where authenticators are stored", Description = "Encrypted files on this domain controller, or an attribute on the user (encrypted by the broker unless PWM's format is on).", GroupName = "Storage", Order = 30)]
+    [Display(Name = "Where authenticators are stored", Description = "Encrypted files SHIP keeps (on the domain controller, or in direct LDAP mode in the portal's key folder), or an attribute on the user (encrypted unless PWM's format is on; not in direct LDAP mode).", GroupName = "Storage", Order = 30)]
     public AuthenticatorStorage Storage { get; set; } = AuthenticatorStorage.BrokerFiles;
 
     /// <summary>

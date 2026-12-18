@@ -52,8 +52,19 @@ public static class DirectLdapServices
         services.AddSingleton<IAdminObjectDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();
         return services;
 
         static LdapDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<LdapDirectory>();
+    }
+
+    /// <summary>
+    /// Keeps authenticator apps in files in <paramref name="folder"/> (SHIP's encrypted files; the attribute storage needs the
+    /// broker). The host registers the authenticator key itself, before the broker core, as it does the answer key.
+    /// </summary>
+    public static IServiceCollection AddDirectLdapAuthenticatorFiles(this IServiceCollection services, string folder)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        return services.AddSingleton<IAuthenticatorStore>(provider => new LdapAuthenticatorFiles(folder, provider.GetRequiredService<LdapDirectory>()));
     }
 }

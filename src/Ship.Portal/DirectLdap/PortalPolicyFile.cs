@@ -3,6 +3,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Settings;
+using Ship.Ldap;
 
 namespace Ship.Portal.DirectLdap;
 

@@ -765,6 +765,16 @@ img.ship-avatar {
   color: var(--mud-palette-text-secondary);
 }
 
+.ship-admin-group-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.ship-admin-group-list li + li {
+  margin-top: .25rem;
+}
+
 .ship-avatar.ship-avatar-sm {
   width: 36px;
   height: 36px;

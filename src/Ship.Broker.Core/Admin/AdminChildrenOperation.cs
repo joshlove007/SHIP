@@ -34,6 +34,11 @@ public sealed class AdminChildrenOperation(AdminGate gate, AdminObjects objects)
             return refusal!;
         }
 
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return unavailable;
+        }
+
         var result = await objects.ChildrenAsync(admin.Account, parent, input.ContainersOnly, input.Advanced, input.Query?.Trim() ?? string.Empty, input.Page, pageSize, cancellationToken);
         return result is null ? AdminObjectActions.NotFound(request) : BrokerResponse.Ok(request.Id, result);
     }

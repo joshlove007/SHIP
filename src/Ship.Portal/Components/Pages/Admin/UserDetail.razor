@@ -170,11 +170,37 @@ else
             </MudGrid>
         </MudTabPanel>
         <MudTabPanel Text="Groups" ID="@("groups")">
-            <MemberOfPanel TargetId="user.Summary.Id" TargetName="@user.Summary.DisplayName" IsProtected="user.Summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+            @if (ObjectsOffered)
+            {
+                <MemberOfPanel TargetId="user.Summary.Id" TargetName="@user.Summary.DisplayName" IsProtected="user.Summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+            }
+            else
+            {
+                @* Direct LDAP mode: the groups as read with the account, without changes (they need the broker). *@
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    Changing group membership needs the SHIP broker on a domain controller, so in direct LDAP mode the groups are shown only.
+                </MudText>
+                @if (user.Groups.Count == 0)
+                {
+                    <MudText>Not a member of any groups.</MudText>
+                }
+                else
+                {
+                    <ul class="ship-admin-group-list">
+                        @foreach (var group in user.Groups)
+                        {
+                            <li title="@group.DistinguishedName">@group.Name</li>
+                        }
+                    </ul>
+                }
+            }
         </MudTabPanel>
-        <MudTabPanel Text="All attributes" ID="@("attributes")">
-            <AttributeEditor TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
-        </MudTabPanel>
+        @if (ObjectsOffered)
+        {
+            <MudTabPanel Text="All attributes" ID="@("attributes")">
+                <AttributeEditor TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
+            </MudTabPanel>
+        }
     </MudTabs>
 }
 
@@ -190,7 +216,12 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
-    private static readonly string[] Tabs = ["overview", "groups", "attributes"];
+    private static readonly string[] AllTabs = ["overview", "groups", "attributes"];
+
+    // Brokers that don't report it offer everything; direct LDAP mode has no attribute editor.
+    private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
+
+    private string[] Tabs => ObjectsOffered ? AllTabs : AllTabs[..2];
 
     private int TabIndex => Math.Max(0, Array.FindIndex(Tabs, tab => string.Equals(tab, Tab, StringComparison.OrdinalIgnoreCase)));
 

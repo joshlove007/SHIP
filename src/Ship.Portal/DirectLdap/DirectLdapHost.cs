@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Settings;
@@ -14,8 +15,8 @@ namespace Ship.Portal.DirectLdap;
 /// <summary>
 /// Direct LDAP mode: runs the broker's decision logic (Ship.Broker.Core, the same code a broker runs on a DC) inside the
 /// portal, over <see cref="DirectLdapServices"/>' LDAP directory, and hands it to <see cref="BrokerHub"/> so every page and
-/// client works unchanged. Its policy is <c>policy.json</c> in the config folder; the answer pepper and SMTP password live
-/// in the key folder. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
+/// client works unchanged. Its policy is <c>policy.json</c> in the config folder; the answer pepper, the authenticator key,
+/// the authenticators and the SMTP password live in the key folder. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
 /// </summary>
 internal sealed partial class DirectLdapHost(
     LdapModeStore store,
@@ -80,6 +81,7 @@ internal sealed partial class DirectLdapHost(
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         services.AddSingleton(time);
         services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
+        services.AddSingleton<IAuthenticatorKey>(new AuthenticatorKeyFile(options.KeysPath));
         services.AddMailPasswordStore(new MailPasswordFile(Path.Combine(options.KeysPath, "mail-password.bin"), new DataProtectedMailPassword(dataProtection)));
         services.AddSingleton<IBrokerMailer>(provider =>
         {
@@ -95,6 +97,7 @@ internal sealed partial class DirectLdapHost(
         var document = new BrokerPolicyDocument(policyFile);
         services.AddShipBrokerCore(document);
         services.AddDirectLdap(settings, password, document.Configuration);
+        services.AddDirectLdapAuthenticatorFiles(Path.Combine(options.KeysPath, "authenticators"));
         var broker = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
 
         ServiceProvider? previous;

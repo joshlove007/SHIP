@@ -35,6 +35,11 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     /// <summary>Every attribute name requested in a read, to check what the broker never asks for.</summary>
     public List<string> RequestedAttributes { get; } = [];
 
+    /// <summary>False acts like direct LDAP mode, where groups, computers, OUs and the attribute editor aren't offered.</summary>
+    public bool ObjectsAvailable { get; set; } = true;
+
+    bool IAdminObjectDirectory.IsAvailable => ObjectsAvailable;
+
     public List<AdminEntrySearch> ObjectSearches { get; } = [];
 
     public int SchemaReads { get; private set; }

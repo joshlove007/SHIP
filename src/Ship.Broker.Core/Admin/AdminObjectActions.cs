@@ -32,6 +32,11 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
             return new Entered(null, null, refusal);
         }
 
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return new Entered(admin, null, unavailable);
+        }
+
         if (await objects.ReadAsync(admin.Account, target, cancellationToken) is not { } state)
         {
             LogRefused(logger, admin.Account.SamAccountName, action, target.ToString(), "no such object, or not visible to the admin");

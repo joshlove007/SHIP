@@ -556,7 +556,7 @@ password (`Authenticator` on the profile).
 | `RecoveryCodes` | `10` | Recovery codes created with each authenticator (0 to 20; 0 turns them off) |
 | `MaxWrongCodes` | `5` | Wrong codes per account before codes are refused for `LockoutDuration`. Sign-in and recovery count separately |
 | `LockoutDuration` | `00:15:00` | How long codes are refused after too many wrong ones |
-| `Storage` | `BrokerFiles` | `BrokerFiles`: encrypted files on this DC. `DirectoryAttribute`: an attribute on the user |
+| `Storage` | `BrokerFiles` | `BrokerFiles`: encrypted files on this DC (in [direct LDAP mode](ldap.md), in the portal's key folder). `DirectoryAttribute`: an attribute on the user (not in direct LDAP mode) |
 | `Attribute` | `pwmOtpSecret` | The attribute for `DirectoryAttribute` (PWM's, so authenticators set up in PWM keep working). Users must not be able to write it themselves (see below) |
 | `PwmFormat` | `false` | With `DirectoryAttribute`: writes PWM's own format, so PWM can keep using authenticators set up in SHIP. The secret is then stored unencrypted |
 
@@ -591,7 +591,9 @@ How it's protected:
   read the attribute learns nothing they can use, and copying it onto another account doesn't work. Neither is
   replicated: if the key or the files are lost (a rebuilt DC, or the folder discarded as untrusted, event 3001),
   authenticators saved by SHIP stop working, people who must use one are refused at sign-in (event 1208), and an admin
-  resets them. **Check the authenticator key** in Settings says whether the key exists and since when.
+  resets them. **Check the authenticator key** in Settings says whether the key exists and since when. In
+  [direct LDAP mode](ldap.md#authenticator-apps) the files and the key are in the portal's key folder instead, and
+  `DirectoryAttribute` is refused.
 - **Changes need a recent sign-in** (`SaveMaxSignInAge`), so a session left open on a shared computer can't add someone
   else's phone. A required authenticator can't be removed in My profile, only replaced.
 - **Admins** see an "Authenticator set" or "No authenticator" chip on a user's page in the admin console and can reset it
@@ -834,7 +836,7 @@ Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itse
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `AdminOus` | `[]` (the console only looks) | Distinguished names of the OUs, sub-OUs included, whose accounts the admin console may change (reset password, unlock, enable, disable, clear security questions) with the service account's rights. Changes to anyone else are refused (event 3207) |
+| `AdminOus` | `[]` (the console only looks) | Distinguished names of the OUs, sub-OUs included, whose accounts the admin console may change (reset password, unlock, enable, disable, clear security questions, reset authenticator app) with the service account's rights. Changes to anyone else are refused (event 3207) |
 | `ProtectedGroups` | `[]` | Groups (sAMAccountName, or cn in OpenLDAP, or distinguished name) whose members, nested ones included, count as protected accounts like `adminCount=1`. Members of the admin group always count. If one can't be found, every account counts as protected until it can (event 3206) |
 | `RecoveryEmailAttribute` | none (`otherMailbox` in Active Directory and Samba, none in OpenLDAP) | The attribute that holds users' recovery email address, wherever SHIP reads or writes `otherMailbox` |
 
@@ -1095,6 +1097,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7101 | Information | An admin's change to a group, computer or attributes succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
+| 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

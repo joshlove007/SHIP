@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Channel;
@@ -336,5 +338,147 @@ public class DirectLdapTests
         Assert.Equal(DirectoryWriteOutcome.Written, asBroker);
         Assert.Equal(DirectoryWriteOutcome.InsufficientRights, adminOutsideOus);
         Assert.Equal("answers", server[LdapBroker.Jane(server)].Text("pwmResponseSet"));
+    }
+
+    [Fact]
+    public async Task Groups_computers_OUs_and_the_attribute_editor_are_refused_before_the_directory_is_asked()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:AdminOus:0"] = LdapBroker.Staff }, logs);
+        var admin = await broker.SignInAsync();
+        var jane = server.IdOf(LdapBroker.Jane(server)).ToString("D");
+        var group = server.IdOf($"CN={LdapBroker.AdminGroup},{LdapBroker.Other}").ToString("D");
+
+        var capabilities = (await broker.SendAsync(AdminOperations.Capabilities, admin)).PayloadAs<AdminCapabilities>()!;
+        BrokerResponse[] refused =
+        [
+            await broker.SendAsync(AdminObjectOperations.Children, new AdminChildrenRequest(admin, null, ContainersOnly: true)),
+            await broker.SendAsync(AdminObjectOperations.Attributes, new AdminObjectRequest(admin, jane)),
+            await broker.SendAsync(AdminObjectOperations.ChangeMembership, new AdminMembershipChangeRequest(admin, [group], [jane], Add: true)),
+            await broker.SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(admin, jane, [new AdminAttributeEdit("description", [], ["x"])])),
+        ];
+        var user = await broker.SendAsync(AdminOperations.GetUser, new AdminUserRequest(admin, jane));
+
+        Assert.True(capabilities.IsAdmin);
+        Assert.False(capabilities.DirectoryObjects);
+        Assert.All(refused, response => Assert.Equal(AdminErrorCodes.ObjectsUnavailable, response.ErrorCode));
+        Assert.Equal(refused.Length, logs.GetSnapshot().Count(record => record.Id.Id == 7104));
+        Assert.Empty(server.Changes);
+        Assert.True(user.Success, user.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Authenticators_are_kept_in_SHIPs_own_files_and_admins_reset_them_only_in_the_admin_OUs()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?>
+        {
+            ["Authenticator:Enabled"] = "true",
+            ["DirectLdap:AdminOus:0"] = LdapBroker.Staff,
+        }, logs);
+        try
+        {
+            var admin = await broker.SignInAsync();
+            var janeSecret = await SetUpAuthenticatorAsync(broker, "jane.doe");
+            await SetUpAuthenticatorAsync(broker, "ann.other");
+            var janeFile = Path.Combine(broker.AuthenticatorFolder, server.SidOf(LdapBroker.Jane(server)) + ".bin");
+            var annFile = Path.Combine(broker.AuthenticatorFolder, server.SidOf(LdapBroker.Ann(server)) + ".bin");
+
+            Assert.True(File.Exists(janeFile));
+            Assert.DoesNotContain(janeSecret, await File.ReadAllTextAsync(janeFile, TestContext.Current.CancellationToken), StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(server.Changes);
+            var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+            Assert.NotNull(signIn.PayloadAs<SignInResult>()!.SecondFactor);
+
+            var outside = await broker.SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, server.IdOf(LdapBroker.Ann(server)).ToString("D")));
+            var inside = await broker.SendAsync(AdminOperations.ResetAuthenticator, new AdminUserRequest(admin, server.IdOf(LdapBroker.Jane(server)).ToString("D")));
+
+            Assert.Equal(AdminErrorCodes.AccessDenied, outside.ErrorCode);
+            Assert.True(File.Exists(annFile));
+            Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3207 && record.Message.Contains("reset authenticator app", StringComparison.Ordinal));
+            Assert.True(inside.Success, inside.ErrorMessage);
+            Assert.False(File.Exists(janeFile));
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(broker.AuthenticatorFolder))
+            {
+                System.IO.Directory.Delete(broker.AuthenticatorFolder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Authenticators_are_never_kept_in_an_attribute_SHIP_cant_check_users_cant_write()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        var broker = LdapBroker.Create(server, policyFile: file);
+        var admin = await broker.SignInAsync();
+        var version = (await broker.SendAsync(SettingsOperations.Get, new SettingsGetRequest(admin, "Authenticator"))).PayloadAs<SettingsOverview>()!.Details[0].Version;
+
+        var saved = (await broker.SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(admin, "Authenticator", version,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { Enabled = true, Storage = "DirectoryAttribute" })))).PayloadAs<SettingsUpdateResult>()!;
+
+        Assert.False(saved.Saved);
+        Assert.Contains(saved.Errors, error => error.Field == "Storage" && error.Message.Contains("direct LDAP", StringComparison.OrdinalIgnoreCase));
+
+        // Set by hand in policy.json anyway: sign-in is refused rather than trusting the attribute.
+        var edited = LdapBroker.Create(server, new Dictionary<string, string?> { ["Authenticator:Enabled"] = "true", ["Authenticator:Storage"] = "DirectoryAttribute" });
+        var signIn = await edited.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, signIn.ErrorCode);
+        Assert.DoesNotContain(server.Changes, change => change.Contains("pwmOtpSecret", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory, "otherMailbox")]
+    [InlineData(DirectoryFlavor.OpenLdap, "mailAlternateAddress")]
+    public async Task A_new_recovery_email_is_written_by_the_service_account_only_once_its_code_comes_back(DirectoryFlavor flavor, string attribute)
+    {
+        const string address = "jane@personal.example";
+        var server = LdapBroker.Sample(flavor);
+        var mailer = new FakeMailer();
+        var policy = new Dictionary<string, string?>
+        {
+            ["Profile:EditableAttributes:0"] = "otherMailbox",
+            ["Profile:BrokerWritableAttributes:0"] = "otherMailbox",
+            ["Profile:VerifyRecoveryEmail"] = "Required",
+        };
+        if (flavor == DirectoryFlavor.OpenLdap)
+        {
+            policy["DirectLdap:RecoveryEmailAttribute"] = attribute;
+        }
+
+        var broker = LdapBroker.Create(server, policy, services: services => services.AddSingleton<IBrokerMailer>(mailer));
+        var session = await broker.SignInAsync("jane.doe");
+
+        var direct = await broker.SendAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { ["otherMailbox"] = address }));
+        var sent = await broker.SendAsync(ContactVerificationOperations.SendProfileCode, new ContactCodeRequest(session, ProfileAttributes.RecoveryEmail, address));
+        var mail = await mailer.NextAsync();
+
+        Assert.Equal(ProfileErrorCodes.VerificationRequired, direct.ErrorCode);
+        Assert.True(sent.Success, sent.ErrorMessage);
+        Assert.Equal(address, mail.To);
+        Assert.Null(server[LdapBroker.Jane(server)].Text(attribute));
+
+        var confirmed = await broker.SendAsync(ContactVerificationOperations.ConfirmProfile,
+            new ContactConfirmRequest(session, ProfileAttributes.RecoveryEmail, address, FakeMailer.CodeIn(mail)));
+
+        Assert.True(confirmed.Success, confirmed.ErrorMessage);
+        Assert.Equal(address, server[LdapBroker.Jane(server)].Text(attribute));
+    }
+
+    /// <summary>Sets up an authenticator for <paramref name="username"/> in My profile, as the portal does; returns its secret as shown.</summary>
+    private static async Task<string> SetUpAuthenticatorAsync(LdapBroker broker, string username)
+    {
+        var session = await broker.SignInAsync(username);
+        var setup = (await broker.SendAsync(AuthenticatorOperations.BeginSetup, session)).PayloadAs<AuthenticatorSetup>()!;
+        var code = Totp.Compute(Base32.Decode(setup.Secret)!, Totp.StepAt(broker.Time.GetUtcNow()));
+        var saved = await broker.SendAsync(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(session, code));
+        Assert.True(saved.Success, saved.ErrorMessage);
+        return setup.Secret;
     }
 }

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -15,8 +16,11 @@ public sealed record AdminObjectState(AdminEntry Entry, AdminObjectDetails Detai
 /// Reads directory objects as the admin and turns raw entries into what the console shows: summaries for lists, details,
 /// a container's children and a group's members.
 /// </summary>
-public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules rules)
+public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminReadRules rules, ILogger<AdminObjects> logger)
 {
+    public const string UnavailableMessage =
+        "Groups, computers, OUs and the attribute editor need the SHIP broker on a domain controller. In direct LDAP mode SHIP can't act as you, so they aren't offered.";
+
     /// <summary>A list looks at no more than this many objects; broader ones have to be narrowed down.</summary>
     public const int MaxScanned = 2000;
 
@@ -36,6 +40,23 @@ public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules
     ];
 
     public IAdminObjectDirectory Directory => directory;
+
+    /// <summary>Whether this directory connection offers groups, computers, OUs, the tree and the attribute editor (<see cref="IAdminObjectDirectory.IsAvailable"/>).</summary>
+    public bool IsAvailable => directory.IsAvailable;
+
+    /// <summary>The refusal, logged, for an object operation where they aren't offered; null where they are.</summary>
+    public BrokerResponse? Unavailable(BrokerRequest request, AdminSession admin)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        if (IsAvailable)
+        {
+            return null;
+        }
+
+        LogUnavailable(logger, admin.Account.SamAccountName, request.Operation);
+        return BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, UnavailableMessage);
+    }
 
     public AdminReadRules Rules => rules;
 
@@ -219,4 +240,7 @@ public sealed class AdminObjects(IAdminObjectDirectory directory, AdminReadRules
         var skip = page * pageSize;
         return new AdminObjectList(parent, [.. sorted.Skip(skip).Take(pageSize)], page, pageSize, sorted.Count > skip + pageSize, truncated, truncated ? null : sorted.Count);
     }
+
+    [LoggerMessage(EventId = 7104, Level = LogLevel.Warning, Message = "Admin {Admin}: {Operation} refused: groups, computers, OUs and the attribute editor aren't offered with this directory connection (direct LDAP mode).")]
+    private static partial void LogUnavailable(ILogger logger, string admin, string operation);
 }

@@ -85,6 +85,9 @@ public static class AdminErrorCodes
 
     /// <summary>Editing attributes is turned off in the broker policy.</summary>
     public const string EditingDisabled = "admin_editing_disabled";
+
+    /// <summary>Groups, computers, OUs, the tree and the attribute editor aren't available with this directory connection (direct LDAP mode).</summary>
+    public const string ObjectsUnavailable = "admin_objects_unavailable";
 }
 
 /// <summary>What the signed-in user may do in the console. The broker still checks every call.</summary>
@@ -92,11 +95,13 @@ public static class AdminErrorCodes
 /// <param name="RecentSignInUntil">
 /// Until when this session counts as a recent sign-in for protected actions (password resets, actions on protected accounts).
 /// </param>
+/// <param name="DirectoryObjects">Whether groups, computers, OUs, the tree and the attribute editor are offered (not in direct LDAP mode).</param>
 public sealed record AdminCapabilities(
     bool IsAdmin,
     bool ConsoleEnabled,
     DateTimeOffset? RecentSignInUntil,
-    bool AllowProtectedAccounts);
+    bool AllowProtectedAccounts,
+    bool DirectoryObjects = true);
 
 /// <summary>Payload of <see cref="AdminOperations.SearchUsers"/>. Pages are zero-based; at most <see cref="MaxPageSize"/> results each.</summary>
 public sealed record AdminUserSearchRequest(SessionRequest Session, string? Query, int Page = 0, int PageSize = AdminUserSearchRequest.DefaultPageSize)

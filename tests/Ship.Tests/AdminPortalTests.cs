@@ -107,6 +107,33 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Where_groups_computers_and_OUs_are_not_offered_the_console_manages_users_only()
+    {
+        // As in direct LDAP mode, which can't act as the admin.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.ObjectsAvailable = false;
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+        var ann = FakeDirectory.Ann.Summary.Id.ToString("D");
+
+        var users = await GetAsync("/admin/users");
+        var groupsTab = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{ann}?tab=groups"));
+        var attributesTab = await GetAsync($"/admin/users/{ann}?tab=attributes");
+        var groups = WebUtility.HtmlDecode(await GetAsync("/admin/groups"));
+
+        Assert.Contains($"href=\"/admin/users/{ann}\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/groups\"", users, StringComparison.Ordinal);
+        Assert.DoesNotContain("Browse the directory", users, StringComparison.Ordinal);
+        Assert.Contains("the groups are shown only", groupsTab, StringComparison.Ordinal);
+        Assert.DoesNotContain("All attributes", attributesTab, StringComparison.Ordinal);
+        Assert.Contains("ann.example@example.test", attributesTab, StringComparison.Ordinal);
+        Assert.Contains("need the SHIP broker on a domain controller", groups, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.ObjectSearches);
+        Assert.Empty(portal.Directory.RequestedAttributes);
+    }
+
+    [Fact]
     public async Task Users_opened_as_objects_land_on_their_own_page()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

@@ -4,7 +4,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminObjectOperations.Attributes"/>: the "All attributes" sheet of any object, read as the admin.</summary>
-public sealed class AdminAttributesOperation(AdminGate gate, AdminAttributeSheets sheets) : IBrokerOperation
+public sealed class AdminAttributesOperation(AdminGate gate, AdminObjects objects, AdminAttributeSheets sheets) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.Attributes;
 
@@ -19,6 +19,11 @@ public sealed class AdminAttributesOperation(AdminGate gate, AdminAttributeSheet
         if (admin is null)
         {
             return refusal!;
+        }
+
+        if (objects.Unavailable(request, admin) is { } unavailable)
+        {
+            return unavailable;
         }
 
         return await sheets.ReadAsync(admin.Account, target, cancellationToken) is { } source

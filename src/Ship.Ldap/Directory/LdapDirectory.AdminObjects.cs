@@ -8,6 +8,8 @@ namespace Ship.Ldap.Directory;
 // service account would decide instead, for any attribute of any object. So none of it is offered in this mode.
 internal sealed partial class LdapDirectory : IAdminObjectDirectory
 {
+    bool IAdminObjectDirectory.IsAvailable => false;
+
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();
 

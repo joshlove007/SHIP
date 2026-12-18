@@ -7,8 +7,8 @@ SHIP's normal setup puts a small broker service on a domain controller, so the w
 - you can't or won't install a service on your domain controllers.
 
 In this mode the portal runs the same broker logic (Ship.Broker.Core, the code that decides who may do what) inside the
-container, and talks to the directory over LDAPS or StartTLS with a service account. Every page and feature works the same
-way; what changes is whose rights the directory sees.
+container, and talks to the directory over LDAPS or StartTLS with a service account. Almost every page and feature works
+the same way ([what works differently](#what-works-differently)); what changes is whose rights the directory sees.
 
 ## What it costs
 
@@ -35,6 +35,22 @@ do whatever the service account can. That is exactly what the broker design avoi
   administrators' group there. If a group named there can't be found, every account counts as protected until it can.
 
 If you can install the broker, prefer it.
+
+## What works differently
+
+- **The admin console manages users only.** Groups, computers, OUs, the domain tree and the All attributes editor read and
+  change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
+  Here the service account would decide instead, for any attribute of any object, so they aren't offered: the console
+  hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes.
+- <a id="authenticator-apps"></a>**Authenticator apps** work, kept in SHIP's own encrypted files: one per user in
+  `/config/keys/authenticators/`, each secret encrypted with `/config/keys/authenticator-key.bin` (created on first use).
+  Keeping them in an attribute (`Authenticator:Storage` `DirectoryAttribute`, such as PWM's `pwmOtpSecret`) is refused:
+  SHIP must be sure users can't write that attribute themselves, which the broker checks as the user and direct LDAP
+  can't. Settings won't save it, and a `policy.json` edited to use it anyway makes sign-ins that need a code fail rather
+  than trust the attribute. Authenticators set up in PWM don't carry over, so people set them up again. An admin can
+  reset someone's authenticator only in `DirectLdap:AdminOus`, like the console's other changes.
+- **Confirming a new recovery email** with a code works as with a broker; the address is then written by the service
+  account, so `otherMailbox` (or `DirectLdap:RecoveryEmailAttribute`) has to be in `Profile:BrokerWritableAttributes`.
 
 ## Setting it up
 
@@ -157,8 +173,9 @@ In this mode the policy lives in `/config/policy.json` (same format as the broke
 It gains a **Direct LDAP** section; [broker.md](broker.md#directldap-direct-ldap-mode-only) lists its settings.
 
 The SMTP password set in Settings is kept in `/config/keys/mail-password.bin`, encrypted with the portal's data protection
-keys and bound to the mail server, as on a DC; the security answer key is `/config/keys/answer-pepper.bin`. Both are
-readable only by the container's user.
+keys and bound to the mail server, as on a DC; the security answer key is `/config/keys/answer-pepper.bin`, and the
+authenticator key and files are `/config/keys/authenticator-key.bin` and `/config/keys/authenticators/`. All are readable
+only by the container's user.
 
 ## Turning it off
 
