@@ -20,9 +20,10 @@ internal static class PolicyFile
                 ? (BrokerPolicy.Parse(File.ReadAllText(DefaultPath)), null)
                 : (new ConfigurationBuilder().Build(), null);
         }
-        catch (FormatException exception)
+        catch (Exception exception) when (exception is FormatException or IOException or UnauthorizedAccessException)
         {
-            // Not the defaults: a broken file must not quietly bring back settings the admin had tightened.
+            // Not the defaults: a broken (or locked, or unreadable) file must not quietly bring back settings the admin
+            // had tightened, and it must not stop the service either: sign-in and password changes don't need the policy.
             return (BrokerPolicy.Unreadable(exception.Message), exception.Message);
         }
     }

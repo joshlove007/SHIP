@@ -117,7 +117,7 @@ internal static class MailCommand
         var (policy, error) = PolicyFile.Load();
         if (error is not null)
         {
-            await Console.Error.WriteLineAsync($"{PolicyFile.DefaultPath} isn't valid JSON: {error}");
+            await Console.Error.WriteLineAsync($"{PolicyFile.DefaultPath} can't be read: {error}");
             return null;
         }
 
