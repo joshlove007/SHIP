@@ -30,7 +30,12 @@ do whatever the service account can. That is exactly what the broker design avoi
   - People search and the console's lists show what the service account can read, narrowed by the People policy (search
     bases, excluded groups and OUs, the fields shown), not by each person's own read rights.
 - **Sign-in binds as the user** with the password they typed, so lockout, disabled accounts and password expiry are the
-  directory's own. There is no Kerberos, no S4U and no gMSA, and SHIP's events go to the container log instead of the
+  directory's own. Sign in with Microsoft and existing sessions don't bind as the user, so SHIP reads those attributes
+  with the service account and treats one it can't read as the strict value: an Active Directory or Samba account whose
+  `userAccountControl` can't be read counts as disabled, Sign in with Microsoft is refused (event 1108) unless
+  `msDS-User-Account-Control-Computed`, `userAccountControl`, `accountExpires` and `pwdLastSet` can all be read, and an
+  `adminCount` that isn't 0 or missing counts as protected. (OpenLDAP's ppolicy `pwdAccountLockedTime` can't be told
+  apart from "not locked" when the service account may not read it, so let it.) There is no Kerberos, no S4U and no gMSA, and SHIP's events go to the container log instead of the
   Windows event log.
 - **Protected accounts:** besides Active Directory's `adminCount` and built-in admin groups, members of the admin group and
   of `DirectLdap:ProtectedGroups` count as protected: forgotten-password recovery leaves them out unless a recovery profile

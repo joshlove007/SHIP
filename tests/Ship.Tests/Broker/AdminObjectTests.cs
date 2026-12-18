@@ -479,6 +479,28 @@ public class AdminObjectTests
         Assert.Contains(attribute, refused.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(AdminObjectKind.Computer, null, null, true)]
+    [InlineData(AdminObjectKind.Computer, 4096L, null, false)]
+    [InlineData(AdminObjectKind.Computer, 8192L, null, true)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, "TRUE", true)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, "garbled", true)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, "FALSE", false)]
+    [InlineData(AdminObjectKind.OrganizationalUnit, null, null, false)]
+    public void Critical_markers_that_cant_be_read_count_as_critical(AdminObjectKind kind, long? userAccountControl, string? isCritical, bool critical) =>
+        Assert.Equal(critical, AdminObjectText.IsCriticalObject(
+            kind, "CN=Thing,DC=example,DC=test", null, null, userAccountControl, Ship.Broker.Core.DirectoryText.AccountAttributeText.IsCriticalSystemObject(isCritical)));
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("1", true)]
+    [InlineData("2", true)]
+    [InlineData("yes", true)]
+    public void AdminCount_that_cant_be_read_counts_as_protected(string? adminCount, bool isProtected) =>
+        Assert.Equal(isProtected, Ship.Broker.Core.DirectoryText.AccountAttributeText.IsProtected(adminCount));
+
     [Fact]
     public async Task Nothing_outside_the_domain_naming_context_is_read_listed_or_changed()
     {

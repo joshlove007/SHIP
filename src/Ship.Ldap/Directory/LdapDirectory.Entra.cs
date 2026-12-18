@@ -37,7 +37,7 @@ internal sealed partial class LdapDirectory : IEntraDirectory
             }
 
             var groups = await GroupsOfAsync(session, entry, cancellationToken);
-            var adminCount = _ad && int.TryParse(entry.Text("adminCount"), CultureInfo.InvariantCulture, out var count) ? count : 0;
+            var adminCount = _ad ? AccountAttributeText.AdminCount(entry.Text("adminCount")) : 0;
             if (adminCount == 0 && await IsProtectedByPolicyAsync(session, groups, cancellationToken))
             {
                 adminCount = 1;
@@ -45,13 +45,22 @@ internal sealed partial class LdapDirectory : IEntraDirectory
 
             if (_ad)
             {
-                var computed = int.TryParse(entry.Text("msDS-User-Account-Control-Computed"), CultureInfo.InvariantCulture, out var flags) ? flags : 0;
+                // No password is checked here, so whatever can't be read leaves the state unknown, which refuses the sign-in.
+                if (AccountAttributeText.ComputedFlags(entry.Text("msDS-User-Account-Control-Computed")) is not { } computed ||
+                    UserAccountControl(entry) is not { } flags ||
+                    !AccountAttributeText.TryAccountExpires(entry.Text("accountExpires"), out var accountExpires) ||
+                    !AccountAttributeText.IsReadablePwdLastSet(entry.Text("pwdLastSet")))
+                {
+                    LogEntraStateUnreadable(_logger, account.SamAccountName);
+                    return null;
+                }
+
                 return new EntraAccountState(
-                    FileTime(entry.Text("accountExpires")),
+                    accountExpires,
                     (computed & ComputedLockout) != 0,
                     (computed & ComputedPasswordExpired) != 0,
                     // As for password sign-in: "password never expires" wins over pwdLastSet = 0, as it does in Windows.
-                    PasswordFlags.MustChange(entry.Text("pwdLastSet"), UserAccountControl(entry)),
+                    PasswordFlags.MustChange(entry.Text("pwdLastSet"), flags),
                     adminCount,
                     groups?.Select(group => group.Sid).ToList());
             }
@@ -78,6 +87,9 @@ internal sealed partial class LdapDirectory : IEntraDirectory
 
             return member == true;
         }, cancellationToken);
+
+    [LoggerMessage(EventId = 1108, Level = LogLevel.Warning, Message = "The account state of {Account} (lockout, expiry, password) can't all be read with the service account, so Sign in with Microsoft was refused.")]
+    private static partial void LogEntraStateUnreadable(ILogger logger, string account);
 
     [LoggerMessage(EventId = 1106, Level = LogLevel.Warning, Message = "The group '{Group}' in EntraSignIn AllowedGroups wasn't found, so it lets nobody sign in.")]
     private static partial void LogEntraGroupMissing(ILogger logger, string group);

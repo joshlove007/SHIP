@@ -69,7 +69,8 @@ internal sealed partial class LdapDirectory : IAdminDirectory
         ChangeAsync(admin, user, "reset password", isPasswordChange: true, async (session, entry) =>
         {
             // Windows ignores pwdLastSet = 0 when the password is set never to expire, so refuse rather than claim it worked.
-            if (_ad && mustChangeAtNextSignIn && (UserAccountControl(entry) & DontExpirePassword) != 0)
+            // A userAccountControl that can't be read counts as "never expires": refused rather than claimed to work.
+            if (_ad && mustChangeAtNextSignIn && ((UserAccountControl(entry) ?? DontExpirePassword) & DontExpirePassword) != 0)
             {
                 return AdminChangeOutcome.MustChangeNotPossible;
             }
@@ -225,7 +226,7 @@ internal sealed partial class LdapDirectory : IAdminDirectory
             AdminDirectoryText.ContainerPath(entry.DistinguishedName),
             account.IsEnabled,
             IsLockedOut(entry),
-            _ad && entry.Text("adminCount") == "1");
+            _ad && AccountAttributeText.IsProtected(entry.Text("adminCount")));
     }
 
     private async Task<AdminUserDetails> ToAdminDetailsAsync(ILdapSession session, LdapEntry entry, CancellationToken cancellationToken)

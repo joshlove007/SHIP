@@ -72,7 +72,8 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             all,
             required,
             new HashSet<string>(head.Texts("allowedAttributesEffective"), StringComparer.OrdinalIgnoreCase),
-            AdminObjectText.IsCriticalObject(summary.Kind, head.DistinguishedName, sid, summary.SamAccountName, head.Number("userAccountControl"), head.Flag("isCriticalSystemObject")));
+            AdminObjectText.IsCriticalObject(summary.Kind, head.DistinguishedName, sid, summary.SamAccountName, head.Number("userAccountControl"),
+                DirectoryText.AccountAttributeText.IsCriticalSystemObject(head.Text("isCriticalSystemObject"))));
     }
 
     /// <summary>Why nothing on the object can be changed here, or null when its attributes can be edited (as far as SHIP goes).</summary>

@@ -261,8 +261,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
           ?? throw new InvalidOperationException("The entry's objectSid isn't a SID.")
         : SidText.StandInFor(ReadId(entry));
 
+    // Active Directory and Samba accounts always have userAccountControl: one that can't be read counts as disabled.
     private bool IsEnabled(LdapEntry entry) => _ad
-        ? (UserAccountControl(entry) & AccountDisabled) == 0
+        ? UserAccountControl(entry) is { } flags && (flags & AccountDisabled) == 0
         : entry.Text("pwdAccountLockedTime") != OpenLdapFilter.PermanentLock;
 
     /// <summary>Locked by too many wrong passwords (not disabled). OpenLDAP needs the ppolicy overlay for this.</summary>
@@ -275,9 +276,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
         // The computed flag knows about the lockout duration; lockoutTime alone stays set after a lockout has timed out.
         const int lockedOutFlag = 0x10;
-        return int.TryParse(entry.Text("msDS-User-Account-Control-Computed"), CultureInfo.InvariantCulture, out var computed)
+        return AccountAttributeText.ComputedFlags(entry.Text("msDS-User-Account-Control-Computed")) is { } computed
             ? (computed & lockedOutFlag) != 0
-            : FileTime(entry.Text("lockoutTime")) is not null;
+            : AccountAttributeText.LockoutTimeSaysLocked(entry.Text("lockoutTime"));
     }
 
     private DirectoryAccount ToAccount(LdapEntry entry)
@@ -907,8 +908,8 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     [LoggerMessage(EventId = 6118, Level = LogLevel.Warning, Message = "The forest's UPN suffixes couldn't be read, so names are matched with the domain and the registration suffix only until they can.")]
     private static partial void LogUpnSuffixesUnreadable(ILogger logger, Exception exception);
 
-    private static int UserAccountControl(LdapEntry entry) =>
-        int.TryParse(entry.Text("userAccountControl"), CultureInfo.InvariantCulture, out var flags) ? flags : 0;
+    /// <summary>userAccountControl, or null when it's missing or can't be read (the account then counts as disabled).</summary>
+    private static int? UserAccountControl(LdapEntry entry) => AccountAttributeText.UserAccountControl(entry.Text("userAccountControl"));
 
     /// <summary>A filter value for binary data, every byte escaped.</summary>
     private static string Escape(byte[] bytes) => string.Concat(bytes.Select(b => $"\\{b:x2}"));

@@ -95,7 +95,8 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             if (mustChangeAtNextSignIn)
             {
                 var current = (SearchResponse)connection.SendRequest(new SearchRequest(GuidDn(user), "(objectClass=user)", SearchScope.Base, "userAccountControl"));
-                if (current.Entries.Count == 1 && (UserAccountControl(current.Entries[0]) & DontExpirePassword) != 0)
+                // A userAccountControl that can't be read counts as "never expires": refused rather than claimed to work.
+                if (current.Entries.Count == 1 && ((UserAccountControl(current.Entries[0]) ?? DontExpirePassword) & DontExpirePassword) != 0)
                 {
                     return AdminChangeOutcome.MustChangeNotPossible;
                 }
@@ -241,9 +242,9 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
         var account = ToAccount(entry);
         var guid = new Guid(Bytes(entry, "objectGUID") ?? throw new InvalidOperationException("User has no objectGUID."));
         // The computed flag knows about the lockout duration; lockoutTime alone stays set after a lockout has timed out.
-        var lockedOut = int.TryParse(Text(entry, "msDS-User-Account-Control-Computed"), CultureInfo.InvariantCulture, out var computed)
+        var lockedOut = AccountAttributeText.ComputedFlags(Text(entry, "msDS-User-Account-Control-Computed")) is { } computed
             ? (computed & LockedOutFlag) != 0
-            : FileTime(Text(entry, "lockoutTime")) is not null;
+            : AccountAttributeText.LockoutTimeSaysLocked(Text(entry, "lockoutTime"));
         return new AdminUserSummary(
             guid,
             account.Sid,
@@ -254,7 +255,7 @@ internal sealed partial class ActiveDirectory : IAdminDirectory
             AdminDirectoryText.ContainerPath(entry.DistinguishedName),
             account.IsEnabled,
             lockedOut,
-            Text(entry, "adminCount") == "1");
+            AccountAttributeText.IsProtected(Text(entry, "adminCount")));
     }
 
     private AdminUserDetails ToAdminDetails(SearchResultEntry entry)

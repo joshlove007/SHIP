@@ -444,6 +444,49 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task Account_state_that_cant_be_read_never_reads_as_the_harmless_value()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var jane = server[LdapBroker.Jane(server)];
+        jane.Set("msDS-User-Account-Control-Computed", "0");
+        jane.Set("accountExpires", "9223372036854775807");
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+
+        var readable = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("msDS-User-Account-Control-Computed", "16");
+        var locked = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("msDS-User-Account-Control-Computed");
+        var noComputed = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("msDS-User-Account-Control-Computed", "0");
+        jane.Set("accountExpires", "soon");
+        var badExpiry = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("accountExpires", "0");
+        jane.Set("pwdLastSet");
+        var noPwdLastSet = await broker.Directory.GetAccountStateAsync(account, ct);
+        jane.Set("pwdLastSet", "0");
+        jane.Set("userAccountControl");
+        var noFlags = await broker.Directory.GetAccountStateAsync(account, ct);
+        // Session resolution and Entra sign-in don't bind as the user: an account whose userAccountControl can't be read is disabled.
+        var disabled = await broker.Directory.FindBySidAsync(account.Sid, ct);
+        jane.Set("userAccountControl", "512");
+        jane.Set("adminCount", "yes");
+        var protectedJane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+
+        Assert.NotNull(readable);
+        Assert.False(readable.LockedOut);
+        Assert.Null(readable.AccountExpires);
+        Assert.True(locked!.LockedOut);
+        Assert.Null(noComputed);
+        Assert.Null(badExpiry);
+        Assert.Null(noPwdLastSet);
+        Assert.Null(noFlags);
+        Assert.False(disabled!.IsEnabled);
+        Assert.Equal(1, protectedJane!.AdminCount);
+    }
+
+    [Fact]
     public async Task A_protected_group_that_isnt_found_protects_everyone()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);

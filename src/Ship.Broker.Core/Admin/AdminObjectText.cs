@@ -136,6 +136,12 @@ public static class AdminObjectText
             return true;
         }
 
+        // A computer whose userAccountControl can't be read could be a domain controller.
+        if (userAccountControl is null && kind is AdminObjectKind.Computer or AdminObjectKind.ServiceAccount)
+        {
+            return true;
+        }
+
         return kind == AdminObjectKind.Domain ||
                distinguishedName.StartsWith("CN=AdminSDHolder,CN=System,", StringComparison.OrdinalIgnoreCase) ||
                (isCriticalSystemObject && !IsPrincipal(kind));

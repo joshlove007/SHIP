@@ -86,7 +86,7 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
         return new RecoveryAccount(
             account,
             Texts(entry, "otherMailbox").FirstOrDefault(address => address.Contains('@', StringComparison.Ordinal))?.Trim(),
-            int.TryParse(Text(entry, "adminCount"), CultureInfo.InvariantCulture, out var adminCount) ? adminCount : 0,
+            Ship.Broker.Core.DirectoryText.AccountAttributeText.AdminCount(Text(entry, "adminCount")),
             groupSids);
     }
 
