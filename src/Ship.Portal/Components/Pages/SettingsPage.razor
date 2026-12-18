@@ -292,7 +292,7 @@
         try
         {
             var capabilities = await Admin.GetCapabilitiesAsync(_user, CancellationToken.None);
-            if (generation != _loadGeneration)
+            if (IsStale(generation, key))
             {
                 return;
             }
@@ -315,9 +315,10 @@
             }
 
             var result = await SettingsApi.GetAsync(_user, key, CancellationToken.None);
-            if (generation != _loadGeneration)
+            if (IsStale(generation, key))
             {
-                // The admin opened another section (or General, or Broker) while this one loaded.
+                // The admin opened another section (or General, or Broker) while this one loaded, possibly going back
+                // to the section already shown, which starts no load of its own.
                 return;
             }
 
@@ -342,6 +343,10 @@
             }
         }
     }
+
+    /// <summary>A newer load started, or the page is no longer on the section this load asked for.</summary>
+    private bool IsStale(int generation, string? key) =>
+        generation != _loadGeneration || !string.Equals(key, IsBrokerSection ? Key : null, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A fresh editable copy of the open section, and its extras.</summary>
     private async Task PrepareSectionAsync()

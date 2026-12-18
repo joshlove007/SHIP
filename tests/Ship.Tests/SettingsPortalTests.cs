@@ -176,6 +176,55 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task Going_back_to_the_section_already_shown_drops_the_load_still_running_for_another()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var services = portal.Factory.Services;
+        var ct = TestContext.Current.CancellationToken;
+        var signIn = (await services.GetRequiredService<BrokerClient>().SignInWithPasswordAsync("josh.lovelace", FakeDirectory.Password, TestBroker.PortalSession, ct)).Value!;
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ShipClaims.Ticket, signIn.Ticket), new Claim(ShipClaims.PortalSession, TestBroker.PortalSession)], "test"));
+        Assert.True((await services.GetRequiredService<AdminClient>().GetCapabilitiesAsync(user, ct)).Value?.IsAdmin);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checks = 0;
+        portal.Directory.BeforeMembershipCheck = () =>
+        {
+            // The first settings.get (Registration) runs through; the second (Profile) is held.
+            if (Interlocked.Increment(ref checks) != 2)
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.SetResult();
+            return release.Task;
+        };
+
+        var page = new SettingsPage();
+        SetMember(page, "Admin", services.GetRequiredService<AdminClient>());
+        SetMember(page, "SettingsApi", services.GetRequiredService<SettingsClient>());
+        typeof(SettingsPage).GetField("_user", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, user);
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        await LoadAsync(page);
+        Assert.Equal("Registration", page.View?.Details?.Key);
+
+        SetMember(page, nameof(SettingsPage.Section), "Profile");
+        var profile = LoadAsync(page);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        // Back to Registration: its details are already on screen, so no load starts.
+        SetMember(page, nameof(SettingsPage.Section), "Registration");
+        release.SetResult();
+        await profile;
+
+        Assert.Equal("Registration", page.View?.Details?.Key);
+
+        static void SetMember(object target, string name, object value) =>
+            target.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.SetValue(target, value);
+
+        static Task LoadAsync(SettingsPage page) =>
+            (Task)typeof(SettingsPage).GetMethod("LoadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+    }
+
+    [Fact]
     public void A_logo_upload_never_deletes_the_logo_it_just_saved()
     {
         using var folder = new TempDirectory();
