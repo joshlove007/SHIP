@@ -76,15 +76,36 @@ internal sealed partial class FakeDirectory : IPeopleDirectory
         return Task.FromResult<IReadOnlyList<int>?>(PrimaryGroupIds.TryGetValue(groupDn, out var ids) ? ids : null);
     }
 
-    public Task<IReadOnlyList<PersonEntry>> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken)
+    public Task<PeopleSearchHits> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken)
     {
         LastPeopleQuery = query;
         PeopleCalls.Add($"search by {user.SamAccountName}");
-        IReadOnlyList<PersonEntry> matches = [.. _people
+        var matches = _people
             .Where(person => InBases(person, query.SearchBases) && Matches(person, query.LdapFilter))
-            .Where(person => query.Words.All(word => query.SearchAttributes.Any(attribute => ValuesOf(person, attribute).Any(value => value.Contains(word, StringComparison.OrdinalIgnoreCase)))))
-            .Take(query.SizeLimit)];
-        return Task.FromResult(matches);
+            .Where(person => query.Words.All(word => query.SearchAttributes.Any(attribute => ValuesOf(person, attribute).Any(value => value.Contains(word, StringComparison.OrdinalIgnoreCase)))));
+        // Like ActiveDirectory: only accepted people, each once, count towards the limit.
+        var seen = new HashSet<Guid>();
+        var found = new List<PersonEntry>();
+        var scanned = 0;
+        foreach (var person in matches)
+        {
+            if (found.Count >= query.SizeLimit)
+            {
+                break;
+            }
+
+            if (scanned++ >= PeopleQuery.MaxScanned)
+            {
+                return Task.FromResult(new PeopleSearchHits(found, StoppedEarly: true));
+            }
+
+            if (query.Accepts(person) && seen.Add(person.Id))
+            {
+                found.Add(person);
+            }
+        }
+
+        return Task.FromResult(new PeopleSearchHits(found, StoppedEarly: false));
     }
 
     /// <summary>Awaited before a person is looked up, so a test can hold one lookup back while another finishes.</summary>

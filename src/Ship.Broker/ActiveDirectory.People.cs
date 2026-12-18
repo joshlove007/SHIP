@@ -80,11 +80,13 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
             }
         }), cancellationToken);
 
-    public Task<IReadOnlyList<PersonEntry>> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken) =>
-        Task.Run<IReadOnlyList<PersonEntry>>(() => AsUser(user, connection =>
+    public Task<PeopleSearchHits> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken) =>
+        Task.Run(() => AsUser(user, connection =>
         {
             var attributes = (string[])[.. PersonIdentityAttributes, .. query.Attributes];
             var found = new List<PersonEntry>();
+            var seen = new HashSet<Guid>();
+            var scanned = 0;
             foreach (var searchBase in PeopleBases(query.SearchBases))
             {
                 if (found.Count >= query.SizeLimit)
@@ -92,10 +94,19 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
                     break;
                 }
 
-                found.AddRange(SearchPeople(connection, user, searchBase, query.LdapFilter, attributes, query.Attributes, query.SizeLimit - found.Count));
+                // Overlapping search bases can return someone twice; only the first counts.
+                var (people, count, stoppedEarly) = SearchPeople(
+                    connection, user, searchBase, query.LdapFilter, attributes, query.Attributes, query.SizeLimit - found.Count,
+                    person => query.Accepts(person) && seen.Add(person.Id), PeopleQuery.MaxScanned - scanned);
+                found.AddRange(people);
+                scanned += count;
+                if (stoppedEarly)
+                {
+                    return new PeopleSearchHits(found, StoppedEarly: true);
+                }
             }
 
-            return found;
+            return new PeopleSearchHits(found, StoppedEarly: false);
         }), cancellationToken);
 
     public Task<PersonRecord?> GetAsync(DirectoryAccount user, PersonLookup lookup, CancellationToken cancellationToken) =>
@@ -139,7 +150,7 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
                     break;
                 }
 
-                reports.AddRange(SearchPeople(connection, user, searchBase, reportsFilter, attributes, lookup.Attributes, PersonLookup.MaxDirectReports - reports.Count));
+                reports.AddRange(SearchPeople(connection, user, searchBase, reportsFilter, attributes, lookup.Attributes, PersonLookup.MaxDirectReports - reports.Count).Found);
             }
 
             return new PersonRecord(person, managers, reports);
@@ -153,20 +164,45 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
 
     private IReadOnlyList<string> PeopleBases(IReadOnlyList<string> searchBases) => searchBases.Count > 0 ? searchBases : [_baseDn.Value];
 
-    /// <summary>A paged subtree search that stops after <paramref name="limit"/> entries. A base that's missing or unreadable gives nothing.</summary>
-    private List<PersonEntry> SearchPeople(
-        LdapConnection connection, DirectoryAccount user, string searchBase, string filter, string[] attributes, IReadOnlyList<string> textAttributes, int limit)
+    /// <summary>
+    /// A paged subtree search that stops after <paramref name="limit"/> entries that <paramref name="accept"/> lets through,
+    /// or after looking at <paramref name="maxScanned"/> entries (then StoppedEarly). A base that's missing or unreadable
+    /// gives nothing.
+    /// </summary>
+    private (List<PersonEntry> Found, int Scanned, bool StoppedEarly) SearchPeople(
+        LdapConnection connection, DirectoryAccount user, string searchBase, string filter, string[] attributes, IReadOnlyList<string> textAttributes, int limit,
+        Func<PersonEntry, bool>? accept = null, int maxScanned = int.MaxValue)
     {
         var request = new SearchRequest(searchBase, filter, SearchScope.Subtree, attributes);
-        var paging = new PageResultRequestControl(Math.Clamp(limit, 1, PeoplePageSize));
+        var paging = new PageResultRequestControl(accept is null ? Math.Clamp(limit, 1, PeoplePageSize) : PeoplePageSize);
         request.Controls.Add(paging);
         var found = new List<PersonEntry>();
+        var scanned = 0;
         try
         {
             while (found.Count < limit)
             {
                 var response = (SearchResponse)connection.SendRequest(request);
-                found.AddRange(response.Entries.Cast<SearchResultEntry>().Take(limit - found.Count).Select(entry => ToPersonEntry(entry, textAttributes)));
+                foreach (SearchResultEntry entry in response.Entries)
+                {
+                    if (found.Count >= limit)
+                    {
+                        break;
+                    }
+
+                    if (scanned >= maxScanned)
+                    {
+                        return (found, scanned, true);
+                    }
+
+                    scanned++;
+                    var person = ToPersonEntry(entry, textAttributes);
+                    if (accept?.Invoke(person) != false)
+                    {
+                        found.Add(person);
+                    }
+                }
+
                 var cookie = response.Controls.OfType<PageResultResponseControl>().FirstOrDefault()?.Cookie;
                 if (cookie is not { Length: > 0 })
                 {
@@ -181,7 +217,7 @@ internal sealed partial class ActiveDirectory : IPeopleDirectory
             LogPeopleBaseMissing(_logger, searchBase, user.SamAccountName, ex.Response.ResultCode.ToString());
         }
 
-        return found;
+        return (found, scanned, false);
     }
 
     /// <summary>The one object at <paramref name="dn"/> that matches <paramref name="filter"/>, or null.</summary>

@@ -17,8 +17,11 @@ public interface IPeopleDirectory
     /// </summary>
     Task<IReadOnlyList<int>?> FindPrimaryGroupIdsAsync(DirectoryAccount user, string groupDn, CancellationToken cancellationToken);
 
-    /// <summary>Everyone matching the query, up to its size limit, in no particular order.</summary>
-    Task<IReadOnlyList<PersonEntry>> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken);
+    /// <summary>
+    /// Everyone matching the query that <see cref="PeopleQuery.Accepts"/> lets through, each once, up to its size limit, in
+    /// no particular order. Looks at no more than <see cref="PeopleQuery.MaxScanned"/> matches.
+    /// </summary>
+    Task<PeopleSearchHits> SearchAsync(DirectoryAccount user, PeopleQuery query, CancellationToken cancellationToken);
 
     /// <summary>The person, or null when there's no such person, they don't match the filter, or the user can't read them.</summary>
     Task<PersonRecord?> GetAsync(DirectoryAccount user, PersonLookup lookup, CancellationToken cancellationToken);

@@ -275,6 +275,24 @@ public class PeopleTests
     }
 
     [Fact]
+    public async Task People_hidden_by_an_excluded_ou_dont_use_up_the_result_limit()
+    {
+        // Josh (CN=Users) and Alan and Katherine (Staff) work in IT; with Staff excluded, Josh and Dana are the only ones shown.
+        _policy["People:MaxResults"] = "2";
+        _policy["People:ExcludeOus:0"] = FakeDirectory.StaffOu;
+        _directory.AddPerson(new PersonEntry(Guid.NewGuid(), "CN=Dana Scully,CN=Users,DC=example,DC=test", true, new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["displayName"] = ["Dana Scully"],
+            ["department"] = ["IT"],
+        }));
+
+        var result = await SearchAsync("IT");
+
+        Assert.Equal(["Dana Scully", "Josh Lovelace"], Names(result.People));
+        Assert.False(result.Truncated);
+    }
+
+    [Fact]
     public async Task Page_sizes_are_capped()
     {
         var result = await SearchAsync("example.test", pageSize: 5000);
