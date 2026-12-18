@@ -12,6 +12,9 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
     /// <summary>Users whose permissions the admin can't read.</summary>
     public HashSet<Guid> PermissionsUnreadable { get; } = [];
 
+    /// <summary>Users whose permissions read fails with an error (a lost connection, say).</summary>
+    public HashSet<Guid> PermissionsReadThrows { get; } = [];
+
     /// <summary>
     /// Users whose permissions are kept as a real security descriptor, read and changed with the same rules as the broker
     /// (<see cref="ChangePasswordRights"/>). Users not listed use <see cref="CannotChangePassword"/>.
@@ -35,8 +38,9 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
 
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
         PermissionsUnsupported ? throw new NotSupportedException("Direct LDAP mode doesn't read permissions.") :
+        PermissionsReadThrows.Contains(user) ? throw new InvalidOperationException("The connection to the DC dropped.") :
         Task.FromResult<bool?>(PermissionsUnreadable.Contains(user) ? null
-            : Descriptors.TryGetValue(user, out var descriptor) ? ChangePasswordRights.IsDenied(descriptor)
+            : Descriptors.TryGetValue(user, out var descriptor) ? ChangePasswordRights.IsDenied(descriptor, UserSid(user))
             : CannotChangePassword.Contains(user));
 
     public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken)
@@ -51,8 +55,9 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
         if (Descriptors.ContainsKey(user))
         {
             return Task.FromResult(DaclWrite.Apply(
+                user,
                 () => Descriptors.GetValueOrDefault(user),
-                descriptor => ChangePasswordRights.Change(descriptor, cannotChange) is { } updated ? DaclEdit.To(updated) : DaclEdit.Stop(AdminChangeOutcome.Unsupported),
+                descriptor => ChangePasswordRights.Change(descriptor, cannotChange, UserSid(user)) is { } updated ? DaclEdit.To(updated) : DaclEdit.Stop(AdminChangeOutcome.Unsupported),
                 updated =>
                 {
                     PermissionsWrites++;
@@ -72,4 +77,12 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
 
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>Group SIDs in a user's token, beyond their own SID.</summary>
+    public Dictionary<Guid, List<string>> TokenGroups { get; } = [];
+
+    private List<byte[]>? UserSid(Guid user) =>
+        _objects.FirstOrDefault(item => item.Id == user)?.Text("objectSid") is { } sid
+            ? [SidBytes(sid), .. TokenGroups.GetValueOrDefault(user, []).Select(SidBytes)]
+            : null;
 }

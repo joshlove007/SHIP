@@ -24,7 +24,8 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
     private readonly Dictionary<Guid, BulkPlan> _plans = [];
 
     /// <summary>Keeps a new plan; null when the broker already holds <see cref="MaxPlans"/>.</summary>
-    public BulkPlan? Start(AdminSession admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes, int noChange, int skipped)
+    public BulkPlan? Start(AdminSession admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes, int noChange, int skipped,
+        IReadOnlyDictionary<Guid, string>? expected = null)
     {
         ArgumentNullException.ThrowIfNull(admin);
         var now = timeProvider.GetUtcNow();
@@ -36,16 +37,17 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
             var mine = _plans.Values.Where(open => SameAdmin(open, admin) && !open.IsApplying).OrderBy(open => open.Created).ToList();
             foreach (var replaced in mine.Take(Math.Max(0, mine.Count - (MaxPerAdmin - 1))))
             {
-                _plans.Remove(replaced.Id);
-                if (replaced.Close())
+                // One that started being applied meanwhile stays.
+                if (replaced.TryCloseIfIdle())
                 {
+                    _plans.Remove(replaced.Id);
                     ended.Add((replaced, "was replaced by a newer preview"));
                 }
             }
 
             if (_plans.Count < MaxPlans)
             {
-                plan = new BulkPlan(Guid.NewGuid(), admin.Account.Sid, admin.Account.SamAccountName, request, description, changes, noChange, skipped, now, now + Lifetime);
+                plan = new BulkPlan(Guid.NewGuid(), admin.Account.Sid, admin.Account.SamAccountName, request, description, changes, noChange, skipped, now, now + Lifetime, expected);
                 _plans[plan.Id] = plan;
             }
         }
@@ -110,13 +112,13 @@ internal sealed partial class BulkPlans(TimeProvider timeProvider, ILogger<BulkP
     // Plans being applied right now are left alone; the next request after that sees them.
     private List<(BulkPlan Plan, string How)> RemoveExpired(DateTimeOffset now)
     {
-        var expired = _plans.Values.Where(open => open.Expires <= now && !open.IsApplying).ToList();
+        var expired = _plans.Values.Where(open => open.Expires <= now && open.TryCloseIfIdle()).ToList();
         foreach (var plan in expired)
         {
             _plans.Remove(plan.Id);
         }
 
-        return [.. expired.Where(plan => plan.Close()).Select(plan => (plan, "expired before it was applied"))];
+        return [.. expired.Select(plan => (plan, "expired before it was applied"))];
     }
 
     private static bool SameAdmin(BulkPlan plan, AdminSession admin) => string.Equals(plan.AdminSid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);

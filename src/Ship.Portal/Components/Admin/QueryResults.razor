@@ -45,6 +45,13 @@
     </MudAlert>
 }
 
+@if (Results is { Unreadable: > 0 } partial)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+        @(partial.Unreadable == 1 ? "1 more object matches" : $"{partial.Unreadable} more objects match"), but SHIP couldn't read @(partial.Unreadable == 1 ? "its" : "their") ID, so these results leave @(partial.Unreadable == 1 ? "it" : "them") out.
+    </MudAlert>
+}
+
 @if (_error is not null)
 {
     <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">

@@ -103,7 +103,8 @@ Beyond:
 
 ## Known issues (from review)
 
-Non-blockers under the beta triage rule, logged rather than fixed now:
+The ones found in the PR #21 reviews are tracked as GitHub issues (label known-issue). Below are beta-prep's own,
+non-blockers under the beta triage rule, not filed yet:
 
 - Changes users make to their own account (password change, recovery reset, My profile, security questions,
   authenticator) don't take the directory write lock, so one can interleave with an admin's change to that account.

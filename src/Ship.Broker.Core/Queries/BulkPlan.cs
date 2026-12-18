@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Queries;
 /// requests can never both apply the same object.
 /// </summary>
 internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkRequest request, string description, IReadOnlyDictionary<Guid, string> changes,
-    int noChange, int skipped, DateTimeOffset created, DateTimeOffset expires)
+    int noChange, int skipped, DateTimeOffset created, DateTimeOffset expires, IReadOnlyDictionary<Guid, string>? expected = null)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, string> _pending = new(changes);
@@ -30,6 +30,9 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
     }
 
     public Guid Id => id;
+
+    /// <summary>What the preview read for this object, for actions that replace a value; null otherwise.</summary>
+    public string? Expected(Guid target) => expected?.GetValueOrDefault(target);
 
     public string AdminSid => adminSid;
 
@@ -99,6 +102,24 @@ internal sealed class BulkPlan(Guid id, string adminSid, string admin, BulkReque
         lock (_gate)
         {
             _applying = false;
+        }
+    }
+
+    /// <summary>
+    /// Closes the plan when nobody is applying it, in the same step that checks (for ending a plan that's replaced or
+    /// expired, which must never close one mid-apply); false when it's being applied or already closed.
+    /// </summary>
+    public bool TryCloseIfIdle()
+    {
+        lock (_gate)
+        {
+            if (_closed || _applying)
+            {
+                return false;
+            }
+
+            _closed = true;
+            return true;
         }
     }
 

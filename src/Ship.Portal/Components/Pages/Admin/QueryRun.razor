@@ -107,6 +107,7 @@ else
     private bool _deleting;
     private int _runCount;
     private string? _shownKey;
+    private string? _routeKey;
 
     private AdminQueryDefinition? Definition => Id is null ? null : Catalog?.BuiltIn.FirstOrDefault(query => query.Id == Id && query.Unavailable is null);
 
@@ -125,6 +126,11 @@ else
         {
             await LoadAsync();
         }
+
+        // Blazor keeps this page between query routes (and on Back): what was wrong with the last query isn't this one's.
+        var route = $"{Id}\n{SavedId}";
+        _error = ErrorForRoute(_error, _canRetry, route != _routeKey);
+        _routeKey = route;
 
         var key = $"{Id}\n{SavedId}\n{DaysQuery}\n{OsQuery}";
         if (key != _shownKey)
@@ -146,6 +152,12 @@ else
                 : "That query doesn't exist, or it's another admin's personal query.";
         }
     }
+
+    /// <summary>
+    /// The error to keep when the route may have changed: one about the last query (it doesn't exist, or can't run) goes
+    /// with it, while a catalog that couldn't load (<paramref name="canRetry"/>) stays until Try again.
+    /// </summary>
+    internal static string? ErrorForRoute(string? error, bool canRetry, bool routeChanged) => routeChanged && !canRetry ? null : error;
 
     private async Task LoadAsync()
     {

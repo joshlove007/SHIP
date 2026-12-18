@@ -17,6 +17,39 @@ public class AdminPortalTests
     private static AdminObjectSummary Listed(Guid id, string name, bool enabled = true) =>
         new(id, AdminObjectKind.User, name, $"CN={name},OU=Staff,DC=example,DC=test", "example.test/Staff", Enabled: enabled);
 
+    [Theory]
+    [InlineData(false, true, null)]
+    [InlineData(false, false, "That query doesn't exist.")]
+    [InlineData(true, true, "That query doesn't exist.")]
+    public void A_query_pages_error_about_the_last_query_goes_when_the_route_changes(bool canRetry, bool routeChanged, string? kept)
+    {
+        Assert.Equal(kept, Ship.Portal.Components.Pages.Admin.QueryRun.ErrorForRoute("That query doesn't exist.", canRetry, routeChanged));
+    }
+
+    [Fact]
+    public void A_new_object_is_only_created_with_the_options_of_the_destination_shown()
+    {
+        var (staff, sales) = (Guid.NewGuid(), Guid.NewGuid());
+        var loaded = Ship.Portal.Components.Pages.Admin.NewObject.OptionsKeyFor(AdminNewObjectKind.OrganizationalUnit, staff);
+
+        // The admin picked Sales while Staff's options are still the last ones loaded.
+        Assert.True(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.OrganizationalUnit, staff));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.OrganizationalUnit, sales));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.Group, staff));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(null, AdminNewObjectKind.OrganizationalUnit, staff));
+    }
+
+    [Theory]
+    [InlineData("1A2B3C4D", "1a2b3c4d", true)]
+    [InlineData("1A2B3C4D", "{1a2b3c4d}", true)]
+    [InlineData("1A2B3C4D", "5E6F7A8B", false)]
+    [InlineData("1A2B3C4D", null, false)]
+    public void Find_with_the_key_already_in_the_address_looks_it_up_again(string query, string? currentId, bool again)
+    {
+        // Navigating to the same address changes nothing, so after a failed lookup Find would never retry.
+        Assert.Equal(again, Ship.Portal.Components.Pages.Admin.BitLockerFind.SearchesAgain(query, currentId));
+    }
+
     [Fact]
     public void A_container_selection_is_emptied_for_another_view_and_frozen_while_one_loads_or_after_one_failed()
     {
@@ -394,5 +427,17 @@ public class AdminPortalTests
 
         Assert.Contains("sign in again to continue", page, StringComparison.Ordinal);
         Assert.Contains($"value=\"{returnUrl}\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_rename_dialog_keeps_the_current_upn_suffix_in_its_own_spelling()
+    {
+        var (suffixes, selected) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test", "corp.example.test"], "EXAMPLE.TEST");
+        var (added, picked) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test"], "old.example");
+
+        Assert.Equal(["EXAMPLE.TEST", "corp.example.test"], suffixes);
+        Assert.Equal("EXAMPLE.TEST", selected);
+        Assert.Equal(["old.example", "example.test"], added);
+        Assert.Equal("old.example", picked);
     }
 }

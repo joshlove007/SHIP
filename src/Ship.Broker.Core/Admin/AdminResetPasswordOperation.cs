@@ -15,7 +15,8 @@ namespace Ship.Broker.Core.Admin;
 /// whether they can (the lockout guard of <see cref="AdminSelfChanges"/>).
 /// </remarks>
 public sealed class AdminResetPasswordOperation(
-    AdminActions actions, IAdminDirectory directory, AdminSelfChanges selfChanges, AdminPasswordScreen screen, AdminResetNotice notice) : IDirectoryWriteOperation
+    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminSelfChanges selfChanges, AdminPasswordScreen screen,
+    AdminResetNotice notice) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -41,13 +42,22 @@ public sealed class AdminResetPasswordOperation(
             },
             async (admin, user, ct) =>
             {
+                // Checked right before the reset, under the directory write lock, so "User cannot change password" can't be turned
+                // on in between: a user who may not change their password couldn't sign in having to.
+                AdminChangeOutcome outcome;
                 if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Id, user.Summary.Sid) &&
                     await selfChanges.ReadCannotChangePasswordAsync(admin, user.Summary.Id, ct) != false)
                 {
-                    return AdminChangeOutcome.SelfLockout;
+                    outcome = AdminChangeOutcome.SelfLockout;
+                }
+                else
+                {
+                    outcome = input.MustChangeAtNextSignIn &&
+                              await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, user.Summary.Id, ct) != true
+                        ? AdminChangeOutcome.MayNotChangePassword
+                        : await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
                 }
 
-                var outcome = await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
                 // The password changed in both cases, so the user hears about it either way.
                 if (input.Notify && outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
                 {

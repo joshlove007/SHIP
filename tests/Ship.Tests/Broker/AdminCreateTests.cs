@@ -153,6 +153,34 @@ public class AdminCreateTests
     }
 
     [Fact]
+    public async Task A_new_user_that_would_have_to_change_a_password_it_may_not_change_is_removed_again()
+    {
+        // The OU passes down a deny of changing the password to whatever is created in it.
+        _directory.NewUsersCannotChangePassword = true;
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(mustChange: true)));
+        var plain = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(mustChange: false, sam: "new.person2", upn: "new.person2"), name: "New Person 2"));
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, refused.ErrorCode);
+        Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=New Person,", StringComparison.Ordinal));
+        Assert.True(plain.Success, plain.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_new_user_that_a_chosen_group_denies_changing_its_password_is_removed_again()
+    {
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(mustChange: true), memberOf: [Id(FakeDirectory.StaffGroupId)]));
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, refused.ErrorCode);
+        Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=New Person,", StringComparison.Ordinal));
+        Assert.Empty(Logs(7250));
+    }
+
+    [Fact]
     public async Task A_password_the_domain_refuses_removes_the_new_user_again()
     {
         var session = await SignInAsync();
@@ -314,7 +342,7 @@ public class AdminCreateTests
         Assert.True(_directory.Object(guarded.Created.Id).ProtectedFromDeletion);
         Assert.Equal("OU=Branch," + FakeDirectory.DomainDn, guarded.Created.DistinguishedName);
         Assert.Equal(AdminObjectKind.OrganizationalUnit, guarded.Created.Kind);
-        Assert.Null(_directory.Object(open.Created.Id).ProtectedFromDeletion);
+        Assert.False(_directory.Object(open.Created.Id).ProtectedFromDeletion);
         Assert.Equal(AdminErrorCodes.AccessDenied, failed.ErrorCode);
         Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("OU=Unlucky,", StringComparison.Ordinal));
         Assert.Contains("protected from accidental deletion", Logs(7250)[0].Message, StringComparison.Ordinal);

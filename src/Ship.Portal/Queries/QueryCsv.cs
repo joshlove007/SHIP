@@ -6,11 +6,11 @@ namespace Ship.Portal.Queries;
 
 /// <summary>
 /// Query results as CSV (RFC 4180): every cell quoted, and cells that start like a spreadsheet formula (=, +, -, @, tab,
-/// carriage return) prefixed with an apostrophe, so opening the file in Excel never runs something a directory value holds.
+/// carriage return, line feed) prefixed with an apostrophe, so opening the file in Excel never runs something a directory value holds.
 /// </summary>
 internal static class QueryCsv
 {
-    private static readonly char[] FormulaStarts = ['=', '+', '-', '@', '\t', '\r'];
+    private static readonly char[] FormulaStarts = ['=', '+', '-', '@', '\t', '\r', '\n'];
 
     /// <summary>The header line for a query with <paramref name="columns"/>.</summary>
     public static string Header(IReadOnlyList<AdminQueryColumn> columns)

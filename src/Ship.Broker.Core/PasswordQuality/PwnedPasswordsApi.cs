@@ -25,13 +25,23 @@ public sealed class PwnedPasswordsApi : IPwnedPasswordsRange
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
+    private readonly HttpClient _client;
+
+    public PwnedPasswordsApi()
+        : this(SharedClient)
+    {
+    }
+
+    /// <summary>For tests: answers come from <paramref name="client"/>.</summary>
+    internal PwnedPasswordsApi(HttpClient client) => _client = client;
+
     public async Task<string> GetRangeAsync(string prefix, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(prefix);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(BaseAddress, prefix));
         request.Headers.Add("Add-Padding", "true");
         request.Headers.UserAgent.ParseAdd("SHIP-broker");
-        using var response = await SharedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new HttpRequestException($"Have I Been Pwned answered {(int)response.StatusCode} {response.ReasonPhrase}", null, response.StatusCode);
@@ -51,6 +61,9 @@ public sealed class PwnedPasswordsApi : IPwnedPasswordsRange
             buffer.Write(chunk, 0, read);
         }
 
-        return Encoding.ASCII.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        var range = Encoding.ASCII.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        // Every range lists hundreds of suffixes (padding included), so an empty answer is a broken one, not "not breached":
+        // failing here applies WhenBreachCheckFails instead of passing the password unchecked.
+        return string.IsNullOrWhiteSpace(range) ? throw new InvalidDataException("Have I Been Pwned's answer was empty.") : range;
     }
 }

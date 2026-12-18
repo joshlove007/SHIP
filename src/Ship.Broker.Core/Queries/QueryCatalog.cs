@@ -18,7 +18,8 @@ internal sealed class QueryCatalog(QueryAccess access, AdminObjects objects, Sav
         string? savedError = null;
         try
         {
-            visible = [.. (await saved.VisibleAsync(admin.Account, cancellationToken)).Select(query => SavedQueries.ToContract(query, admin.Account))];
+            // Without their definitions: 250 of the largest ones a builder makes wouldn't fit in one channel message.
+            visible = [.. (await saved.VisibleAsync(admin.Account, cancellationToken)).Select(query => SavedQueries.ToContract(query, admin.Account) with { Definition = null })];
         }
         catch (SavedQueryStoreException ex)
         {

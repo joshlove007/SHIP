@@ -155,6 +155,62 @@ public class QueriesPortalTests
     }
 
     [Fact]
+    public async Task The_editor_shows_a_saved_query_it_asks_the_broker_for_since_the_catalog_lists_it_without()
+    {
+        var store = new Ship.Broker.Core.Queries.InMemorySavedQueryStore();
+        using (var saved = new Ship.Broker.Core.Queries.SavedQueries(store, TimeProvider.System))
+        {
+            await saved.SaveAsync(FakeDirectory.Josh, null, "Night shift", null, false, new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+                [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("description", AdminQueryOperator.Contains, "night-shift-marker")])]), TestContext.Current.CancellationToken);
+        }
+
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,
+            brokerServices: services => services.AddSingleton<Ship.Broker.Core.Queries.ISavedQueryStore>(store));
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var list = await browser.GetStringAsync(new Uri("/admin/queries", UriKind.Relative), ct);
+        var id = System.Text.RegularExpressions.Regex.Match(list, "/admin/queries/saved/([0-9a-f-]{36})").Groups[1].Value;
+
+        var editor = await browser.GetStringAsync(new Uri($"/admin/queries/edit/{id}", UriKind.Relative), ct);
+
+        Assert.Contains("night-shift-marker", editor, StringComparison.Ordinal);
+        Assert.Contains("Night shift", editor, StringComparison.Ordinal);
+
+        // The query is handed to the interactive page with the rest of its state, so it isn't asked for again (and the form
+        // isn't shown empty) once the page is live.
+        Assert.Contains("night-shift-marker", PersistedState(portal, editor), StringComparison.Ordinal);
+    }
+
+    /// <summary>The component state a prerendered page hands to its interactive session, as text.</summary>
+    private static string PersistedState(PortalWithBroker portal, string html)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(html, "<!--Blazor-Server-Component-State:(?<state>[^-]+)-->");
+        Assert.True(match.Success, "The page persisted no component state.");
+        var protector = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.CreateProtector(
+            portal.Factory.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), "Microsoft.AspNetCore.Components.Server.State");
+        var json = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(protector, match.Groups["state"].Value);
+        var entries = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, byte[]>>(json)!;
+        return string.Join("\n", entries.Values.Select(System.Text.Encoding.UTF8.GetString));
+    }
+
+    [Fact]
+    public async Task An_export_cut_off_at_the_most_a_query_looks_at_says_so_in_its_file_name()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy) { ["Queries:MaxResults"] = "100" });
+        portal.Directory.AddBigGroup(150);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        var members = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member")]));
+        var some = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member 1")]));
+
+        using var cut = await browser.GetAsync(new Uri(members, UriKind.Relative), ct);
+        using var whole = await browser.GetAsync(new Uri(some, UriKind.Relative), ct);
+
+        Assert.EndsWith("-incomplete.csv", cut.Content.Headers.ContentDisposition?.FileName?.Trim('"'), StringComparison.Ordinal);
+        Assert.DoesNotContain("incomplete", whole.Content.Headers.ContentDisposition?.FileName, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_large_export_is_written_from_the_brokers_parts_as_they_arrive()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy,
@@ -172,6 +228,16 @@ public class QueriesPortalTests
         Assert.Equal(41, lines.Length);
         Assert.Equal(40, lines.Count(line => line.Contains("\"svc.", StringComparison.Ordinal)));
         Assert.Contains("\"Service 40\"", lines[^1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("\n=1+1", "\"'\n=1+1\"")]
+    [InlineData("\r=1+1", "\"'\r=1+1\"")]
+    [InlineData("\t@SUM(A1)", "\"'\t@SUM(A1)\"")]
+    [InlineData("Plain \"quoted\"", "\"Plain \"\"quoted\"\"\"")]
+    public void Csv_cells_that_could_start_a_formula_get_an_apostrophe(string value, string escaped)
+    {
+        Assert.Equal(escaped, QueryCsv.Escape(value));
     }
 
     [Theory]

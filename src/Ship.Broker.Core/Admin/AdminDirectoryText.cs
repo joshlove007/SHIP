@@ -1,4 +1,5 @@
 using Ship.Broker.Core.DirectoryText;
+using Ship.Core.Directory;
 
 namespace Ship.Broker.Core.Admin;
 
@@ -19,6 +20,15 @@ public static class AdminDirectoryText
         var value = LdapFilter.Escape(text);
         return $"(&(objectCategory=person)(objectClass=user)(|(displayName=*{value}*)(sAMAccountName=*{value}*)(userPrincipalName=*{value}*)(mail=*{value}*)))";
     }
+
+    /// <summary>
+    /// Whether two DNs name the same object, compared in LDAP's canonical form (escapes decoded, insignificant spaces
+    /// dropped, case aside), so the DN a policy names matches the one the directory returns however it's written. An
+    /// extended DN (<c>&lt;GUID=...&gt;;CN=...</c>) counts by its plain part. False when either isn't a DN.
+    /// </summary>
+    public static bool SameDn(string? left, string? right) =>
+        left is not null && right is not null && left.Contains('=', StringComparison.Ordinal) && right.Contains('=', StringComparison.Ordinal) &&
+        LdapDn.AreEqual(AdminObjectText.ParseLink(left).DistinguishedName, AdminObjectText.ParseLink(right).DistinguishedName);
 
     /// <summary>krbtgt (RID 502) and the per-RODC krbtgt_NNNNN accounts. SHIP never changes them.</summary>
     public static bool IsCriticalAccount(string sid, string samAccountName)

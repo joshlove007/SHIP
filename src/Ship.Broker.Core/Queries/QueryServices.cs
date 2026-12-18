@@ -28,6 +28,7 @@ internal static class QueryServices
         services.AddSingleton<IBrokerOperation, QueryRunOperation>();
         services.AddSingleton<IBrokerOperation, QueryExportOperation>();
         services.AddSingleton<IBrokerOperation, QueryExportNextOperation>();
+        services.AddSingleton<IBrokerOperation, QueryGetOperation>();
         services.AddSingleton<IBrokerOperation, QuerySaveOperation>();
         services.AddSingleton<IBrokerOperation, QueryDeleteOperation>();
         services.AddSingleton<IBrokerOperation, BulkPreviewOperation>();

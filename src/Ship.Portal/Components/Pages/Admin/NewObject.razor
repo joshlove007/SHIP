@@ -647,13 +647,17 @@ else
             return;
         }
 
-        var key = $"{current}|{In}";
+        var key = OptionsKeyFor(current, In);
         if (Options is not null && OptionsKey == key)
         {
             // Back on what's already shown: a load still running for another container must not replace it.
             _optionsVersion++;
             return;
         }
+
+        // Another destination: the old one's options (its container above all) must not be usable while the new ones load.
+        Options = null;
+        OptionsKey = null;
 
         await LoadOptionsAsync(current, key);
         if (current == AdminNewObjectKind.User && Policy is null)
@@ -662,7 +666,13 @@ else
         }
     }
 
-    private Task ReloadOptionsAsync() => _kind is { } kind ? LoadOptionsAsync(kind, $"{kind}|{In}") : Task.CompletedTask;
+    private Task ReloadOptionsAsync() => _kind is { } kind ? LoadOptionsAsync(kind, OptionsKeyFor(kind, In)) : Task.CompletedTask;
+
+    /// <summary>Which options the page needs: for this kind of object, in this destination.</summary>
+    internal static string OptionsKeyFor(AdminNewObjectKind kind, Guid? destination) => $"{kind}|{destination}";
+
+    /// <summary>Whether options loaded for <paramref name="optionsKey"/> belong to the destination the page shows now.</summary>
+    internal static bool OptionsAreCurrent(string? optionsKey, AdminNewObjectKind kind, Guid? destination) => optionsKey == OptionsKeyFor(kind, destination);
 
     private async Task LoadOptionsAsync(AdminNewObjectKind kind, string key)
     {
@@ -670,7 +680,7 @@ else
         _loadError = null;
         var user = await GetUserAsync();
         var result = await Admin.GetCreateOptionsAsync(user, kind, In, CancellationToken.None);
-        if (_disposed || version != _optionsVersion || key != $"{_kind}|{In}")
+        if (_disposed || version != _optionsVersion || _kind is not { } shown || key != OptionsKeyFor(shown, In))
         {
             return;
         }
@@ -1051,7 +1061,8 @@ else
 
     private async Task CreateAsync(AdminNewObjectKind kind)
     {
-        if (Options?.Parent is not { } parent || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User))
+        // Only into the destination the page shows: options still loading for another one have no container yet.
+        if (Options?.Parent is not { } parent || !OptionsAreCurrent(OptionsKey, kind, In) || !await EnsureRecentSignInAsync(kind == AdminNewObjectKind.User))
         {
             return;
         }

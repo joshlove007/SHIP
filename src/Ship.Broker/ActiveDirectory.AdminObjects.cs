@@ -1,7 +1,5 @@
 using System.DirectoryServices.Protocols;
 using System.Globalization;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 
@@ -129,8 +127,7 @@ internal sealed partial class ActiveDirectory : IAdminObjectDirectory
                     return null;
                 }
 
-                var descriptor = new RawSecurityDescriptor(bytes, 0);
-                return DeniesEveryoneDelete(descriptor);
+                return ProtectedFromDeletion(bytes);
             }
             catch (DirectoryOperationException)
             {

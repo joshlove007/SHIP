@@ -233,6 +233,7 @@ internal sealed partial class ActiveDirectory : IAdminCreateDirectory
     /// on a fresh read and checks it afterwards, so a permission change someone else makes meanwhile isn't undone.
     /// </summary>
     private static AdminChangeOutcome DenyEveryone(LdapConnection connection, Guid target, int rights) => DaclWrite.Apply(
+        target,
         () => ReadAnyDacl(connection, target),
         bytes =>
         {

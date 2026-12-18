@@ -26,6 +26,9 @@ public static class AdminQueryOperations
     /// <summary><see cref="AdminQueryExportNextRequest"/> → <see cref="AdminQueryExportPage"/>: the next part of an export.</summary>
     public const string ExportNext = "admin.queries.export.next";
 
+    /// <summary><see cref="AdminQueryGetRequest"/> → <see cref="AdminSavedQuery"/>: one saved query with its definition.</summary>
+    public const string Get = "admin.queries.get";
+
     /// <summary><see cref="AdminQuerySaveRequest"/> → <see cref="AdminSavedQuery"/>.</summary>
     public const string Save = "admin.queries.save";
 
@@ -232,6 +235,10 @@ public sealed record AdminQueryDefinition(
 /// <summary>A query an admin saved: their own, or shared with every admin.</summary>
 /// <param name="Owner">The username of the admin who saved it.</param>
 /// <param name="IsMine">Whether the signed-in admin saved it (only they can make a shared query personal again).</param>
+/// <param name="Definition">
+/// What it looks for; null in <see cref="AdminQueryCatalog"/>, which lists up to 250 saved queries and must stay within one
+/// channel message. <see cref="AdminQueryOperations.Get"/> returns it.
+/// </param>
 public sealed record AdminSavedQuery(
     Guid Id,
     string Name,
@@ -239,8 +246,11 @@ public sealed record AdminSavedQuery(
     bool Shared,
     string Owner,
     bool IsMine,
-    AdminCustomQuery Definition,
+    AdminCustomQuery? Definition,
     DateTimeOffset Updated);
+
+/// <summary>Payload of <see cref="AdminQueryOperations.Get"/>.</summary>
+public sealed record AdminQueryGetRequest(SessionRequest Session, Guid Id);
 
 /// <summary>What bulk actions may do here.</summary>
 /// <param name="Attributes">Attributes the "Set an attribute" action may write.</param>
@@ -284,6 +294,7 @@ public sealed record AdminQueryRow(AdminObjectSummary Item, IReadOnlyList<string
 
 /// <param name="Total">How many objects matched (among the ones looked at).</param>
 /// <param name="Truncated">More objects matched the search than the broker looks at; the results stop there.</param>
+/// <param name="Unreadable">Objects that matched but were left out because their objectGUID couldn't be read.</param>
 public sealed record AdminQueryResult(
     string Title,
     IReadOnlyList<AdminQueryColumn> Columns,
@@ -291,7 +302,8 @@ public sealed record AdminQueryResult(
     int Page,
     int PageSize,
     int Total,
-    bool Truncated);
+    bool Truncated,
+    int Unreadable = 0);
 
 /// <summary>
 /// Part of an export: the query's title and columns, some of its rows in order, and <paramref name="Next"/> to ask for the
@@ -304,7 +316,8 @@ public sealed record AdminQueryExportPage(
     IReadOnlyList<AdminQueryRow> Rows,
     int Total,
     bool Truncated,
-    Guid? Next);
+    Guid? Next,
+    int Unreadable = 0);
 
 /// <summary>Payload of <see cref="AdminQueryOperations.ExportNext"/>: the export's <see cref="AdminQueryExportPage.Next"/>.</summary>
 public sealed record AdminQueryExportNextRequest(SessionRequest Session, Guid Export);

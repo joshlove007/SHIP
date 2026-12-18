@@ -911,8 +911,17 @@ Besides users, the console has:
   Features, such as System) and each container's contents, a page at a time.
 - **Groups:** search, details (scope and type decoded from `groupType`, email, notes, `managedBy`), members a page at a
   time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
-  group's members, or the groups a user or computer is in). Each group changes in one LDAP modify that ignores members
-  already there or already gone. You can't remove yourself from the admin group here, or cut your only route into it through nested groups (see "Your own account").
+  group's members, or the groups a user or computer is in). Adding changes each group in one LDAP modify that ignores
+  members already there. Removing is strict, so SHIP knows exactly what it removed: the members the group's member list
+  shows go in one modify that fails if one was removed meanwhile, and members it can't show (a hidden or longer list) go
+  one at a time, where one that isn't there is skipped. You can't remove yourself from the admin group here, or cut your
+  only route into it through nested groups (see "Your own account"), and after any removal (here or in a bulk action)
+  SHIP checks you're still in the admin group the way the DC works it out; if the membership you removed was how you were
+  in it (a group you're in, nested in the admin group), SHIP puts back what it removed (and nothing else) and says so.
+  Adding a user who must change their password at next sign-in (or whose `pwdLastSet` SHIP can't read) to a group (here
+  or in a bulk action) is checked afterwards: if they could change it before and might not now (the group is denied
+  "Change password" on their account, or SHIP can't tell), they're taken out of that group again, since they couldn't
+  sign in. Groups added as members aren't followed into.
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
@@ -949,7 +958,10 @@ Besides users, the console has:
   by objectGUID and looked up as the admin, never taken from the portal as text. A new `sAMAccountName` or
   `userPrincipalName` must be free, as Rename checks it (another account's UPN equal to name@suffix counts as taken). After
   admins change their own names, SHIP reads the object back as them under the new names; if it can't, it says the change
-  was saved (`admin_saved_unreadable`) rather than that it failed. The schema is read once an hour.
+  was saved (`admin_saved_unreadable`) rather than that it failed. The schema is read once an hour. On the admin group
+  (`Admin:Group`) `groupType` is never changed here or in bulk actions (a distribution group isn't in anyone's sign-in
+  token), nor `sAMAccountName` while the policy names the group by it; nor is the type of any group the acting admin is
+  in, directly or through other groups (their access may run through it; unknown counts as in).
 - **A user's Account tab**, like ADUC's: "User must change password at next logon" (pwdLastSet 0, or -1 to clear it),
   "User cannot change password", "Password never expires", reversible encryption, disabled, smart card required, "Account
   is sensitive and cannot be delegated", "Do not require Kerberos preauthentication", Kerberos AES 128 and 256
@@ -968,14 +980,23 @@ Besides users, the console has:
     reads it back; if its own entries aren't what it wrote (someone wrote over it at the same moment), it starts again from
     a fresh read, up to 3 times, and otherwise reports a conflict. Protecting a new object or OU from accidental deletion
     and clearing that protection write the same way. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
-    shows as on when any entry denies Everyone, SELF or Authenticated Users the right, inherited ones included, and that
-    counts denies of all extended rights (no object type) and of full control too; if clearing it would leave such an
+    shows as on when any entry denies Everyone, SELF, Authenticated Users, the user's own SID or one of their groups
+    (tokenGroups, read with the broker's rights; when that can't be read the option shows as unknown) the right, inherited ones
+    included, and that counts denies of all extended rights (no object type) and of full control too, or when no such
+    entry allows it at all (Windows refuses what nothing allows); if clearing it would leave such an
     entry SHIP doesn't remove (an inherited one, one that also covers other rights, or one for Authenticated Users),
     nothing is written and the admin
     is told to use ADUC's Security tab, so the account is never left reading as unable to change its password.
   - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
     turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
-    (the user couldn't sign in) is refused with an explanation. Reversible encryption and "no preauthentication" are allowed
+    (the user couldn't sign in) is refused with an explanation, and so is "must change" when SHIP can't read the account's
+    permissions; a password reset with "must change at next sign-in" is refused the same way (checked right before
+    the reset, under the directory write lock: see "One change at a time"), an
+    attribute edit that would start a must change (pwdLastSet to 0, or "Password never expires" off with one pending) is
+    refused for a user who may not change their password, a new or copied user that would inherit a deny of changing its password is removed again rather than
+    created having to change it, and while `pwdLastSet` can't be read (so a pending must change can't be
+    seen) neither "Password never expires" is turned off nor "User cannot change password" turned on when changing the
+    password is or may be denied. Reversible encryption and "no preauthentication" are allowed
     with a strong warning, and event 7401 records them, as it does turning off smart card required or "sensitive".
   - Logon hours are stored in UTC (bit 0 of the 21 bytes is Sunday 00:00 UTC); the grid shows them in the admin's time
     zone, as their browser reports it, and says so. Expiry is stored like ADUC does: the FILETIME of the midnight after the
@@ -1208,10 +1229,11 @@ shared with every admin.
 - Queries run as the signed-in admin (S4U), so Active Directory decides what each admin finds. Attributes the `Admin`
   policy hides (`HiddenAttributes`) are never read, and a query that would compare one is refused, so it can't reveal values.
 - Results are paged, sorted by name and counted after narrowing. CSV downloads quote every cell and put an apostrophe before
-  cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet never runs a value as a formula.
+  cells that start with `=`, `+`, `-`, `@`, a tab, a carriage return or a line feed, so a spreadsheet never runs a value as a formula.
   The broker runs an export once and sends it in parts of about a million characters each (a channel message holds at
   most 16 MiB), keeping the rest for 5 minutes for the admin who started it; the portal writes the file as the parts
-  arrive and cuts the download off if one is missing. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
+  arrive and cuts the download off if one is missing. When more objects match than `MaxResults`, or some matches are left
+  out because their objectGUID can't be read, the file's name ends in `-incomplete`, as the page warns. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
   from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
   minutes for the admin it was made for, made (or renewed) each time Export CSV is clicked; built-in and saved queries
   keep plain links.
@@ -1224,7 +1246,8 @@ expire the LAPS password) always start with a dry run that lists, for each objec
 that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes. The
 selection belongs to one run of one query: running another query, changing a parameter or running it again empties it
 (another page of the same results keeps it), and while results load nothing can be selected or changed, so rows still on
-screen from before never end up in a bulk action:
+screen from before never end up in a bulk action. Setting an attribute skips objects where it has several values (or
+more than SHIP reads), and leaves any whose value changed after the preview, so only what the admin saw is replaced:
 
 - Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
   Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
@@ -1275,7 +1298,9 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - **Rename** changes the name in the object's DN with a modify DN, and for users their first, last and display names,
   pre-Windows 2000 name and sign-in name (groups: their pre-Windows 2000 name), checked for uniqueness like Copy. Each
   name changes by removing the exact value read and adding the new one in one modify, so a change made meanwhile is refused
-  rather than overwritten. Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
+  rather than overwritten. The dialog also sends the names it showed: a name left as shown keeps whatever is there now
+  (so a stale dialog doesn't rename the object back), and one someone else changed since the dialog opened is refused.
+  Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
   pre-Windows 2000 and DNS names (renaming those in AD alone breaks the computer's trust with the domain; rename it in
   Windows), and the admin group can't be renamed in a way that would stop `Admin:Group` finding it.
 - **Move** takes one or more objects to an OU or container picked in the tree, with a modify DN each. Never into System or
@@ -1288,10 +1313,12 @@ own permissions decide; these settings and the rules below only narrow them. Non
   change which policies and delegated permissions apply to them.
 - **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside it)
   and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
-  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
-  OU holding it). An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
+  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, the admin group (or an
+  OU holding it), or a group the admin is a member of, directly or through other groups (or an OU holding one), since
+  their access to the console may run through it; a membership that can't be checked counts as one. An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
   recent sign-in and is recorded on its own (event 7201). The preview lists every reason SHIP won't delete it, and offers
-  to clear the protection only when that's the only one. Active Directory's tree delete removes everything inside an
+  to clear the protection only when that's the only one. Protection inherited from an OU above isn't the object's own,
+  so clearing refuses and says to change it on that OU instead. Active Directory's tree delete removes everything inside an
   object without checking each one, so the broker reads what's inside with its own rights first: nothing inside may be
   critical, protected from accidental deletion, protected while `Admin:AllowProtectedAccounts` is off, or hidden from the
   admin, and there may be no more than `MaxSubtreeDelete` objects. The admin confirms the count (which must still match) and

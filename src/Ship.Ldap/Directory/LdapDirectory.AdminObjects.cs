@@ -11,8 +11,13 @@ internal sealed partial class LdapDirectory : IAdminObjectDirectory, IAdminAccou
 {
     bool IAdminObjectDirectory.IsAvailable => false;
 
+    /// <summary>
+    /// For "must change at next sign-in" on a reset: OpenLDAP has no "cannot change password" permission (ppolicy decides),
+    /// so users may change theirs. Active Directory keeps it in the account's permissions, which direct LDAP can't read as
+    /// the admin, so it's unknown, and SHIP won't require a change it can't tell is possible.
+    /// </summary>
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
-        throw ObjectsUnavailable();
+        Task.FromResult<bool?>(_ad ? null : false);
 
     public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken) =>
         throw ObjectsUnavailable();

@@ -39,13 +39,13 @@
                 <MudText Typo="Typo.subtitle2" Class="mb-1">What's lost</MudText>
                 <ul class="ship-delete-losses mb-3">
                     <li>@AdminObjectUi.Label(preview.Target.Kind) <b>@preview.Target.Name</b> in @preview.Target.Location</li>
-                    @if (preview.MemberOfCount > 0)
+                    @if (preview.MemberOfCount > 0 || preview.MemberOfTruncated)
                     {
-                        <li>@Count(preview.MemberOfCount, "group membership")</li>
+                        <li>@AtLeast(preview.MemberOfCount, preview.MemberOfTruncated, "group membership")</li>
                     }
-                    @if (preview.MemberCount is > 0 and var members)
+                    @if (preview.MemberCount is { } members && (members > 0 || preview.MemberCountTruncated))
                     {
-                        <li>@Count(members, "member") lose this group</li>
+                        <li>@AtLeast(members, preview.MemberCountTruncated, "member") lose this group</li>
                     }
                     @if (preview.ChildCount is > 0 and var children)
                     {
@@ -257,4 +257,8 @@
     }
 
     private static string Count(int count, string what) => count == 1 ? $"1 {what}" : $"{count} {what}s";
+
+    // SHIP read only part (or none, when hidden): the count is a lower bound.
+    private static string AtLeast(int count, bool partial, string what) =>
+        !partial ? Count(count, what) : count == 0 ? $"Some {what}s (SHIP couldn't count them)" : $"At least {Count(count, what)}";
 }

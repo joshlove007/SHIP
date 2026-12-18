@@ -10,8 +10,8 @@ namespace Ship.Broker.Core.Admin;
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
 public sealed partial class AdminAttributeChangeOperation(
-    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminGroupRoutes routes, AdminLifecycle.IAdminLifecycleDirectory names)
-    : IDirectoryWriteOperation
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminGroupRoutes routes, AdminLifecycle.IAdminLifecycleDirectory names,
+    IAdminAccountDirectory accounts, AdminConsoleAccess access) : IDirectoryWriteOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -89,6 +89,12 @@ public sealed partial class AdminAttributeChangeOperation(
             confirmed = risks;
         }
 
+        if (state.Details.Summary.Kind == AdminObjectKind.Group && plan.Modifications.Any(modification => modification.Name.Equals("groupType", StringComparison.OrdinalIgnoreCase)) &&
+            await access.MayRunThroughAsync(admin, state.Details.Sid, cancellationToken))
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminConsoleAccess.GroupTypeMessage, "the type of a group the admin is in");
+        }
+
         if (plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
         {
             return stale;
@@ -102,6 +108,16 @@ public sealed partial class AdminAttributeChangeOperation(
         {
             return actions.Refuse(request, admin, action, state, AdminLifecycleErrorCodes.NameTaken,
                 "Another account already uses that pre-Windows 2000 name or sign-in name. Choose another one.", "the new sAMAccountName or UPN is taken");
+        }
+
+        // Like the Account tab: an edit that starts a must change at next logon for a user who may not change their password
+        // would leave them unable to sign in.
+        if (state.Details.Summary.Kind == AdminObjectKind.User && StartsMustChange(source.Values, plan.Modifications) &&
+            await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, state.Id, cancellationToken) != true)
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.ConflictingOptions,
+                "This would make the user change their password at next logon, but they may not be allowed to change it (\"User cannot change password\", or SHIP couldn't read their permissions), so they couldn't sign in.",
+                "the edit starts a must change for a user who may not change their password");
         }
 
         var outcome = await actions.ApplyAsync(admin, action, state,
@@ -145,6 +161,31 @@ public sealed partial class AdminAttributeChangeOperation(
     private static readonly HashSet<string> AdminGroupAttributes = new(StringComparer.OrdinalIgnoreCase) { "sAMAccountName", "groupType" };
 
     private bool IsAdminGroup(AdminObjectState group) => actions.Gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
+
+    /// <summary>
+    /// Whether the modifications make "must change password at next logon" count when it didn't: pwdLastSet becomes 0 or
+    /// "Password never expires" is turned off with one pending. Judged on the values as they'll be written (the editor
+    /// writes 00 or +0 as 0). A pwdLastSet SHIP can't read counts as maybe pending, and flags it can't read as expiring.
+    /// </summary>
+    internal static bool StartsMustChange(AdminEntry values, IReadOnlyList<AdminModification> modifications)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(modifications);
+        if (!modifications.Any(change => change.Name.Equals("userAccountControl", StringComparison.OrdinalIgnoreCase) || change.Name.Equals("pwdLastSet", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        string? Now(string name) => values.Text(name);
+        string? After(string name) => modifications.FirstOrDefault(change => change.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } change
+            ? (change.Add.Count > 0 ? System.Text.Encoding.UTF8.GetString(change.Add[0]) : null)
+            : Now(name);
+        static bool Counts(string? pwdLastSet, string? flags) =>
+            (pwdLastSet is null || pwdLastSet.Trim() == "0") &&
+            !(long.TryParse(flags, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) && (value & 0x10000) != 0);
+        return Counts(After("pwdLastSet"), After("userAccountControl")) && !Counts(Now("pwdLastSet"), Now("userAccountControl"));
+    }
+
 
     /// <summary>The shape of a list of edits from the portal: bounded, one edit per attribute, attribute names that look like LDAP names, no NULs.</summary>
     internal static bool IsValid(IReadOnlyList<AdminAttributeEdit>? changes)
