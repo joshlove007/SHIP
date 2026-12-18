@@ -75,7 +75,12 @@ A few rules apply to every section:
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
   else where a list belongs (a string, even `""`, `null`, `{}`, or a `null` inside the array) is refused rather than
   guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`).
-- A setting name the broker doesn't know (a typo such as `"AllowedOu"`) is refused too, instead of being ignored.
+- A setting name the broker doesn't know (a typo such as `"AllowedOu"`), or a section name it doesn't know (such as
+  `"Profle"`), is refused too, instead of being ignored. Each section must be a JSON object (`{}` keeps the defaults);
+  `null`, `[]` or a plain value for a whole section is refused.
+- A single setting (a switch, number, text or choice) must be a single value, not `null`, a list or an object.
+  Durations are written as hours:minutes:seconds, for example `"00:15:00"`: a bare number such as `15` is refused,
+  because it would otherwise be read as 15 days.
 - If a setting can't be read (for example `"Enabled": "yes"`, or an unknown name), requests that need that section fail,
   and event 2006 in the Application log names the setting.
 - If the file isn't valid JSON at all, the broker ignores the whole file, runs with the defaults (so the optional features

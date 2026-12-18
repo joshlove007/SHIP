@@ -72,6 +72,45 @@ public class BrokerPolicyTests
         Assert.Throws<InvalidOperationException>(() => Bind<AdminPolicy>("""{ "Admin": { "Group": [] } }""", AdminPolicy.SectionName));
     }
 
+    [Theory]
+    [InlineData("""{ "Profile": null }""")]
+    [InlineData("""{ "Profile": [] }""")]
+    [InlineData("""{ "Profile": "" }""")]
+    public void A_section_that_isnt_an_object_is_refused_rather_than_leaving_the_defaults(string json)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => Bind<ProfilePolicy>(json, ProfilePolicy.SectionName));
+
+        Assert.Contains("must be an object", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_empty_section_keeps_the_defaults()
+    {
+        Assert.True(Bind<ProfilePolicy>("""{ "Profile": {} }""", ProfilePolicy.SectionName).PhotoEnabled);
+    }
+
+    [Fact]
+    public void A_misspelled_section_name_is_refused()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Bind<ProfilePolicy>("""{ "Profle": { "PhotoEnabled": false } }""", ProfilePolicy.SectionName));
+
+        Assert.Contains("Profle", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("15")]
+    [InlineData("\"15\"")]
+    [InlineData("\"-00:15:00\"")]
+    public void A_duration_must_be_written_as_hours_minutes_and_seconds(string value)
+    {
+        var json = $$"""{ "Admin": { "Group": "SHIP Admins", "ProtectedActionMaxSignInAge": {{value}} } }""";
+
+        Assert.Throws<InvalidOperationException>(() => Bind<AdminPolicy>(json, AdminPolicy.SectionName));
+        Assert.Equal(TimeSpan.FromMinutes(20),
+            Bind<AdminPolicy>("""{ "Admin": { "Group": "SHIP Admins", "ProtectedActionMaxSignInAge": "00:20:00" } }""", AdminPolicy.SectionName).ProtectedActionMaxSignInAge);
+    }
+
     [Fact]
     public void The_text_of_an_empty_list_is_refused_rather_than_read_as_one()
     {

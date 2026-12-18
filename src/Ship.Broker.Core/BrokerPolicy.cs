@@ -27,6 +27,12 @@ public static class BrokerPolicy
     /// </summary>
     public const string EmptyList = "[]";
 
+    /// <summary>How <see cref="Parse"/> stores an empty JSON object, so <c>{}</c> stays distinct from <c>null</c>.</summary>
+    public const string EmptyObject = "{}";
+
+    // Every section some feature reads, so a misspelled section name (which would leave that feature's defaults) is refused.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> KnownSections = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Reads policy.json into configuration the way the JSON provider would (comments and trailing commas allowed, keys
     /// case-insensitive), except that an empty array keeps its own value (<see cref="EmptyList"/>) and duplicate keys are
@@ -79,7 +85,7 @@ public static class BrokerPolicy
 
                 if (!any && path is not null)
                 {
-                    data[path] = null;
+                    data[path] = EmptyObject;
                 }
 
                 break;
@@ -100,8 +106,8 @@ public static class BrokerPolicy
             case JsonValueKind.String:
                 // The text "[]" would look like an empty list; a string is never a list.
                 var text = element.GetString();
-                data[path!] = text == EmptyList
-                    ? throw new FormatException($"{path} in {FileName} is the text \"[]\". Write an empty list without quotes: []")
+                data[path!] = text is EmptyList or EmptyObject
+                    ? throw new FormatException($"{path} in {FileName} is the text \"{text}\". Write it without quotes.")
                     : text;
                 break;
             case JsonValueKind.Null:
@@ -120,8 +126,18 @@ public static class BrokerPolicy
         where TPolicy : class
     {
         ArgumentNullException.ThrowIfNull(policy);
+        KnownSections.TryAdd(sectionName, 0);
         var section = policy.GetSection(sectionName);
-        services.AddOptions<TPolicy>().Configure(options => Bind(section, options));
+        services.AddOptions<TPolicy>().Configure(options =>
+        {
+            // Every feature has registered its section by the time options are first read.
+            if (policy.GetChildren().FirstOrDefault(child => !KnownSections.ContainsKey(child.Key)) is { } unknown)
+            {
+                throw new InvalidOperationException($"{unknown.Key} in {FileName} isn't a section the broker knows. Check the spelling against docs/broker.md.");
+            }
+
+            Bind(policy, section, options);
+        });
         return services;
     }
 
@@ -131,13 +147,21 @@ public static class BrokerPolicy
     {
         ArgumentNullException.ThrowIfNull(policy);
         var options = new TPolicy();
-        Bind(policy.GetSection(sectionName), options);
+        Bind(policy, policy.GetSection(sectionName), options);
         return options;
     }
 
-    private static void Bind<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TPolicy>(IConfigurationSection section, TPolicy options)
+    private static void Bind<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] TPolicy>(IConfiguration policy, IConfigurationSection section, TPolicy options)
         where TPolicy : class
     {
+        // A section that is there but isn't an object (null, [], a value) would otherwise leave every default in place. A null
+        // section looks missing from the section itself, so look for its name among the top-level keys too.
+        var present = section.Exists() || policy.GetChildren().Any(child => child.Key.Equals(section.Key, StringComparison.OrdinalIgnoreCase));
+        if (present && !section.GetChildren().Any() && section.Value != EmptyObject)
+        {
+            throw new InvalidOperationException($"{section.Path} in {FileName} must be an object, for example {{ \"Enabled\": true }}.");
+        }
+
         // Lists are read here (ReadList), so the binder only sees the other settings. It throws for values it can't convert
         // (for example "Enabled": "yes") and for keys the policy doesn't have: a typo such as "AllowedOu" would otherwise be
         // ignored and leave the default, which can mean "no restriction".
@@ -157,9 +181,17 @@ public static class BrokerPolicy
 
             // A plain setting (switch, number, text, duration, choice) must be a plain value: the binder would turn null, {}
             // or an array into the type's default, silently switching off something like NotifyOnReset.
-            if (IsPlain(property.PropertyType) && (setting.Value is null or EmptyList || setting.GetChildren().Any()))
+            if (IsPlain(property.PropertyType) && (setting.Value is null or EmptyList or EmptyObject || setting.GetChildren().Any()))
             {
                 throw new InvalidOperationException($"{setting.Path} in {FileName} must be a single value, not null, a list or an object.");
+            }
+
+            // TimeSpan.Parse reads a bare number as days, so "15" (meant as minutes) would become 15 days.
+            if ((Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType) == typeof(TimeSpan) &&
+                (!setting.Value!.Contains(':', StringComparison.Ordinal) ||
+                 !TimeSpan.TryParse(setting.Value, System.Globalization.CultureInfo.InvariantCulture, out var duration) || duration <= TimeSpan.Zero))
+            {
+                throw new InvalidOperationException($"{setting.Path} in {FileName} must be a positive duration written as hours:minutes:seconds, for example \"00:15:00\".");
             }
         }
 
