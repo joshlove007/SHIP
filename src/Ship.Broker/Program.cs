@@ -25,10 +25,25 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddSingleton<ActiveDirectory>();
 builder.Services.AddSingleton<IAccountDirectory>(services => services.GetRequiredService<ActiveDirectory>());
-// Broker policy (registration OU, admin group, ...) lives in the locked-down settings folder, next to broker.json.
-var policy = new ConfigurationBuilder()
-    .AddJsonFile(Path.Combine(BrokerDataDirectory.Path, "policy.json"), optional: true, reloadOnChange: false)
-    .Build();
+// Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
+// policy (registration OU, admin group, ...) that lives there next to broker.json. A file that isn't valid JSON leaves
+// the defaults in place rather than stopping the service; BrokerService logs both cases.
+var discardedUntrusted = BrokerDataDirectory.Ensure();
+IConfiguration policy;
+string? policyError = null;
+try
+{
+    policy = new ConfigurationBuilder()
+        .AddJsonFile(Path.Combine(BrokerDataDirectory.Path, "policy.json"), optional: true, reloadOnChange: false)
+        .Build();
+}
+catch (InvalidDataException exception)
+{
+    policy = new ConfigurationBuilder().Build();
+    policyError = exception.InnerException?.Message ?? exception.Message;
+}
+
+builder.Services.AddSingleton(new BrokerStartup(discardedUntrusted, policyError));
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
