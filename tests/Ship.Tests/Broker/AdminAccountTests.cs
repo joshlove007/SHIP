@@ -532,6 +532,29 @@ public class AdminAccountTests
         Assert.True(dana.FineGrainedPolicyUnreadable);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Must_change_at_next_sign_in_is_refused_for_a_user_who_cant_or_might_not_be_allowed_to_change_it(bool denied)
+    {
+        // Denied, or permissions SHIP can't read: either way the user might be unable to sign in at all.
+        (denied ? _directory.CannotChangePassword : _directory.PermissionsUnreadable).Add(Ann);
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+
+        var reset = await SendAsync(AdminOperations.ResetPassword,
+            new AdminPasswordResetRequest(session, Id(Ann), "Brand-New-Passw0rd", MustChangeAtNextSignIn: true, Unlock: false));
+        var tab = await ChangeAsync(session, Ann, seen, seen with { MustChangePassword = true });
+        var plain = await SendAsync(AdminOperations.ResetPassword,
+            new AdminPasswordResetRequest(session, Id(Ann), "Brand-New-Passw0rd", MustChangeAtNextSignIn: false, Unlock: false));
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, reset.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ConflictingOptions, tab.ErrorCode);
+        Assert.True(plain.Success, plain.ErrorMessage);
+        Assert.Single(_directory.ResetPasswords);
+        Assert.Empty(Modifies());
+    }
+
     [Fact]
     public async Task A_reset_can_notify_the_users_recovery_email_without_the_password()
     {

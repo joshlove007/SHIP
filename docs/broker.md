@@ -968,7 +968,8 @@ Besides users, the console has:
     is told to use ADUC's Security tab, so the account is never left reading as unable to change its password.
   - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
     turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
-    (the user couldn't sign in) is refused with an explanation. Reversible encryption and "no preauthentication" are allowed
+    (the user couldn't sign in) is refused with an explanation, and so is "must change" when SHIP can't read the account's
+    permissions; a password reset with "must change at next sign-in" is refused the same way. Reversible encryption and "no preauthentication" are allowed
     with a strong warning, and event 7401 records them, as it does turning off smart card required or "sensitive".
   - Logon hours are stored in UTC (bit 0 of the 21 bytes is Sunday 00:00 UTC); the grid shows them in the admin's time
     zone, as their browser reports it, and says so. Expiry is stored like ADUC does: the FILETIME of the midnight after the

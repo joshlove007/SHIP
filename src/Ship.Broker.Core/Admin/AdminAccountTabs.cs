@@ -258,6 +258,14 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
                     "must change password together with password never expires");
             }
 
+            // Permissions SHIP couldn't read may deny the change: then the user couldn't sign in either.
+            if (finalMustChange && cannotChange is null && current.CannotChangePassword is null)
+            {
+                return Plan.Refused(AdminErrorCodes.ConflictingOptions,
+                    "SHIP couldn't read this account's permissions, so it can't tell whether the user may change their password, and won't make them change it at next logon.",
+                    "must change password while the permissions can't be read");
+            }
+
             if (finalMustChange && finalCannot)
             {
                 return Plan.Refused(AdminErrorCodes.ConflictingOptions,
