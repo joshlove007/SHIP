@@ -530,6 +530,25 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task Bulk_removals_never_cut_your_only_route_into_the_admin_group()
+    {
+        // Josh is in SHIP Admins only through IT.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(_directory.Object(it).DistinguishedName);
+        var session = await SignInAsync();
+
+        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Josh], group: it);
+        var nested = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [it], group: FakeDirectory.ShipAdminsGroupId);
+
+        Assert.Contains("directory admin console", Item(leave, Josh).Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkItemState.Skip, Item(nested, it).State);
+        Assert.Contains("directory admin console", Item(nested, it).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";

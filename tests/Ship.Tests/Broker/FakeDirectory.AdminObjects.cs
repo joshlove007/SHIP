@@ -90,6 +90,19 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return (configuration, rootKey, dnsZones);
     }
 
+    /// <summary>Adds a security group with these members (by DN), for nested membership; its id.</summary>
+    public Guid AddGroup(int number, string name, params string[] memberDns)
+    {
+        var id = ObjectId(number);
+        _objects.Add(Group(id, $"CN={name},OU=Groups," + DomainDn, name, $"-{number}", unchecked((int)0x80000002)));
+        foreach (var dn in memberDns)
+        {
+            Add(Object(id), "member", dn);
+        }
+
+        return id;
+    }
+
     /// <summary>Adds <paramref name="count"/> users to a group "Big Group" (created on first use), to try ranged membership and paging.</summary>
     public Guid AddBigGroup(int count)
     {

@@ -8,11 +8,24 @@ namespace Ship.Broker.Core.Admin;
 /// </summary>
 public sealed class AdminAccountLocks
 {
-    private readonly Dictionary<Guid, Entry> _entries = [];
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Waits for the account's lock; dispose the result to let the next change in.</summary>
-    public async Task<IDisposable> EnterAsync(Guid account, CancellationToken cancellationToken)
+    public Task<IDisposable> EnterAsync(Guid account, CancellationToken cancellationToken) => EnterAsync("account:" + account.ToString("D"), cancellationToken);
+
+    /// <summary>
+    /// Waits for the lock on the routes that make <paramref name="admin"/> an admin (<see cref="AdminGroupRoutes"/>), so two of
+    /// their own removals can't each leave the other's route as the one that remains.
+    /// </summary>
+    public Task<IDisposable> EnterRoutesAsync(AdminSession admin, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(admin);
+        return EnterAsync("routes:" + admin.Account.Sid, cancellationToken);
+    }
+
+    private async Task<IDisposable> EnterAsync(string key, CancellationToken cancellationToken)
+    {
+        var account = key;
         Entry entry;
         lock (_entries)
         {
@@ -39,7 +52,7 @@ public sealed class AdminAccountLocks
         return new Lease(this, account, entry);
     }
 
-    private void Leave(Guid account, Entry entry, bool held)
+    private void Leave(string account, Entry entry, bool held)
     {
         lock (_entries)
         {
@@ -63,7 +76,7 @@ public sealed class AdminAccountLocks
         public int Users { get; set; }
     }
 
-    private sealed class Lease(AdminAccountLocks owner, Guid account, Entry entry) : IDisposable
+    private sealed class Lease(AdminAccountLocks owner, string account, Entry entry) : IDisposable
     {
         private int _disposed;
 

@@ -1,0 +1,139 @@
+using Microsoft.Extensions.Options;
+
+namespace Ship.Broker.Core.Admin;
+
+/// <summary>
+/// Whether the acting admin would still be in the admin group (<see cref="AdminPolicy.Group"/>) after a change that removes
+/// memberships (a member from a group, a group from a group) or groups (deleting one, or an OU holding one). It follows the
+/// admin's membership the way their token does: their own memberOf and primary group, then each group's memberOf, read as
+/// the admin, up to <see cref="MaxGroups"/> groups. The answer is null when that can't be told for sure (memberOf hidden,
+/// cut short or unreadable, a link without its objectGUID, too many groups, or no route visible even before the change),
+/// and callers refuse unless it's true.
+/// </summary>
+public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<AdminPolicy> policy)
+{
+    /// <summary>The most groups followed before the answer counts as unknown.</summary>
+    public const int MaxGroups = 500;
+
+    private static readonly string[] Attributes = ["objectGUID", "sAMAccountName", "memberOf", "primaryGroupID"];
+
+    /// <summary>A membership the change removes: <paramref name="Member"/> stops being in <paramref name="Group"/>.</summary>
+    public readonly record struct Edge(Guid Member, Guid Group);
+
+    /// <summary>
+    /// True when the admin is in the admin group now through a route SHIP can see, and still would be with
+    /// <paramref name="removedEdges"/> and every group <paramref name="removedGroup"/> picks (by DN) gone; false when they'd be
+    /// out; null when it can't be told.
+    /// </summary>
+    public async Task<bool?> KeepsAdminAsync(
+        AdminSession admin, IReadOnlyCollection<Edge> removedEdges, Func<string, bool>? removedGroup, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(removedEdges);
+        var group = policy.CurrentValue.Group?.Trim();
+        if (string.IsNullOrEmpty(group) || objects.Rules.NeverRead.Contains("memberOf"))
+        {
+            return null;
+        }
+
+        var graph = new Graph(objects, admin);
+        if (await graph.ReachesAsync(group, [], null, cancellationToken) != true)
+        {
+            // No route visible even as things are: nothing about the change can be told.
+            return null;
+        }
+
+        return await graph.ReachesAsync(group, removedEdges, removedGroup, cancellationToken);
+    }
+
+    /// <summary>The admin's groups as read during one check, each read once.</summary>
+    private sealed class Graph(AdminObjects objects, AdminSession admin)
+    {
+        private readonly Dictionary<string, AdminEntry?> _read = new(StringComparer.OrdinalIgnoreCase);
+
+        public async Task<bool?> ReachesAsync(string adminGroup, IReadOnlyCollection<Edge> removedEdges, Func<string, bool>? removedGroup, CancellationToken cancellationToken)
+        {
+            if (await ReadAsync(admin.Account.Sid, cancellationToken) is not { } start || AdminObjects.Id(start) is not { } startId)
+            {
+                return null;
+            }
+
+            var unknown = false;
+            var visited = new HashSet<Guid> { startId };
+            var queue = new Queue<(AdminEntry Entry, Guid Id)>();
+            queue.Enqueue((start, startId));
+            while (queue.Count > 0)
+            {
+                var (entry, id) = queue.Dequeue();
+                if (entry.IsTruncated("memberOf"))
+                {
+                    unknown = true;
+                }
+
+                var parents = new List<string>();
+                foreach (var link in entry.Texts("memberOf").Select(AdminObjectText.ParseLink))
+                {
+                    if (link.Id is { } parent)
+                    {
+                        parents.Add(parent.ToString("D"));
+                    }
+                    else
+                    {
+                        unknown = true;
+                    }
+                }
+
+                // The account's primary group counts too (memberOf never lists it); groups have none.
+                if (id == startId && entry.Number("primaryGroupID") is { } rid && admin.Account.Sid.LastIndexOf('-') is var dash and > 0)
+                {
+                    parents.Add($"{admin.Account.Sid[..dash]}-{rid}");
+                }
+
+                foreach (var key in parents)
+                {
+                    if (await ReadAsync(key, cancellationToken) is not { } parent || AdminObjects.Id(parent) is not { } parentId)
+                    {
+                        unknown = true;
+                        continue;
+                    }
+
+                    if (removedEdges.Contains(new Edge(id, parentId)) || removedGroup?.Invoke(parent.DistinguishedName) == true || !visited.Add(parentId))
+                    {
+                        continue;
+                    }
+
+                    if (IsAdminGroup(parent, adminGroup))
+                    {
+                        return true;
+                    }
+
+                    if (visited.Count > MaxGroups)
+                    {
+                        return null;
+                    }
+
+                    queue.Enqueue((parent, parentId));
+                }
+            }
+
+            return unknown ? null : false;
+        }
+
+        private async Task<AdminEntry?> ReadAsync(string key, CancellationToken cancellationToken)
+        {
+            if (!_read.TryGetValue(key, out var entry))
+            {
+                entry = AdminTarget.Parse(key) is { } target
+                    ? await objects.ReadInDomainAsync(admin.Account, target, Attributes, AdminObjects.MaxValues, cancellationToken)
+                    : null;
+                _read[key] = entry;
+            }
+
+            return entry;
+        }
+
+        private static bool IsAdminGroup(AdminEntry group, string configured) =>
+            string.Equals(configured, group.Text("sAMAccountName"), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(configured, group.DistinguishedName, StringComparison.OrdinalIgnoreCase);
+    }
+}

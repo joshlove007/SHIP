@@ -14,6 +14,7 @@ internal static class AdminServices
         services.AddSingleton<AdminGate>();
         services.AddSingleton<AdminSelfChanges>();
         services.AddSingleton<AdminAccountLocks>();
+        services.AddSingleton<AdminGroupRoutes>();
         services.AddSingleton<AdminActions>();
         services.AddSingleton<IBrokerOperation, AdminCapabilitiesOperation>();
         services.AddSingleton<IBrokerOperation, AdminSearchUsersOperation>();

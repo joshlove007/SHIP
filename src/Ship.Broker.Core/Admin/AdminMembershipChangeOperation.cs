@@ -8,7 +8,11 @@ namespace Ship.Broker.Core.Admin;
 /// Groups and members are read from the directory by objectGUID first, and only the DNs read there are written. Each group
 /// changes in one LDAP modify; adding a member who's already there, or removing one who isn't, is fine.
 /// </summary>
-public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects) : IBrokerOperation
+/// <remarks>
+/// A removal that would take the acting admin out of the admin group, directly or through nested groups (Josh in IT, IT in
+/// SHIP Admins), is refused, and so is one where that can't be told (<see cref="AdminGroupRoutes"/>).
+/// </remarks>
+public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes, AdminAccountLocks locks) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -87,6 +91,20 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             }
 
             groups.Add(group);
+        }
+
+        // Removing the admin, or a group, could cut the admin's route into the admin group. Checked and written under the
+        // admin's routes lock, so two of their own removals can't each rely on the route the other removes.
+        using var held = input.Add ? null : await locks.EnterRoutesAsync(admin, cancellationToken);
+        if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Sid)))
+        {
+            var removed = members.SelectMany(member => groups.Select(group => new AdminGroupRoutes.Edge(member.Id, group.Id))).ToList();
+            if (await routes.KeepsAdminAsync(admin, removed, removedGroup: null, cancellationToken) != true)
+            {
+                return actions.Refuse(request, admin, action, groups[0], AdminErrorCodes.SelfAction,
+                    "This could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",
+                    "the removal could take the admin out of the admin group, or that couldn't be told");
+            }
         }
 
         var dns = members.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName)).ToList();

@@ -912,7 +912,7 @@ Besides users, the console has:
 - **Groups:** search, details (scope and type decoded from `groupType`, email, notes, `managedBy`), members a page at a
   time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
   group's members, or the groups a user or computer is in). Each group changes in one LDAP modify that ignores members
-  already there or already gone. You can't remove yourself from the admin group here.
+  already there or already gone. You can't remove yourself from the admin group here, or cut your only route into it through nested groups (see "Your own account").
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
@@ -1009,7 +1009,12 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
 - disable their own account (the Disable button, the Account tab's "Account is disabled", or the disabled bit of
   `userAccountControl`), change its account type bits, or delete it (or an OU it's in);
 - take themselves out of the admin group, directly (Members) or by changing their own `primaryGroupID` (refused outright:
-  the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group);
+  the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group), or through nested groups:
+  removing a member from a group, removing a group from a group (on a group's page or as a bulk action), or deleting a
+  group or an OU holding one is refused when the admin would no longer reach the admin group by any route SHIP can see.
+  SHIP follows the admin's memberOf and primary group, then each group's memberOf, as the admin, up to 500 groups; when it
+  can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or no route visible at all) it refuses
+  too. These are checked and made one at a time per admin;
 - make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or
   resetting their own password with "must change") while "cannot change password" is on, or while SHIP can't read it or
   pwdLastSet. Changes to an account's password state (the Account tab, All attributes and resets) are made one at a time

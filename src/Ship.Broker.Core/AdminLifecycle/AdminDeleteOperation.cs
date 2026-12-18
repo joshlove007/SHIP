@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// admin confirmed to match what's inside now. Deleting protected accounts and deleting what's inside an OU need a recent
 /// sign-in.
 /// </summary>
-public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IBrokerOperation
+public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDeletions deletions, AdminAccountLocks locks) : IBrokerOperation
 {
     private const string Action = "delete";
     private const int MaxConfirmLength = 256;
@@ -37,6 +37,10 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
             return missing!;
         }
 
+        // Deleting a group (or what holds one) is checked and done under the admin's routes lock, like removing a membership.
+        using var held = state.Details.Summary.Kind == AdminObjectKind.Group || AdminObjectText.IsContainer(state.Details.Summary.Kind)
+            ? await locks.EnterRoutesAsync(admin, cancellationToken)
+            : null;
         var (preview, blocker) = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
         if (blocker is { } blocked)
         {

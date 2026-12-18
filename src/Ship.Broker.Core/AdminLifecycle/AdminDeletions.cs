@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// and, for OUs and containers, <see cref="AdminLifecyclePolicy.AllowSubtreeDelete"/> is on. What's inside is read as the
 /// broker, since Active Directory's tree delete removes it all whatever the admin can see.
 /// </summary>
-public sealed class AdminDeletions(AdminLifecycleActions actions)
+public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRoutes routes)
 {
     /// <summary>The preview, and the refusal when SHIP won't delete it (as it is now).</summary>
     public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker);
@@ -37,7 +37,17 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             hidden = inside.Ids.Count(id => !visible.Contains(id)) + (inside.Count - inside.Ids.Count);
         }
 
+        // A group (or an OU or container, with the groups in it) may be one the admin is in the admin group through.
+        var kind = summary.Kind;
+        var routeAtRisk = (kind == AdminObjectKind.Group || AdminObjectText.IsContainer(kind)) &&
+                          await routes.KeepsAdminAsync(admin, [], group => AdminLifecycleText.IsAtOrUnder(group, dn), cancellationToken) != true;
         var blockers = Blockers(admin, state, policy, protectedFromDeletion, inside, hidden);
+        if (routeAtRisk)
+        {
+            blockers.Insert(0, (AdminErrorCodes.SelfAction,
+                "Deleting it could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",
+                "deleting it could take the admin out of the admin group, or that couldn't be told"));
+        }
         (string Code, string Message, string Reason)? blocker = blockers.Count > 0 ? blockers[0] : null;
         var preview = new AdminDeletePreview(
             summary,

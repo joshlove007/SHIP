@@ -276,6 +276,45 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task Removals_that_would_cut_your_only_route_into_the_admin_group_through_nested_groups_are_refused()
+    {
+        // Josh is in SHIP Admins only through IT.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var itDn = _directory.Object(it).DistinguishedName;
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(itDn);
+        var session = await SignInAsync();
+
+        var leaveIt = await MembershipAsync(session, it, josh.Summary.Id, add: false);
+        var itLeavesAdmins = await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, it, add: false);
+        var deleteIt = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(it), "IT", false, null));
+        Assert.Empty(Modifies());
+
+        // With a second route (directly in SHIP Admins), leaving IT is fine.
+        admins.Add(josh.DistinguishedName);
+        var leaveItNow = await MembershipAsync(session, it, josh.Summary.Id, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, leaveIt.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, itLeavesAdmins.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, deleteIt.ErrorCode);
+        Assert.True(leaveItNow.Success, leaveItNow.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_route_into_the_admin_group_that_cant_be_read_refuses_removing_a_group()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "memberOf";
+        var session = await SignInAsync();
+
+        var response = await MembershipAsync(session, FakeDirectory.AllStaffListId, FakeDirectory.StaffGroupId, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task A_group_the_directory_refuses_is_reported_without_hiding_the_ones_that_worked()
     {
         var session = await SignInAsync();

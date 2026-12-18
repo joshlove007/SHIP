@@ -22,6 +22,8 @@ internal sealed partial class BulkActions(
     AdminAttributeSheets sheets,
     IAdminDirectory users,
     AdminMoves moves,
+    AdminGroupRoutes routes,
+    AdminAccountLocks locks,
     IEnumerable<ILapsPasswordExpiry> laps,
     ILogger<BulkActions> logger)
 {
@@ -137,6 +139,12 @@ internal sealed partial class BulkActions(
                     ? Result(AdminBulkItemState.Skip, "Active Directory doesn't let you unlock it.", AdminErrorCodes.AccessDenied)
                     : Result(AdminBulkItemState.Change, "Will be unlocked.");
 
+            case AdminBulkAction.RemoveFromGroup when (self || summary.Kind == AdminObjectKind.Group) &&
+                                                      await routes.KeepsAdminAsync(admin, [new AdminGroupRoutes.Edge(summary.Id, target.Group!.Id)], null, cancellationToken) != true:
+                return Result(AdminBulkItemState.Skip,
+                    "Removing it could take you out of the group that runs the directory admin console (or SHIP can't tell that it wouldn't). Ask another admin.",
+                    AdminErrorCodes.SelfAction);
+
             case AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup:
                 return Membership(target, summary, entry, sid, self, Result);
 
@@ -162,6 +170,9 @@ internal sealed partial class BulkActions(
         var label = $"{name} ({id:D})";
         try
         {
+            // A removal is checked and written under the admin's routes lock (see AdminGroupRoutes), so it's judged on what
+            // the earlier ones, and the admin's other requests, already removed.
+            using var held = target.Request.Action == AdminBulkAction.RemoveFromGroup ? await locks.EnterRoutesAsync(admin, cancellationToken) : null;
             for (var attempt = 1; ; attempt++)
             {
                 var evaluation = await EvaluateAsync(admin, target, id, cancellationToken);
