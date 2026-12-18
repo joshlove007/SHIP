@@ -176,6 +176,27 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public void A_logo_upload_never_deletes_the_logo_it_just_saved()
+    {
+        using var folder = new TempDirectory();
+        // Two uploads that end up with the same name (what millisecond timestamps used to give).
+        var sameName = new BrandingStore(folder.Path, () => "00000000000000000001");
+        Assert.Null(sameName.SaveLogo(Png));
+        Assert.Null(sameName.SaveLogo(Png));
+
+        var store = new BrandingStore(Path.Combine(folder.Path, "random"));
+        Assert.Null(store.SaveLogo(Png));
+        var first = store.Current.LogoFile!;
+        Assert.Null(store.SaveLogo(Png));
+
+        Assert.NotNull(sameName.ReadLogo());
+        Assert.Matches(@"\Alogo-[0-9]{20}\.png\z", store.Current.LogoFile);
+        Assert.NotEqual(first, store.Current.LogoFile);
+        Assert.False(File.Exists(Path.Combine(folder.Path, "random", "branding", first)));
+        Assert.NotNull(store.ReadLogo());
+    }
+
+    [Fact]
     public async Task Sign_in_with_Microsoft_shows_what_the_app_registration_needs()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
