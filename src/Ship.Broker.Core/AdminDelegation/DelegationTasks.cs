@@ -1,3 +1,7 @@
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Questions;
+
 namespace Ship.Broker.Core.AdminDelegation;
 
 /// <summary>
@@ -68,4 +72,76 @@ public static class DelegationTasks
     ];
 
     public static DelegationTask? Find(string key) => All.FirstOrDefault(task => string.Equals(task.Key, key, StringComparison.Ordinal));
+
+    /// <summary>The key of the Helpdesk preset (<see cref="Helpdesk"/>), which follows the broker policy rather than a fixed list.</summary>
+    public const string HelpdeskKey = "helpdesk";
+
+    /// <summary>Whether <paramref name="key"/> names a task the wizard offers: one of <see cref="All"/> or the Helpdesk preset.</summary>
+    public static bool IsKnown(string? key) => key is not null && (key == HelpdeskKey || Find(key) is not null);
+
+    /// <summary>
+    /// The Helpdesk preset: exactly what SHIP's helpdesk does in Active Directory as the helpdesk user (S4U), for the actions the
+    /// <c>Helpdesk</c> section allows. Reset Password and pwdLastSet for password resets (must change at next sign-in), lockoutTime
+    /// for unlocking, reading userAccountControl and the profile fields the card shows, and writing the security answers or
+    /// authenticator attribute only when SHIP keeps them in one and the helpdesk may clear or reset them. Nothing else: the
+    /// broker reads recovery details, answers and group membership with its own rights. Null (with why) when the Helpdesk
+    /// section can't be used or leaves nothing for Active Directory to delegate.
+    /// </summary>
+    public static (DelegationTask? Task, string? Unavailable) Helpdesk(HelpdeskPolicy? helpdesk, SecurityQuestionsPolicy? questions, AuthenticatorPolicy? authenticator)
+    {
+        if (helpdesk is null)
+        {
+            return (null, "The Helpdesk settings can't be used right now, so SHIP can't tell what the helpdesk needs.");
+        }
+
+        var entries = new List<TaskEntry>();
+        var parts = new List<string>();
+        if (helpdesk.AllowPasswordReset)
+        {
+            entries.Add(new(AccessRights.ControlAccess, "right:User-Force-Change-Password", "user"));
+            entries.Add(new(ReadWrite, "attribute:pwdLastSet", "user"));
+            parts.Add("Reset Password and read and write pwdLastSet");
+        }
+
+        if (helpdesk.AllowUnlock)
+        {
+            entries.Add(new(ReadWrite, "attribute:lockoutTime", "user"));
+            parts.Add("read and write lockoutTime");
+        }
+
+        var secrets = new List<string>();
+        if (helpdesk.AllowClearQuestions && questions is { Enabled: true, Storage: ResponseStorage.DirectoryAttribute, ValidAttribute: { } answers })
+        {
+            entries.Add(new(AccessRights.WriteProperty, $"attribute:{answers}", "user"));
+            secrets.Add(answers);
+        }
+
+        if (helpdesk.AllowResetAuthenticator && authenticator is { Enabled: true, Storage: AuthenticatorStorage.DirectoryAttribute, ValidAttribute: { } secret })
+        {
+            entries.Add(new(AccessRights.WriteProperty, $"attribute:{secret}", "user"));
+            secrets.Add(secret);
+        }
+
+        if (entries.Count == 0)
+        {
+            return (null, "The Helpdesk settings allow nothing Active Directory has to delegate (no password resets or unlocking, and no answers or authenticators kept in an attribute).");
+        }
+
+        if (secrets.Count > 0)
+        {
+            parts.Add("write " + string.Join(" and ", secrets.Distinct(StringComparer.OrdinalIgnoreCase)));
+        }
+
+        // Reading what the card shows; left out quietly where the schema doesn't have one, which only ever grants less.
+        List<string> read = ["userAccountControl", .. helpdesk.ProfileFields.Where(HelpdeskPolicy.FieldLabels.ContainsKey).Select(field => field.Trim())];
+        read = [.. read.Distinct(StringComparer.OrdinalIgnoreCase)];
+        entries.AddRange(read.Select(name => new TaskEntry(AccessRights.ReadProperty, $"attribute:{name}", "user", Optional: true)));
+        parts.Add("read " + string.Join(", ", read));
+
+        var warning = secrets.Count == 0
+            ? null
+            : $"They can write {string.Join(" and ", secrets.Distinct(StringComparer.OrdinalIgnoreCase))} on every user in this OU, so they can clear or replace those users' security answers or authenticator. Keep helpdesk accounts out of this OU: SHIP refuses authenticator sign-ins for anyone who can write their own.";
+        return (new DelegationTask(HelpdeskKey, "Helpdesk",
+            $"Exactly what SHIP's helpdesk does as the helpdesk user, as the Helpdesk settings are now, on user accounts: {string.Join("; ", parts)}.", entries, warning), null);
+    }
 }

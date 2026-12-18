@@ -3,6 +3,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminLifecycle;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.AdminDelegation;
@@ -19,6 +22,9 @@ public sealed partial class AdminDelegationActions(
     IAdminDelegationDirectory directory,
     AccessNameCache names,
     IOptionsMonitor<AdminDelegationPolicy> policy,
+    IOptionsMonitor<HelpdeskPolicy> helpdesk,
+    IOptionsMonitor<SecurityQuestionsPolicy> questions,
+    IOptionsMonitor<AuthenticatorPolicy> authenticator,
     ILogger<AdminDelegationActions> logger)
 {
     /// <summary>The most SIDs a permissions list looks up by name; the rest are shown as SIDs.</summary>
@@ -35,6 +41,21 @@ public sealed partial class AdminDelegationActions(
     public AdminObjects Objects => objects;
 
     public IAdminDelegationDirectory Directory => directory;
+
+    /// <summary>
+    /// The Helpdesk preset as the broker policy is now. The other features' sections are read leniently: one that can't be used
+    /// leaves the preset unavailable (the Helpdesk section) or without that attribute (security questions, authenticators),
+    /// never with more.
+    /// </summary>
+    public (DelegationTasks.DelegationTask? Task, string? Unavailable) HelpdeskTask() =>
+        DelegationTasks.Helpdesk(helpdesk.CurrentOrNull(), questions.CurrentOrNull(), authenticator.CurrentOrNull());
+
+    /// <summary>A task by key: one of the common tasks, or the Helpdesk preset; with why it can't be used, when it can't.</summary>
+    public (DelegationTasks.DelegationTask? Task, string? Unavailable) Task(string key) =>
+        key == DelegationTasks.HelpdeskKey ? HelpdeskTask() : (DelegationTasks.Find(key), null);
+
+    /// <summary>Every task the wizard offers now: the Helpdesk preset (when it can be used) first, then the common tasks.</summary>
+    public IReadOnlyList<DelegationTasks.DelegationTask> Tasks => HelpdeskTask().Task is { } preset ? [preset, .. DelegationTasks.All] : DelegationTasks.All;
 
     /// <summary>
     /// The delegation policy as it is now. Throws when the section can't be used (it breaks its rules), so the wizard and
@@ -269,7 +290,7 @@ public sealed partial class AdminDelegationActions(
         var problem = TargetProblem(state);
         var canChange = current?.AllowDelegation == true && problem is null;
         var removable = descriptor.Entries.Select(entry => canChange && IsRemovable(entry)).ToList();
-        var tasks = TaskNames(descriptor.Entries, removable, catalog);
+        var tasks = TaskNames(Tasks, descriptor.Entries, removable, catalog);
         var isDomain = state.Details.Summary.Kind == AdminObjectKind.Domain;
         var entries = descriptor.Entries.Select((entry, index) => Describe(entry, trustees[entry.Sid], catalog, isDomain) with
         {
@@ -343,12 +364,12 @@ public sealed partial class AdminDelegationActions(
         string.Join(" | ", entries.Select(entry => $"{(entry.Allow ? "allow" : "deny")} {entry.Trustee.Name} ({entry.Trustee.Sid}): {string.Join(", ", entry.Rights)}; {entry.AppliesTo}"));
 
     // For each removable entry, the common task it belongs to: every entry of the task is there for the same account.
-    private static List<string?> TaskNames(IReadOnlyList<AccessEntry> entries, List<bool> removable, AccessNameCatalog catalog)
+    private static List<string?> TaskNames(IReadOnlyList<DelegationTasks.DelegationTask> known, IReadOnlyList<AccessEntry> entries, List<bool> removable, AccessNameCatalog catalog)
     {
         var tasks = new List<string?>(new string?[entries.Count]);
         foreach (var sid in entries.Where((entry, index) => removable[index]).Select(entry => entry.Sid).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var task in DelegationTasks.All)
+            foreach (var task in known)
             {
                 if (DelegationRules.TaskEntries(task, sid, catalog).Entries is not { } wanted)
                 {

@@ -55,6 +55,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
             new("userAccountControl", new("bf967a68-0de6-11d0-a285-00aa003049e2"), new("4c164200-20c0-11d0-a768-00aa006e0529")),
             new("telephoneNumber", new("bf967a49-0de6-11d0-a285-00aa003049e2"), PersonalInformationSet),
             new("description", new("bf967950-0de6-11d0-a285-00aa003049e2")),
+            new("pwmResponseSet", new("3f2a7b9e-6c1d-4e8a-9b5f-0a1c2d3e4f50")),
             new("msDS-GroupMSAMembership", new("888eedd6-ce04-df40-b462-b8a50e41ba38")),
             new("servicePrincipalName", new("f3a64788-5306-11d1-a9c5-0000f80367c1"), PublicInformationSet),
             new("unicodePwd", new("bf9679e1-0de6-11d0-a285-00aa003049e2")),

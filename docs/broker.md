@@ -1503,7 +1503,11 @@ narrow that. None of it is offered in direct LDAP mode.
   permissions (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
   conditional entries aren't considered. Each estimate is recorded (event 7535).
 - **Delegate control** (an OU's Permissions tab): pick users, groups or computers (or Everyone or Authenticated Users),
-  then common tasks: reset passwords and force a change at next sign-in, unlock accounts, read all user information,
+  then the **Helpdesk** preset (exactly what SHIP's helpdesk does as the helpdesk user, following the `Helpdesk` section as it
+  is now: Reset Password and read and write `pwdLastSet` when it may reset passwords, read and write `lockoutTime` when it
+  may unlock, read `userAccountControl` and its `ProfileFields`, and write the security answers or authenticator attribute,
+  never read it, only when SHIP keeps them in one and the helpdesk may clear or reset them, with a warning; unavailable
+  while that section can't be used), or common tasks: reset passwords and force a change at next sign-in, unlock accounts, read all user information,
   create, delete and manage user accounts or groups, modify group membership, join computers to the domain, read LAPS
   passwords (Windows LAPS and legacy LAPS, whichever the schema has) and read BitLocker recovery keys; or custom
   permissions (which objects they apply to, general rights, reading and writing attributes or property sets, creating
@@ -1546,9 +1550,11 @@ narrow that. None of it is offered in direct LDAP mode.
 Members of a helpdesk group get a **Helpdesk** page: they find the person who called, check it's really them, and then
 reset their password, unlock their account, or clear their security questions or authenticator app. It replaces PWM's
 Helpdesk, with the caller check built in. Every change runs as the helpdesk user (S4U), so what Active Directory
-delegated to them decides; these settings only narrow it, never widen it. Delegate "Reset password" and "Read and write
-lockoutTime" on the helpdesk's OUs to the helpdesk group (and write access to the answers or authenticator attribute when
-SHIP keeps them in an attribute), and nothing more.
+delegated to them decides; these settings only narrow it, never widen it. On each of the helpdesk's OUs, use **Delegate
+control** with the **Helpdesk** preset for the helpdesk group: it grants exactly what the actions turned on here need, on
+user accounts (Reset Password and pwdLastSet for resets, lockoutTime for unlocking, reading `userAccountControl` and the
+`ProfileFields`, and writing the answers or authenticator attribute only when SHIP keeps them in one and the helpdesk
+may clear or reset them), and nothing more.
 
 | Setting | Default | Meaning |
 |---|---|---|

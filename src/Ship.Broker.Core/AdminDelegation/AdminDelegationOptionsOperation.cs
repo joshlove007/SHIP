@@ -51,8 +51,12 @@ public sealed class AdminDelegationOptionsOperation(AdminDelegationActions actio
         }
 
         var catalog = await actions.NamesAsync(admin, cancellationToken);
-        var tasks = DelegationTasks.All.Select(task => new AdminDelegationTask(
+        var tasks = actions.Tasks.Select(task => new AdminDelegationTask(
             task.Key, task.Name, task.Description, DelegationRules.TaskEntries(task, SecurityIdentifiers.Everyone, catalog).Unavailable, task.Warning)).ToList();
+        if (actions.HelpdeskTask() is { Task: null, Unavailable: { } off })
+        {
+            tasks.Insert(0, new AdminDelegationTask(DelegationTasks.HelpdeskKey, "Helpdesk", "Exactly what SHIP's helpdesk does as the helpdesk user.", off));
+        }
         var custom = policy.AllowCustomPermissions;
         List<AdminDelegationChoice> appliesTo =
         [

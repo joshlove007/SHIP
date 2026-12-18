@@ -136,6 +136,47 @@ public class AdminDelegationTests
     }
 
     [Fact]
+    public async Task The_helpdesk_preset_grants_exactly_what_the_helpdesk_does_as_its_settings_are()
+    {
+        _policy["Helpdesk:ProfileFields:0"] = "telephoneNumber";
+        _policy["Helpdesk:ProfileFields:1"] = "description";
+        var session = await SignInAsync();
+        var staff = Id(FakeDirectory.StaffGroupId);
+
+        var preset = (await OkAsync<AdminDelegationOptions>(AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(GroupsOu)))).Tasks[0];
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [DelegationTasks.HelpdeskKey]));
+
+        Assert.Equal((DelegationTasks.HelpdeskKey, "Helpdesk", null, null), (preset.Key, preset.Name, preset.Unavailable, preset.Warning));
+        Assert.Equal(["Reset Password", "Read and write pwdLastSet", "Read and write lockoutTime", "Read userAccountControl", "Read telephoneNumber", "Read description"],
+            preview.Entries.Select(entry => string.Join(", ", entry.Rights)));
+        Assert.All(preview.Entries, entry => Assert.Equal(("Staff", "Descendant user objects"), (entry.Trustee.Name, entry.AppliesTo)));
+        Assert.Empty(preview.Warnings);
+
+        // Answers kept in an attribute the helpdesk may clear: writing it (never reading it), with a warning.
+        _policy["SecurityQuestions:Enabled"] = "true";
+        _policy["Helpdesk:AllowUnlock"] = "false";
+        _broker = null;
+        session = await SignInAsync();
+        var withAnswers = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [DelegationTasks.HelpdeskKey]));
+        Assert.Equal(["Reset Password", "Read and write pwdLastSet", "Write pwmResponseSet", "Read userAccountControl", "Read telephoneNumber", "Read description"],
+            withAnswers.Entries.Select(entry => string.Join(", ", entry.Rights)));
+        Assert.Contains(withAnswers.Warnings, warning => warning.Contains("Keep helpdesk accounts out of this OU", StringComparison.Ordinal));
+
+        // Applied, it's taken back as one task.
+        var applied = await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply,
+            Delegate(session, GroupsOu, [staff], [DelegationTasks.HelpdeskKey]) with { Plan = withAnswers.Plan, ConfirmWarnings = true });
+        Assert.Equal(6, applied.Entries.Count(entry => entry.Task == "Helpdesk"));
+
+        // Settings that can't be used leave the preset unavailable rather than guessed.
+        _policy["Helpdesk:MaxActionsPerHour"] = "0";
+        _broker = null;
+        session = await SignInAsync();
+        Assert.NotNull((await OkAsync<AdminDelegationOptions>(AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(GroupsOu)))).Tasks[0].Unavailable);
+        Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable,
+            (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [DelegationTasks.HelpdeskKey]))).ErrorCode);
+    }
+
+    [Fact]
     public async Task A_task_is_previewed_exactly_and_added_after_the_OUs_own_entries()
     {
         _directory.SetPermissions(GroupsOu, DomainAdminsSid,

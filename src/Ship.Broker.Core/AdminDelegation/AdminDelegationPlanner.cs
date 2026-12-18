@@ -32,7 +32,7 @@ public sealed class AdminDelegationPlanner(AdminDelegationActions actions)
         input is { Trustees: { Count: > 0 and <= AdminDelegationRequest.MaxTrustees } trustees, Tasks: { Count: <= AdminDelegationRequest.MaxTasks } tasks } &&
         trustees.All(key => key is AdminDelegationRequest.Everyone or AdminDelegationRequest.AuthenticatedUsers ||
                             (key is { Length: 36 } && Guid.TryParseExact(key, "D", out var id) && id != Guid.Empty)) &&
-        tasks.All(key => key is not null && DelegationTasks.Find(key) is not null) &&
+        tasks.All(DelegationTasks.IsKnown) &&
         (input.Custom is null || IsValid(input.Custom)) &&
         (tasks.Count > 0 || input.Custom is not null) &&
         (input.Plan is null || (input.Plan.Length == 64 && input.Plan.All(Uri.IsHexDigit)));
@@ -97,8 +97,15 @@ public sealed class AdminDelegationPlanner(AdminDelegationActions actions)
                 warnings.Add($"{trustee.Name} holds (nearly) every account in the domain, so everyone gets these permissions.");
             }
 
-            foreach (var task in input.Tasks.Distinct(StringComparer.Ordinal).Select(key => DelegationTasks.Find(key)!))
+            foreach (var key in input.Tasks.Distinct(StringComparer.Ordinal))
             {
+                var (task, off) = actions.Task(key);
+                if (task is null)
+                {
+                    return (null, actions.Refuse(request, admin, action, state, AdminDelegationErrorCodes.TaskUnavailable,
+                        $"That task can't be used here: {off}", $"task {key} unavailable: {off}"));
+                }
+
                 var (entries, unavailable) = DelegationRules.TaskEntries(task, trustee.Sid, catalog);
                 if (entries is null)
                 {
