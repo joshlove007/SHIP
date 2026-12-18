@@ -1,15 +1,18 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Passwords;
 
 /// <summary>
 /// <see cref="BrokerOperations.ChangePassword"/>. Needs the current password, so it goes through the same
-/// <see cref="CredentialGate"/> as sign-in: same throttle, generic answer and timing floor.
+/// <see cref="CredentialGate"/> as sign-in: same throttle, generic answer and timing floor. When SHIP has password rules of
+/// its own, the current password is checked first, so only someone who knows it learns what the rules say about the new one.
 /// </summary>
-public sealed partial class ChangePasswordOperation(CredentialGate gate, IAccountDirectory directory, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
+public sealed partial class ChangePasswordOperation(
+    CredentialGate gate, IAccountDirectory directory, PasswordQualityChecker quality, ILogger<ChangePasswordOperation> logger) : IBrokerOperation
 {
     public string Name => BrokerOperations.ChangePassword;
 
@@ -23,11 +26,34 @@ public sealed partial class ChangePasswordOperation(CredentialGate gate, IAccoun
             return BrokerRequests.InvalidRequest(request);
         }
 
+        // Refused for everyone alike, before any account is looked up, so it says nothing about the username.
+        if (quality.RulesFor(login, "password change") is not { } rules)
+        {
+            return PasswordQualityVerdict.Unavailable.ToResponse(request);
+        }
+
         var entry = await gate.EnterAsync(login, cancellationToken);
         if (entry.Account is not { } account)
         {
             LogPasswordChangeRefused(logger, login, entry.RefusalReason!);
             return await gate.FailAsync(request, entry, cancellationToken);
+        }
+
+        if (rules.HasRules)
+        {
+            if (await directory.CheckPasswordAsync(account, input.CurrentPassword, cancellationToken) == PasswordCheckOutcome.Invalid)
+            {
+                LogPasswordChangeRefused(logger, account.SamAccountName, "wrong current password or account unavailable");
+                return await gate.FailAsync(request, entry, cancellationToken);
+            }
+
+            gate.Succeeded(account);
+            var verdict = await quality.CheckAsync(rules, input.NewPassword, PasswordOwner.From(account), "password change", cancellationToken);
+            if (!verdict.IsAllowed)
+            {
+                LogPasswordChangeRefused(logger, account.SamAccountName, "the new password breaks the password rules: " + verdict.Codes);
+                return verdict.ToResponse(request);
+            }
         }
 
         switch (await directory.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword, cancellationToken))

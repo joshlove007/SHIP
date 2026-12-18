@@ -21,6 +21,8 @@ namespace Ship.Tests.Hosting;
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
+/// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
+/// "Password123!" and "Brand-New-Pass-1" as breached.
 /// </summary>
 public class DevHarness
 {
@@ -66,6 +68,14 @@ public class DevHarness
             ["Profile:VerifyRecoveryEmail"] = "Required",
             ["People:Enabled"] = "true",
             ["People:ExcludeGroups:0"] = FakeDirectory.ServiceAccountsGroup,
+            // Password rules on every new-password form; the breach check asks an in-memory stand-in, never the internet.
+            ["PasswordRules:MinimumLength"] = "12",
+            ["PasswordRules:RejectAccountNames"] = "true",
+            ["PasswordRules:MaxCharacterRun"] = "3",
+            ["PasswordRules:MinimumStrength"] = "Fair",
+            ["PasswordRules:BannedWords:0"] = "example",
+            ["PasswordRules:RejectSeasonsWithYears"] = "true",
+            ["PasswordRules:BreachCheck"] = "Online",
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
@@ -81,6 +91,8 @@ public class DevHarness
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
                 services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+                services.AddSingleton<Ship.Broker.Core.PasswordQuality.IPwnedPasswordsRange>(
+                    new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));
             },
             factory: factory);
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.

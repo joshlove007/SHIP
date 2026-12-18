@@ -8,6 +8,7 @@ using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
@@ -73,6 +74,7 @@ public static class BrokerCoreServiceCollectionExtensions
 
         // Features, one line each. Each binds its own policy.json section and registers its services and operations.
         services.AddPasswords();
+        services.AddPasswordQuality(policy);
         services.AddMail(policy);
         services.AddEntraSignIn(policy);
         services.AddRegistration(policy);

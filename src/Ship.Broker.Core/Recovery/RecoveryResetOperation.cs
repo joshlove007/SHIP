@@ -1,13 +1,14 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Recovery;
 
 /// <summary>
 /// <see cref="RecoveryOperations.Reset"/>: with a valid reset token, checks the account is still eligible and sets the
-/// new password using the broker's own rights. The token works once; it survives only a password the domain rejected.
-/// Unlocking and the notice follow the account's recovery profile.
+/// new password using the broker's own rights. The token works once; it survives only a password the domain rejected, or
+/// one that breaks SHIP's password rules. Unlocking and the notice follow the account's recovery profile.
 /// </summary>
 public sealed partial class RecoveryResetOperation(
     RecoveryCoordinator recovery,
@@ -17,6 +18,7 @@ public sealed partial class RecoveryResetOperation(
     RecoveryThrottle throttle,
     ResetTokenService tokens,
     Questions.SecurityQuestions questions,
+    PasswordQualityChecker quality,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
 {
     public const string InvalidTokenMessage = "This reset has expired or was already used. Start again to get a new code.";
@@ -76,6 +78,14 @@ public sealed partial class RecoveryResetOperation(
             {
                 LogResetRefused(logger, name, "throttled after repeated attempts");
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Throttled, "Too many attempts. Wait a few minutes and try again.");
+            }
+
+            // Like a password the domain rejects, one that breaks SHIP's rules leaves the token for another try.
+            var verdict = await quality.CheckAsync(input.NewPassword, PasswordOwner.From(account), "recovery", cancellationToken);
+            if (!verdict.IsAllowed)
+            {
+                LogResetRefused(logger, name, "the new password breaks the password rules: " + verdict.Codes);
+                return verdict.ToResponse(request);
             }
 
             PasswordResetOutcome outcome;

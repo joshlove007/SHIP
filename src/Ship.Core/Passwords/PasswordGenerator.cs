@@ -3,7 +3,7 @@ using Ship.Channel;
 
 namespace Ship.Core.Passwords;
 
-/// <summary>Random passwords for admin resets that meet the domain's length and complexity rules.</summary>
+/// <summary>Random passwords for admin resets that meet the domain's length and complexity rules, and SHIP's own.</summary>
 public static class PasswordGenerator
 {
     public const int DefaultLength = 16;
@@ -15,10 +15,11 @@ public static class PasswordGenerator
     private const string Symbols = "!@#$%^&*-_=+?";
     private const string All = Upper + Lower + Digits + Symbols;
 
+    /// <summary>A random password that meets the domain's rules and, when the policy has them, SHIP's own.</summary>
     public static string Generate(PasswordPolicy policy, string? samAccountName = null, string? displayName = null)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        var length = Math.Max(DefaultLength, policy.MinimumLength);
+        var length = Math.Max(DefaultLength, Math.Max(policy.MinimumLength, policy.Quality?.MinimumLength ?? 0));
         string password;
         var attempts = 0;
         do

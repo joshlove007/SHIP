@@ -275,7 +275,9 @@ A few rules apply to every section:
   are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
-  are refused while `Admin` can't be used, since nobody can be shown not to be an admin. An `Authenticator` section that
+  are refused while `Admin` can't be used, since nobody can be shown not to be an admin. While `PasswordRules` can't be
+  used no new password is accepted anywhere (password changes, recovery, registration, admin resets; event 1301), since
+  accepting them without the rules you asked for would fail open; signing in still works. An `Authenticator` section that
   can't be used doesn't stop signing in when what's written in it can't have asked for a code (it leaves `Enabled` off,
   or says `"SignIn": "Off"`); otherwise SHIP can't tell who must give a code, so password and Microsoft sign-ins are
   refused (event 1221) until it's fixed. An unknown section name makes every feature refuse. If the file can't be read at
@@ -295,6 +297,19 @@ Here is a complete example with every section. Copy the parts you need:
     "RequireApproval": false,
     "VerifyRecoveryEmail": "Required",
     "MaxPerHour": 10
+  },
+  "PasswordRules": {
+    "MinimumLength": 12,
+    "RejectAccountNames": true,
+    "MaxCharacterRun": 3,
+    "MinimumStrength": "Good",
+    "BannedWords": [ "example", "widgetpro" ],
+    "RejectSeasonsWithYears": true,
+    "BreachCheck": "Online",
+    "BreachThreshold": 1,
+    "BreachTimeout": "00:00:05",
+    "WhenBreachCheckFails": "Allow",
+    "AdminResets": "Warn"
   },
   "Recovery": {
     "Enabled": true,
@@ -385,6 +400,67 @@ Here is a complete example with every section. Copy the parts you need:
   added when it's taken). Registrants only enter their details and a password, and the domain's password policy applies.
 - Accounts are created with the broker's own rights (LocalSystem on the DC). Events 4001 to 4007 record every registration
   and refusal.
+
+### PasswordRules: rules for new passwords
+
+The domain's password policy (length, complexity, history) always applies. These rules come on top, wherever someone
+chooses a new password in SHIP: changing their password, a forgotten password, self-registration, and admin resets as
+`AdminResets` says. Every rule is off until you set it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MinimumLength` | `0` | At least this many characters. Only counts when it's more than the domain's own minimum |
+| `RejectAccountNames` | `false` | Refuses passwords containing the username, given name, surname or any part of the display name of 3 or more characters, ignoring case and look-alikes (`L0v3l@ce` contains `lovelace`). Stricter than the domain's own check, which only looks at the username and display name as typed |
+| `MaxCharacterRun` | `0` (off) | The longest run of repeated or consecutive characters allowed: `3` allows `aaa` and `123` but not `aaaa`, `1234` or `dcba`. 1 is refused (every password has runs of 1) |
+| `MinimumStrength` | `Off` | `Weak`, `Fair`, `Good` or `Strong`: the weakest score on the strength meter the broker accepts (see below). `Good` is a sensible choice |
+| `BannedWords` | `[]` | Words no password may contain, ignoring case, spaces in the word and look-alikes (`C0nt0s0` contains `contoso`): your organization's name, products, the town. Each needs 3 or more letters; at most 1,000 |
+| `RejectSeasonsWithYears` | `false` | Refuses a season or month next to a year, such as `Summer2025`, `winter-24` or `2026January` |
+| `BreachCheck` | `Off` | `Online` looks new passwords up in [Have I Been Pwned](https://haveibeenpwned.com/Passwords) (see the privacy notes below); `Offline` searches a hash file you downloaded (`OfflineFile`) |
+| `BreachThreshold` | `1` | Refuses a password seen in breaches at least this many times |
+| `BreachTimeout` | `00:00:05` | How long to wait for the online service, from 1 second to 1 minute |
+| `WhenBreachCheckFails` | `Allow` | What happens when the check can't be done (no answer in time, the file can't be read): `Allow` the password (the other rules still apply) and log event 1302, or `Refuse` it |
+| `OfflineFile` | none | For `Offline`: the full path, on the DC, of the SHA-1 file from the [Have I Been Pwned downloader](https://github.com/HaveIBeenPwned/PwnedPasswordsDownloader) (`pwnedpasswords.txt` from `--single`, sorted by hash), or of the folder of range files it writes without `--single`. The NTLM files (`--ntlm`) don't work |
+| `AdminResets` | `Warn` | `Warn` shows the admin what the password breaks and lets them use it anyway, for exactly what they were shown (anything new is warned about again; event 1303 records it); `Enforce` refuses it as for everyone else; `Off` leaves admin resets to the domain's rules |
+
+What is checked where:
+
+- **In the browser, as you type** (the checklist under every new-password field): the length, names, repeated or consecutive
+  characters, seasons with years and the strength meter, with the same code the broker uses, so the checklist and the broker
+  agree. The banned words are never sent to the portal (the checklist says they're checked when you submit), and neither is
+  anything about breaches.
+- **On the broker, before the password goes to Active Directory:** every rule, banned words and breaches included. A password
+  that breaks one is refused with the rules it breaks, and the checklist marks them until a different password is typed.
+  Then Active Directory applies the domain's own policy as before.
+- **When it's checked:** a password change checks the current password first, so only someone who knows it learns anything
+  about the new one. Forgotten passwords check after the reset was earned; a refused password keeps the reset for another
+  try. Registration checks against the names the registrant typed (and the username they'd get if it's free) before
+  anything is created, so the answer never depends on other accounts. Admin resets check after the admin and the target
+  are, so nobody else hears about the rules.
+- **The strength meter** shows on every new-password field as guidance, whatever the policy says. It's a compact estimator in
+  the style of Dropbox's zxcvbn: it finds what attackers try first (common passwords and words, the person's names, keyboard
+  walks like `qwerty`, repeats, sequences, years and dates, with capitals and look-alikes), estimates the guesses each takes
+  and scores 0 (very weak) to 4 (strong) at 10^3, 10^6, 10^8 and 10^10 guesses. Its word lists are short on purpose: the
+  breach check is what catches real leaked passwords. `MinimumStrength` makes the broker refuse weaker ones too.
+- If this section can't be used (a setting breaks its rules, or `policy.json` can't be read), **no new password is accepted**:
+  password changes, recovery, registration and admin resets are refused (event 1301) and the checklist says SHIP couldn't
+  load the password rules. Accepting passwords without the rules you asked for would fail open. Signing in isn't affected.
+
+Breached passwords and privacy:
+
+- Online, the broker computes the password's SHA-1 hash and sends only its **first 5 characters** to
+  `https://api.pwnedpasswords.com/range/`. The service answers with every breached hash starting with them (hundreds), and
+  the broker looks for the rest of the hash in that answer itself (k-anonymity): neither the password nor its full hash
+  leaves the DC. The `Add-Padding` header makes every answer about the same size, so the encrypted traffic doesn't hint at
+  the prefix either. No API key is needed, and nothing is stored.
+- The broker never logs or keeps the password, its hash or the prefix; events name the account and which rule failed.
+- The DC needs outbound HTTPS to `api.pwnedpasswords.com` for `Online`. At most 8 checks run at once for everyone together,
+  so a flood of anonymous attempts can't become a flood of requests.
+- `Offline` keeps everything on the DC: download the corpus with `haveibeenpwned-downloader pwnedpasswords --single` (tens of gigabytes; or a folder of range files without `--single`),
+  put it on the DC and set `OfflineFile`. The broker finds a hash with a binary search, reading a few kilobytes per check.
+  Refresh it now and then; new breaches aren't in an old copy.
+- **Test the breach check** in Settings looks up a password every breach list has, with the saved settings, so you can see
+  the service answers or the file can be searched (event 1304).
+- In [direct LDAP mode](ldap.md) the portal's container makes these checks, so `OfflineFile` is a path in the container.
 
 ### Recovery: forgotten passwords
 
@@ -1091,6 +1167,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
 | 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
 | 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
+| **1300s** | | **Password rules** (SHIP's own rules for new passwords, 1300 to 1349) |
+| 1300 | Information | A new password breaks the [password rules](#passwordrules-rules-for-new-passwords), naming the account, where (password change, recovery, registration, admin reset by whom) and which rules (`banned_word`, `breached`, ...), never the password. The feature's own refusal event follows (1006, 6007, 4002, 7002) |
+| 1301 | Error | A new password was refused because the `PasswordRules` settings can't be used, naming the account and where |
+| 1302 | Warning | The breached-password check couldn't be done (no answer in time, the service or file couldn't be read, too many checks at once), with the reason and whether the password was allowed or refused as `WhenBreachCheckFails` says |
+| 1303 | Warning | An admin reset a password to one that breaks the password rules after being warned, naming the admin, the account and the rules |
+| 1304 | Information | An admin used Test the breach check in Settings, with the result |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |

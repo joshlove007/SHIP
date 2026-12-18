@@ -71,12 +71,14 @@ ADUC replacement:
 PWM parity:
 - [ ] B1 Helpdesk module and B2 caller verification (M + M)
 - [ ] B7 Forced enrollment and profile completeness at sign-in (S-M)
-- [ ] B10 Extra password rules beyond AD's (M) · B19 Recovery method matrix and unlock-only path (M)
+- [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
+      repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
+- [ ] B19 Recovery method matrix and unlock-only path (M)
 - [ ] B13 Password and account expiry reminder emails (M)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
 
 Beyond:
-- [ ] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
+- [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
 - [ ] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M)
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
@@ -147,6 +149,10 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       read permission (nothing stored), Expire now with and without Set-LapsADResetPasswordPermission and the client rotating
       afterwards, BitLocker keys under a computer as a delegated admin, Find by key ID across the domain (speed of the
       name=*{XXXXXXXX* search on a big domain), a DC refused, events 7300 to 7306
+- [ ] Password rules: Have I Been Pwned online from the DC (outbound HTTPS, proxy, timeout), an offline --single file and
+      a range folder on the DC, Test the breach check; with rules on, a password change checks the current password first
+      (a wrong one still counts once toward lockout, an expired one still works); recovery, registration, and an admin
+      reset that was warned and then done anyway (event 1303)
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root

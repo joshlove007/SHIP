@@ -15,11 +15,19 @@ public sealed partial class AdminActions(
 {
     public delegate (string Code, string Message, string Reason)? Check(AdminSession admin, AdminUserDetails user);
 
+    /// <summary>A check that needs to wait on something, after <see cref="Check"/>; its refusal may carry a payload.</summary>
+    public delegate Task<Refusal?> Screen(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken);
+
     public delegate Task<AdminChangeOutcome> Change(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken);
 
-    public async Task<BrokerResponse> RunAsync(
+    public Task<BrokerResponse> RunAsync(
         BrokerRequest request, SessionRequest? session, string? targetText, string action, bool alwaysNeedsRecentSignIn, Check? check, Change change,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        RunAsync(request, session, targetText, action, alwaysNeedsRecentSignIn, check, screen: null, change, cancellationToken);
+
+    public async Task<BrokerResponse> RunAsync(
+        BrokerRequest request, SessionRequest? session, string? targetText, string action, bool alwaysNeedsRecentSignIn, Check? check, Screen? screen,
+        Change change, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(change);
@@ -71,6 +79,12 @@ public sealed partial class AdminActions(
         if (check?.Invoke(admin, user) is { } failed)
         {
             return Refuse(failed.Code, failed.Message, failed.Reason);
+        }
+
+        if (screen is not null && await screen(admin, user, cancellationToken) is { } screened)
+        {
+            LogRefused(logger, name, action, label, screened.Reason);
+            return screened.Response(request);
         }
 
         AdminChangeOutcome outcome;
@@ -170,6 +184,9 @@ public sealed partial class AdminActions(
 
     internal static BrokerResponse NotFound(BrokerRequest request) =>
         BrokerResponse.Fail(request.Id, AdminErrorCodes.NotFound, "That user doesn't exist, or you can't see it.");
+
+    /// <summary>Why a <see cref="Screen"/> refused: the answer for the portal and the reason for the event log.</summary>
+    public sealed record Refusal(Func<BrokerRequest, BrokerResponse> Response, string Reason);
 
     [LoggerMessage(EventId = 7001, Level = LogLevel.Information, Message = "Admin {Admin}: {Action} for {Target} succeeded.")]
     private static partial void LogDone(ILogger logger, string admin, string action, string target);

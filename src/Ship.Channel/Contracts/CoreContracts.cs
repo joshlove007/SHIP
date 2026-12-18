@@ -59,7 +59,9 @@ public sealed record UserProfile(
     string? PhotoDataUrl);
 
 /// <summary>The domain's password rules, as configured in the Default Domain Policy.</summary>
-public sealed record PasswordPolicy(int MinimumLength, bool ComplexityRequired, int HistoryLength, TimeSpan MinimumAge, TimeSpan? MaximumAge);
+/// <param name="Quality">SHIP's own rules on top of the domain's (the broker policy's <c>PasswordRules</c>); null from the directory itself.</param>
+public sealed record PasswordPolicy(
+    int MinimumLength, bool ComplexityRequired, int HistoryLength, TimeSpan MinimumAge, TimeSpan? MaximumAge, PasswordQualityRules? Quality = null);
 
 /// <summary>
 /// Payload of <see cref="BrokerOperations.ChangePassword"/>. Works for signed-in users and for expired passwords alike,
