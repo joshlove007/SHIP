@@ -314,6 +314,14 @@ public class AdminDelegationTests
             Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable, refused.ErrorCode);
         }
 
+        // A property set is as risky as what's in it: Public Information holds servicePrincipalName.
+        var publicInformation = Delegate(session, GroupsOu, [staff], [], new AdminDelegationCustom("class:user", ["write:Public-Information"]));
+        var risky = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, publicInformation);
+        Assert.Contains(risky.Warnings, warning => warning.Contains("Writing Public-Information can let them take over accounts", StringComparison.Ordinal));
+        Assert.Equal(AdminDelegationErrorCodes.ConfirmationNeeded,
+            (await SendAsync(AdminDelegationOperations.Apply, publicInformation with { Plan = risky.Plan })).ErrorCode);
+        Assert.Empty(_directory.PermissionWrites);
+
         _policy["AdminDelegation:AllowCustomPermissions"] = "false";
         _broker = null;
         var off = await SendAsync(AdminDelegationOperations.Preview, Delegate(await SignInAsync(), GroupsOu, [staff], [], new AdminDelegationCustom("descendants", ["read"])));

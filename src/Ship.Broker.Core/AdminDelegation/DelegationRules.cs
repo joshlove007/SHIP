@@ -196,7 +196,8 @@ public static partial class DelegationRules
                         return Refuse($"There's no attribute or property set called {name} in this forest.", $"unknown attribute {name}");
                     }
 
-                    if (kind == "write" && (TakeoverAttributes.Contains(name) || (names.Right(name) is { IsPropertySet: true } && name.Equals("User-Account-Restrictions", StringComparison.OrdinalIgnoreCase))))
+                    // A property set is as risky as the riskiest attribute in it (Public Information holds servicePrincipalName).
+                    if (kind == "write" && (TakeoverAttributes.Contains(name) || names.InSet(id).Any(member => TakeoverAttributes.Contains(member.Name))))
                     {
                         warnings.Add($"Writing {name} can let them take over accounts or run code on computers.");
                     }

@@ -1246,7 +1246,7 @@ narrow that. None of it is offered in direct LDAP mode.
 - **Review, then apply.** The wizard shows exactly the entries it would add (each inherited by everything below the OU,
   or only by descendant objects of one class) and the ones already there. Risky choices come with warnings to confirm:
   groups that hold everyone, full control, changing permissions or the owner, all extended rights, writing attributes
-  that let someone take over accounts (such as servicePrincipalName or msDS-KeyCredentialLink), DCSync rights, and the
+  that let someone take over accounts (such as servicePrincipalName or msDS-KeyCredentialLink, or a property set holding one, such as Public Information), DCSync rights, and the
   LAPS and BitLocker tasks. Applying needs a recent sign-in, the warnings confirmed and the same plan the admin reviewed:
   the broker works it out again from a fresh read with every check, and refuses if it differs. The new entries go after
   the OU's own entries and before inherited ones, as Windows orders them; an OU whose permissions aren't in that order is
