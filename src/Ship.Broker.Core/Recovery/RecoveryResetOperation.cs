@@ -63,7 +63,21 @@ public sealed partial class RecoveryResetOperation(
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Throttled, "Too many attempts. Wait a few minutes and try again.");
             }
 
-            if (await directory.ResetPasswordAsync(account, input.NewPassword, cancellationToken) == PasswordResetOutcome.Rejected)
+            PasswordResetOutcome outcome;
+            try
+            {
+                outcome = await directory.ResetPasswordAsync(account, input.NewPassword, cancellationToken);
+            }
+            catch
+            {
+                // The change may have been applied even though the answer never arrived, so the token can't be trusted to
+                // still be unused. Only an explicit rejection by the domain's rules leaves it for another try.
+                tokens.Spend(grant);
+                spent = true;
+                throw;
+            }
+
+            if (outcome == PasswordResetOutcome.Rejected)
             {
                 LogResetRefused(logger, name, "the new password breaks a domain rule");
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordRejected,

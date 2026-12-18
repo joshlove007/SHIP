@@ -20,10 +20,10 @@ internal static class MailCommand
             return 1;
         }
 
-        var settings = LoadPolicy();
-        if (BrokerDataDirectory.Ensure())
+        var settings = await LoadTrustedPolicyAsync();
+        if (settings is null)
         {
-            Console.WriteLine($"{BrokerDataDirectory.Path} could be changed by other users, so its old contents were discarded. Pair the broker again.");
+            return 1;
         }
 
         var account = string.IsNullOrWhiteSpace(settings.Username) ? "the SMTP account" : settings.Username;
@@ -64,7 +64,12 @@ internal static class MailCommand
             return 1;
         }
 
-        var settings = LoadPolicy();
+        var settings = await LoadTrustedPolicyAsync();
+        if (settings is null)
+        {
+            return 1;
+        }
+
         var mailer = new SmtpBrokerMailer(() => settings);
         if (!mailer.IsConfigured)
         {
@@ -97,12 +102,26 @@ internal static class MailCommand
         return 0;
     }
 
-    private static MailPolicy LoadPolicy()
+    /// <summary>
+    /// The Mail settings, but only from a settings folder that passed the same ownership and permission checks the service
+    /// makes: policy.json decides which server the stored SMTP password is sent to. Null (after saying why) otherwise.
+    /// </summary>
+    private static async Task<MailPolicy?> LoadTrustedPolicyAsync()
     {
+        if (BrokerDataDirectory.Ensure())
+        {
+            await Console.Error.WriteLineAsync($"{BrokerDataDirectory.Path} could be changed by other users, so its contents were discarded. Pair the broker again, then set up mail.");
+            return null;
+        }
+
         var (policy, error) = PolicyFile.Load();
-        return error is null
-            ? BrokerPolicy.Read<MailPolicy>(policy, MailPolicy.SectionName)
-            : throw new InvalidOperationException($"{PolicyFile.DefaultPath} isn't valid JSON: {error}");
+        if (error is not null)
+        {
+            await Console.Error.WriteLineAsync($"{PolicyFile.DefaultPath} isn't valid JSON: {error}");
+            return null;
+        }
+
+        return BrokerPolicy.Read<MailPolicy>(policy, MailPolicy.SectionName);
     }
 
     private static async Task<bool> IsElevatedAsync()

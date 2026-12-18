@@ -227,6 +227,20 @@ public class RecoveryTests
     }
 
     [Fact]
+    public async Task A_reset_whose_answer_was_lost_uses_up_the_token()
+    {
+        var verified = await VerifiedAsync();
+        _directory.LoseResetResponses = true;
+
+        await Assert.ThrowsAsync<TimeoutException>(() => ResetAsync(verified.ResetToken));
+        _directory.LoseResetResponses = false;
+        var again = await ResetAsync(verified.ResetToken, "Another-Secret-43");
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+    }
+
+    [Fact]
     public async Task A_new_password_with_an_embedded_nul_is_refused_instead_of_being_cut_short()
     {
         var verified = await VerifiedAsync();

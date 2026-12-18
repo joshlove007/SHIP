@@ -550,6 +550,13 @@ public class RecoveryProfileTests
 
         var plain = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Recovery:Profiles:0:Groups"] = "Domain Admins" }).Build();
         Assert.Throws<InvalidOperationException>(() => BrokerPolicy.Read<RecoveryPolicy>(plain, RecoveryPolicy.SectionName));
+
+        // A profile that is null or plain text is refused rather than dropped, like any list item of the wrong shape.
+        foreach (var item in new string?[] { null, "Administrators" })
+        {
+            var malformed = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Recovery:Profiles:0"] = item }).Build();
+            Assert.Throws<InvalidOperationException>(() => BrokerPolicy.Read<RecoveryPolicy>(malformed, RecoveryPolicy.SectionName));
+        }
     }
 
     private void AdminProfile(bool allowProtected, string? group = "Domain Admins")
