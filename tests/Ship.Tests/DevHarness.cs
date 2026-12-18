@@ -5,7 +5,7 @@ using Ship.Tests.Broker;
 namespace Ship.Tests.Hosting;
 
 /// <summary>
-/// Not a test: serves the whole portal against the fake directory on http://127.0.0.1:5400 for clicking through the UI.
+/// Not a test: serves the whole portal against the fake directory on http://127.0.0.1:5400 (or $SHIP_DEV_PORT) for clicking through the UI.
 /// Run it with <c>dotnet test --project tests/Ship.Tests -- --filter-method "*Serve_the_portal_for_manual_testing*" --xunit-info --explicit only</c>
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt.
@@ -23,7 +23,12 @@ public class DevHarness
             ["Registration:UpnSuffix"] = "example.test",
             ["Recovery:Enabled"] = "true",
         };
-        var factory = new PortalFactory(("Ship:Hosting:HttpPort", "5400"), ("Ship:Broker:ChannelPort", "5401"), ("Ship:Hosting:ListenAddress", "127.0.0.1"));
+        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
+        var factory = new PortalFactory(
+            ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Hosting:ListenAddress", "127.0.0.1"));
         factory.UseKestrel();
         await using var portal = await PortalWithBroker.StartAsync(
             policy: policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FileMailer()), factory: factory);
