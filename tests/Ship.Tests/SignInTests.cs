@@ -17,9 +17,10 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
     private readonly Task _hubTask;
     private readonly Task _brokerTask;
 
-    private PortalWithBroker(PortalFactory factory, System.Net.WebSockets.WebSocket brokerSocket, Task hubTask, Task brokerTask)
+    private PortalWithBroker(PortalFactory factory, FakeDirectory directory, System.Net.WebSockets.WebSocket brokerSocket, Task hubTask, Task brokerTask)
     {
         Factory = factory;
+        Directory = directory;
         _brokerSocket = brokerSocket;
         _hubTask = hubTask;
         _brokerTask = brokerTask;
@@ -27,14 +28,20 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
 
     public PortalFactory Factory { get; }
 
-    public static async Task<PortalWithBroker> StartAsync()
+    public FakeDirectory Directory { get; }
+
+    public static async Task<PortalWithBroker> StartAsync(TimeProvider? portalTime = null)
     {
-        var factory = new PortalFactory();
+        var factory = new PortalFactory
+        {
+            TestServices = portalTime is null ? null : services => services.AddSingleton(portalTime),
+        };
+        var directory = new FakeDirectory();
         var hub = factory.Services.GetRequiredService<BrokerHub>();
         var (server, client) = WebSocketPair.Create();
         var time = TimeProvider.System;
         var handler = new BrokerOperationHandler(
-            new FakeDirectory(),
+            directory,
             new SessionTicketService(new EphemeralTicketKey(), time),
             new SignInThrottle(time),
             new BrokerOperationOptions { MinimumFailureDuration = TimeSpan.Zero },
@@ -48,7 +55,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
             await Task.Delay(10);
         }
 
-        return new PortalWithBroker(factory, client, hubTask, brokerTask);
+        return new PortalWithBroker(factory, directory, client, hubTask, brokerTask);
     }
 
     public HttpClient CreateBrowser() =>
@@ -181,5 +188,61 @@ public class SignInTests
         Assert.Equal(HttpStatusCode.Redirect, signOut.StatusCode);
         using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_idle_session_is_signed_out_but_an_active_one_stays_signed_in()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var portal = await PortalWithBroker.StartAsync(time);
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        time.Advance(TimeSpan.FromMinutes(20));
+        using (var active = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, active.StatusCode);
+        }
+
+        time.Advance(TimeSpan.FromMinutes(20));
+        using (var stillActive = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
+        }
+
+        time.Advance(Ship.Portal.Auth.SessionActivity.IdleTimeout);
+        using var idle = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.Redirect, idle.StatusCode);
+    }
+
+    [Fact]
+    public async Task Sign_out_requires_an_antiforgery_token()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>());
+        using var forced = await browser.PostAsync(new Uri("/auth/signout", UriKind.Relative), content, ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, forced.StatusCode);
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_password_that_must_be_changed_is_shown_as_such()
+    {
+        await using var portal = await PortalWithBroker.StartAsync();
+        portal.Directory.ProfileMustChange = true;
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Must be changed", profile, StringComparison.Ordinal);
+        Assert.DoesNotContain("Doesn&#x27;t expire", profile, StringComparison.Ordinal);
     }
 }

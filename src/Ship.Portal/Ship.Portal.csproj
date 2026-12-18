@@ -4,6 +4,9 @@
     <RootNamespace>Ship.Portal</RootNamespace>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The SDK only adds the package with blazor.web.js when it sees .razor files at restore time. The Dockerfile
+         restores before copying sources (for layer caching), so say it explicitly or the image ships without it. -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
   </PropertyGroup>
 
   <ItemGroup>

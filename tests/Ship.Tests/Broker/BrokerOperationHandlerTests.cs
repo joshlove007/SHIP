@@ -82,20 +82,31 @@ public class BrokerOperationHandlerTests
     }
 
     [Fact]
-    public async Task Repeated_failures_throttle_the_account_without_asking_the_directory_until_the_window_passes()
+    public async Task Repeated_failures_throttle_the_account_quietly_without_asking_the_directory_until_the_window_passes()
     {
-        for (var i = 0; i < SignInThrottle.MaxFailures; i++)
+        for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
         {
             await SignInAsync("josh.lovelace", "wrong");
         }
 
         var checks = _directory.PasswordChecks;
         var throttled = await SignInAsync("JOSH.LOVELACE@example.test");
-        Assert.Equal(BrokerErrorCodes.Throttled, throttled.ErrorCode);
+        // Indistinguishable from a wrong password, so it doesn't reveal that the account exists.
+        Assert.Equal(BrokerErrorCodes.InvalidCredentials, throttled.ErrorCode);
         Assert.Equal(checks, _directory.PasswordChecks);
 
         _time.Advance(SignInThrottle.Window);
         Assert.True((await SignInAsync("josh.lovelace")).Success);
+    }
+
+    [Fact]
+    public async Task Concurrent_attempts_cannot_exceed_the_attempt_budget()
+    {
+        _directory.CheckDelay = TimeSpan.FromMilliseconds(50);
+
+        await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => SignInAsync("josh.lovelace", "wrong")));
+
+        Assert.Equal(SignInThrottle.MaxAttempts, _directory.PasswordChecks);
     }
 
     [Fact]

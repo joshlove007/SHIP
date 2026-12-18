@@ -35,7 +35,8 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     public ActiveDirectory(ILogger<ActiveDirectory> logger)
     {
         _logger = logger;
-        _baseDn = new Lazy<string>(ReadDefaultNamingContext);
+        // PublicationOnly: a failed first lookup (DC still starting) is retried instead of cached forever.
+        _baseDn = new Lazy<string>(ReadDefaultNamingContext, LazyThreadSafetyMode.PublicationOnly);
     }
 
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
@@ -160,6 +161,11 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         var account = ToAccount(entry);
         var flags = int.TryParse(Text(entry, "userAccountControl"), CultureInfo.InvariantCulture, out var value) ? value : 0;
         var photo = Bytes(entry, "jpegPhoto") ?? Bytes(entry, "thumbnailPhoto");
+        var pwdLastSet = Text(entry, "pwdLastSet");
+        var computedExpiry = Text(entry, "msDS-UserPasswordExpiryTimeComputed");
+        // pwdLastSet = 0 means "must change at next sign-in"; a computed expiry of Int64.MaxValue means it never expires.
+        var mustChange = pwdLastSet == "0";
+        var neverExpires = !mustChange && ((flags & DontExpirePassword) != 0 || computedExpiry == long.MaxValue.ToString(CultureInfo.InvariantCulture));
         return new UserProfile(
             account.ToSummary(),
             account.DistinguishedName,
@@ -173,9 +179,10 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
             Text(entry, "department"),
             Text(entry, "company"),
             [.. Texts(entry, "memberOf").Select(DistinguishedNames.FirstValue).Order(StringComparer.OrdinalIgnoreCase)],
-            FileTime(Text(entry, "pwdLastSet")),
-            FileTime(Text(entry, "msDS-UserPasswordExpiryTimeComputed")),
-            (flags & DontExpirePassword) != 0,
+            FileTime(pwdLastSet),
+            FileTime(computedExpiry),
+            neverExpires,
+            mustChange,
             photo is null ? null : PhotoData.ToDataUrl(photo));
     }
 

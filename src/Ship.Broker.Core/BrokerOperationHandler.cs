@@ -55,15 +55,15 @@ public sealed partial class BrokerOperationHandler(
         var started = timeProvider.GetTimestamp();
         var account = await directory.FindByLoginAsync(login, cancellationToken);
         var throttleKey = account?.Sid ?? login;
-        if (throttle.IsThrottled(throttleKey))
+        if (!throttle.TryReserveAttempt(throttleKey))
         {
+            // Same answer as a wrong password: a distinct "throttled" reply would reveal that the account exists.
             LogThrottled(logger, login);
-            return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.Throttled, "Too many attempts. Wait a few minutes and try again."), cancellationToken);
+            return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
         }
 
         if (account is null || !AccountPolicy.CanSignIn(account))
         {
-            throttle.RecordFailure(throttleKey);
             LogSignInRefused(logger, login, account is null ? "no such user" : "account may not sign in through SHIP");
             return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
         }
@@ -82,7 +82,6 @@ public sealed partial class BrokerOperationHandler(
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordChangeRequired, "Your password has expired and must be changed.");
 
             default:
-                throttle.RecordFailure(throttleKey);
                 LogSignInRefused(logger, account.SamAccountName, "wrong password or account unavailable");
                 return await FailAfterMinimumAsync(started, BrokerResponse.Fail(request.Id, BrokerErrorCodes.InvalidCredentials, InvalidCredentialsMessage), cancellationToken);
         }
@@ -159,6 +158,6 @@ public sealed partial class BrokerOperationHandler(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in refused for '{Login}': {Reason}.")]
     private static partial void LogSignInRefused(ILogger logger, string login, string reason);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in throttled for '{Login}' after repeated failures.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sign-in throttled for '{Login}' after repeated attempts.")]
     private static partial void LogThrottled(ILogger logger, string login);
 }

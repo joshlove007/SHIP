@@ -4,7 +4,11 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Mvc;
 using Ship.Channel;
 using Ship.Portal.Broker;
@@ -38,6 +42,9 @@ internal static class ShipAuthentication
     public static void AddShipAuthentication(this WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<BrokerClient>();
+        builder.Services.AddSingleton<SessionActivity>();
+        builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
+        builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
@@ -47,21 +54,24 @@ internal static class ShipAuthentication
                 // passwords.example.com), while blocking cross-site use.
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-                options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
-                options.SlidingExpiration = true;
+                // The cookie lives as long as the broker ticket; the 30 minute idle timeout is enforced server-side by
+                // SessionActivity, which also sees activity inside open Blazor circuits.
+                options.ExpireTimeSpan = SessionTicketLifetime;
+                options.SlidingExpiration = false;
                 options.LoginPath = SignInPath;
                 options.AccessDeniedPath = SignInPath;
                 options.ReturnUrlParameter = "returnUrl";
                 options.Events.OnValidatePrincipal = context =>
                 {
-                    var now = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                    var expires = context.Principal?.FindFirstValue(ShipClaims.TicketExpires);
-                    if (!long.TryParse(expires, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) <= now)
+                    var services = context.HttpContext.RequestServices;
+                    var activity = services.GetRequiredService<SessionActivity>();
+                    if (context.Principal is not { } user || !ShipSession.IsActive(user, activity, services.GetRequiredService<TimeProvider>()))
                     {
                         context.RejectPrincipal();
                         return context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                     }
 
+                    activity.Touch(user.FindFirstValue(ShipClaims.PortalSession));
                     return Task.CompletedTask;
                 };
             });
@@ -83,18 +93,31 @@ internal static class ShipAuthentication
     public static void MapShipAuthentication(this WebApplication app)
     {
         app.MapPost("/auth/signin", SignInAsync).RequireRateLimiting(SignInRateLimitPolicy);
-        app.MapPost("/auth/signout", async (HttpContext context) =>
+        // No form fields are bound here, so the antiforgery check (which normally fails form binding) is done by hand.
+        app.MapPost("/auth/signout", async (HttpContext context, SessionActivity activity, IAntiforgery antiforgery) =>
         {
+            if (!await antiforgery.IsRequestValidAsync(context))
+            {
+                return Results.BadRequest();
+            }
+
+            activity.End(context.User.FindFirstValue(ShipClaims.PortalSession));
             await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.LocalRedirect("/");
-        });
-        // Used when the broker says the session is no longer valid (broker restarted, account disabled, ticket expired).
-        app.MapGet("/auth/expired", async (HttpContext context) =>
-        {
-            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            return Results.LocalRedirect(SignInPage(BrokerErrorCodes.InvalidSession, "/"));
-        });
+        }).DisableAntiforgery();
     }
+
+    /// <summary>
+    /// For components that learn from the broker that the session is no longer valid (broker restarted, account
+    /// disabled): ends it server-side, so the next request clears the cookie, and sends the user to sign in.
+    /// </summary>
+    public static void EndRejectedSession(ClaimsPrincipal user, SessionActivity activity, NavigationManager navigation)
+    {
+        activity.End(user.FindFirstValue(ShipClaims.PortalSession));
+        navigation.NavigateTo(SignInPage(BrokerErrorCodes.InvalidSession, "/"), forceLoad: true);
+    }
+
+    private static readonly TimeSpan SessionTicketLifetime = TimeSpan.FromHours(8);
 
     private static async Task<IResult> SignInAsync(
         [FromForm] string? username,
@@ -128,6 +151,7 @@ internal static class ShipAuthentication
             ],
             CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        context.RequestServices.GetRequiredService<SessionActivity>().Touch(portalSessionId);
         return Results.LocalRedirect(target);
     }
 

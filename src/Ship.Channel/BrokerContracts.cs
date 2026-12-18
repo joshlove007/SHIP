@@ -38,4 +38,5 @@ public sealed record UserProfile(
     DateTimeOffset? PasswordLastSet,
     DateTimeOffset? PasswordExpires,
     bool PasswordNeverExpires,
+    bool PasswordMustChange,
     string? PhotoDataUrl);

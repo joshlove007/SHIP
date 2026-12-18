@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @inject BrokerClient Broker
 @inject NavigationManager Navigation
+@inject SessionActivity Activity
 
 <PageTitle>My profile · SHIP</PageTitle>
 
@@ -68,7 +69,7 @@ else
                     <dt>Last changed</dt>
                     <dd>@(Profile.PasswordLastSet?.ToLocalTime().ToString("D") ?? "Unknown")</dd>
                     <dt>Expires</dt>
-                    <dd>@(Profile.PasswordNeverExpires || Profile.PasswordExpires is null ? "Never" : Profile.PasswordExpires.Value.ToLocalTime().ToString("D"))</dd>
+                    <dd>@ExpiryText</dd>
                 </dl>
             </MudPaper>
         </MudItem>
@@ -112,13 +113,36 @@ else
 
     private string JobLine => string.Join(" · ", new[] { Profile?.Title, Profile?.Department, Profile?.Company }.Where(part => !string.IsNullOrWhiteSpace(part)));
 
+    private string ExpiryText => Profile switch
+    {
+        { PasswordMustChange: true } => "Now: it must be changed at next sign-in",
+        { PasswordNeverExpires: true } => "Never",
+        { PasswordExpires: { } expires } => expires.ToLocalTime().ToString("D"),
+        _ => "Unknown",
+    };
+
     private (string Text, string Icon, Color Color) PasswordStatus
     {
         get
         {
-            if (Profile is null || Profile.PasswordNeverExpires || Profile.PasswordExpires is not { } expires)
+            if (Profile is null)
+            {
+                return ("Unknown", Icons.Material.Outlined.HelpOutline, Color.Default);
+            }
+
+            if (Profile.PasswordMustChange)
+            {
+                return ("Must be changed", Icons.Material.Outlined.ErrorOutline, Color.Error);
+            }
+
+            if (Profile.PasswordNeverExpires)
             {
                 return ("Doesn't expire", Icons.Material.Outlined.VerifiedUser, Color.Success);
+            }
+
+            if (Profile.PasswordExpires is not { } expires)
+            {
+                return ("Expiry unknown", Icons.Material.Outlined.HelpOutline, Color.Default);
             }
 
             var days = (expires - DateTimeOffset.UtcNow).TotalDays;
@@ -146,7 +170,7 @@ else
         }
         else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
         {
-            Navigation.NavigateTo("/auth/expired", forceLoad: true);
+            ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
         }
         else
         {

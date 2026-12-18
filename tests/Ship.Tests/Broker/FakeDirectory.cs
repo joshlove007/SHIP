@@ -21,8 +21,14 @@ internal sealed class FakeDirectory : IAccountDirectory
         "S-1-5-21-100-200-300-1107", "gone.away", "gone.away@example.test", "Gone Away", "CN=Gone Away,CN=Users,DC=example,DC=test", false);
 
     private readonly List<DirectoryAccount> _accounts = [Josh, Expired, BuiltInAdministrator, Disabled];
+    private int _passwordChecks;
 
-    public int PasswordChecks { get; private set; }
+    public int PasswordChecks => Volatile.Read(ref _passwordChecks);
+
+    public bool ProfileMustChange { get; set; }
+
+    /// <summary>Makes password checks slow, like a real DC, so concurrent attempts overlap.</summary>
+    public TimeSpan CheckDelay { get; set; }
 
     public void Replace(DirectoryAccount account)
     {
@@ -38,13 +44,17 @@ internal sealed class FakeDirectory : IAccountDirectory
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));
 
-    public Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
+    public async Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
     {
-        PasswordChecks++;
-        var check = password != Password || !account.IsEnabled ? PasswordCheck.Invalid
+        Interlocked.Increment(ref _passwordChecks);
+        if (CheckDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(CheckDelay, cancellationToken);
+        }
+
+        return password != Password || !account.IsEnabled ? PasswordCheck.Invalid
             : account.Sid == Expired.Sid ? PasswordCheck.ChangeRequired
             : PasswordCheck.Valid;
-        return Task.FromResult(check);
     }
 
     public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
@@ -62,7 +72,8 @@ internal sealed class FakeDirectory : IAccountDirectory
             null,
             ["Domain Users", "Homepage Admin"],
             DateTimeOffset.UtcNow.AddDays(-10),
-            DateTimeOffset.UtcNow.AddDays(80),
+            ProfileMustChange ? null : DateTimeOffset.UtcNow.AddDays(80),
             false,
+            ProfileMustChange,
             null));
 }
