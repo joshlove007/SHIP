@@ -53,13 +53,17 @@ public class AdminObjectTests
         _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
         var session = await SignInAsync();
 
-        var response = await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, FakeDirectory.StaffGroupId, add: false);
+        // Ann isn't in the admin group: putting the members back mustn't add her.
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.Ann.Summary.Id)], false));
 
         var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
         Assert.False(outcome.Done);
         Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
         Assert.Contains(staffDn, _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"]);
         Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
+        Assert.DoesNotContain(_directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"],
+            member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
     }
 
     [Fact]

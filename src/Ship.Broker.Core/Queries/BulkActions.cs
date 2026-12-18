@@ -193,10 +193,14 @@ internal sealed partial class BulkActions(
                     continue;
                 }
 
+                // Once removed, the check and any putting back finish even if the portal goes away; only a membership that was
+                // seen is put back, so nothing that wasn't there is added.
                 if (outcome == AdminChangeOutcome.Done && target.Request.Action == AdminBulkAction.RemoveFromGroup &&
-                    await consoleAccess.AfterRemovalAsync(admin, () => objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
-                        [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, cancellationToken),
-                        cancellationToken) is not AdminConsoleAccess.Kept.Yes and var kept)
+                    await consoleAccess.AfterRemovalAsync(admin, () => evaluation.MemberConfirmed
+                            ? objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
+                                [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, CancellationToken.None)
+                            : Task.FromResult(AdminChangeOutcome.Failed),
+                        CancellationToken.None) is not AdminConsoleAccess.Kept.Yes and var kept)
                 {
                     var why = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
                     LogFailed(logger, account, target.Description, label, planId, kept == AdminConsoleAccess.Kept.PutBack
@@ -444,7 +448,7 @@ internal sealed partial class BulkActions(
             (true, true) => result(AdminBulkItemState.NoChange, "It's already a member.", null),
             (false, false) => result(AdminBulkItemState.NoChange, "It isn't a direct member.", null),
             (true, false) => result(AdminBulkItemState.Change, $"Will be added to {group.Details.Summary.Name}.", null),
-            _ => result(AdminBulkItemState.Change, $"Will be removed from {group.Details.Summary.Name}.", null),
+            _ => result(AdminBulkItemState.Change, $"Will be removed from {group.Details.Summary.Name}.", null) with { MemberConfirmed = true },
         };
     }
 

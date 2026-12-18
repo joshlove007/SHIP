@@ -97,9 +97,14 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             var modification = new AdminModification("member", input.Add ? [] : dns, input.Add ? dns : []);
             var outcome = await actions.ApplyAsync(admin, action, group,
                 () => objects.Directory.ModifyAsync(admin.Account, group.Id, [modification], permissive: true, cancellationToken));
+            // Once removed, the check and any putting back finish even if the portal goes away; only members that were seen in
+            // the group are put back, so nothing that wasn't there is added.
+            var present = WereMembers(group, members);
             if (outcome == AdminChangeOutcome.Done && !input.Add &&
-                await access.AfterRemovalAsync(admin, () => objects.Directory.ModifyAsync(admin.Account, group.Id,
-                    [new AdminModification("member", [], dns)], permissive: true, cancellationToken), cancellationToken) is not AdminConsoleAccess.Kept.Yes and var kept)
+                await access.AfterRemovalAsync(admin, () => present.Count > 0
+                        ? objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], present)], permissive: true, CancellationToken.None)
+                        : Task.FromResult(AdminChangeOutcome.Failed),
+                    CancellationToken.None) is not AdminConsoleAccess.Kept.Yes and var kept)
             {
                 var message = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
                 var refused = actions.Refuse(request, admin, $"{action} ({names})", group, AdminErrorCodes.SelfAction, message,
@@ -119,6 +124,15 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         }
 
         return BrokerResponse.Ok(request.Id, new AdminMembershipChangeResult(outcomes));
+    }
+
+    /// <summary>The DNs of the members that the group's member list (as read before the change) shows.</summary>
+    private static List<byte[]> WereMembers(AdminObjectState group, IReadOnlyList<AdminObjectState> members)
+    {
+        var listed = group.Entry.Texts("member").Select(AdminObjectText.ParseLink).ToList();
+        return [.. members
+            .Where(member => listed.Any(link => link.Id == member.Id || AdminDirectoryText.SameDn(link.DistinguishedName, member.Entry.DistinguishedName)))
+            .Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName))];
     }
 
     private bool IsAdminGroup(AdminObjectState group)
