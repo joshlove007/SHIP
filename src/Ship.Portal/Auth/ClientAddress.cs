@@ -31,11 +31,9 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust tr
     internal void Capture()
     {
         _captured = Current() ?? _captured;
-        if (accessor.HttpContext is { } context)
-        {
-            _verified = trust.Verify(context);
-            _verifiedCaptured = true;
-        }
+        // Every connection decides afresh: one without a request to read can't vouch for the address the last one had.
+        _verified = trust.Verify(accessor.HttpContext);
+        _verifiedCaptured = true;
 
         if (++_connections > 1)
         {

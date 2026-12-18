@@ -37,6 +37,25 @@ public class ClientAddressTests
         Assert.Equal(1, reconnects);
     }
 
+    [Fact]
+    public void A_reconnect_without_a_request_to_read_forgets_the_address_the_last_connection_had()
+    {
+        var options = new PortalHostingOptions();
+        options.TrustedProxyNetworks.Add("172.17.0.1/32");
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.20");
+        context.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.1.20")));
+        var accessor = new HttpContextAccessor { HttpContext = context };
+        var address = new ClientAddress(accessor, new ProxyTrust(options));
+
+        address.Capture();
+        Assert.Equal("192.168.1.20", address.Verified);
+        accessor.HttpContext = null;
+        address.Capture();
+
+        Assert.Null(address.Verified);
+    }
+
     /// <summary>What the admin checks get for a request from <paramref name="peer"/>, through the portal's real forwarded headers rules.</summary>
     private static async Task<(string? Verified, string? Seen)> VerifyAsync(string? trustedProxy, string peer, string? forwardedFor = null)
     {
