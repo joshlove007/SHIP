@@ -33,6 +33,9 @@ internal sealed class LdapResultException : Exception
 
     public string DiagnosticMessage { get; }
 
+    /// <summary>For a refused bind as a user: what the password policy control said, when the server sent one.</summary>
+    public PasswordPolicyResponse? BindPolicy { get; init; }
+
     /// <summary>Whether the server's message carries <paramref name="code"/>, such as Active Directory's 0000052D.</summary>
     public bool Mentions(string code) => DiagnosticMessage.Contains(code, StringComparison.OrdinalIgnoreCase);
 }

@@ -51,7 +51,17 @@ internal sealed class FakeLdapServer : ILdapConnector
         Server = "dc1.example.test",
         BaseDn = BaseDn,
         BindDn = BindDnAsTyped ?? ServiceDn,
+        PasswordPolicyDn = PasswordPolicyDn,
     };
+
+    /// <summary>The default ppolicy entry named in SHIP's settings (OpenLDAP), if any.</summary>
+    public string? PasswordPolicyDn { get; set; }
+
+    /// <summary>
+    /// OpenLDAP's ppolicy answer to a user's bind, by DN: sent back with a successful bind, or with
+    /// <see cref="PasswordPolicyResponse.PasswordExpired"/> the bind is refused (no grace logins left).
+    /// </summary>
+    public Dictionary<string, PasswordPolicyResponse> BindPolicies { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The service account's DN as written in SHIP's settings, when it's written differently from <see cref="ServiceDn"/>.</summary>
     public string? BindDnAsTyped { get; set; }
@@ -193,7 +203,13 @@ internal sealed class FakeLdapServer : ILdapConnector
                 throw new LdapResultException(LdapResultCodes.InvalidCredentials, string.Empty);
             }
 
-            return new Session(this, dn);
+            var policy = LdapDn.AreEqual(dn, ServiceDn) ? null : BindPolicies.FirstOrDefault(pair => LdapDn.AreEqual(pair.Key, dn)).Value;
+            if (policy is { Error: PasswordPolicyResponse.PasswordExpired })
+            {
+                throw new LdapResultException(LdapResultCodes.InvalidCredentials, string.Empty) { BindPolicy = policy };
+            }
+
+            return new Session(this, dn) { BindPolicy = policy };
         }
     }
 
@@ -434,6 +450,8 @@ internal sealed class FakeLdapServer : ILdapConnector
 
     private sealed class Session(FakeLdapServer server, string boundAs) : ILdapSession
     {
+        public PasswordPolicyResponse? BindPolicy { get; init; }
+
         public async Task<IReadOnlyList<LdapEntry>> SearchAsync(
             string baseDn, LdapScope scope, string filter, IReadOnlyList<string> attributes, int sizeLimit, CancellationToken cancellationToken)
         {

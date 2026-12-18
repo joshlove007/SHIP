@@ -4,8 +4,10 @@ using Novell.Directory.Ldap;
 namespace Ship.Ldap.Client;
 
 /// <summary>One bound Novell connection behind <see cref="ILdapSession"/>.</summary>
-internal sealed class NovellLdapSession(LdapConnection connection) : ILdapSession
+internal sealed class NovellLdapSession(LdapConnection connection, PasswordPolicyResponse? bindPolicy = null) : ILdapSession
 {
+    public PasswordPolicyResponse? BindPolicy => bindPolicy;
+
     private const int PageSize = 250;
     private const int TimeoutMilliseconds = 30_000;
 

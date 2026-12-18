@@ -1048,7 +1048,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1105 | Warning | An Entra sign-in arrived while `EntraSignIn` is off or its settings can't be used |
 | 1106 | Warning | A group in `EntraSignIn` `AllowedGroups` wasn't found |
 | 1107 | Warning | At startup: `EntraSignIn` is turned on but its settings can't be used (for example name matching without `AllowedGroups`), so it stays off |
-| 1108 | Warning | Entra sign-in refused because the account's state (`msDS-User-Account-Control-Computed`, `userAccountControl`, `accountExpires`, `pwdLastSet`) can't all be read: lockout, expiry and password state would otherwise be guessed |
+| 1108 | Warning | Entra sign-in refused because the account's state can't all be read (`msDS-User-Account-Control-Computed`, `userAccountControl`, `accountExpires`, `pwdLastSet`; in direct OpenLDAP mode, no password policy SHIP can read): lockout, expiry and password state would otherwise be guessed |
 | **1200s** | | **Authenticator apps** |
 | 1200 | Information | A password (or Microsoft) sign-in checked out and now waits for a code from the authenticator app, or for one to be set up |
 | 1201 | Information | A sign-in finished with a code from the authenticator app |

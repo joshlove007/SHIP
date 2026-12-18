@@ -96,7 +96,11 @@ internal sealed partial class LdapDirectory : IProfileDirectory
     /// What an entry says about its password. Active Directory: pwdLastSet = 0 means "must change" unless the password never
     /// expires, which wins. OpenLDAP: ppolicy's pwdChangedTime and pwdReset, with the expiry from the policy entry.
     /// </summary>
-    private async Task<(DateTimeOffset? LastSet, DateTimeOffset? Expires, bool NeverExpires, bool MustChange)> PasswordStateAsync(
+    /// <remarks>
+    /// <c>ExpiryUnknown</c>: OpenLDAP only, when no password policy applies that can be read (the user's pwdPolicySubentry, or
+    /// <c>PasswordPolicyDn</c>), so whether the password has expired can't be told.
+    /// </remarks>
+    private async Task<(DateTimeOffset? LastSet, DateTimeOffset? Expires, bool NeverExpires, bool MustChange, bool ExpiryUnknown)> PasswordStateAsync(
         ILdapSession session, LdapEntry entry, CancellationToken cancellationToken)
     {
         if (_ad)
@@ -108,13 +112,21 @@ internal sealed partial class LdapDirectory : IProfileDirectory
             var mustChange = PasswordFlags.MustChange(entry.Text("pwdLastSet"), flags);
             var neverExpires = !mustChange && (neverExpiresFlag ||
                 entry.Text("msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
-            return (FileTime(entry.Text("pwdLastSet")), neverExpires ? null : FileTime(entry.Text("msDS-UserPasswordExpiryTimeComputed")), neverExpires, mustChange);
+            return (FileTime(entry.Text("pwdLastSet")), neverExpires ? null : FileTime(entry.Text("msDS-UserPasswordExpiryTimeComputed")), neverExpires, mustChange, false);
         }
 
-        var changed = GeneralizedTime(entry.Text("pwdChangedTime"));
-        var policy = await ReadPasswordPolicyAsync(session, cancellationToken);
-        var reset = string.Equals(entry.Text("pwdReset"), "TRUE", StringComparison.OrdinalIgnoreCase);
-        return (changed, policy.MaximumAge is { } age && changed is { } at ? at + age : null, policy.MaximumAge is null && !reset, reset);
+        // pwdChangedTime, pwdReset and pwdPolicySubentry are operational: read here, whatever the caller asked for.
+        var state = entry.AttributeNames.Contains("pwdPolicySubentry", StringComparer.OrdinalIgnoreCase)
+            ? entry
+            : await ReadAsync(session, entry.DistinguishedName, "(objectClass=*)", ["pwdChangedTime", "pwdReset", "pwdPolicySubentry"], cancellationToken) ?? entry;
+        var changed = GeneralizedTime(state.Text("pwdChangedTime"));
+        var reset = string.Equals(state.Text("pwdReset"), "TRUE", StringComparison.OrdinalIgnoreCase);
+        if (await ReadPasswordPolicyAsync(session, state.Text("pwdPolicySubentry"), cancellationToken) is not { } policy)
+        {
+            return (changed, null, false, reset, true);
+        }
+
+        return (changed, policy.MaximumAge is { } age && changed is { } at ? at + age : null, policy.MaximumAge is null && !reset, reset, false);
     }
 
     [LoggerMessage(EventId = 5006, Level = LogLevel.Warning, Message = "The directory refused a profile change for {Account}: {Result} ({Reason}).")]

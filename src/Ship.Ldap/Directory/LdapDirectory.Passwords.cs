@@ -24,11 +24,16 @@ internal sealed partial class LdapDirectory
             return PasswordCheckOutcome.Invalid;
         }
 
+        PasswordPolicyResponse? bindPolicy;
         try
         {
-            using (await _connector.OpenAsUserAsync(account.DistinguishedName, password, cancellationToken))
-            {
-            }
+            using var session = await _connector.OpenAsUserAsync(account.DistinguishedName, password, cancellationToken);
+            bindPolicy = session.BindPolicy;
+        }
+        catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.InvalidCredentials && !_ad && ex.BindPolicy is { Error: PasswordPolicyResponse.PasswordExpired })
+        {
+            // OpenLDAP's ppolicy: the password was right but has expired (and no grace logins are left).
+            return PasswordCheckOutcome.ChangeRequired;
         }
         catch (LdapResultException ex) when (ex.ResultCode == LdapResultCodes.InvalidCredentials)
         {
@@ -52,12 +57,24 @@ internal sealed partial class LdapDirectory
             return PasswordCheckOutcome.Invalid;
         }
 
-        // OpenLDAP lets a user bind after an admin reset; ppolicy marks it with pwdReset, which means "change it first".
-        return !_ad && await AsServiceAccount(async session =>
-            await ReadAsync(session, account.DistinguishedName, "(objectClass=*)", ["pwdReset"], cancellationToken) is { } entry &&
-            string.Equals(entry.Text("pwdReset"), "TRUE", StringComparison.OrdinalIgnoreCase), cancellationToken)
-            ? PasswordCheckOutcome.ChangeRequired
-            : PasswordCheckOutcome.Valid;
+        if (_ad)
+        {
+            return PasswordCheckOutcome.Valid;
+        }
+
+        // OpenLDAP's ppolicy lets a user bind on a grace login after the password expired, or after an admin reset (which
+        // means "change it first"); the password policy control says so. SHIP signs in neither, and checks the expiry
+        // itself too (pwdChangedTime plus the policy's pwdMaxAge), in case the server didn't send the control.
+        if (bindPolicy is { MustChange: true })
+        {
+            return PasswordCheckOutcome.ChangeRequired;
+        }
+
+        return await AsServiceAccount(async session =>
+            await ReadAsync(session, account.DistinguishedName, "(objectClass=*)", ["pwdReset", "pwdChangedTime", "pwdPolicySubentry"], cancellationToken) is not { } entry ||
+            await PasswordStateAsync(session, entry, cancellationToken) is var state && (state.MustChange || state.Expires <= _time.GetUtcNow())
+                ? PasswordCheckOutcome.ChangeRequired
+                : PasswordCheckOutcome.Valid, cancellationToken);
     }
 
     public async Task<PasswordChangeOutcome> ChangePasswordAsync(DirectoryAccount account, string currentPassword, string newPassword, CancellationToken cancellationToken)
@@ -135,21 +152,34 @@ internal sealed partial class LdapDirectory
                 return new PasswordPolicy(Number("minPwdLength"), (Number("pwdProperties") & complexityFlag) != 0, Number("pwdHistoryLength"), Age("minPwdAge") ?? TimeSpan.Zero, Age("maxPwdAge"));
             }
 
-            var policy = await ReadPasswordPolicyAsync(session, cancellationToken);
+            var policy = await ReadPasswordPolicyAsync(session, userPolicyDn: null, cancellationToken) ?? OpenLdapPasswordPolicy.None;
             return new PasswordPolicy(policy.MinimumLength, false, policy.History, policy.MinimumAge, policy.MaximumAge);
         }, cancellationToken);
 
-    /// <summary>OpenLDAP: the ppolicy entry named in the settings, or no rules when there is none (or it can't be read).</summary>
-    private async Task<(int MinimumLength, int History, TimeSpan MinimumAge, TimeSpan? MaximumAge)> ReadPasswordPolicyAsync(ILdapSession session, CancellationToken cancellationToken)
+    /// <summary>OpenLDAP: a ppolicy entry's rules. <see cref="MaximumAge"/> null: passwords don't expire under it.</summary>
+    private sealed record OpenLdapPasswordPolicy(int MinimumLength, int History, TimeSpan MinimumAge, TimeSpan? MaximumAge)
     {
-        if (_settings.PasswordPolicyDn is not { Length: > 0 } dn ||
+        public static OpenLdapPasswordPolicy None { get; } = new(0, 0, TimeSpan.Zero, null);
+    }
+
+    /// <summary>
+    /// OpenLDAP: the ppolicy entry that applies, the user's own (<paramref name="userPolicyDn"/>, their pwdPolicySubentry)
+    /// or else the default named in the settings (<c>PasswordPolicyDn</c>). Null when there's none to read, or the one that
+    /// applies can't be read: the rules (and whether passwords expire) are then unknown.
+    /// </summary>
+    private async Task<OpenLdapPasswordPolicy?> ReadPasswordPolicyAsync(ILdapSession session, string? userPolicyDn, CancellationToken cancellationToken)
+    {
+        // A user's own policy that can't be read isn't replaced by the default, which may be laxer.
+        var dn = userPolicyDn is { Length: > 0 } own ? own : _settings.PasswordPolicyDn;
+        if (dn is not { Length: > 0 } || !LdapConnectionSettings.IsDistinguishedName(dn) ||
             await ReadAsync(session, dn, "(objectClass=*)", ["pwdMinLength", "pwdInHistory", "pwdMinAge", "pwdMaxAge"], cancellationToken) is not { } entry)
         {
-            return (0, 0, TimeSpan.Zero, null);
+            return null;
         }
 
         int Number(string name) => int.TryParse(entry.Text(name), CultureInfo.InvariantCulture, out var value) && value > 0 ? value : 0;
-        return (Number("pwdMinLength"), Number("pwdInHistory"), TimeSpan.FromSeconds(Number("pwdMinAge")), Number("pwdMaxAge") is > 0 and var max ? TimeSpan.FromSeconds(max) : null);
+        return new OpenLdapPasswordPolicy(
+            Number("pwdMinLength"), Number("pwdInHistory"), TimeSpan.FromSeconds(Number("pwdMinAge")), Number("pwdMaxAge") is > 0 and var max ? TimeSpan.FromSeconds(max) : null);
     }
 
     /// <summary>The "data NNN" code in an Active Directory or Samba bind error, or null when there is none.</summary>

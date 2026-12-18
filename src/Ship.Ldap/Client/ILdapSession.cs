@@ -3,6 +3,9 @@ namespace Ship.Ldap.Client;
 /// <summary>One bound LDAP connection. Errors from the server come back as <see cref="LdapResultException"/>.</summary>
 internal interface ILdapSession : IDisposable
 {
+    /// <summary>For a session bound as a user: what the password policy control said about the bind, if the server sent one.</summary>
+    PasswordPolicyResponse? BindPolicy => null;
+
     /// <summary>
     /// Entries under <paramref name="baseDn"/> matching <paramref name="filter"/>, paged, stopping after
     /// <paramref name="sizeLimit"/> entries (0 for no limit beyond the server's). Continuation references are skipped.

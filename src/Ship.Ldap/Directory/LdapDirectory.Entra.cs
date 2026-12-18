@@ -66,6 +66,13 @@ internal sealed partial class LdapDirectory : IEntraDirectory
             }
 
             var state = await PasswordStateAsync(session, entry, cancellationToken);
+            if (state.ExpiryUnknown)
+            {
+                // No password is checked here: with no password policy to read, an expired password couldn't be told.
+                LogEntraStateUnreadable(_logger, account.SamAccountName);
+                return null;
+            }
+
             return new EntraAccountState(
                 null,
                 IsLockedOut(entry),

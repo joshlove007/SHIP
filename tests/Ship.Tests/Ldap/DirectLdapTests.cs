@@ -486,6 +486,74 @@ public class DirectLdapTests
         Assert.Equal(1, protectedJane!.AdminCount);
     }
 
+    [Theory]
+    [InlineData(2, null)]
+    [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.ChangeAfterReset)]
+    [InlineData(null, Ship.Ldap.Client.PasswordPolicyResponse.PasswordExpired)]
+    public async Task OpenLDAP_grace_logins_and_must_change_answers_lead_to_the_change_page(int? graceLeft, int? error)
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.BindPolicies[LdapBroker.Jane(server)] = new Ship.Ldap.Client.PasswordPolicyResponse(null, graceLeft, error);
+        var broker = LdapBroker.Create(server);
+
+        var signIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        // Never a session on a grace login (or a password that must be changed): the change page instead.
+        Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, signIn.ErrorCode);
+        if (graceLeft is not null)
+        {
+            // The change binds on a grace login too, and goes through.
+            var changed = await broker.SendAsync(BrokerOperations.ChangePassword, new PasswordChangeRequest("jane.doe", LdapBroker.Password, NewPassword));
+            Assert.True(changed.Success, changed.ErrorMessage);
+        }
+    }
+
+    [Fact]
+    public async Task OpenLDAP_expiry_comes_from_the_users_policy_and_unknown_expiry_refuses_Microsoft_sign_in()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        server.Add($"cn=Strict,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Strict"]), ("pwdMaxAge", ["86400"]));
+        server.Add($"cn=Default,{LdapBroker.Other}", ("objectClass", ["top", "device", "pwdPolicy"]), ("cn", ["Default"]));
+        var jane = server[LdapBroker.Jane(server)];
+        jane.Set("pwdChangedTime", "20261201000000Z");
+        var broker = LdapBroker.Create(server);
+        var ct = TestContext.Current.CancellationToken;
+        var account = (await broker.Directory.FindByLoginAsync("jane.doe", ct))!;
+
+        // No policy SHIP can read: whether the password expired can't be told, so Microsoft sign-in is refused.
+        var unknown = await broker.Directory.GetAccountStateAsync(account, ct);
+        var passwordSignIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        // Her own policy (pwdPolicySubentry) says passwords last a day: hers expired, though the server sent no control.
+        jane.Set("pwdPolicySubentry", $"cn=Strict,{LdapBroker.Other}");
+        var expired = await broker.Directory.GetAccountStateAsync(account, ct);
+        var expiredSignIn = await broker.SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("jane.doe", LdapBroker.Password, TestBroker.PortalSession));
+
+        // Without one of her own, the default named in the settings applies (here: passwords don't expire).
+        jane.Set("pwdPolicySubentry");
+        server.PasswordPolicyDn = $"cn=Default,{LdapBroker.Other}";
+        var byDefault = await LdapBroker.Create(server).Directory.GetAccountStateAsync(account, ct);
+
+        Assert.Null(unknown);
+        Assert.True(passwordSignIn.Success, passwordSignIn.ErrorMessage);
+        Assert.True(expired!.PasswordExpired);
+        Assert.Equal(BrokerErrorCodes.PasswordChangeRequired, expiredSignIn.ErrorCode);
+        Assert.False(byDefault!.PasswordExpired);
+    }
+
+    [Fact]
+    public void The_password_policy_response_control_is_read_like_ppolicy_writes_it()
+    {
+        Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(null, 3, null), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(3, null, null)));
+        Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(600, null, null), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(null, 600, null)));
+        Assert.Equal(new Ship.Ldap.Client.PasswordPolicyResponse(null, null, 2), Ship.Ldap.Client.LdapAsn.PasswordPolicy(Ship.Ldap.Client.LdapAsn.PasswordPolicy(null, null, 2)));
+        // What OpenLDAP sends for "change after reset": SEQUENCE { [1] 2 }.
+        Assert.Equal(2, Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x30, 0x03, 0x81, 0x01, 0x02])!.Error);
+        Assert.True(Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x30, 0x05, 0xA0, 0x03, 0x85, 0x01, 0x02])!.MustChange);
+        Assert.True(Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x04, 0x01])!.MustChange);
+        Assert.False(Ship.Ldap.Client.LdapAsn.PasswordPolicy([0x30, 0x00])!.MustChange);
+    }
+
     [Fact]
     public async Task A_protected_group_that_isnt_found_protects_everyone()
     {

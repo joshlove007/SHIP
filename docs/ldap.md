@@ -132,7 +132,7 @@ set it in the environment, which takes precedence and can't be changed from the 
 | `Ship__Ldap__BaseDn` | none | Where users, groups and OUs are, for example `DC=example,DC=com` |
 | `Ship__Ldap__BindDn` | none | The service account's distinguished name |
 | `Ship__Ldap__CaCertificateFile` | none | A PEM file with the CA that issued the server's certificate. When set, only that CA is trusted |
-| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy, for the change-password checklist |
+| `Ship__Ldap__PasswordPolicyDn` | none | OpenLDAP: the ppolicy entry with the default policy (the overlay's default can't be read over LDAP). It drives the change-password checklist and expiry: SHIP uses a user's own `pwdPolicySubentry` first, then this. If neither can be read, password expiry is unknown, and Sign in with Microsoft is refused (event 1108) since no password is checked there; for a server whose passwords don't expire, name a `pwdPolicy` entry without `pwdMaxAge` |
 
 Settings are read strictly: an unknown name (a password above all), a choice written as a number, or anything that isn't a
 host name or a DN stops direct LDAP from starting (event 3202) rather than being guessed at. Setup stays closed while
@@ -181,12 +181,16 @@ Users are `inetOrgPerson` entries, the login name is `uid` and the sign-in name 
 `groupOfUniqueNames` or `posixGroup`. Some features need overlays:
 
 - **ppolicy** for lockout, disabling accounts (SHIP uses ppolicy's permanent lock, `pwdAccountLockedTime: 000001010000Z`),
-  "must change at next sign-in" (`pwdReset`) and self-registration (new accounts start locked).
+  "must change at next sign-in" (`pwdReset`), password expiry and self-registration (new accounts start locked). SHIP
+  sends the password policy control with every user's bind: a bind that only worked on a grace login after the
+  password expired (`pwdGraceAuthNLimit`, `pwdGraceExpiry`), or that must change the password first, goes to the change
+  page instead of signing in, as does a password older than its policy's `pwdMaxAge` (from `pwdChangedTime`). Checking
+  the password and then changing it each bind once, so allow at least two grace logins.
 - **memberOf** for people search's "hide members of these groups".
 
 | For | Rights (slapd ACLs) |
 |---|---|
-| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID` |
+| Everything | `read` on the user, group and OU entries under the base DN, including `entryUUID`, and on the ppolicy entries and users' `pwdChangedTime`, `pwdReset` and `pwdPolicySubentry` |
 | Forgotten passwords and admin resets | `write` on `userPassword` (the Password Modify operation) for the accounts concerned |
 | Admin unlock, enable, disable, must change | `manage` on `pwdAccountLockedTime` and `pwdReset` |
 | Profile editing, security questions | `write` on those attributes |
