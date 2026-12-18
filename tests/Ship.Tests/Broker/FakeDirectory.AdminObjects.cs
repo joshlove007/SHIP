@@ -110,6 +110,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return id;
     }
 
+    /// <summary>The most values admin reads return for an attribute, below what was asked (as when Active Directory stops early).</summary>
+    public Dictionary<string, int> ValueLimits { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
     {
         RequestedAttributes.AddRange(attributes);
@@ -281,7 +284,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 "2.5.5.10" => Convert.FromHexString(value),
                 _ => Encoding.UTF8.GetBytes(value),
             }).ToList();
-            entry[name] = new AdminEntryValues([.. raw.Take(maxValues)], raw.Count > maxValues);
+            var limit = ValueLimits.TryGetValue(name, out var cut) ? Math.Min(cut, maxValues) : maxValues;
+            entry[name] = new AdminEntryValues([.. raw.Take(limit)], raw.Count > limit);
         }
 
         return new AdminEntry(Extended(item.DistinguishedName), entry);

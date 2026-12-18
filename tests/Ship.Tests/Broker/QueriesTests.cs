@@ -550,6 +550,22 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_removal_still_removes_a_member_whose_groups_are_more_than_SHIP_reads()
+    {
+        // Ann is in Staff, but her memberOf stops before it.
+        _directory.ValueLimits["memberOf"] = 0;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Ann], group: FakeDirectory.StaffGroupId);
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.Equal(AdminBulkItemState.Change, Item(plan, Ann).State);
+        Assert.Contains("more groups than SHIP reads", Item(plan, Ann).Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
+        Assert.DoesNotContain(Values(FakeDirectory.StaffGroupId, "member"), member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";

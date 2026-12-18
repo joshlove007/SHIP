@@ -401,6 +401,16 @@ internal sealed partial class BulkActions(
 
         var isMember = entry.Texts("memberOf").Select(AdminObjectText.ParseLink)
             .Any(link => link.Id == group.Id || string.Equals(link.DistinguishedName, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
+
+        // In more groups than SHIP reads: not finding this one doesn't mean it isn't a member, so it's left to the change,
+        // which ignores members already there or gone.
+        if (!isMember && entry.IsTruncated("memberOf"))
+        {
+            return result(AdminBulkItemState.Change, add
+                ? $"Will be added to {group.Details.Summary.Name}, unless it's already a member (it's in more groups than SHIP reads)."
+                : $"Will be removed from {group.Details.Summary.Name}, if it's a direct member (it's in more groups than SHIP reads).", null);
+        }
+
         return (add, isMember) switch
         {
             (true, true) => result(AdminBulkItemState.NoChange, "It's already a member.", null),
