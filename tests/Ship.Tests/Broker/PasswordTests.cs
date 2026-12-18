@@ -224,6 +224,16 @@ public class PasswordTests
         Assert.True((await SignInAsync("josh.lovelace", FakeDirectory.Password)).Success);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("no.such.operation")]
+    public async Task Requests_for_a_missing_or_unknown_operation_get_a_clear_answer(string? operation)
+    {
+        var response = await SendAsync(operation!, null);
+
+        Assert.Equal(BrokerErrorCodes.UnknownOperation, response.ErrorCode);
+    }
+
     [Fact]
     public async Task The_password_policy_is_available_without_signing_in()
     {

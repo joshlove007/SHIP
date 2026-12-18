@@ -4,7 +4,10 @@ using Ship.Channel;
 namespace Ship.Broker;
 
 /// <summary>Keeps the outbound connection to the SHIP portal open, reconnecting with backoff, and serves its requests.</summary>
-internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<BrokerService> logger) : BackgroundService
+/// <summary>What happened to the settings folder and policy before the host started, for the service to report.</summary>
+internal sealed record BrokerStartup(bool DiscardedUntrustedSettings, string? PolicyError);
+
+internal sealed partial class BrokerService(BrokerChannelClient client, BrokerStartup startup, ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
@@ -12,10 +15,14 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Lock the settings folder down before trusting anything in it (the service runs as LocalSystem).
-        if (BrokerDataDirectory.Ensure())
+        if (startup.DiscardedUntrustedSettings)
         {
             LogDiscardedUntrustedSettings(logger, BrokerDataDirectory.Path);
+        }
+
+        if (startup.PolicyError is { } policyError)
+        {
+            LogPolicyUnreadable(logger, Path.Combine(BrokerDataDirectory.Path, "policy.json"), policyError);
         }
 
         var backoff = TimeSpan.FromSeconds(1);
@@ -80,6 +87,9 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
 
     [LoggerMessage(EventId = 3001, Level = LogLevel.Error, Message = "{Directory} could be changed by users other than SYSTEM and Administrators, so its contents were discarded. Pair the broker again from the SHIP setup page.")]
     private static partial void LogDiscardedUntrustedSettings(ILogger logger, string directory);
+
+    [LoggerMessage(EventId = 3006, Level = LogLevel.Error, Message = "{PolicyPath} isn't valid JSON, so the broker is using the default policy until it's fixed and the service restarted: {Reason}")]
+    private static partial void LogPolicyUnreadable(ILogger logger, string policyPath, string reason);
 
     [LoggerMessage(EventId = 3002, Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]
     private static partial void LogNotEnrolled(ILogger logger, string settingsPath);

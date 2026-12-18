@@ -97,7 +97,13 @@ internal static class MailCommand
         return 0;
     }
 
-    private static MailPolicy LoadPolicy() => BrokerPolicy.Read<MailPolicy>(PolicyFile.Load(), MailPolicy.SectionName);
+    private static MailPolicy LoadPolicy()
+    {
+        var (policy, error) = PolicyFile.Load();
+        return error is null
+            ? BrokerPolicy.Read<MailPolicy>(policy, MailPolicy.SectionName)
+            : throw new InvalidOperationException($"{PolicyFile.DefaultPath} isn't valid JSON: {error}");
+    }
 
     private static async Task<bool> IsElevatedAsync()
     {
