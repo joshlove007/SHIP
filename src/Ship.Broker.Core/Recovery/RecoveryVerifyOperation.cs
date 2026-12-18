@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
@@ -9,7 +11,14 @@ namespace Ship.Broker.Core.Recovery;
 /// <see cref="RecoveryOperations.Verify"/>: checks the code and hands out a reset token bound to the portal session and
 /// the account. Every failure gets the same answer after the same time.
 /// </summary>
-public sealed class RecoveryVerifyOperation(RecoveryCoordinator recovery, OneTimeCodeService codes, ResetTokenService tokens) : IBrokerOperation
+public sealed partial class RecoveryVerifyOperation(
+    RecoveryCoordinator recovery,
+    IRecoveryDirectory directory,
+    IOptions<RecoveryPolicy> policy,
+    RecoveryThrottle throttle,
+    OneTimeCodeService codes,
+    ResetTokenService tokens,
+    ILogger<RecoveryVerifyOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
 
@@ -20,7 +29,7 @@ public sealed class RecoveryVerifyOperation(RecoveryCoordinator recovery, OneTim
         if (!BrokerRequests.TryRead<RecoveryVerifyRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
             input.Code is null ||
-            !RecoveryCoordinator.IsValidPortalSession(input.PortalSessionId))
+            !BrokerRequests.IsValidPortalSession(input.PortalSessionId))
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -31,14 +40,14 @@ public sealed class RecoveryVerifyOperation(RecoveryCoordinator recovery, OneTim
         }
 
         var started = recovery.Now();
-        var candidate = await recovery.Directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, recovery.Policy);
+        var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
+        var reason = RecoveryEligibility.Refusal(candidate, policy.Value);
         if (reason is not null && candidate is not null)
         {
             codes.Revoke(RecoveryCoordinator.CodePurpose, candidate.Account.Sid);
         }
 
-        if (reason is null && !recovery.Throttle.TryReserveAttempt(candidate!.Account.Sid))
+        if (reason is null && !throttle.TryReserveAttempt(candidate!.Account.Sid))
         {
             reason = "throttled after repeated attempts";
         }
@@ -50,14 +59,20 @@ public sealed class RecoveryVerifyOperation(RecoveryCoordinator recovery, OneTim
 
         if (reason is not null)
         {
-            RecoveryCoordinator.LogCodeRefused(recovery.Logger, candidate?.Account.SamAccountName ?? login, reason);
+            LogCodeRefused(logger, candidate?.Account.SamAccountName ?? login, reason);
             await recovery.HoldUntilFloorAsync(started, cancellationToken);
             return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidCode, InvalidCodeMessage);
         }
 
         var account = candidate!.Account;
         var (token, expiresAt) = tokens.Issue(account, input.PortalSessionId);
-        RecoveryCoordinator.LogCodeVerified(recovery.Logger, account.SamAccountName);
+        LogCodeVerified(logger, account.SamAccountName);
         return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
     }
+
+    [LoggerMessage(EventId = 6004, Level = LogLevel.Information, Message = "Recovery code verified for {Account}.")]
+    private static partial void LogCodeVerified(ILogger logger, string account);
+
+    [LoggerMessage(EventId = 6005, Level = LogLevel.Warning, Message = "Recovery code refused for '{Login}': {Reason}.")]
+    private static partial void LogCodeRefused(ILogger logger, string login, string reason);
 }

@@ -10,9 +10,9 @@ namespace Ship.Broker.Core.Admin;
 /// (nested groups count). Nothing the portal says about the user's role is trusted.
 /// </summary>
 public sealed partial class AdminGate(
-    SessionResolver sessions, IAdminDirectory directory, IOptions<AdminPolicy> options, TimeProvider timeProvider, ILogger<AdminGate> logger)
+    SessionResolver sessions, IAdminDirectory directory, IOptions<AdminPolicy> policy, TimeProvider timeProvider, ILogger<AdminGate> logger)
 {
-    public AdminPolicy Policy => options.Value;
+    public AdminPolicy Policy => policy.Value;
 
     public async Task<(AdminAccess Access, ResolvedSession? Session)> CheckAsync(SessionRequest? session, CancellationToken cancellationToken)
     {

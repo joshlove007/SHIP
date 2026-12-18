@@ -17,7 +17,7 @@ public sealed partial class PasswordSignInOperation(
         if (!BrokerRequests.TryRead<PasswordSignInRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
             !BrokerRequests.IsValidPassword(input.Password) ||
-            input.PortalSessionId is not { Length: >= 16 and <= 128 })
+            !BrokerRequests.IsValidPortalSession(input.PortalSessionId))
         {
             return BrokerRequests.InvalidRequest(request);
         }

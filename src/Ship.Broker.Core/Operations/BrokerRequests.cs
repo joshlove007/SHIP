@@ -39,4 +39,7 @@ public static class BrokerRequests
     }
 
     public static bool IsValidPassword(string? password) => !string.IsNullOrEmpty(password) && password.Length <= MaxPasswordLength;
+
+    /// <summary>The portal's id for a browser session, which tickets and reset tokens are bound to.</summary>
+    public static bool IsValidPortalSession(string? portalSessionId) => portalSessionId is { Length: >= 16 and <= 128 };
 }

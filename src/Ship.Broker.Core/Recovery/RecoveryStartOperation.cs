@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
@@ -9,15 +11,24 @@ namespace Ship.Broker.Core.Recovery;
 /// <see cref="RecoveryOperations.Start"/>: emails a code to the account's recovery address if, and only if, the account
 /// may use recovery. The answer and its timing are the same for every username.
 /// </summary>
-public sealed class RecoveryStartOperation(RecoveryCoordinator recovery, OneTimeCodeService codes) : IBrokerOperation
+public sealed partial class RecoveryStartOperation(
+    RecoveryCoordinator recovery,
+    IRecoveryDirectory directory,
+    IOptions<RecoveryPolicy> policy,
+    RecoveryThrottle throttle,
+    OneTimeCodeService codes,
+    ILogger<RecoveryStartOperation> logger) : IBrokerOperation
 {
+    public const string StartMessage =
+        "If that account exists and has a recovery email on file, we've sent a code to it. It can take a minute to arrive; check your spam folder too.";
+
     public string Name => RecoveryOperations.Start;
 
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
         if (!BrokerRequests.TryRead<RecoveryStartRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
-            !RecoveryCoordinator.IsValidPortalSession(input.PortalSessionId))
+            !BrokerRequests.IsValidPortalSession(input.PortalSessionId))
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -28,10 +39,10 @@ public sealed class RecoveryStartOperation(RecoveryCoordinator recovery, OneTime
         }
 
         var started = recovery.Now();
-        var candidate = await recovery.Directory.FindRecoveryAccountAsync(login, cancellationToken);
-        var reason = RecoveryEligibility.Refusal(candidate, recovery.Policy);
+        var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
+        var reason = RecoveryEligibility.Refusal(candidate, policy.Value);
         IssuedCode? code = null;
-        if (reason is null && !recovery.Throttle.TryReserveAttempt(candidate!.Account.Sid))
+        if (reason is null && !throttle.TryReserveAttempt(candidate!.Account.Sid))
         {
             reason = "throttled after repeated attempts";
         }
@@ -43,14 +54,17 @@ public sealed class RecoveryStartOperation(RecoveryCoordinator recovery, OneTime
 
         if (code is null)
         {
-            RecoveryCoordinator.LogCodeNotSent(recovery.Logger, candidate?.Account.SamAccountName ?? login, reason!);
+            LogCodeNotSent(logger, candidate?.Account.SamAccountName ?? login, reason!);
         }
         else
         {
-            _ = recovery.SendInBackground(RecoveryCoordinator.CodeMail(candidate!, code), candidate!.Account.SamAccountName, isCode: true);
+            _ = recovery.SendInBackground(RecoveryMail.Code(candidate!, code), candidate!.Account.SamAccountName, isCode: true);
         }
 
         await recovery.HoldUntilFloorAsync(started, cancellationToken);
-        return BrokerResponse.Ok(request.Id, new RecoveryStartResult(RecoveryCoordinator.StartMessage, OneTimeCodeService.CodeLength, OneTimeCodeService.Lifetime));
+        return BrokerResponse.Ok(request.Id, new RecoveryStartResult(StartMessage, OneTimeCodeService.CodeLength, OneTimeCodeService.Lifetime));
     }
+
+    [LoggerMessage(EventId = 6002, Level = LogLevel.Warning, Message = "No recovery code sent for '{Login}': {Reason}.")]
+    private static partial void LogCodeNotSent(ILogger logger, string login, string reason);
 }
