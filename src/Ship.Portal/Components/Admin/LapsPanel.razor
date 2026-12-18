@@ -1,0 +1,234 @@
+@inherits AdminPageBase
+@implements IDisposable
+@* A computer's LAPS password: when it expires, Show password (asked from the broker on click, audited there, dropped after
+   30 seconds) and Expire now. *@
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">@_error</MudAlert>
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
+}
+else if (Status is not { } status || Status.Computer != ComputerId)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading…</MudText>
+    </MudStack>
+}
+else
+{
+    var managed = status.WindowsLaps || status.LegacyLaps;
+    <MudPaper Class="pa-6" Outlined="true">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Local administrator password</MudText>
+        <MudText Class="mud-text-secondary mb-4">
+            LAPS sets a different password for this computer's local administrator account and keeps it in Active Directory.
+            Who can see it is decided by Active Directory, and every time it's shown is recorded.
+        </MudText>
+        @if (!managed)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">LAPS doesn't seem to manage this computer: no expiry is set, or you can't read it.</MudAlert>
+        }
+        <dl class="ship-details">
+            <dt>Managed by</dt>
+            <dd>@(status.WindowsLaps && status.LegacyLaps ? "Windows LAPS and legacy LAPS" : status.WindowsLaps ? "Windows LAPS" : status.LegacyLaps ? "Legacy LAPS" : "Not managed")</dd>
+            @if (status.WindowsLaps)
+            {
+                <dt>@(status.LegacyLaps ? "Windows LAPS expires" : "Expires")</dt>
+                <dd>@Expiry(status.WindowsLapsExpires)</dd>
+            }
+            @if (status.LegacyLaps)
+            {
+                <dt>@(status.WindowsLaps ? "Legacy LAPS expires" : "Expires")</dt>
+                <dd>@Expiry(status.LegacyLapsExpires)</dd>
+            }
+            @if (_shown.Value is { } shown)
+            {
+                <dt>Account</dt>
+                <dd>@(shown.Account ?? "The account LAPS manages")</dd>
+                <dt>Last changed</dt>
+                <dd>@ShipText.DateTime(shown.Updated, "Unknown")</dd>
+                <dt>Stored as</dt>
+                <dd>@(shown.Source switch { AdminLapsSource.WindowsLapsEncrypted => "Windows LAPS, encrypted", AdminLapsSource.WindowsLaps => "Windows LAPS", _ => "Legacy LAPS" })</dd>
+            }
+        </dl>
+        @if (status.Reveal == AdminRevealState.Allowed)
+        {
+            <SecretField Label="Password" Value="@_shown.Value?.Password" ShowText="Show password" Copied="Password copied." Busy="_revealing" Enabled="!_expiring"
+                         OnShow="RevealAsync" OnHide="Hide" />
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">@AdminObjectUi.RevealNote(status.Reveal, "LAPS passwords")</MudAlert>
+        }
+        @if (managed && status.CanExpire)
+        {
+            <div class="mt-6">
+                <MudButton Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.Update" Disabled="@(_expiring || _revealing)" OnClick="ExpireAsync">
+                    @(_expiring ? "Expiring…" : "Expire now")
+                </MudButton>
+                <MudText Typo="Typo.caption" Class="d-block mt-1 mud-text-secondary">
+                    The computer sets a new password the next time it checks in. The current one keeps working until then.
+                </MudText>
+            </div>
+        }
+    </MudPaper>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid ComputerId { get; set; }
+
+    /// <summary>Changes to protected computers need a recent sign-in.</summary>
+    [Parameter]
+    public bool IsProtected { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session. Never the password.
+    [PersistentState]
+    public AdminLapsStatus? Status { get; set; }
+
+    private ShownSecret<AdminLapsPassword> _shown = default!;
+    private string? _error;
+    private bool _revealing;
+    private bool _expiring;
+    private int _generation;
+    private Guid? _requested;
+
+    protected override void OnInitialized() => _shown = new ShownSecret<AdminLapsPassword>(Time, InvokeAsync);
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (_requested == ComputerId)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_requested is null && Status?.Computer == ComputerId)
+        {
+            _requested = ComputerId;
+            return Task.CompletedTask;
+        }
+
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var generation = ++_generation;
+        var id = ComputerId;
+        _requested = id;
+        _shown.Hide();
+        Status = null;
+        _error = null;
+        _revealing = _expiring = false;
+        var user = await GetUserAsync();
+        var result = await Admin.GetLapsAsync(user, id, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return;
+        }
+
+        if (result.Value is { } value && value.Computer == id)
+        {
+            Status = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task RevealAsync()
+    {
+        var generation = _generation;
+        if (Status is not { } status || _revealing || _expiring || !await EnsureRecentSignInAsync(status.RecentSignInUntil) || generation != _generation)
+        {
+            return;
+        }
+
+        var id = status.Computer;
+        _revealing = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.RevealLapsAsync(user, id, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value && value.Computer == id)
+            {
+                _shown.Show(value, StateHasChanged);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _revealing = false;
+            }
+        }
+    }
+
+    private void Hide() => _shown.Hide();
+
+    private async Task ExpireAsync()
+    {
+        var generation = _generation;
+        if (Status is not { } status || _revealing || _expiring || !await EnsureRecentSignInAsync(IsProtected) || generation != _generation ||
+            await Dialogs.ShowMessageBoxAsync(
+                "Expire the LAPS password?",
+                "The computer sets a new local administrator password the next time it checks in, usually within an hour. The current password keeps working until then.",
+                yesText: "Expire now", cancelText: "Cancel") != true || generation != _generation)
+        {
+            return;
+        }
+
+        var id = status.Computer;
+        _expiring = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.ExpireLapsAsync(user, id, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value && value.Computer == id)
+            {
+                _shown.Hide();
+                Status = value;
+                Snackbar.Add("The password has expired. The computer sets a new one the next time it checks in.", Severity.Success);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _expiring = false;
+            }
+        }
+    }
+
+    private string Expiry(DateTimeOffset? expires) => expires switch
+    {
+        null => "Now, waiting for the computer to set a new one",
+        { } time when time <= Time.GetUtcNow() => $"Expired {ShipText.Relative(time, Time.GetUtcNow())}, waiting for the computer to set a new one",
+        { } time => $"{ShipText.Relative(time, Time.GetUtcNow())} ({ShipText.DateTime(time)})",
+    };
+
+    public void Dispose()
+    {
+        _generation++;
+        _shown.Dispose();
+    }
+}

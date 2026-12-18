@@ -393,6 +393,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new ClassDefinition("domain", "top", [], [], ["dc"]),
             new ClassDefinition("domainDNS", "domain", [], ["maxPwdAge", "minPwdLength"], []),
             new ClassDefinition("contact", "organizationalPerson", ["mailRecipient"], [], []),
+            new ClassDefinition("msFVE-RecoveryInformation", "top", [], ["msFVE-VolumeGuid"], ["msFVE-RecoveryPassword", "msFVE-RecoveryGuid"]),
         ],
         [
             Text("cn", 64), Text("name", 255, systemOnly: true), Text("description", 1024, single: false), Text("displayName", 256), Text("sn", 64),
@@ -440,6 +441,12 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             new AttributeDefinition("unicodePwd", "2.5.5.10", 4, true),
             new AttributeDefinition("userPassword", "2.5.5.10", 4, false),
             new AttributeDefinition("thumbnailPhoto", "2.5.5.10", 4, true),
+            new AttributeDefinition("msLAPS-EncryptedPassword", "2.5.5.10", 4, true),
+            new AttributeDefinition("msLAPS-PasswordExpirationTime", "2.5.5.16", 65, true),
+            new AttributeDefinition("ms-Mcs-AdmPwdExpirationTime", "2.5.5.16", 65, true),
+            new AttributeDefinition("msFVE-RecoveryGuid", "2.5.5.10", 4, true),
+            new AttributeDefinition("msFVE-VolumeGuid", "2.5.5.10", 4, true),
+            new AttributeDefinition("msFVE-RecoveryPassword", "2.5.5.12", 64, true),
         ]);
 
     private static AttributeDefinition Text(string name, long rangeUpper, bool single = true, bool systemOnly = false, bool constructed = false) =>

@@ -16,7 +16,8 @@ namespace Ship.Tests.Hosting;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
 /// chart around josh.lovelace. The directory admin console has a small domain tree with groups, computers, OUs and an
-/// attribute schema, and a "Big Group" with 2,500 members.
+/// attribute schema, and a "Big Group" with 2,500 members. The computer WS-ANN has a LAPS password and BitLocker recovery
+/// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D).
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
@@ -84,6 +85,15 @@ public class DevHarness
             factory: factory);
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
+        // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.
+        var now = DateTimeOffset.UtcNow;
+        portal.Directory.SetEncryptedLaps(FakeDirectory.WorkstationId, "Administrator", "Kq7#vB2m-Lp9@xR4", now.AddDays(-3), now.AddDays(27));
+        portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("1a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d"), now.AddDays(-200),
+            "123456-234567-345678-456789-567890-678901-789012-890123");
+        portal.Directory.AddBitLockerKey(FakeDirectory.WorkstationId, Guid.Parse("9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f"), now.AddDays(-12),
+            "654321-765432-876543-987654-098765-109876-210987-321098");
+        portal.Directory.AddBitLockerKey(FakeDirectory.DomainControllerId, Guid.Parse("0badc0de-0000-4000-8000-000000000001"), now.AddDays(-400),
+            "111111-222222-333333-444444-555555-666666-777777-888888");
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));

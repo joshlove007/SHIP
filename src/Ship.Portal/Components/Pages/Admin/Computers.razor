@@ -4,7 +4,8 @@
 
 <div class="ship-admin-title">
     <MudText Typo="Typo.h4" HtmlTag="h1">Computers</MudText>
-    <MudText Class="mud-text-secondary">Find a computer by name or DNS name, then open it to see its details, groups and attributes.</MudText>
+    <MudText Class="mud-text-secondary">Find a computer by name or DNS name, then open it to see its details, groups, LAPS password, BitLocker keys and attributes.</MudText>
+    <MudButton Href="/admin/computers/bitlocker" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Key" Class="mt-1 ml-n2">Find a BitLocker recovery key by ID</MudButton>
 </div>
 
 <ObjectSearch Filter="AdminObjectFilter.Computer" Placeholder="Search computers" EmptyIcon="@Icons.Material.Outlined.Computer" Noun="computers">

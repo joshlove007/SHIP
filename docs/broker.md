@@ -343,7 +343,10 @@ Here is a complete example with every section. Copy the parts you need:
     "AllowProtectedAccounts": true,
     "AllowAttributeEditing": true,
     "ReadOnlyAttributes": [],
-    "HiddenAttributes": []
+    "HiddenAttributes": [],
+    "AllowLapsReveal": true,
+    "AllowBitLockerReveal": true,
+    "RevealMaxSignInAge": "00:15:00"
   },
   "People": {
     "Enabled": true,
@@ -755,7 +758,10 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden |
+| `AllowLapsReveal` | `true` | Lets admins show a computer's LAPS password on its LAPS tab. Active Directory's permissions on the LAPS attributes still decide who can read it, and every time it's shown is recorded (event 7300). Set to `false` to remove the Show button everywhere |
+| `AllowBitLockerReveal` | `true` | Lets admins show BitLocker recovery passwords on a computer's BitLocker tab and in Find a BitLocker recovery key, the same way (event 7301). Key IDs and dates are listed either way |
+| `RevealMaxSignInAge` | `00:15:00` | Showing a LAPS password or a BitLocker recovery password needs a sign-in at most this old (1 minute to 8 hours), whatever the session's age for other actions. Older sessions are sent through sign-in first |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every
@@ -773,6 +779,26 @@ Besides users, the console has:
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
   permissions; shown as unknown when the admin can't read them).
+- **LAPS** (a computer's LAPS tab): when its Windows LAPS (`msLAPS-PasswordExpirationTime`) or legacy LAPS
+  (`ms-Mcs-AdmPwdExpirationTime`) password expires, **Show password**, and **Expire now**. The password is only read when
+  the admin clicks Show, as the admin, so the LAPS permissions in Active Directory (`Set-LapsADReadPasswordPermission`, or
+  legacy LAPS's extended rights) decide. An encrypted Windows LAPS password (`msLAPS-EncryptedPassword`) is decrypted on
+  the DC as the admin (DPAPI-NG, `NCryptUnprotectSecret` under S4U), so Windows only decrypts it for an authorized
+  decryptor in the LAPS policy; otherwise SHIP shows the clear-text `msLAPS-Password`, otherwise legacy `ms-Mcs-AdmPwd`.
+  When Windows won't decrypt it, the page says so and names `Get-LapsADPassword -Identity <computer> -AsPlainText`. The
+  portal shows it masked until asked, with a copy button, drops it after 30 seconds and never stores it; each reveal is
+  event 7300 (who, which computer, which kind of LAPS). Expire now sets the expiry to the current time, like
+  `Set-LapsADPasswordExpirationTime`, as the admin (`Set-LapsADResetPasswordPermission` decides), by removing the exact
+  value read and adding the new one in one modify, so the computer sets a new password the next time it checks in
+  (event 7302).
+- **BitLocker** (a computer's BitLocker tab): the recovery keys stored under it (`msFVE-RecoveryInformation` objects, with
+  the key ID and when it was backed up) and **Show recovery key** for each, read as the admin the same way (event 7301
+  names the key ID). **Find a BitLocker recovery key** (Computers) finds keys anywhere in the domain by the first 8
+  characters of the key ID, like ADUC's BitLocker Recovery Password Viewer, and lists them with their computer. A key is
+  only shown for the computer it's stored under.
+- Both need a sign-in at most `RevealMaxSignInAge` old to show anything, follow `AllowProtectedAccounts` for protected
+  computers, and never show or change anything for domain controllers (their DSRM password included). In direct LDAP mode
+  they aren't offered, like the rest of the computer pages.
 - **All attributes** for any object: every attribute its classes allow (from the schema, with superclasses and auxiliary
   classes, plus `allowedAttributes`), set or not, decoded by syntax (SIDs, GUIDs, FILETIME and generalized times as dates,
   intervals, `userAccountControl`, `groupType`, `msDS-SupportedEncryptionTypes` and `sAMAccountType` as named flags, DN
@@ -784,7 +810,8 @@ Besides users, the console has:
 What the console never does, whatever AD would allow:
 
 - **Read secrets.** `unicodePwd`, `userPassword`, `supplementalCredentials`, password history, trust and gMSA passwords,
-  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`), BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`), TPM owner
+  LAPS passwords (`ms-Mcs-AdmPwd`, `msLAPS-*`) and BitLocker keys (`msFVE-RecoveryPassword`, `msFVE-KeyPackage`) outside the
+  LAPS and BitLocker tabs' audited Show buttons (the All attributes tab never reads them), TPM owner
   information, Unix password hashes (`unixUserPassword`, `msSFU30Password`), private keys and roaming credentials
   (`userPKCS12`, `msPKI-CredentialRoamingTokens`, `msPKIDPAPIMasterKeys`, `msPKIAccountCredentials`), the security answers
   attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and
@@ -1152,6 +1179,14 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
 | 7104 | Warning | A request for groups, computers, OUs, the tree or the attribute editor was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| **7300s** | | **LAPS and BitLocker** |
+| 7300 | Information | An admin was shown a computer's LAPS password: the admin, the computer and which kind (Windows LAPS, encrypted or not, or legacy LAPS). Never the password |
+| 7301 | Information | An admin was shown a BitLocker recovery password: the admin, the computer and the key ID. Never the recovery password |
+| 7302 | Information | An admin expired a computer's LAPS password (Windows LAPS, legacy LAPS or both) |
+| 7303 | Warning | Showing a LAPS password or BitLocker key, or expiring the LAPS password, was refused, with the reason (turned off in the policy, old sign-in, a domain controller or other critical object, a protected computer, not a computer, nothing stored or not readable, encrypted and not decrypted, a key not under that computer, not managed by LAPS, or Active Directory said no) |
+| 7304 | Warning | Windows didn't decrypt an encrypted LAPS password for the admin, with its error code (not an authorized decryptor, or the domain's key couldn't be reached) |
+| 7305 | Error | A stored LAPS password or BitLocker recovery password isn't in the format Windows writes, so it wasn't shown |
+| 7306 | Information | An admin searched BitLocker recovery keys by key ID, with the ID typed and how many were found |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

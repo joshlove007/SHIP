@@ -59,7 +59,8 @@ ADUC replacement:
 - [ ] A4 Object creation templates and wizards for users, groups, OUs, contacts, computers (M)
 - [ ] A17 Account tab parity: expiry, logon hours, workstations, cannot-change-password ACE, smart card, sensitive (M)
 - [ ] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
-- [ ] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M)
+- [~] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M): LAPS and BitLocker tabs on
+      computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
 - [ ] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
 - [ ] A34 Bulk actions with dry-run preview (M)
 - [ ] A36 AD Recycle Bin browse and restore (M)
@@ -141,6 +142,11 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       recovery email with a code; pwmOtpSecret listed but never shown in All attributes; direct LDAP authenticator set-up,
       sign-in and an admin reset inside and outside AdminOus, security answers with BrokerFiles in /config/keys; Install it
       for me against a real DC, then direct LDAP refused; a half set up Authenticator section with and without SignIn Off
+- [ ] LAPS and BitLocker: Windows LAPS in clear text and encrypted (NCryptUnprotectSecret under S4U as an authorized
+      decryptor, then as an admin who isn't one: error 7304 and the Get-LapsADPassword hint), legacy LAPS, an admin without
+      read permission (nothing stored), Expire now with and without Set-LapsADResetPasswordPermission and the client rotating
+      afterwards, BitLocker keys under a computer as a delegated admin, Find by key ID across the domain (speed of the
+      name=*{XXXXXXXX* search on a big domain), a DC refused, events 7300 to 7306
 - [ ] Direct LDAP against a real AD DC, Samba AD and OpenLDAP (with ppolicy and memberOf): LDAPS and StartTLS with a private CA,
       sign-in data codes, change/reset with 0000052D, Password Modify, ppolicy locks, tokenGroups without the Windows
       Authorization Access Group, paging and referrals from the domain root

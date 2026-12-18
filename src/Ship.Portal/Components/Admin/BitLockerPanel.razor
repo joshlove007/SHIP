@@ -1,0 +1,95 @@
+@inherits AdminPageBase
+@implements IDisposable
+@* The BitLocker recovery keys stored under a computer. *@
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">@_error</MudAlert>
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
+}
+else if (Keys is not { } keys || KeysFor != ComputerId)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading…</MudText>
+    </MudStack>
+}
+else
+{
+    <MudPaper Class="pa-6" Outlined="true">
+        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Start" Wrap="Wrap.Wrap" Class="mb-1">
+            <MudText Typo="Typo.h6" HtmlTag="h2">BitLocker recovery keys</MudText>
+            <MudButton Href="/admin/computers/bitlocker" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Search">Find a key by ID</MudButton>
+        </MudStack>
+        <MudText Class="mud-text-secondary mb-4">
+            The recovery passwords BitLocker backed up for this computer's drives. Match the key ID with the one on the recovery
+            screen. Who can see them is decided by Active Directory, and every time one is shown is recorded.
+        </MudText>
+        <BitLockerKeyList Keys="keys.Keys" RecentSignInUntil="keys.RecentSignInUntil"
+                          EmptyText="No recovery keys are stored for this computer, or you can't see them." />
+        @if (keys.Truncated)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">This computer has more recovery keys than SHIP lists. Find older ones by their key ID.</MudText>
+        }
+    </MudPaper>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid ComputerId { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session. Never the recovery passwords.
+    [PersistentState]
+    public AdminBitLockerKeyList? Keys { get; set; }
+
+    [PersistentState]
+    public Guid? KeysFor { get; set; }
+
+    private string? _error;
+    private int _generation;
+    private Guid? _requested;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (_requested == ComputerId)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_requested is null && Keys is not null && KeysFor == ComputerId)
+        {
+            _requested = ComputerId;
+            return Task.CompletedTask;
+        }
+
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var generation = ++_generation;
+        var id = ComputerId;
+        _requested = id;
+        Keys = null;
+        KeysFor = null;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetBitLockerKeysAsync(user, id, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return;
+        }
+
+        if (result.Value is { } value)
+        {
+            Keys = value;
+            KeysFor = id;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    public void Dispose() => _generation++;
+}
