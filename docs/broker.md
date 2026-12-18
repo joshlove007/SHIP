@@ -508,7 +508,7 @@ The console is off until you name the AD group whose members may use it.
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below) |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below). The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`) can't be hidden |
 
 Being in the group only opens the console (and Settings). Every search, read and change runs as the signed-in admin, so each admin can do
 exactly what Active Directory lets them do in ADUC. SHIP never changes `krbtgt`. Events in the 7000 range record every

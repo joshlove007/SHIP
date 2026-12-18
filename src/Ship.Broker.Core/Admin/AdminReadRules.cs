@@ -16,7 +16,8 @@ public sealed class AdminReadRules(IOptionsMonitor<AdminPolicy> policy, IOptions
         get
         {
             var set = new HashSet<string>(AdminAttributeRules.NeverRead, StringComparer.OrdinalIgnoreCase);
-            set.UnionWith(policy.CurrentValue.Hidden);
+            // The policy can't hide what decisions rest on (it refuses to), and this never drops them either.
+            set.UnionWith(policy.CurrentValue.Hidden.Where(name => !AdminPolicy.DecisionAttributes.Contains(name)));
             if (!string.IsNullOrWhiteSpace(questions.CurrentValue.Attribute))
             {
                 set.Add(questions.CurrentValue.Attribute.Trim());

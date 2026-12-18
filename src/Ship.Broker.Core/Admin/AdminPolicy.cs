@@ -20,7 +20,7 @@ namespace Ship.Broker.Core.Admin;
 /// </code>
 /// </example>
 [SettingsSection("Directory admin", Description = "Who may use the directory admin console and these settings, and how careful SHIP is with sensitive changes.", Order = 10)]
-public sealed class AdminPolicy
+public sealed class AdminPolicy : IValidatableObject
 {
     public const string SectionName = "Admin";
 
@@ -71,11 +71,29 @@ public sealed class AdminPolicy
     [MaxLength(200)]
     public IReadOnlyList<string> HiddenAttributes { get; set; } = [];
 
+    /// <summary>
+    /// What the broker reads to decide what's allowed (protected, critical, which object it is). Hiding one would make
+    /// protected and critical objects look ordinary, so they can't be hidden.
+    /// </summary>
+    public static IReadOnlySet<string> DecisionAttributes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "objectGUID", "objectClass", "objectSid", "sAMAccountName", "userAccountControl", "adminCount", "isCriticalSystemObject",
+        "allowedAttributes", "allowedAttributesEffective",
+    };
+
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
 
     public IReadOnlySet<string> ReadOnly => ToSet(ReadOnlyAttributes);
 
     public IReadOnlySet<string> Hidden => ToSet(HiddenAttributes);
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (HiddenAttributes.FirstOrDefault(name => DecisionAttributes.Contains(name?.Trim() ?? string.Empty)) is { } needed)
+        {
+            yield return new ValidationResult($"{needed.Trim()} can't be hidden: SHIP reads it to decide what's allowed.", [nameof(HiddenAttributes)]);
+        }
+    }
 
     private static HashSet<string> ToSet(IEnumerable<string> names) =>
         new(names.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()), StringComparer.OrdinalIgnoreCase);

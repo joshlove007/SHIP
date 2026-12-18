@@ -363,6 +363,20 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task Attributes_the_safety_checks_rest_on_cannot_be_hidden()
+    {
+        _policy["Admin:HiddenAttributes:0"] = "adminCount";
+        var session = await SignInAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        // Settings refuses to hide it, and even a policy that does is ignored for it: Dana still counts as protected.
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired,
+            (await EditAsync(session, FakeDirectory.ProtectedDana.Summary.Id, new AdminAttributeEdit("title", [], ["Boss"]))).ErrorCode);
+        Assert.Contains(new AdminPolicy { HiddenAttributes = ["mail", " AdminCount "] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
+            result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
+    }
+
+    [Fact]
     public async Task The_schema_is_read_once_an_hour()
     {
         var session = await SignInAsync();
