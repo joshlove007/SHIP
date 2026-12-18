@@ -78,6 +78,48 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_removal_the_member_list_cant_show_is_still_put_back_when_it_takes_the_admin_out()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        // The admin group's member list stops before Staff.
+        _directory.ValueLimits["member"] = 0;
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.Ann.Summary.Id)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, AdminErrorCodes.SelfAction), (outcome.Done, outcome.ErrorCode));
+        Assert.Equal(AdminConsoleAccess.PutBackMessage, outcome.ErrorMessage);
+        Assert.Contains(staffDn, _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"]);
+        Assert.DoesNotContain(_directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"],
+            member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_member_someone_else_removed_meanwhile_is_not_put_back()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Add(staffDn);
+        admins.Add(FakeDirectory.Ann.DistinguishedName);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => admins.Remove(FakeDirectory.Ann.DistinguishedName);
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], [Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.Ann.Summary.Id)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.False(outcome.Done);
+        Assert.NotEqual(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains(staffDn, admins);
+        Assert.DoesNotContain(FakeDirectory.Ann.DistinguishedName, admins);
+    }
+
+    [Fact]
     public async Task Nothing_is_read_or_changed_for_someone_outside_the_admin_group()
     {
         _directory.GroupMembers[FakeDirectory.AdminGroup].Clear();

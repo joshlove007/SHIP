@@ -193,13 +193,19 @@ internal sealed partial class BulkActions(
                     continue;
                 }
 
-                // Once removed, the check and any putting back finish even if the portal goes away; only a membership that was
-                // seen is put back, so nothing that wasn't there is added.
+                // The removal is strict: a membership SHIP couldn't see that turns out not to be there is no change.
+                if (target.Request.Action == AdminBulkAction.RemoveFromGroup && !evaluation.MemberConfirmed &&
+                    outcome is AdminChangeOutcome.Conflict or AdminChangeOutcome.ValueRejected)
+                {
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.NoChange, "It wasn't a direct member.");
+                }
+
+                // Once removed, the check and any putting back finish even if the portal goes away. The strict removal succeeded,
+                // so it was a member and this removed it: putting it back adds nothing that wasn't there.
                 if (outcome == AdminChangeOutcome.Done && target.Request.Action == AdminBulkAction.RemoveFromGroup &&
-                    await consoleAccess.AfterRemovalAsync(admin, () => evaluation.MemberConfirmed
-                            ? objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
-                                [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, CancellationToken.None)
-                            : Task.FromResult(AdminChangeOutcome.Failed),
+                    await consoleAccess.AfterRemovalAsync(admin,
+                        () => objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
+                            [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, CancellationToken.None),
                         CancellationToken.None) is not AdminConsoleAccess.Kept.Yes and var kept)
                 {
                     var why = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
@@ -244,8 +250,9 @@ internal sealed partial class BulkActions(
             case AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup:
                 byte[][] member = [Encoding.UTF8.GetBytes(entry!.DistinguishedName)];
                 var add = target.Request.Action == AdminBulkAction.AddToGroup;
+                // Removing is strict, so a member removed meanwhile is reported rather than put back later as if this removed it.
                 return objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
-                    [new AdminModification("member", add ? [] : member, add ? member : [])], permissive: true, cancellationToken);
+                    [new AdminModification("member", add ? [] : member, add ? member : [])], permissive: add, cancellationToken);
             case AdminBulkAction.Move:
                 return moves.MoveAsync(admin, evaluation.Moved!, target.Container!, cancellationToken);
             case AdminBulkAction.SetAttribute:

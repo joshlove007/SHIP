@@ -626,6 +626,28 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_removal_SHIP_couldnt_confirm_is_put_back_or_says_it_wasnt_a_member()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        // Neither Staff's nor Ann's memberOf shows the admin group.
+        _directory.ValueLimits["memberOf"] = 0;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [FakeDirectory.StaffGroupId, Ann], group: FakeDirectory.ShipAdminsGroupId);
+        var applied = (await ApplyAsync(session, plan, FakeDirectory.StaffGroupId, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        var staff = applied.Items.Single(item => item.Id == FakeDirectory.StaffGroupId);
+        var ann = applied.Items.Single(item => item.Id == Ann);
+        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.SelfAction), (staff.State, staff.ErrorCode));
+        Assert.Equal(AdminConsoleAccess.PutBackMessage, staff.Message);
+        Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
+        Assert.Equal(AdminBulkOutcomeState.NoChange, ann.State);
+        Assert.DoesNotContain(Values(FakeDirectory.ShipAdminsGroupId, "member"), member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";

@@ -5,8 +5,11 @@ namespace Ship.Broker.Core.Admin;
 
 /// <summary>
 /// <see cref="AdminObjectOperations.ChangeMembership"/>: adds every member to (or removes it from) every group, as the admin.
-/// Groups and members are read from the directory by objectGUID first, and only the DNs read there are written. Each group
-/// changes in one LDAP modify; adding a member who's already there, or removing one who isn't, is fine.
+/// Groups and members are read from the directory by objectGUID first, and only the DNs read there are written. Adding
+/// changes each group in one LDAP modify, and adding a member who's already there is fine. Removing takes the members the
+/// group's member list shows in one strict modify (one removed meanwhile stops it), and members the list can't show (it's
+/// hidden or longer than SHIP reads) one strict modify each, where one that isn't there is simply skipped; so exactly what
+/// was removed is known, and that is what's put back if the removal took the admin out of the admin group.
 /// </summary>
 public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminConsoleAccess access) : IBrokerOperation
 {
@@ -94,16 +97,14 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         var outcomes = new List<AdminMembershipOutcome>();
         foreach (var group in groups)
         {
-            var modification = new AdminModification("member", input.Add ? [] : dns, input.Add ? dns : []);
-            var outcome = await actions.ApplyAsync(admin, action, group,
-                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [modification], permissive: true, cancellationToken));
-            // Once removed, the check and any putting back finish even if the portal goes away; only members that were seen in
-            // the group are put back, so nothing that wasn't there is added.
-            var present = WereMembers(group, members);
-            if (outcome == AdminChangeOutcome.Done && !input.Add &&
-                await access.AfterRemovalAsync(admin, () => present.Count > 0
-                        ? objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], present)], permissive: true, CancellationToken.None)
-                        : Task.FromResult(AdminChangeOutcome.Failed),
+            var (outcome, removed) = input.Add
+                ? (await actions.ApplyAsync(admin, action, group,
+                    () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], dns)], permissive: true, cancellationToken)), [])
+                : await RemoveAsync(admin, action, group, members, cancellationToken);
+            // Once removed, the check and any putting back finish even if the portal goes away; only what this removed is put back.
+            if (removed.Count > 0 &&
+                await access.AfterRemovalAsync(admin,
+                    () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], removed)], permissive: true, CancellationToken.None),
                     CancellationToken.None) is not AdminConsoleAccess.Kept.Yes and var kept)
             {
                 var message = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
@@ -126,13 +127,53 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         return BrokerResponse.Ok(request.Id, new AdminMembershipChangeResult(outcomes));
     }
 
-    /// <summary>The DNs of the members that the group's member list (as read before the change) shows.</summary>
-    private static List<byte[]> WereMembers(AdminObjectState group, IReadOnlyList<AdminObjectState> members)
+    /// <summary>
+    /// Removes the members from one group, strictly, and says exactly which were removed. Members the list shows go in one
+    /// modify, which fails as a whole when one was removed meanwhile; members it can't show (the list is hidden or longer than
+    /// SHIP reads) go one at a time, and one that turns out not to be there is skipped. A member the full list doesn't show
+    /// isn't in the group, so nothing is sent for it.
+    /// </summary>
+    private async Task<(AdminChangeOutcome Outcome, List<byte[]> Removed)> RemoveAsync(
+        AdminSession admin, string action, AdminObjectState group, IReadOnlyList<AdminObjectState> members, CancellationToken cancellationToken)
     {
+        var complete = !group.Entry.IsTruncated("member") && !objects.Rules.NeverRead.Contains("member");
         var listed = group.Entry.Texts("member").Select(AdminObjectText.ParseLink).ToList();
-        return [.. members
-            .Where(member => listed.Any(link => link.Id == member.Id || AdminDirectoryText.SameDn(link.DistinguishedName, member.Entry.DistinguishedName)))
-            .Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName))];
+        var seen = members.Where(member => listed.Any(link => link.Id == member.Id || AdminDirectoryText.SameDn(link.DistinguishedName, member.Entry.DistinguishedName)))
+            .Select(Dn).ToList();
+        var unseen = complete ? [] : members.Where(member => !seen.Any(dn => dn.AsSpan().SequenceEqual(Dn(member)))).Select(Dn).ToList();
+        var removed = new List<byte[]>();
+        var outcome = AdminChangeOutcome.Done;
+        if (seen.Count > 0)
+        {
+            outcome = await actions.ApplyAsync(admin, action, group,
+                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", seen, [])], permissive: false, cancellationToken));
+            if (outcome == AdminChangeOutcome.Done)
+            {
+                removed.AddRange(seen);
+            }
+        }
+
+        foreach (var dn in outcome == AdminChangeOutcome.Done ? unseen : [])
+        {
+            // After a removal, the rest finishes even if the portal goes away, so the admin's access is always checked.
+            var token = removed.Count > 0 ? CancellationToken.None : cancellationToken;
+            var one = await actions.ApplyAsync(admin, action, group,
+                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [dn], [])], permissive: false, token));
+            if (one == AdminChangeOutcome.Done)
+            {
+                removed.Add(dn);
+            }
+            else if (one is not (AdminChangeOutcome.Conflict or AdminChangeOutcome.ValueRejected))
+            {
+                // Active Directory reports a member that isn't there as one of those two; anything else is a failure.
+                outcome = one;
+                break;
+            }
+        }
+
+        return (outcome, removed);
+
+        static byte[] Dn(AdminObjectState member) => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName);
     }
 
     private bool IsAdminGroup(AdminObjectState group)
