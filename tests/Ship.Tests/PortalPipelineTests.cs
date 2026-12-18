@@ -58,4 +58,15 @@ public class PortalPipelineTests
 
         Assert.Contains(logs.GetSnapshot(), record => record.Message.Contains("setup code", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task The_setup_page_renders_while_no_broker_is_paired()
+    {
+        using var factory = new PortalFactory();
+        using var client = factory.CreateClient();
+
+        var html = await client.GetStringAsync(new Uri("/setup", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Setup code", html, StringComparison.Ordinal);
+    }
 }

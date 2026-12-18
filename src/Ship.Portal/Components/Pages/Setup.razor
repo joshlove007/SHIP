@@ -39,12 +39,12 @@
                 </MudText>
                 <MudStack Row="true" AlignItems="AlignItems.Start">
                     <MudTextField @bind-Value="_setupCodeInput" Label="Setup code" Placeholder="ABCD-EFGH-JKLM" Variant="Variant.Outlined"
-                                  Disabled="SetupCode.IsLockedOut" OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock" Disabled="SetupCode.IsLockedOut">Continue</MudButton>
+                                  Disabled="IsThrottled" OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock" Disabled="IsThrottled">Continue</MudButton>
                 </MudStack>
-                @if (SetupCode.IsLockedOut)
+                @if (IsThrottled)
                 {
-                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">Too many wrong codes. Restart the container to get a new one.</MudAlert>
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">Too many wrong codes from this address. Try again in a few minutes.</MudAlert>
                 }
                 else if (_setupCodeError)
                 {
@@ -125,6 +125,18 @@
 </MudGrid>
 
 @code {
+    // The browser's address is only known during the first (prerendered) HTTP request, so it is carried into the
+    // interactive session as protected component state.
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [PersistentState]
+    public string? ClientAddress { get; set; }
+
+    private string Client => ClientAddress ?? "unknown";
+
+    private bool IsThrottled => SetupCode.IsThrottled(Client);
+
     private BrokerStatus _status = BrokerStatus.Disconnected;
     private string? _setupCodeInput;
     private bool _setupCodeError;
@@ -135,6 +147,11 @@
 
     protected override void OnInitialized()
     {
+        if (HttpContext is not null)
+        {
+            ClientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        }
+
         _status = Hub.Status;
         Hub.StatusChanged += OnStatusChanged;
         _channelUrl = ChannelOptions.AdvertisedUrl ?? $"wss://{new Uri(Navigation.BaseUri).Host}:{ChannelOptions.ChannelPort}{ChannelProtocol.Path}";
@@ -157,7 +174,7 @@
 
     private void Unlock()
     {
-        _unlocked = SetupCode.Verify(_setupCodeInput);
+        _unlocked = SetupCode.Verify(_setupCodeInput, Client);
         _setupCodeError = !_unlocked;
         _setupCodeInput = null;
     }

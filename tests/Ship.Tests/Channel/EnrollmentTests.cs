@@ -60,20 +60,35 @@ public sealed class EnrollmentTests : IDisposable
     }
 
     [Fact]
-    public void Setup_code_is_logged_unlocks_setup_and_locks_out_after_repeated_guesses()
+    public void Setup_code_is_logged_and_unlocks_setup()
     {
         var logger = new FakeLogger<SetupCodeService>();
-        var setup = new SetupCodeService(_trust, logger);
+        var setup = new SetupCodeService(_trust, _time, logger);
         var code = System.Text.RegularExpressions.Regex.Match(logger.LatestRecord.Message, "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
 
-        Assert.True(setup.Verify(code.ToLowerInvariant()));
-        for (var i = 0; i < 10; i++)
+        Assert.True(setup.Verify(code.ToLowerInvariant(), "10.0.0.5"));
+        Assert.False(setup.Verify("AAAA-AAAA-AAAA", "10.0.0.5"));
+    }
+
+    [Fact]
+    public void Wrong_guesses_only_slow_down_the_address_making_them_and_only_for_a_while()
+    {
+        var logger = new FakeLogger<SetupCodeService>();
+        var setup = new SetupCodeService(_trust, _time, logger);
+        var code = System.Text.RegularExpressions.Regex.Match(logger.LatestRecord.Message, "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
+
+        for (var i = 0; i < SetupCodeService.MaxFailuresPerWindow; i++)
         {
-            Assert.False(setup.Verify("AAAA-AAAA-AAAA"));
+            Assert.False(setup.Verify("AAAA-AAAA-AAAA", "203.0.113.9"));
         }
 
-        Assert.True(setup.IsLockedOut);
-        Assert.False(setup.Verify(code));
+        Assert.True(setup.IsThrottled("203.0.113.9"));
+        Assert.False(setup.Verify(code, "203.0.113.9"));
+        Assert.True(setup.Verify(code, "192.168.0.20"));
+
+        _time.Advance(SetupCodeService.FailureWindow);
+        Assert.False(setup.IsThrottled("203.0.113.9"));
+        Assert.True(setup.Verify(code, "203.0.113.9"));
     }
 
     [Fact]
@@ -82,7 +97,7 @@ public sealed class EnrollmentTests : IDisposable
         _trust.Trust(BrokerFingerprint, _time.GetUtcNow());
         var logger = new FakeLogger<SetupCodeService>();
 
-        var setup = new SetupCodeService(_trust, logger);
+        var setup = new SetupCodeService(_trust, _time, logger);
 
         Assert.False(setup.IsSetupOpen);
         Assert.Empty(logger.Collector.GetSnapshot());
