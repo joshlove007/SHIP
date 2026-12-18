@@ -56,7 +56,7 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
     }
 
     /// <summary>Checks <paramref name="code"/>; spaces and dashes are ignored, so "1234 5678" works too.</summary>
-    public CodeCheck Verify(string purpose, string accountSid, string? code)
+    public CodeCheckOutcome Verify(string purpose, string accountSid, string? code)
     {
         ArgumentException.ThrowIfNullOrEmpty(purpose);
         ArgumentException.ThrowIfNullOrEmpty(accountSid);
@@ -67,13 +67,13 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
         {
             if (!_codes.TryGetValue(key, out var entry))
             {
-                return CodeCheck.Rejected;
+                return CodeCheckOutcome.Rejected;
             }
 
             if (entry.ExpiresAt <= now)
             {
                 _codes.Remove(key);
-                return CodeCheck.Rejected;
+                return CodeCheckOutcome.Rejected;
             }
 
             // Always compare a hash of the same length, so a malformed code takes the same path as a wrong one.
@@ -81,7 +81,7 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
             if (matches)
             {
                 _codes.Remove(key);
-                return CodeCheck.Accepted;
+                return CodeCheckOutcome.Accepted;
             }
 
             if (entry.TriesLeft <= 1)
@@ -93,7 +93,7 @@ public sealed class OneTimeCodeService(TimeProvider timeProvider)
                 _codes[key] = entry with { TriesLeft = entry.TriesLeft - 1 };
             }
 
-            return CodeCheck.Rejected;
+            return CodeCheckOutcome.Rejected;
         }
     }
 

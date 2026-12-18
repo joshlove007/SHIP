@@ -14,7 +14,7 @@ public interface IAccountDirectory
 
     Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken);
 
-    Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken);
+    Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken);
 
     /// <summary>Reads the account's own entry while acting as that user, so the directory's permissions apply.</summary>
     Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken);

@@ -1,5 +1,6 @@
 namespace Ship.Channel;
 
+/// <summary>Self-registration: an anonymous visitor creates their own account, with names the broker generates.</summary>
 public static class RegistrationOperations
 {
     /// <summary>No payload → <see cref="RegistrationSettings"/>. Anonymous.</summary>
@@ -7,6 +8,22 @@ public static class RegistrationOperations
 
     /// <summary><see cref="RegistrationRequest"/> → <see cref="RegistrationResult"/>. Anonymous.</summary>
     public const string Register = "registration.create";
+}
+
+/// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to self-registration. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
+public static class RegistrationErrorCodes
+{
+    /// <summary>Self-registration is turned off (or not fully configured) on the broker.</summary>
+    public const string Disabled = "registration_disabled";
+
+    /// <summary>One or more fields are missing or invalid; the message names them.</summary>
+    public const string InvalidFields = "registration_invalid_fields";
+
+    /// <summary>No free login could be found for this name.</summary>
+    public const string NameUnavailable = "registration_name_unavailable";
+
+    /// <summary>The broker-wide limit on new accounts per hour was reached.</summary>
+    public const string RateLimited = "registration_rate_limited";
 }
 
 /// <summary>Whether self-registration is offered, and what the portal needs to describe it.</summary>
@@ -38,19 +55,3 @@ public sealed record RegistrationRequest(
 /// <summary>The account the broker created.</summary>
 /// <param name="PendingApproval">True when the account was left disabled until an administrator approves it.</param>
 public sealed record RegistrationResult(string SamAccountName, string UserPrincipalName, string DisplayName, bool PendingApproval);
-
-/// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to registration.</summary>
-public static class RegistrationErrorCodes
-{
-    /// <summary>Self-registration is turned off (or not fully configured) on the broker.</summary>
-    public const string Disabled = "registration_disabled";
-
-    /// <summary>One or more fields are missing or invalid; the message names them.</summary>
-    public const string InvalidFields = "registration_invalid_fields";
-
-    /// <summary>No free login could be found for this name.</summary>
-    public const string NameUnavailable = "registration_name_unavailable";
-
-    /// <summary>The broker-wide limit on new accounts per hour was reached.</summary>
-    public const string RateLimited = "registration_rate_limited";
-}

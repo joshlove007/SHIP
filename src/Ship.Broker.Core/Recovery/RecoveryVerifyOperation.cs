@@ -52,7 +52,7 @@ public sealed partial class RecoveryVerifyOperation(
             reason = "throttled after repeated attempts";
         }
 
-        if (reason is null && codes.Verify(RecoveryCoordinator.CodePurpose, candidate!.Account.Sid, input.Code) != CodeCheck.Accepted)
+        if (reason is null && codes.Verify(RecoveryCoordinator.CodePurpose, candidate!.Account.Sid, input.Code) != CodeCheckOutcome.Accepted)
         {
             reason = "wrong, expired or used-up code";
         }

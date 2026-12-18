@@ -16,6 +16,7 @@ public static class ProfileOperations
     public const string RemovePhoto = "profile.photo.remove";
 }
 
+/// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to profile editing. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
 public static class ProfileErrorCodes
 {
     /// <summary>The request named an attribute the broker's policy doesn't let users edit.</summary>

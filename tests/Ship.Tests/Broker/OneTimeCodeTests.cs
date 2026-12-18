@@ -21,8 +21,8 @@ public class OneTimeCodeTests
 
         Assert.Matches("^[0-9]{8}$", issued.Code);
         Assert.Equal(_time.GetUtcNow() + OneTimeCodeService.Lifetime, issued.ExpiresAt);
-        Assert.Equal(CodeCheck.Accepted, _codes.Verify(Purpose, Sid, issued.Code));
-        Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, Sid, issued.Code));
+        Assert.Equal(CodeCheckOutcome.Accepted, _codes.Verify(Purpose, Sid, issued.Code));
+        Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, Sid, issued.Code));
     }
 
     [Fact]
@@ -32,7 +32,7 @@ public class OneTimeCodeTests
 
         _time.Advance(OneTimeCodeService.Lifetime);
 
-        Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, Sid, issued.Code));
+        Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, Sid, issued.Code));
     }
 
     [Fact]
@@ -43,11 +43,11 @@ public class OneTimeCodeTests
 
         for (var i = 0; i < OneTimeCodeService.MaxTries - 1; i++)
         {
-            Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, Sid, wrong));
+            Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, Sid, wrong));
         }
 
-        Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, Sid, "not a code"));
-        Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, Sid, issued.Code));
+        Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, Sid, "not a code"));
+        Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, Sid, issued.Code));
     }
 
     [Fact]
@@ -61,8 +61,8 @@ public class OneTimeCodeTests
         _time.Advance(TimeSpan.FromSeconds(1));
         var second = _codes.Issue(Purpose, Sid)!;
         Assert.NotEqual(first.Code, second.Code); // 1 in 10^8 chance of a false failure
-        Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, Sid, first.Code));
-        Assert.Equal(CodeCheck.Accepted, _codes.Verify(Purpose, Sid, second.Code));
+        Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, Sid, first.Code));
+        Assert.Equal(CodeCheckOutcome.Accepted, _codes.Verify(Purpose, Sid, second.Code));
     }
 
     [Fact]
@@ -72,11 +72,11 @@ public class OneTimeCodeTests
 
         for (var i = 0; i < OneTimeCodeService.MaxTries; i++)
         {
-            Assert.Equal(CodeCheck.Rejected, _codes.Verify("other-purpose", Sid, issued.Code));
-            Assert.Equal(CodeCheck.Rejected, _codes.Verify(Purpose, "S-1-5-21-1-2-3-1106", issued.Code));
+            Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify("other-purpose", Sid, issued.Code));
+            Assert.Equal(CodeCheckOutcome.Rejected, _codes.Verify(Purpose, "S-1-5-21-1-2-3-1106", issued.Code));
         }
 
-        Assert.Equal(CodeCheck.Accepted, _codes.Verify(Purpose, Sid.ToLowerInvariant(), issued.Code));
+        Assert.Equal(CodeCheckOutcome.Accepted, _codes.Verify(Purpose, Sid.ToLowerInvariant(), issued.Code));
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public class OneTimeCodeTests
     {
         var issued = _codes.Issue(Purpose, Sid)!;
 
-        Assert.Equal(CodeCheck.Accepted, _codes.Verify(Purpose, Sid, $" {issued.Code[..4]} - {issued.Code[4..]} "));
+        Assert.Equal(CodeCheckOutcome.Accepted, _codes.Verify(Purpose, Sid, $" {issued.Code[..4]} - {issued.Code[4..]} "));
     }
 
     [Fact]

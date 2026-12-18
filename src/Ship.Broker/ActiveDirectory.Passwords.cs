@@ -12,13 +12,13 @@ namespace Ship.Broker;
 // which take the user's own password as proof; reading the domain's password rules runs as the broker.
 internal sealed partial class ActiveDirectory
 {
-    public Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken) =>
+    public Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
             if (NativeMethods.LogonUser(account.SamAccountName, _dnsDomain, password, NativeMethods.LogonNetwork, NativeMethods.ProviderDefault, out var token))
             {
                 token.Dispose();
-                return PasswordCheck.Valid;
+                return PasswordCheckOutcome.Valid;
             }
 
             var error = Marshal.GetLastPInvokeError();
@@ -26,13 +26,13 @@ internal sealed partial class ActiveDirectory
             switch (error)
             {
                 case NativeMethods.ErrorPasswordMustChange or NativeMethods.ErrorPasswordExpired:
-                    return PasswordCheck.ChangeRequired;
+                    return PasswordCheckOutcome.ChangeRequired;
                 case NativeMethods.ErrorLogonFailure:
-                    return PasswordCheck.Invalid;
+                    return PasswordCheckOutcome.Invalid;
                 default:
                     // Disabled, locked out, logon hours and so on. The user gets the generic message; the admin gets the reason.
                     LogSignInRefused(_logger, account.SamAccountName, error, new Win32Exception(error).Message);
-                    return PasswordCheck.Invalid;
+                    return PasswordCheckOutcome.Invalid;
             }
         }, cancellationToken);
 

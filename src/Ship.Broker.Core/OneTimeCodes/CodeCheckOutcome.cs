@@ -1,7 +1,7 @@
 namespace Ship.Broker.Core.OneTimeCodes;
 
 /// <summary>What <see cref="OneTimeCodeService.Verify"/> found.</summary>
-public enum CodeCheck
+public enum CodeCheckOutcome
 {
     /// <summary>The code was right. It is used up now.</summary>
     Accepted,

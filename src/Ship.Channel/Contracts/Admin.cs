@@ -26,7 +26,7 @@ public static class AdminOperations
     public const string SetEnabled = "admin.users.setEnabled";
 }
 
-/// <summary>Error codes specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
+/// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
 public static class AdminErrorCodes
 {
     /// <summary>No admin group is configured on the broker, so the console is switched off.</summary>

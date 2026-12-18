@@ -31,13 +31,13 @@ public sealed partial class PasswordSignInOperation(
 
         switch (await directory.CheckPasswordAsync(account, input.Password, cancellationToken))
         {
-            case PasswordCheck.Valid:
+            case PasswordCheckOutcome.Valid:
                 gate.Succeeded(account);
                 var (ticket, expiresAt) = tickets.Issue(account, input.PortalSessionId, "password");
                 LogSignedIn(logger, account.SamAccountName);
                 return BrokerResponse.Ok(request.Id, new SignInResult(ticket, expiresAt, account.ToSummary()));
 
-            case PasswordCheck.ChangeRequired:
+            case PasswordCheckOutcome.ChangeRequired:
                 gate.Succeeded(account);
                 LogSignInRefused(logger, account.SamAccountName, "password must be changed");
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordChangeRequired, "Your password has expired and must be changed.");
