@@ -42,6 +42,7 @@ public sealed partial class HelpdeskTargets(
         }
 
         user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
+        Operations.AuditScope.AddTarget(user.Summary.Id, user.Summary.Sid);
         var (account, refusal, reason) = await CheckAsync(helpdesk, policy, user, cancellationToken);
         return new HelpdeskTarget(user, account, refusal, reason);
     }

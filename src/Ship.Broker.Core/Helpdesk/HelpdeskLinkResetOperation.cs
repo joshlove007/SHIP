@@ -93,6 +93,8 @@ public sealed partial class HelpdeskLinkResetOperation(
             }
 
             var user = target!.User;
+            // Whoever holds the link acts as the account it was sent for, the way a recovery proof names who acts.
+            AuditScope.SetActor(target.Account);
             var owner = new PasswordOwner(user.Summary.SamAccountName, user.Summary.SamAccountName, user.Summary.DisplayName, user.GivenName, user.Surname);
             var verdict = await quality.CheckAsync(input.NewPassword, owner, "set-password link from " + helpdesk!.SamAccountName, cancellationToken);
             if (!verdict.IsAllowed)

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.RecycleBin;
@@ -96,9 +97,14 @@ public sealed partial class RecycleBinActions(
     {
         ArgumentNullException.ThrowIfNull(admin);
         var attributes = Attributes;
-        return await directory.ReadDeletedAsync(admin.Account, id, attributes, cancellationToken) is { } entry
-            ? ToDeleted(entry, await DomainDnAsync(admin, cancellationToken))
-            : null;
+        if (await directory.ReadDeletedAsync(admin.Account, id, attributes, cancellationToken) is not { } entry ||
+            ToDeleted(entry, await DomainDnAsync(admin, cancellationToken)) is not { } deleted)
+        {
+            return null;
+        }
+
+        AuditScope.AddTarget(deleted.Item.Id, AdminObjectText.SidText(entry.Bytes("objectSid")));
+        return deleted;
     }
 
     /// <summary>

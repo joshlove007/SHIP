@@ -1,4 +1,7 @@
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core;
 using Ship.Broker.Core.History;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 using Microsoft.Extensions.Time.Testing;
@@ -163,6 +166,73 @@ public sealed class HistoryTests : IDisposable
         var looks = _log.Records.Where(record => record.EventId == 7500).Select(record => ActivityLog.ToEvent(record)).ToList();
         Assert.Equal(2, looks.Count);
         Assert.Contains(looks, look => look.Message.Contains("about bob.locked", StringComparison.Ordinal) && look.Objects.Count == 0);
+    }
+
+    [Fact]
+    public async Task Restores_policies_delegations_helpdesk_actions_and_notices_name_who_acted_and_on_what()
+    {
+        var mailer = new FakeMailer();
+        IServiceProvider? services = null;
+        _policy["Helpdesk:Enabled"] = "true";
+        _policy["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup;
+        _policy["Helpdesk:ScopeOus:0"] = "OU=Staff,DC=example,DC=test";
+        _policy["Helpdesk:UnlockVerification"] = "NotNeeded";
+        var kim = _directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
+        _directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
+        _directory.AddHelpdeskTarget(FakeDirectory.LockedBob, "bob@personal.example");
+        _directory.MarkDeleted(AnnId, Now.AddDays(-1));
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, built: provider => services = provider, services: collection =>
+        {
+            _log.Register(collection);
+            collection.AddSingleton<IBrokerMailer>(mailer);
+        });
+        async Task<T> Ok<T>(string operation, object payload)
+            where T : class
+        {
+            var response = await broker.SendAsync(_time, operation, payload);
+            Assert.True(response.Success, $"{operation}: {response.ErrorMessage}");
+            return response.PayloadAs<T>()!;
+        }
+
+        var josh = await broker.SignInAsync(_time);
+        await Ok<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(josh, AnnId.ToString("D")));
+        var strict = new PasswordSettings(14, true, false, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(60), 5, null, TimeSpan.FromMinutes(30));
+        var pso = (await Ok<PasswordSettingsCreated>(PasswordPolicyOperations.Create, new PasswordSettingsCreateRequest(josh, "Staff", new PasswordSettingsValues(20, null, strict)))).Id!.Value;
+        await Ok<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo, new PasswordSettingsAppliesToRequest(josh, pso.ToString("D"), [AnnId.ToString("D")], true));
+        var delegation = new AdminDelegationRequest(josh, FakeDirectory.GroupsOuId.ToString("D"), [FakeDirectory.StaffGroupId.ToString("D")], ["reset-passwords"], null);
+        var preview = await Ok<AdminDelegationPreview>(AdminDelegationOperations.Preview, delegation);
+        await Ok<AdminPermissions>(AdminDelegationOperations.Apply, delegation with { Plan = preview.Plan, ConfirmWarnings = preview.Warnings.Count > 0 });
+        var helpdesk = await broker.SignInAsync(_time, "kim.helpdesk");
+        await Ok<HelpdeskUserCard>(HelpdeskOperations.Unlock, new HelpdeskUserRequest(helpdesk, BobId.ToString("D")));
+
+        // The notice about the unlock goes out in the background, under its own scope that still names who unlocked.
+        using var stop = new CancellationTokenSource();
+        var worker = services!.GetRequiredService<NotificationWorker>().RunAsync(stop.Token);
+        for (var i = 0; i < 500 && !_log.Records.Any(record => record.EventId == 6200); i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        await stop.CancelAsync();
+        await worker;
+
+        AdminActivityEvent Event(int id) => ActivityLog.ToEvent(_log.Records.Single(record => record.EventId == id));
+        var restored = Event(7450);
+        Assert.Equal(("josh.lovelace", AnnId.ToString("D")), (restored.Actor, restored.Objects[0]));
+        Assert.Equal(("josh.lovelace", pso.ToString("D")), (Event(7480).Actor, Event(7480).Objects[0]));
+        Assert.Contains(pso.ToString("D"), Event(7483).Objects);
+        Assert.Contains(AnnId.ToString("D"), Event(7483).Objects);
+        var delegated = Event(7530);
+        Assert.Equal("josh.lovelace", delegated.Actor);
+        Assert.Contains(FakeDirectory.GroupsOuId.ToString("D"), delegated.Objects);
+        Assert.Contains(FakeDirectory.StaffGroupId.ToString("D"), delegated.Objects);
+        var unlocked = Event(7560);
+        Assert.Equal(("kim.helpdesk", kim.Sid), (unlocked.Actor, unlocked.ActorSid));
+        Assert.Contains(BobId.ToString("D"), unlocked.Objects);
+        var notice = Event(6200);
+        Assert.Equal(("kim.helpdesk", NotificationWorker.NoticeOperation), (notice.Actor, notice.Operation));
+        Assert.Equal([FakeDirectory.LockedBob.Summary.Sid], notice.Objects);
+        Assert.Equal("notifications", notice.Feature);
     }
 
     [Fact]
