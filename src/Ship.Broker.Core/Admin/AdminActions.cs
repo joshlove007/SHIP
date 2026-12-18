@@ -130,7 +130,7 @@ public sealed partial class AdminActions(
         {
             try
             {
-                user = user with { AuthenticatorSet = (await authenticators.ReadAsync(ToAccount(user), cancellationToken)).IsSet };
+                user = user with { AuthenticatorSet = (await authenticators.ReadWithoutSecretAsync(ToAccount(user), cancellationToken)).IsSet };
             }
 #pragma warning disable CA1031 // The flag is a nicety; the details page must still load if the store can't be read.
             catch (Exception ex) when (ex is not OperationCanceledException)

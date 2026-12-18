@@ -31,7 +31,18 @@ public sealed partial class AuthenticatorNewRecoveryCodesOperation(
         }
 
         var (record, codes) = authenticators.WithNewCodes(account, current);
-        if (await authenticators.SaveAsync(account, record, account, cancellationToken) is var outcome && outcome != AuthenticatorWriteOutcome.Written)
+        AuthenticatorWriteOutcome outcome;
+        try
+        {
+            outcome = await authenticators.SaveAsync(account, record, account, cancellationToken);
+        }
+        finally
+        {
+            // The new record shares the secret with the one read.
+            current.Wipe();
+        }
+
+        if (outcome != AuthenticatorWriteOutcome.Written)
         {
             gate.Refused("new recovery codes", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory doesn't let the account or the broker write it" : "the store refused it");
             return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "New recovery codes couldn't be saved. Ask your administrator to check the broker's event log.");

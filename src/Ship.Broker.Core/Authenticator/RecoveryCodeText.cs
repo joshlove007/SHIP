@@ -16,8 +16,7 @@ public static class RecoveryCodeText
         var codes = new List<string>(count);
         while (codes.Count < count)
         {
-            var code = RandomNumberGenerator.GetString(Alphabet, Length);
-            var shown = code[..(Length / 2)] + "-" + code[(Length / 2)..];
+            var shown = Shown(RandomNumberGenerator.GetString(Alphabet, Length));
             if (!codes.Contains(shown, StringComparer.Ordinal))
             {
                 codes.Add(shown);
@@ -25,6 +24,13 @@ public static class RecoveryCodeText
         }
 
         return codes;
+    }
+
+    /// <summary>A normalized code as it is shown (<c>abcde-fghij</c>); other lengths stay as they are.</summary>
+    public static string Shown(string normalized)
+    {
+        ArgumentNullException.ThrowIfNull(normalized);
+        return normalized.Length == Length ? normalized[..(Length / 2)] + "-" + normalized[(Length / 2)..] : normalized;
     }
 
     /// <summary>What someone typed, lower case and without spaces or dashes, when it could be a recovery code; otherwise null.</summary>

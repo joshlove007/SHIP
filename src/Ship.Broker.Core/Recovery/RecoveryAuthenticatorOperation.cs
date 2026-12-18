@@ -85,7 +85,16 @@ public sealed partial class RecoveryAuthenticatorOperation(
             return "codes are paused after too many wrong ones";
         }
 
-        var check = await authenticators.CheckAsync(account, record, code, allowRecoveryCodes: true, cancellationToken);
+        AuthenticatorCheck check;
+        try
+        {
+            check = await authenticators.CheckAsync(account, record, code, allowRecoveryCodes: true, cancellationToken);
+        }
+        finally
+        {
+            record.Wipe();
+        }
+
         if (check is AuthenticatorCheck.Code or AuthenticatorCheck.RecoveryCode)
         {
             throttle.Reset(AuthenticatorUse.Recovery, account.Sid);

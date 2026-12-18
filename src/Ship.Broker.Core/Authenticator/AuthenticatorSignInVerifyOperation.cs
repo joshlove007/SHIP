@@ -76,7 +76,16 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
             return stored.Unreadable ? SignInSecondStep.Unavailable(request) : Expired(request);
         }
 
-        var check = await authenticators.CheckAsync(account, record, input.Code, allowRecoveryCodes: true, cancellationToken);
+        AuthenticatorCheck check;
+        try
+        {
+            check = await authenticators.CheckAsync(account, record, input.Code, allowRecoveryCodes: true, cancellationToken);
+        }
+        finally
+        {
+            record.Wipe();
+        }
+
         switch (check)
         {
             case AuthenticatorCheck.Code:
@@ -118,6 +127,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
 
         var (record, codes) = authenticators.Create(account, secret);
         var outcome = await authenticators.SaveAsync(account, record, account, cancellationToken);
+        record.Wipe();
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
             LogRefused(logger, account.SamAccountName, outcome == AuthenticatorWriteOutcome.Denied ? "the new authenticator couldn't be stored (access denied)" : "the new authenticator couldn't be stored");

@@ -9,4 +9,7 @@ public sealed record AuthenticatorRead(AuthenticatorRecord? Record, bool Unreada
 
     /// <summary>Something is stored, readable or not.</summary>
     public bool IsSet => Record is not null || Unreadable;
+
+    /// <summary>Overwrites the secret in memory; what else was read (set up, when, codes left) stays usable.</summary>
+    public void Wipe() => Record?.Wipe();
 }

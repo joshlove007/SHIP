@@ -43,6 +43,7 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
 
         var (record, codes) = authenticators.Create(account, secret);
         var outcome = await authenticators.SaveAsync(account, record, account, cancellationToken);
+        record.Wipe();
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
             gate.Refused("confirm set-up", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory doesn't let the account or the broker write it" : "the store refused it");

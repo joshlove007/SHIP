@@ -16,6 +16,9 @@ public sealed record AuthenticatorRecord(
 {
     public int RecoveryCodesLeft => RecoveryCodes.Count(code => !code.Used);
 
+    /// <summary>Overwrites the secret in memory once it's no longer needed.</summary>
+    public void Wipe() => System.Security.Cryptography.CryptographicOperations.ZeroMemory(Secret);
+
     // The secret must never reach a log line.
     public override string ToString() => $"{nameof(AuthenticatorRecord)} {{ Format = {Format}, CreatedAt = {CreatedAt:O}, RecoveryCodesLeft = {RecoveryCodesLeft} }}";
 }

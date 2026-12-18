@@ -38,7 +38,7 @@ public sealed partial class SignInSecondStep(
         AuthenticatorRead stored;
         try
         {
-            stored = await authenticators.ReadAsync(account, cancellationToken);
+            stored = await authenticators.ReadWithoutSecretAsync(account, cancellationToken);
         }
 #pragma warning disable CA1031 // A store that can't be read refuses the sign-in; it never skips the code.
         catch (Exception ex) when (ex is not OperationCanceledException)

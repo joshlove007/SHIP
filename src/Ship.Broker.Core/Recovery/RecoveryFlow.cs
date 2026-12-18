@@ -77,6 +77,14 @@ public sealed partial class RecoveryFlow(
         }
     }
 
+    /// <summary>Whether the account can use its authenticator under <paramref name="profile"/> (<see cref="AuthenticatorAsync"/>), without keeping the secret.</summary>
+    public async Task<bool> HasAuthenticatorAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        var record = await AuthenticatorAsync(candidate, profile, cancellationToken);
+        record?.Wipe();
+        return record is not null;
+    }
+
     public async Task<BrokerResponse> ContinueAsync(
         BrokerRequest request, RecoveryAccount candidate, RecoveryProfile profile, RecoveryProgress.State state, string portalSessionId, CancellationToken cancellationToken)
     {
@@ -86,7 +94,7 @@ public sealed partial class RecoveryFlow(
         ArgumentNullException.ThrowIfNull(state);
         var account = candidate.Account;
         var canUseEmail = CanUseEmail(candidate, profile);
-        var canUseAuthenticator = !state.Authenticator && await AuthenticatorAsync(candidate, profile, cancellationToken) is not null;
+        var canUseAuthenticator = !state.Authenticator && await HasAuthenticatorAsync(candidate, profile, cancellationToken);
         var next = profile.Next(state.Email, state.Questions, canUseEmail, questionsPossible: true, state.Authenticator, canUseAuthenticator);
         (IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)? asked = null;
         if (next == RecoveryStep.Questions && (asked = await QuestionsAsync(candidate, profile, cancellationToken)) is null)

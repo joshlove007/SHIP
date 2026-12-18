@@ -538,9 +538,12 @@ time-based codes (HMAC-SHA1, 6 digits, 30 seconds, as PWM). PWM's recovery codes
 SHIP checks them the same way and marks them used in PWM's format. Without `PwmFormat`, an authenticator from PWM keeps
 working in SHIP, and setting one up again (or new recovery codes) stores it in SHIP's encrypted format, which PWM can't
 read. With `PwmFormat`, SHIP writes PWM's JSON (the secret in base32, recovery codes hashed like PWM with a new 32-character
-salt), so PWM can still use it; turn it off once PWM is gone. Counter-based (HOTP) records and values PWM encrypted with its
-own key (`otp.secret.encrypt`) can't be read: users with those are refused at sign-in when they must use one, until an admin
-resets them.
+salt), so PWM can still use it; turn it off once PWM is gone. Recovery codes are hashed exactly as SHIP shows them
+(`abcde-fghij`), since PWM compares what is typed; SHIP accepts them with or without the dash. Counter-based (HOTP)
+records and values PWM encrypted with its own key (`otp.secret.encrypt`) can't be read. Because SHIP can't tell such a
+second factor from none, users with one can't sign in while signing in asks for codes (`SignIn` isn't `Off`), whether or
+not one is required for them, until an admin resets them (event 1208 names each). Before you switch a directory PWM used
+to `DirectoryAttribute`, check that PWM didn't encrypt `pwmOtpSecret`, or clear those values first.
 
 **Make the attribute confidential** when you use `DirectoryAttribute` (and always while PWM's plain format is in it), the
 same way as `pwmResponseSet` above: `Set-ADObject "CN=pwmOtpSecret,$schema" -Replace @{ searchFlags = 129 }`.

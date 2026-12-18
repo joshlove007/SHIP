@@ -53,7 +53,7 @@ public sealed partial class AuthenticatorGate(
             return new AuthenticatorStatus(false, false, null, 0, false, null, false, false, null);
         }
 
-        var stored = await authenticators.ReadAsync(session.Account, cancellationToken);
+        var stored = await authenticators.ReadWithoutSecretAsync(session.Account, cancellationToken);
         var required = await requirement.IsRequiredAsync(session.Account, cancellationToken);
         var now = timeProvider.GetUtcNow();
         var until = RecentSignInUntil(session.Ticket);

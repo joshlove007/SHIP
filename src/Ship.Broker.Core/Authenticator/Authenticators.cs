@@ -71,6 +71,14 @@ public sealed partial class Authenticators(
         return AuthenticatorRead.Damaged;
     }
 
+    /// <summary>Like <see cref="ReadAsync"/>, for checks that don't need the secret: it is wiped before this returns.</summary>
+    public async Task<AuthenticatorRead> ReadWithoutSecretAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        var read = await ReadAsync(account, cancellationToken);
+        read.Wipe();
+        return read;
+    }
+
     /// <summary>A new authenticator for <paramref name="secret"/> with fresh recovery codes, in the format the policy writes.</summary>
     public (AuthenticatorRecord Record, IReadOnlyList<string> Codes) Create(DirectoryAccount account, byte[] secret) =>
         WithCodes(account, [.. secret], timeProvider.GetUtcNow(), null);
@@ -162,9 +170,10 @@ public sealed partial class Authenticators(
         var codes = RecoveryCodeText.Generate(current.RecoveryCodes);
         var pwm = current.PwmFormat && current.Storage == AuthenticatorStorage.DirectoryAttribute;
         var how = pwm ? PwmOtpFormat.NewHash() : null;
+        // PWM hashes exactly what is typed, so its codes are hashed as shown (with the dash); SHIP's are normalized first.
         var hashes = codes
-            .Select(code => RecoveryCodeText.Normalize(code)!)
-            .Select(code => new StoredRecoveryCode(how is null ? ShipOtpFormat.HashRecoveryCode(code, account.Sid, key.Value.Span) : PwmOtpFormat.Hash(code, how), false))
+            .Select(code => new StoredRecoveryCode(
+                how is null ? ShipOtpFormat.HashRecoveryCode(RecoveryCodeText.Normalize(code)!, account.Sid, key.Value.Span) : PwmOtpFormat.Hash(code, how), false))
             .ToList();
         return (new AuthenticatorRecord(secret, created, hashes, pwm ? OtpFormat.Pwm : OtpFormat.Ship, how, pwm ? pwmIdentifier : null), codes);
     }
@@ -185,7 +194,8 @@ public sealed partial class Authenticators(
             var stored = record.RecoveryCodes[i];
             var match = shipHash is not null
                 ? CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(stored.Hash), System.Text.Encoding.UTF8.GetBytes(shipHash))
-                : PwmOtpFormat.Matches(stored, typed, record.PwmHash) | PwmOtpFormat.Matches(stored, normalized, record.PwmHash);
+                : PwmOtpFormat.Matches(stored, typed, record.PwmHash) | PwmOtpFormat.Matches(stored, normalized, record.PwmHash) |
+                  PwmOtpFormat.Matches(stored, RecoveryCodeText.Shown(normalized), record.PwmHash);
             if (match && !stored.Used)
             {
                 found ??= i;

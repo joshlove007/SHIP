@@ -442,7 +442,12 @@ public class AuthenticatorTests
         var written = PwmOtpFormat.Read(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid])!;
         Assert.Equal(secret, written.Secret);
         Assert.Equal("josh.lovelace@example.test", JsonElement.Parse(_directory.AuthenticatorValues[FakeDirectory.Josh.Sid]).GetProperty("identifier").GetString());
-        Assert.True(PwmOtpFormat.Matches(written.RecoveryCodes[0], codes[0].Replace("-", string.Empty, StringComparison.Ordinal), written.PwmHash));
+        // PWM compares what is typed, so the code as shown (with its dash) must match.
+        Assert.True(PwmOtpFormat.Matches(written.RecoveryCodes[0], codes[0], written.PwmHash));
+
+        var dashless = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.Token;
+        Assert.True((await SendAsync(AuthenticatorOperations.SignInVerify,
+            new AuthenticatorSignInRequest(dashless, PortalSession, codes[1].Replace("-", string.Empty, StringComparison.Ordinal).ToUpperInvariant()))).Success);
 
         // An authenticator PWM set up (its JSON, a known recovery code) signs in, and using the code keeps PWM's format.
         var how = new PwmRecoveryHash("abcdefghijklmnopqrstuvwxyz012345", "SHA1", 1000);
