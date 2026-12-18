@@ -34,6 +34,8 @@ internal static class AuthenticatorServices
         services.AddSingleton<IBrokerOperation, AuthenticatorSignInVerifyOperation>();
         services.AddSingleton<IBrokerOperation, AuthenticatorSignInSetupOperation>();
         services.AddSingleton<ISettingsAction, AuthenticatorKeyAction>();
+        services.AddSingleton<AuthenticatorKeyCheck>();
+        services.AddSingleton<ISettingsNotice>(provider => provider.GetRequiredService<AuthenticatorKeyCheck>());
         return services;
     }
 }

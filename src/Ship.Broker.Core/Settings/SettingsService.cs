@@ -24,6 +24,7 @@ public sealed partial class SettingsService : IDisposable
     private readonly IReadOnlyList<ISettingSecret> _secrets;
     private readonly IReadOnlyList<ISettingsAction> _actions;
     private readonly IReadOnlyList<ISettingsCheck> _checks;
+    private readonly IReadOnlyList<ISettingsNotice> _notices;
     private readonly ILogger<SettingsService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly IDisposable _watch;
@@ -35,6 +36,7 @@ public sealed partial class SettingsService : IDisposable
         IEnumerable<ISettingSecret> secrets,
         IEnumerable<ISettingsAction> actions,
         IEnumerable<ISettingsCheck> checks,
+        IEnumerable<ISettingsNotice> notices,
         ILogger<SettingsService> logger)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -52,6 +54,7 @@ public sealed partial class SettingsService : IDisposable
         _secrets = [.. secrets];
         _actions = [.. actions];
         _checks = [.. checks];
+        _notices = [.. notices];
         _logger = logger;
 
         // A file that couldn't be read at all is the host's to report (it decides whether that's worth stopping for).
@@ -605,6 +608,16 @@ public sealed partial class SettingsService : IDisposable
         }
     }
 
+    private string? Warning(string section)
+    {
+        var warnings = _notices
+            .Where(notice => string.Equals(notice.Section, section, StringComparison.OrdinalIgnoreCase))
+            .Select(notice => notice.Warning)
+            .OfType<string>()
+            .ToList();
+        return warnings.Count == 0 ? null : string.Join(Environment.NewLine + Environment.NewLine, warnings);
+    }
+
     private SettingsSection DescribeSection(Section section, JsonObject document)
     {
         var key = PolicyJson.FindKey(document, section.Name);
@@ -619,7 +632,8 @@ public sealed partial class SettingsService : IDisposable
             // A section that can't be read shows no values at all, rather than defaults that look like what's in force.
             [.. section.Settings.Select(setting => ToField(section.Name, setting, problem is null ? policy : null, defaults))],
             [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
-            problem);
+            problem,
+            Warning(section.Name));
     }
 
     private SettingField ToField(string section, SettingDescriptor setting, object? owner, object defaults)

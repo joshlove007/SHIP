@@ -638,11 +638,29 @@ How it's protected:
   value whose secret is encrypted again (AES-256-GCM) with the broker's own key, `authenticator-key.bin`, which is bound to
   the user's SID. `DirectoryAttribute` stores that same inner value (`shipotp1#...`) in the attribute, so someone who can
   read the attribute learns nothing they can use, and copying it onto another account doesn't work. Neither is
-  replicated: if the key or the files are lost (a rebuilt DC, or the folder discarded as untrusted, event 3001),
-  authenticators saved by SHIP stop working, people who must use one are refused at sign-in (event 1208), and an admin
-  resets them. **Check the authenticator key** in Settings says whether the key exists and since when. In
-  [direct LDAP mode](ldap.md#authenticator-apps) the files and the key are in the portal's key folder instead, and
-  `DirectoryAttribute` is refused.
+  replicated, so a rebuilt DC, or the folder discarded as untrusted (event 3001), loses them. What happens then:
+  - **The key is lost but an account's value is still there** (in the attribute, or a file restored without the key): it
+    can't be read, so that account's sign-ins are refused (event 1208) until an admin resets it.
+  - **Nothing is stored for the account any more** (the files went with the folder): the broker can't tell that from
+    someone who never set one up, so the portal remembers it. It keeps `authenticators.json` in its own config folder,
+    a list of the accounts (SID and names, nothing secret) it saw the broker confirm with an authenticator: set up,
+    asked for a code at sign-in, or reported in My profile; removing one or an admin's reset takes the account off. Each
+    sign-in names the accounts on it that the typed name (or the Microsoft sign-in's SID or user principal name) could
+    be, and the broker refuses an account it has nothing for when it's one of them (event 1208), whether the policy
+    requires an authenticator or not, so it can neither sign in with just the password nor set up a new app with only
+    the password. An admin resets it, and the user sets one up again. The list can only make sign-in stricter: a wrong
+    entry means a refusal, never a way in. An account the portal never saw with one (set up before this portal kept
+    the list, and not used since) signs in with just its password where the policy allows that, and has to set one up
+    where it requires one. If the portal's config folder is lost too, or `authenticators.json` can't be read (event
+    1223; it's set aside as `authenticators.json.unreadable`), nothing is remembered.
+  - **The key doesn't exist when the broker starts** while authenticator apps are on: event 1222, and a warning on the
+    Authenticator app page in Settings until the broker restarts with a key. That's expected before anyone set one up;
+    otherwise check who used one and reset them.
+
+  **Check the authenticator key** in Settings says whether the key exists and since when. In
+  [direct LDAP mode](ldap.md#authenticator-apps) the files and the key are in the portal's key folder (`/config/keys`)
+  instead, and `DirectoryAttribute` is refused; the same applies when that folder is lost, and `authenticators.json`
+  (in `/config`, outside `keys`) still remembers who had one unless the whole of `/config` is lost.
 - **Changes need a recent sign-in** (`SaveMaxSignInAge`), so a session left open on a shared computer can't add someone
   else's phone. A required authenticator can't be removed in My profile, only replaced.
 - **Admins** see an "Authenticator set" or "No authenticator" chip on a user's page in the admin console and can reset it
@@ -1025,7 +1043,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1205 | Information | A user created new recovery codes |
 | 1206 | Warning | Setting up, removing or new recovery codes refused, with the reason (old sign-in, wrong code, required by the policy, the store refused) |
 | 1207 | Warning | Codes for an account are paused after too many wrong ones, at sign-in or during recovery |
-| 1208 | Error | An account's stored authenticator can't be used (damaged, an unknown or encrypted PWM value, or the authenticator key doesn't fit); an admin can reset it |
+| 1208 | Error | An account's stored authenticator can't be used (damaged, an unknown or encrypted PWM value, the authenticator key doesn't fit, or the portal saw one that the broker no longer has); an admin can reset it |
 | 1209 | Information | A sign-in finished with a recovery code, with how many are left |
 | 1210 | Information | Someone who must use an authenticator signed in without one, before `EnrollmentDeadline` |
 | 1211 | Information | A user set up an authenticator app while signing in, because the policy requires one |
@@ -1039,6 +1057,9 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1219 | Error | Reading an account's authenticator during recovery failed, so it was treated as not set up |
 | 1220 | Error | The admin console couldn't read whether a user has an authenticator app |
 | 1221 | Error | A sign-in was refused because the `Authenticator` settings (or `policy.json` as a whole) can't be used and may ask for a code at sign-in, naming the account |
+| 1222 | Warning | Authenticator apps are on but the authenticator key didn't exist when the broker started: expected before anyone set one up, otherwise everyone's authenticators were lost with it (also shown in Settings) |
+| 1223 | Error | Portal: `authenticators.json` (the accounts it saw with an authenticator) can't be read, so it was set aside and nothing is remembered |
+| 1224 | Warning | Portal: `authenticators.json` couldn't be saved; the change is kept in memory and saved with the next one |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |

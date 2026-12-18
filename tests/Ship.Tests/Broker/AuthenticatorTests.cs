@@ -395,6 +395,54 @@ public class AuthenticatorTests
         Assert.False((await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.SetupRequired);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("RequiredForEveryone")]
+    public async Task An_authenticator_the_portal_saw_but_the_broker_lost_refuses_the_sign_in(string? signIn)
+    {
+        if (signIn is not null)
+        {
+            _policy["Authenticator:SignIn"] = signIn;
+        }
+
+        // Nothing is stored for Josh (the broker's data folder was rebuilt), but the portal saw his authenticator.
+        var lost = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, [FakeDirectory.Josh.Sid]));
+        var notHis = await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, ["S-1-5-21-100-200-300-9999"]));
+        var tooMany = await SendAsync(BrokerOperations.SignInWithPassword,
+            new PasswordSignInRequest("josh.lovelace", FakeDirectory.Password, PortalSession, [.. Enumerable.Repeat(FakeDirectory.Josh.Sid, PasswordSignInRequest.MaxEnrolledSids + 1)]));
+
+        // Neither a password-only sign-in nor setting up a new app with just the password.
+        Assert.Equal(AuthenticatorErrorCodes.Unavailable, lost.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1208);
+        var other = notHis.PayloadAs<SignInResult>()!;
+        Assert.True(signIn is null ? other.Ticket.Length > 0 : other.SecondFactor!.SetupRequired);
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, tooMany.ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_key_missing_when_the_broker_starts_is_logged_and_shown_in_settings()
+    {
+        AuthenticatorKeyCheck? check = null;
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
+            services: services =>
+            {
+                services.AddSingleton<IAuthenticatorStore>(_files);
+                services.AddSingleton<IAuthenticatorKey>(new NotYetCreatedKey());
+            },
+            built: provider => check = provider.GetRequiredService<AuthenticatorKeyCheck>());
+        var session = await broker.SignInAsync(_time);
+        async Task<string?> WarningAsync() =>
+            (await broker.SendAsync(_time, SettingsOperations.Get, new SettingsGetRequest(session, AuthenticatorPolicy.SectionName))).PayloadAs<SettingsOverview>()!.Details[0].Warning;
+
+        var before = await WarningAsync();
+        check!.AtStart();
+        var after = await WarningAsync();
+
+        Assert.Null(before);
+        Assert.Contains("reset them in the admin console", after, StringComparison.Ordinal);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1222);
+    }
+
     [Fact]
     public async Task A_stored_authenticator_that_cant_be_read_refuses_the_sign_in()
     {
@@ -532,6 +580,14 @@ public class AuthenticatorTests
 
         Assert.False(System.ComponentModel.DataAnnotations.Validator.TryValidateObject(policy, new(policy), results, validateAllProperties: true));
     }
+}
+
+/// <summary>A key kept in a file that doesn't exist yet, as on a new (or rebuilt) server.</summary>
+internal sealed class NotYetCreatedKey : IAuthenticatorKey
+{
+    public ReadOnlyMemory<byte> Value { get; } = Enumerable.Repeat((byte)9, 32).ToArray();
+
+    public AuthenticatorKeyStatus Status => new(true, null);
 }
 
 /// <summary>An authenticator key tests can repeat.</summary>

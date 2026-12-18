@@ -118,6 +118,13 @@
                         </MudAlert>
                     }
 
+                    @if (details.Warning is { } sectionWarning)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.WarningAmber">
+                            <MudText Style="white-space: pre-line">@sectionWarning</MudText>
+                        </MudAlert>
+                    }
+
                     @if (!HasRecentSignIn)
                     {
                         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4"

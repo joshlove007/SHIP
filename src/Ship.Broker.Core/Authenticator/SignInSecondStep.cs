@@ -24,9 +24,21 @@ public sealed partial class SignInSecondStep(
     /// <param name="method">How the first proof was given, for the ticket ("password", "entra").</param>
     /// <param name="signedInAt">When the person proved who they are (now for a password, auth_time for Entra).</param>
     /// <param name="provenMfa">The first proof already included a second factor (an Entra token whose amr says mfa).</param>
+    /// <param name="enrolledSids">
+    /// Accounts the portal saw with an authenticator app. When nothing is stored for this account but it's one of them, its
+    /// authenticator was lost (the broker's data folder or key was rebuilt or discarded), so the sign-in is refused: letting
+    /// it in with just the password, or set up a new app with only the password, would undo the second factor.
+    /// </param>
     /// <returns>The response, and whether it's a finished sign-in (a ticket) rather than a challenge or a refusal.</returns>
     public async Task<(BrokerResponse Response, bool SignedIn)> FinishAsync(
-        BrokerRequest request, DirectoryAccount account, string portalSessionId, string method, DateTimeOffset? signedInAt, bool provenMfa, CancellationToken cancellationToken)
+        BrokerRequest request,
+        DirectoryAccount account,
+        string portalSessionId,
+        string method,
+        DateTimeOffset? signedInAt,
+        bool provenMfa,
+        IReadOnlyList<string>? enrolledSids,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(account);
@@ -70,6 +82,12 @@ public sealed partial class SignInSecondStep(
         if (stored.Unreadable)
         {
             LogRefused(logger, account.SamAccountName, "the stored authenticator can't be used");
+            return (Unavailable(request), false);
+        }
+
+        if (stored.Record is null && enrolledSids?.Contains(account.Sid, StringComparer.OrdinalIgnoreCase) == true)
+        {
+            LogLost(logger, account.SamAccountName, "the portal saw one set up, but the broker has none (its data folder or key was lost), so the sign-in was refused");
             return (Unavailable(request), false);
         }
 
@@ -119,6 +137,9 @@ public sealed partial class SignInSecondStep(
 
     [LoggerMessage(EventId = 1202, Level = LogLevel.Warning, Message = "Sign-in with an authenticator code refused for {Account}: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string account, string reason);
+
+    [LoggerMessage(EventId = 1208, Level = LogLevel.Error, Message = "The authenticator stored for {Account} can't be used: {Reason}. An admin can reset it in the admin console.")]
+    private static partial void LogLost(ILogger logger, string account, string reason);
 
     [LoggerMessage(EventId = 1210, Level = LogLevel.Information, Message = "{Account} signed in without an authenticator app, which the policy requires after {Deadline}.")]
     private static partial void LogGrace(ILogger logger, string account, string? deadline);

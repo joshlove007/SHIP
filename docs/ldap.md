@@ -44,6 +44,8 @@ If you can install the broker, prefer it.
   hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes.
 - <a id="authenticator-apps"></a>**Authenticator apps** work, kept in SHIP's own encrypted files: one per user in
   `/config/keys/authenticators/`, each secret encrypted with `/config/keys/authenticator-key.bin` (created on first use).
+  If `/config/keys` is lost, accounts listed in `/config/authenticators.json` are refused at sign-in until an admin resets
+  them (see [where it's kept](broker.md#authenticator-authenticator-apps)).
   Keeping them in an attribute (`Authenticator:Storage` `DirectoryAttribute`, such as PWM's `pwmOtpSecret`) is refused:
   SHIP must be sure users can't write that attribute themselves, which the broker checks as the user and direct LDAP
   can't. Settings won't save it, and a `policy.json` edited to use it anyway makes sign-ins that need a code fail rather

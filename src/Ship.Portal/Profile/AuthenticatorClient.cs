@@ -5,26 +5,64 @@ using Ship.Portal.Broker;
 
 namespace Ship.Portal.Profile;
 
-/// <summary>Broker calls for authenticator apps: setting one up in My profile, and the second step of signing in.</summary>
-internal sealed class AuthenticatorClient(BrokerClient broker)
+/// <summary>
+/// Broker calls for authenticator apps: setting one up in My profile, and the second step of signing in. What the broker
+/// confirms is noted in <see cref="EnrolledAuthenticators"/>.
+/// </summary>
+internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthenticators enrolled)
 {
-    public Task<BrokerResult<AuthenticatorStatus>> GetMineAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
-        broker.CallAsync<AuthenticatorStatus>(AuthenticatorOperations.Mine, ShipClaims.ToSessionRequest(user), cancellationToken);
+    public async Task<BrokerResult<AuthenticatorStatus>> GetMineAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AuthenticatorStatus>(AuthenticatorOperations.Mine, ShipClaims.ToSessionRequest(user), cancellationToken);
+        if (result.Value is { IsSet: true })
+        {
+            enrolled.Enrolled(user);
+        }
+
+        return result;
+    }
 
     public Task<BrokerResult<AuthenticatorSetup>> BeginSetupAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<AuthenticatorSetup>(AuthenticatorOperations.BeginSetup, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    public Task<BrokerResult<AuthenticatorSaved>> ConfirmSetupAsync(ClaimsPrincipal user, string code, CancellationToken cancellationToken) =>
-        broker.CallAsync<AuthenticatorSaved>(AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(ShipClaims.ToSessionRequest(user), code), cancellationToken);
+    public async Task<BrokerResult<AuthenticatorSaved>> ConfirmSetupAsync(ClaimsPrincipal user, string code, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AuthenticatorSaved>(
+            AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(ShipClaims.ToSessionRequest(user), code), cancellationToken);
+        if (result.Value is not null)
+        {
+            enrolled.Enrolled(user);
+        }
+
+        return result;
+    }
 
     public Task<BrokerResult<AuthenticatorSaved>> NewRecoveryCodesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<AuthenticatorSaved>(AuthenticatorOperations.NewRecoveryCodes, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    public Task<BrokerResult<AuthenticatorStatus>> RemoveAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
-        broker.CallAsync<AuthenticatorStatus>(AuthenticatorOperations.Remove, ShipClaims.ToSessionRequest(user), cancellationToken);
+    public async Task<BrokerResult<AuthenticatorStatus>> RemoveAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AuthenticatorStatus>(AuthenticatorOperations.Remove, ShipClaims.ToSessionRequest(user), cancellationToken);
+        if (result.Value is { IsSet: false })
+        {
+            enrolled.Removed(user);
+        }
 
-    public Task<BrokerResult<SignInResult>> SignInVerifyAsync(string challenge, string portalSessionId, string code, CancellationToken cancellationToken) =>
-        broker.CallAsync<SignInResult>(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, portalSessionId, code), cancellationToken);
+        return result;
+    }
+
+    /// <summary>A code checked out, so the account has an authenticator (one it had, or one it just set up).</summary>
+    public async Task<BrokerResult<SignInResult>> SignInVerifyAsync(string challenge, string portalSessionId, string code, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<SignInResult>(
+            AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, portalSessionId, code), cancellationToken);
+        if (result.Value is { Ticket.Length: > 0, Account: { } account })
+        {
+            enrolled.Enrolled(account);
+        }
+
+        return result;
+    }
 
     public Task<BrokerResult<AuthenticatorSetup>> SignInSetupAsync(string challenge, string portalSessionId, CancellationToken cancellationToken) =>
         broker.CallAsync<AuthenticatorSetup>(AuthenticatorOperations.SignInSetup, new AuthenticatorChallengeRequest(challenge, portalSessionId), cancellationToken);

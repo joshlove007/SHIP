@@ -69,6 +69,32 @@ public partial class AuthenticatorPortalTests
     }
 
     [Fact]
+    public async Task An_authenticator_the_broker_lost_is_refused_at_sign_in_once_the_portal_saw_it()
+    {
+        await using var portal = await StartAsync();
+        Enroll();
+        using (var first = portal.CreateBrowser())
+        {
+            using var asked = await PostSignInAsync(first, "josh.lovelace");
+            Assert.Equal("/signin/code", asked.Headers.Location?.OriginalString);
+        }
+
+        // The broker's data folder is rebuilt, so it has no authenticator for Josh any more.
+        _files.Files.Clear();
+        using var browser = portal.CreateBrowser();
+        using var byName = await PostSignInAsync(browser, "josh.lovelace@example.test");
+        using var byDomain = await PostSignInAsync(browser, @"EXAMPLE\josh.lovelace");
+        using var me = await browser.GetAsync(new Uri("/me", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byName.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.StartsWith($"/signin?error={AuthenticatorErrorCodes.Unavailable}", byDomain.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, me.StatusCode);
+    }
+
+    private static Task<HttpResponseMessage> PostSignInAsync(HttpClient browser, string username) =>
+        PortalWithBroker.PostSignInAsync(browser, username, FakeDirectory.Password, "/me");
+
+    [Fact]
     public async Task A_code_without_a_sign_in_waiting_for_it_goes_back_to_sign_in()
     {
         await using var portal = await StartAsync();

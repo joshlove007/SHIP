@@ -9,7 +9,7 @@ namespace Ship.Portal.Broker;
 /// Calls for the directory admin console. The broker checks admin rights on every call; the cached capabilities here only
 /// decide what the portal shows (the app bar link, the console pages).
 /// </summary>
-internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider)
+internal sealed class AdminClient(BrokerClient broker, Profile.EnrolledAuthenticators enrolled, TimeProvider timeProvider)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
@@ -118,8 +118,16 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
 
     public Task<BrokerResult<AdminAttributeSheet>> ChangeAttributesAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<AdminAttributeEdit> edits, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAttributeSheet>(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(ShipClaims.ToSessionRequest(user), Target(id), edits), cancellationToken);
-    public Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+    public async Task<BrokerResult<AdminUserDetails>> ResetAuthenticatorAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.ResetAuthenticator, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
+        if (result.Value is { } details)
+        {
+            enrolled.Removed(details.Summary.Sid);
+        }
+
+        return result;
+    }
 
     private static string Target(Guid id) => id.ToString("D");
 

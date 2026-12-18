@@ -141,6 +141,7 @@ public sealed record SettingsSectionSummary(string Key, string Title, string? De
 /// set, the section can't be saved (<see cref="SettingsErrorCodes.Unreadable"/>), and it can only be fixed by hand or reset
 /// to its defaults (<see cref="SettingsOperations.Reset"/>).
 /// </param>
+/// <param name="Warning">Something the admin should check, shown at the top of the section (for example a lost key).</param>
 public sealed record SettingsSection(
     string Key,
     string Title,
@@ -149,7 +150,8 @@ public sealed record SettingsSection(
     string Version,
     IReadOnlyList<SettingField> Fields,
     IReadOnlyList<SettingsActionInfo> Actions,
-    string? Problem = null)
+    string? Problem = null,
+    string? Warning = null)
 {
     /// <summary>False when the section's settings can't be read (see <see cref="Problem"/>).</summary>
     public bool CanSave => Problem is null;

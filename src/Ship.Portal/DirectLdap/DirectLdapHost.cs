@@ -113,6 +113,7 @@ internal sealed partial class DirectLdapHost(
             Problem = null;
         }
 
+        broker.GetRequiredService<AuthenticatorKeyCheck>().AtStart();
         hub.AttachLocal(broker.GetRequiredService<IBrokerRequestHandler>(), Hello(settings));
         previous?.Dispose();
         previousFile?.Dispose();

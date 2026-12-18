@@ -42,6 +42,12 @@ internal static class SecondFactorSignIn
         ArgumentNullException.ThrowIfNull(signIn);
         if (signIn.SecondFactor is { } challenge)
         {
+            if (!challenge.SetupRequired)
+            {
+                // The broker asks for a code only when it has an authenticator for the account.
+                context.RequestServices.GetRequiredService<EnrolledAuthenticators>().Enrolled(signIn.Account);
+            }
+
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
             var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired);

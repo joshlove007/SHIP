@@ -44,4 +44,8 @@ public static class BrokerRequests
 
     /// <summary>The portal's id for a browser session, which tickets and reset tokens are bound to.</summary>
     public static bool IsValidPortalSession(string? portalSessionId) => portalSessionId is { Length: >= 16 and <= 128 };
+
+    /// <summary>The accounts a portal saw with an authenticator app, sent with a sign-in (none is fine).</summary>
+    public static bool IsValidEnrolledSids(IReadOnlyList<string>? sids) =>
+        sids is null || (sids.Count <= PasswordSignInRequest.MaxEnrolledSids && sids.All(sid => sid is { Length: > 4 and <= 184 } && sid.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)));
 }

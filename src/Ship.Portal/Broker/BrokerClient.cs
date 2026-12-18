@@ -15,10 +15,11 @@ internal sealed record BrokerResult<T>(T? Value, string? ErrorCode, string? Erro
 }
 
 /// <summary>Typed calls to the broker. Never throws for broker problems; they come back as error codes.</summary>
-internal sealed class BrokerClient(BrokerHub hub)
+internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators enrolled)
 {
     public Task<BrokerResult<SignInResult>> SignInWithPasswordAsync(string username, string password, string portalSessionId, CancellationToken cancellationToken) =>
-        CallAsync<SignInResult>(BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSessionId), cancellationToken);
+        CallAsync<SignInResult>(
+            BrokerOperations.SignInWithPassword, new PasswordSignInRequest(username, password, portalSessionId, enrolled.CandidatesFor(username)), cancellationToken);
 
     public Task<BrokerResult<UserProfile>> GetMyProfileAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         CallAsync<UserProfile>(BrokerOperations.GetMyProfile, ShipClaims.ToSessionRequest(user), cancellationToken);

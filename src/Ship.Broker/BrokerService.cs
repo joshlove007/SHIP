@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Channel;
 
@@ -11,7 +12,11 @@ internal sealed record BrokerStartup(bool DiscardedUntrustedSettings, string? Po
 
 /// <summary>Keeps the outbound connection to the SHIP portal open, reconnecting with backoff, and serves its requests.</summary>
 internal sealed partial class BrokerService(
-    BrokerChannelClient client, BrokerStartup startup, IOptionsMonitor<EntraSignInPolicy> entraSignIn, ILogger<BrokerService> logger) : BackgroundService
+    BrokerChannelClient client,
+    BrokerStartup startup,
+    IOptionsMonitor<EntraSignInPolicy> entraSignIn,
+    AuthenticatorKeyCheck authenticatorKey,
+    ILogger<BrokerService> logger) : BackgroundService
 {
     private static readonly TimeSpan NotEnrolledPollInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
@@ -34,6 +39,8 @@ internal sealed partial class BrokerService(
         {
             LogEntraSignInUnusable(logger, entraProblem);
         }
+
+        authenticatorKey.AtStart();
 
         var backoff = TimeSpan.FromSeconds(1);
         var warnedNotEnrolled = false;

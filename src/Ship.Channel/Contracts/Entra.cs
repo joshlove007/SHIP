@@ -43,9 +43,10 @@ public sealed record EntraSignInSettings(bool Enabled, string? TenantId, string?
 
 /// <summary>
 /// Payload of <see cref="EntraOperations.SignIn"/>: the raw ID token from Microsoft's token endpoint, the nonce the portal
-/// asked for, and the portal session the ticket will belong to. The broker reads nothing else from the portal.
+/// asked for, and the portal session the ticket will belong to. Apart from <paramref name="EnrolledSids"/> (see
+/// <see cref="PasswordSignInRequest"/>; it can only refuse), the broker reads nothing else from the portal.
 /// </summary>
-public sealed record EntraSignInRequest(string IdToken, string Nonce, string PortalSessionId)
+public sealed record EntraSignInRequest(string IdToken, string Nonce, string PortalSessionId, IReadOnlyList<string>? EnrolledSids = null)
 {
     // Records print every property by default; the token must never reach a log line.
     public override string ToString() => nameof(EntraSignInRequest);
