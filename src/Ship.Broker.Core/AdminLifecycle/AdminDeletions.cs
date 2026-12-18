@@ -98,7 +98,7 @@ public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRout
             blockers.Add((AdminErrorCodes.WrongKind, "SHIP doesn't delete this kind of object.", "not something SHIP deletes"));
         }
 
-        if (string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase) ||
+        if (AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid) ||
             AdminLifecycleText.IsAtOrUnder(admin.Account.DistinguishedName, dn) || inside.HoldsAdmin)
         {
             blockers.Add((AdminErrorCodes.SelfAction, "You can't delete your own account here, or an OU it's in.", "the admin's own account"));

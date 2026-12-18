@@ -67,7 +67,8 @@ public sealed partial class AdminGate(
         switch (access)
         {
             case AdminAccess.Admin:
-                return (new AdminSession(resolved!.Account, resolved.Ticket, AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString(), session.NoTrustedProxies), null);
+                return (new AdminSession(resolved!.Account, resolved.Ticket, AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString(), session.NoTrustedProxies,
+                    await AccountIdAsync(resolved.Account, cancellationToken)), null);
             case AdminAccess.OutsideNetwork:
                 return (null, BrokerResponse.Fail(request.Id, AdminErrorCodes.OutsideAllowedNetworks,
                     "The directory admin console is only available from your network."));
@@ -81,6 +82,43 @@ public sealed partial class AdminGate(
             default:
                 return (null, SessionResolver.InvalidSession(request));
         }
+    }
+
+    private const int MaxRememberedIds = 1000;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Guid> _accountIds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The admin's objectGUID, read as them once and remembered (it never changes for a SID); null when it can't be read, so
+    /// self checks fall back to the SID and treat an unknown target as the admin's own.
+    /// </summary>
+    private async Task<Guid?> AccountIdAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        if (_accountIds.TryGetValue(account.Sid, out var known))
+        {
+            return known;
+        }
+
+        try
+        {
+            if (AdminTarget.Parse(account.Sid) is { } target && await directory.GetUserAsync(account, target, cancellationToken) is { } user &&
+                string.Equals(user.Summary.Sid, account.Sid, StringComparison.OrdinalIgnoreCase))
+            {
+                if (_accountIds.Count < MaxRememberedIds)
+                {
+                    _accountIds[account.Sid] = user.Summary.Id;
+                }
+
+                return user.Summary.Id;
+            }
+        }
+#pragma warning disable CA1031 // A failed lookup only means the objectGUID isn't known; self checks then fail closed.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogAccountIdUnreadable(logger, ex, account.SamAccountName);
+        }
+
+        return null;
     }
 
     /// <summary>Until when the session counts as a recent sign-in; null when it never does (an Entra sign-in without auth_time).</summary>
@@ -98,6 +136,9 @@ public sealed partial class AdminGate(
 
     [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} ({Operation}): {Reason}.")]
     private static partial void LogConsoleRefused(ILogger logger, string account, string operation, string reason);
+
+    [LoggerMessage(EventId = 7604, Level = LogLevel.Warning, Message = "Couldn't read the objectGUID of admin {Account}; changes that depend on telling their own account apart are refused where its SID can't be read.")]
+    private static partial void LogAccountIdUnreadable(ILogger logger, Exception exception, string account);
 
     [LoggerMessage(EventId = 7600, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} from {Address} ({Operation}) under Admin:AllowedNetworks: {Reason}.")]
     private static partial void LogOutsideNetworks(ILogger logger, string account, string address, string operation, string reason);

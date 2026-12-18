@@ -37,18 +37,41 @@ public sealed partial class AdminSelfChanges(
     /// <summary>Whether admins may change their own account in the tabs (<see cref="AdminPolicy.AllowSelfChanges"/>), as the policy says now.</summary>
     public bool Allowed => policy.CurrentValue.AllowSelfChanges;
 
-    /// <summary>Whether <paramref name="sid"/> is the admin's own account.</summary>
-    public static bool IsSelf(AdminSession admin, string? sid)
+    /// <summary>
+    /// Whether the object (<paramref name="id"/>, with its <paramref name="sid"/> when that could be read) may be the admin's
+    /// own account, for the lockout guards: by objectGUID when the admin's is known, otherwise by SID, and true when neither
+    /// can tell, so the guards apply rather than being skipped.
+    /// </summary>
+    public static bool IsSelf(AdminSession admin, Guid id, string? sid) => Identify(admin, id, sid) != false;
+
+    /// <summary>The same for an object of any kind: only a user can be the admin's own account.</summary>
+    public static bool IsSelf(AdminSession admin, AdminObjectKind kind, Guid id, string? sid) => kind == AdminObjectKind.User && IsSelf(admin, id, sid);
+
+    /// <summary>Whether the object is surely the admin's own account (for what self changes allow, never for the guards).</summary>
+    public static bool IsSurelySelf(AdminSession admin, Guid id, string? sid) => Identify(admin, id, sid) == true;
+
+    private static bool? Identify(AdminSession admin, Guid id, string? sid)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        return !string.IsNullOrEmpty(sid) && string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+        // objectSid is unique in the domain, so a matching one settles it; otherwise the objectGUID does, when it's known.
+        if (!string.IsNullOrEmpty(sid) && string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (admin.AccountId is { } mine)
+        {
+            return mine == id;
+        }
+
+        return string.IsNullOrEmpty(sid) ? null : false;
     }
 
     /// <summary>
-    /// Whether a tab change to <paramref name="sid"/> is the admin changing their own account with self changes on: then the
+    /// Whether a tab change to the object is the admin changing their own account with self changes on: then the
     /// protected-account switch doesn't apply, and a recent sign-in always does.
     /// </summary>
-    public bool Applies(AdminSession? admin, string? sid) => admin is not null && IsSelf(admin, sid) && Allowed;
+    public bool Applies(AdminSession? admin, Guid id, string? sid) => admin is not null && IsSurelySelf(admin, id, sid) && Allowed;
 
     /// <summary>
     /// The lockout guards for an Account tab change to the admin's own account: a refusal (<see cref="AdminErrorCodes.SelfAction"/>,

@@ -1003,7 +1003,8 @@ Besides users, the console has:
 The Account and Organization tabs work as the admin (S4U), so like groups, computers and All attributes they aren't offered in
 direct LDAP mode; the reset dialog's rules there are the domain's.
 
-**Your own account.** With `AllowSelfChanges` off (the default), a user's Account tab is locked on the admin's own account
+**Your own account.** SHIP recognizes the admin's own account by objectSid, or by objectGUID where the SID can't be read;
+when neither can tell, the account counts as theirs, so the lockout guards below apply. With `AllowSelfChanges` off (the default), a user's Account tab is locked on the admin's own account
 and All attributes doesn't change its `userAccountControl`, `accountExpires`, `userWorkstations` or `logonHours`; the
 Organization tab and other attributes follow the usual rules (including `AllowProtectedAccounts`). With it on, all three
 tabs may change the admin's own account even when it's protected and `AllowProtectedAccounts` is off; every change needs a
@@ -1701,6 +1702,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | 7603 | Warning | (Portal log) Requests with X-Forwarded-For arrive from an address that isn't in an explicit `Ship__Hosting__TrustedProxyNetworks`, so the admin console can't use what they forward; written once per address, to find the proxy's address |
+| 7604 | Warning | The objectGUID of an admin couldn't be read, so SHIP tells their own account apart by SID only, and treats an account whose SID it can't read as theirs (its lockout guards apply) |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

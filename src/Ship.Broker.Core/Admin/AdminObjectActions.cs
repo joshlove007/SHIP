@@ -74,7 +74,7 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
         }
 
         var isProtected = state.Details.Summary.IsProtected;
-        var self = ownAccountTab && selfChanges.Applies(admin, state.Details.Sid);
+        var self = ownAccountTab && selfChanges.Applies(admin, state.Id, state.Details.Sid);
         if (isProtected && !self && !gate.Policy.AllowProtectedAccounts)
         {
             return Refuse(request, admin, action, state, AdminErrorCodes.ProtectedAccount,

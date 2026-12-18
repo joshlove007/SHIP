@@ -45,7 +45,7 @@ public sealed partial class AdminAccountChangeOperation(
 
         // Expiry, logon hours, workstations and options like "disabled" could lock the admin out of their own account: with
         // self changes off they're not changed here at all, and with them on the lockout guards check the plan below.
-        var self = AdminSelfChanges.IsSelf(admin, state.Details.Sid);
+        var self = AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid);
         if (self && !actions.SelfChanges.Allowed)
         {
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminAccountTabs.SelfNote, "admin tried to change their own account settings");

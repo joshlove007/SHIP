@@ -106,7 +106,7 @@ public sealed class AdminMoves(AdminLifecycleActions actions)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(admin);
-        return string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase) ||
+        return AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid) ||
                (AdminObjectText.IsContainer(state.Details.Summary.Kind) && AdminLifecycleText.IsAtOrUnder(admin.Account.DistinguishedName, state.Entry.DistinguishedName));
     }
 }

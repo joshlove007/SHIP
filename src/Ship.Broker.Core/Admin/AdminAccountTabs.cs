@@ -100,7 +100,7 @@ public sealed class AdminAccountTabs(
         var encryption = values.Number(AdminAccountFields.EncryptionTypes);
         var neverRead = objects.Rules.NeverRead;
         var readOnly = policy.CurrentValue.ReadOnly;
-        var isSelf = AdminSelfChanges.IsSelf(admin, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
+        var isSelf = AdminSelfChanges.IsSelf(admin, source.Summary.Id, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
         var note = isSelf && !selfChanges.Allowed ? SelfNote : sheets.EditingNote(source, curated: true, editor: admin);
 
         var locked = new Dictionary<string, string>(StringComparer.Ordinal);

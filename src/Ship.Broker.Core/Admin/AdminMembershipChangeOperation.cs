@@ -79,7 +79,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
                 return actions.Refuse(request, admin, action, group, BrokerErrorCodes.InvalidRequest, "A group can't be a member of itself.", "a group can't contain itself");
             }
 
-            if (!input.Add && IsAdminGroup(group) && members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Sid)))
+            if (!input.Add && IsAdminGroup(group) && members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
             {
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction,
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");
@@ -96,7 +96,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         // Removing the admin, or a group, could cut the admin's route into the admin group. Checked and written under the
         // admin's routes lock, so two of their own removals can't each rely on the route the other removes.
         using var held = input.Add ? null : await locks.EnterRoutesAsync(admin, cancellationToken);
-        if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Sid)))
+        if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
         {
             var removed = members.SelectMany(member => groups.Select(group => new AdminGroupRoutes.Edge(member.Id, group.Id))).ToList();
             if (await routes.KeepsAdminAsync(admin, removed, removedGroups: null, cancellationToken) != true)

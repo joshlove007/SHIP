@@ -43,7 +43,7 @@ public sealed class AdminResetPasswordOperation(
             async (admin, user, ct) =>
             {
                 using var held = await locks.EnterAsync(user.Summary.Id, ct);
-                if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Sid) &&
+                if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Id, user.Summary.Sid) &&
                     await selfChanges.ReadCannotChangePasswordAsync(admin, user.Summary.Id, ct) != false)
                 {
                     return AdminChangeOutcome.SelfLockout;

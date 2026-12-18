@@ -247,7 +247,7 @@ public sealed partial class AdminLifecycleActions(
             var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
             protectedAccounts += item.IsProtected ? 1 : 0;
             holdsGroup |= IsAdminGroup(item.Kind, item.SamAccountName, entry.DistinguishedName);
-            holdsAdmin |= string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+            holdsAdmin |= AdminSelfChanges.IsSelf(admin, item.Kind, item.Id, sid);
             critical += AdminObjectText.IsCriticalObject(item.Kind, entry.DistinguishedName, sid, item.SamAccountName, entry.Number("userAccountControl"),
                 DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject"))) ? 1 : 0;
         }

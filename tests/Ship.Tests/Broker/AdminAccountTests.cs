@@ -596,6 +596,18 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task Your_own_account_is_recognized_by_its_objectGUID_when_its_SID_cant_be_read()
+    {
+        _directory.Object(Self).Values.Remove("objectSid");
+        var session = await SignInAsync();
+
+        var disable = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, disable.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task Resetting_your_own_password_with_must_change_is_refused_while_you_cant_change_it()
     {
         _directory.CannotChangePassword.Add(Self);

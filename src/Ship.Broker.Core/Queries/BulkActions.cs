@@ -96,7 +96,7 @@ internal sealed partial class BulkActions(
             return refused;
         }
 
-        var self = string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+        var self = AdminSelfChanges.IsSelf(admin, summary.Kind, summary.Id, sid);
         var effective = new HashSet<string>(entry.Texts("allowedAttributesEffective"), StringComparer.OrdinalIgnoreCase);
         BulkEvaluation Result(AdminBulkItemState state, string detail, string? code = null) =>
             new(summary.Id, summary.Name, summary.Kind, summary.Location, state, detail, code, entry);

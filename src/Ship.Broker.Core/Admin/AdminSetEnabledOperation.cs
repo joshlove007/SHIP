@@ -16,7 +16,7 @@ public sealed class AdminSetEnabledOperation(AdminActions actions, IAdminDirecto
         }
 
         return actions.RunAsync(request, input.Session, input.Target, input.Enabled ? "enable" : "disable", alwaysNeedsRecentSignIn: false,
-            (admin, user) => !input.Enabled && AdminSelfChanges.IsSelf(admin, user.Summary.Sid)
+            (admin, user) => !input.Enabled && AdminSelfChanges.IsSelf(admin, user.Summary.Id, user.Summary.Sid)
                 ? (AdminErrorCodes.SelfAction, "You can't disable your own account here.", "admin tried to disable their own account")
                 : null,
             (admin, user, ct) => directory.SetEnabledAsync(admin.Account, user.Summary.Id, input.Enabled, ct),

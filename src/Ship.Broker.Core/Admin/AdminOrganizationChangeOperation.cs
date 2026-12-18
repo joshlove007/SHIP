@@ -59,7 +59,7 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
         }
 
         actions.Done(admin, action, state);
-        if (actions.SelfChanges.Applies(admin, state.Details.Sid))
+        if (actions.SelfChanges.Applies(admin, state.Id, state.Details.Sid))
         {
             actions.SelfChanges.Changed(admin, action, []);
         }

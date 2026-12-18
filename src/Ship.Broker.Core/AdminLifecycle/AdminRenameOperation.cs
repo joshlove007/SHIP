@@ -114,7 +114,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAcc
                 "it would change the name Admin:Group uses");
         }
 
-        if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Details.Sid) &&
+        if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid) &&
             AdminSelfChanges.NameRefusal(admin, newSam) is { } badName)
         {
             return actions.Refuse(request, admin, Action, state, badName.Code, badName.Message, badName.Reason);
@@ -129,7 +129,7 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAcc
 
         var changed = string.Join(", ", modifications.Select(modification => modification.Name));
         var label = AdminLifecycleActions.Label(state);
-        var self = string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+        var self = AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid);
         if (modifications.Count > 0)
         {
             AdminChangeOutcome outcome;

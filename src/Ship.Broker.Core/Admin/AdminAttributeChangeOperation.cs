@@ -37,7 +37,7 @@ public sealed partial class AdminAttributeChangeOperation(
 
         // As with the Disable button: an admin can't lock themselves out through their own account. With self changes off,
         // nothing that could stop it signing in changes here; the primary group never does.
-        var self = AdminSelfChanges.IsSelf(admin!, state!.Details.Sid);
+        var self = AdminSelfChanges.IsSelf(admin!, state!.Id, state.Details.Sid);
         if (self && input.Changes.FirstOrDefault(change =>
                 string.Equals(change.Name, "primaryGroupID", StringComparison.OrdinalIgnoreCase) ||
                 (!actions.SelfChanges.Allowed && AdminSelfChanges.LockoutAttributes.Contains(change.Name))) is { } lockout)

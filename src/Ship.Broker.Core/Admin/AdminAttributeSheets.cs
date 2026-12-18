@@ -103,7 +103,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     public bool IsOwnAccount(AdminSheetSource source, AdminSession? editor)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return selfChanges.Applies(editor, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
+        return selfChanges.Applies(editor, source.Summary.Id, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
     }
 
     public AdminAttributeSheet Build(AdminSheetSource source, bool curated = false, AdminSession? editor = null)
@@ -111,7 +111,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
         ArgumentNullException.ThrowIfNull(source);
         var note = EditingNote(source, curated, editor);
         var self = IsOwnAccount(source, editor);
-        var isSelf = editor is not null && AdminSelfChanges.IsSelf(editor, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
+        var isSelf = editor is not null && AdminSelfChanges.IsSelf(editor, source.Summary.Id, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
         var neverRead = objects.Rules.NeverRead;
         var hidden = objects.Rules.Hidden;
         var readOnly = policy.CurrentValue.ReadOnly;
