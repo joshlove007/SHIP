@@ -43,8 +43,15 @@ on a domain controller. Each portal image knows the broker release it was built 
   `-Sha256` (also baked into the image). If the GitHub CLI (`gh`) is installed and signed in, it also verifies the file's
   [attestation](#checking-a-release-yourself).
 - It installs the broker to `C:\Program Files\SHIP Broker` (only SYSTEM and Administrators can change that folder),
+  always putting the freshly checked `ship-broker.exe` in place (the old one is kept as `ship-broker.exe.previous`), and
   creates the *SHIP Broker* service (automatic with delayed start, restarted 5, 30 and 60 seconds after a failure), pairs
   it with `-Token`, starts it and waits until it has connected (event 2001).
+- If that folder already exists but isn't SHIP's own (something in it is owned by, or can be changed by, anyone other than
+  SYSTEM, Administrators or TrustedInstaller, or it's a link), the script never reuses or repairs it: a program that
+  opened it earlier could keep changing it. It stops the service, moves the folder aside to
+  `C:\Program Files\SHIP Broker.untrusted-<date and time>` (look at it, then delete it) and creates a new, locked-down
+  folder; event 3106 records this. Nothing is lost: the settings live in `C:\ProgramData\SHIP Broker`. If the folder
+  can't be moved because something still has it open, nothing is installed: restart the server and run the command again.
 - It never prints the token, and running it again is safe. Add `-WhatIf` to the end to see what it would do without
   changing anything.
 
@@ -652,6 +659,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3103 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose SHA-256 didn't match, with both hashes |
 | 3104 | Warning | `install-broker.ps1` refused a `ship-broker.exe` whose GitHub attestation didn't verify |
 | 3105 | Information | `install-broker.ps1` uninstalled the broker, and whether its settings were kept |
+| 3106 | Warning | `install-broker.ps1` found an install folder it can't trust (owned by or writable for someone other than SYSTEM and Administrators) and moved it aside, or couldn't move it and installed nothing |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |

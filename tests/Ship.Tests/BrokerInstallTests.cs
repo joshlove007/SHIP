@@ -138,6 +138,26 @@ public class BrokerInstallTests
         Assert.DoesNotContain(Token, output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_install_script_only_trusts_a_folder_that_nobody_but_administrators_owns_or_can_change()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "The install script runs on Windows.");
+        using var temp = new TempDirectory();
+        // Made by this (unprivileged) user: owned by them, like a folder someone created before the admin ran the installer.
+        var ours = Directory.CreateDirectory(Path.Combine(temp.Path, "SHIP Broker")).FullName;
+        File.WriteAllBytes(Path.Combine(ours, "ship-broker.exe"), [1]);
+        // Owned by TrustedInstaller, with only SYSTEM, Administrators and TrustedInstaller able to change it.
+        var system = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+
+        var (exitCode, output) = await RunScriptFunctionAsync(
+            "Get-UntrustedReason",
+            $"'untrusted: ' + (Get-UntrustedReason '{ours}'); 'trusted: ' + (Get-UntrustedReason '{system}')");
+
+        Assert.True(exitCode == 0, output);
+        Assert.Contains($"untrusted: {ours} is owned by", output, StringComparison.Ordinal);
+        Assert.Contains("trusted: " + Environment.NewLine, output + Environment.NewLine, StringComparison.Ordinal);
+    }
+
     private static string InstallScriptPath
     {
         get
@@ -165,6 +185,34 @@ public class BrokerInstallTests
             UseShellExecute = false,
         };
         // A module path inherited from PowerShell 7 (when the tests are started from it) points 5.1 at modules it can't load.
+        start.Environment.Remove("PSModulePath");
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        return (process.ExitCode, await output + await error);
+    }
+
+    // Loads one function of the install script (and the script-level settings it uses) without running the script.
+    private static async Task<(int ExitCode, string Output)> RunScriptFunctionAsync(string function, string command)
+    {
+        var script = $$"""
+            $ErrorActionPreference = 'Stop'
+            $ast = [Management.Automation.Language.Parser]::ParseFile('{{InstallScriptPath}}', [ref]$null, [ref]$null)
+            foreach ($assignment in $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] }) {
+                . ([scriptblock]::Create($assignment.Extent.Text))
+            }
+            foreach ($definition in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq '{{function}}' }, $true)) {
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+            {{command}}
+            """;
+        var start = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script))}")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
         start.Environment.Remove("PSModulePath");
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
