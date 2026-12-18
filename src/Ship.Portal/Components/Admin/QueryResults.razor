@@ -8,19 +8,19 @@
     <div class="ship-admin-actions">
         @if (Catalog.Bulk.Enabled && Results is { Total: > 0 } results)
         {
-            @if (_selected.Count > 0)
+            @if (_selection.Count > 0)
             {
                 <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ClearSelection" Disabled="Busy">Clear selection</MudButton>
             }
-            @if (results.Total > results.Rows.Count && _selected.Count < results.Total && results.Total <= Catalog.Bulk.MaxObjects)
+            @if (results.Total > results.Rows.Count && _selection.Count < results.Total && results.Total <= Catalog.Bulk.MaxObjects)
             {
                 <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="SelectAllAsync" Disabled="Busy">
                     @(_selectingAll ? "Selecting…" : $"Select all {results.Total}")
                 </MudButton>
             }
             <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlaylistAddCheck"
-                       Disabled="@(_selected.Count == 0 || Busy)" OnClick="BulkAsync">
-                @(_selected.Count == 0 ? "Change selected" : $"Change {_selected.Count} selected")
+                       Disabled="@(_selection.Count == 0 || Busy)" OnClick="BulkAsync">
+                @(_selection.Count == 0 ? "Change selected" : $"Change {_selection.Count} selected")
             </MudButton>
         }
         <MudButton Href="@QueryEndpoints.ExportUrl(Spec)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
@@ -66,7 +66,7 @@
         {
             var row = context;
             <MudTd>
-                <input type="checkbox" aria-label="@($"Select {row.Item.Name}")" checked="@_selected.ContainsKey(row.Item.Id)" disabled="@Busy"
+                <input type="checkbox" aria-label="@($"Select {row.Item.Name}")" checked="@_selection.Contains(row.Item.Id)" disabled="@Busy"
                        @onchange="e => Toggle(row.Item, e)" />
             </MudTd>
         }
@@ -127,8 +127,7 @@
     [PersistentState]
     public string? ResultsKey { get; set; }
 
-    private readonly Dictionary<Guid, AdminObjectSummary> _selected = [];
-    private string? _selectionKey;
+    private QuerySelection _selection = new(0);
     private bool _loading;
     private bool _selectingAll;
     private bool _bulkOpen;
@@ -136,38 +135,50 @@
     private int _version;
     private int _selectVersion;
 
-    private bool Busy => _selectingAll || _bulkOpen;
+    // While new results load, the rows still on screen belong to the old ones: nothing can be selected or changed.
+    private bool Busy => _selectingAll || _bulkOpen || _loading;
 
     private string Key => $"{Spec.Key}\n{Page}\n{RunCount}";
 
     private IReadOnlyList<AdminQueryColumn> Columns => Results?.Columns ?? [];
 
-    private bool AllOnPageSelected => Results is { Rows.Count: > 0 } results && results.Rows.All(row => _selected.ContainsKey(row.Item.Id));
+    private bool AllOnPageSelected => Results is { Rows.Count: > 0 } results && results.Rows.All(row => _selection.Contains(row.Item.Id));
 
     private string CountText => Results switch
     {
         null when _loading => "Running the query…",
         null => string.Empty,
         { Total: 0 } => "Nothing found.",
-        { } results => $"{results.Total:N0} found{(_selected.Count > 0 ? $", {_selected.Count:N0} selected" : string.Empty)}.",
+        { } results => $"{results.Total:N0} found{(_selection.Count > 0 ? $", {_selection.Count:N0} selected" : string.Empty)}.",
     };
+
+    protected override void OnInitialized() => _selection = new QuerySelection(Catalog.Bulk.MaxObjects);
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_selectionKey != Spec.Key)
-        {
-            // Another query: what was selected belongs to the old one.
-            _selected.Clear();
-            _selectionKey = Spec.Key;
-            _selectVersion++;
-            _selectingAll = false;
-        }
-
+        var selectionVersion = _selection.Version;
         if (Results is not null && ResultsKey == Key)
         {
             // Back on the results already shown: a run still going for another query or page must not replace them.
             _version++;
             _loading = false;
+            _selection.Loading(Spec.Key, RunCount);
+            _selection.Loaded();
+        }
+        else
+        {
+            _selection.Loading(Spec.Key, RunCount);
+        }
+
+        if (_selection.Version != selectionVersion)
+        {
+            // Another query, other parameters or another run: a "select all" still going belongs to the old one.
+            _selectVersion++;
+            _selectingAll = false;
+        }
+
+        if (!_selection.Frozen)
+        {
             return;
         }
 
@@ -188,6 +199,7 @@
         var page = Page;
         _loading = true;
         _error = null;
+        _selection.Loading(spec.Key, RunCount);
         try
         {
             var user = await GetUserAsync();
@@ -213,6 +225,7 @@
             if (version == _version)
             {
                 _loading = false;
+                _selection.Loaded();
             }
         }
     }
@@ -220,13 +233,14 @@
     private async Task SelectAllAsync()
     {
         var version = ++_selectVersion;
+        var selection = _selection.Version;
         var spec = Spec;
         _selectingAll = true;
         try
         {
             var user = await GetUserAsync();
             var result = await QueryCalls.RunAllAsync(user, spec, CancellationToken.None);
-            if (version != _selectVersion || spec.Key != Spec.Key)
+            if (version != _selectVersion || selection != _selection.Version || spec.Key != Spec.Key)
             {
                 return;
             }
@@ -235,7 +249,7 @@
             {
                 foreach (var row in value.Rows.Take(Catalog.Bulk.MaxObjects))
                 {
-                    _selected[row.Item.Id] = row.Item;
+                    _selection.Add(row.Item);
                 }
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
@@ -252,23 +266,20 @@
         }
     }
 
-    private void ClearSelection() => _selected.Clear();
+    private void ClearSelection() => _selection.Clear();
 
     private void Toggle(AdminObjectSummary item, ChangeEventArgs e)
     {
         if (e.Value is true)
         {
-            if (_selected.Count >= Catalog.Bulk.MaxObjects)
+            if (!_selection.Add(item) && !_selection.Frozen)
             {
                 Snackbar.Add($"A bulk action changes at most {Catalog.Bulk.MaxObjects} objects.", Severity.Warning);
-                return;
             }
-
-            _selected[item.Id] = item;
         }
         else
         {
-            _selected.Remove(item.Id);
+            _selection.Remove(item.Id);
         }
     }
 
@@ -276,13 +287,13 @@
     {
         foreach (var row in Results?.Rows ?? [])
         {
-            if (e.Value is true && _selected.Count < Catalog.Bulk.MaxObjects)
+            if (e.Value is true)
             {
-                _selected[row.Item.Id] = row.Item;
+                _selection.Add(row.Item);
             }
-            else if (e.Value is not true)
+            else
             {
-                _selected.Remove(row.Item.Id);
+                _selection.Remove(row.Item.Id);
             }
         }
     }
@@ -301,7 +312,7 @@
             var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Change selected objects", new DialogParameters<BulkActionDialog>
             {
                 { x => x.Principal, user },
-                { x => x.Targets, _selected.Values.ToList() },
+                { x => x.Targets, _selection.Items.ToList() },
                 { x => x.Options, Catalog.Bulk },
             }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
             if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
@@ -316,7 +327,7 @@
 
             if (outcome.Changed)
             {
-                _selected.Clear();
+                _selection.Clear();
                 await ReloadAsync();
             }
         }

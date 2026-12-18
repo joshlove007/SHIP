@@ -20,6 +20,37 @@ public class QueriesPortalTests
     }
 
     [Fact]
+    public void A_selection_is_frozen_while_results_load_and_belongs_to_one_run_of_one_query()
+    {
+        static AdminObjectSummary Item(string name) => new(Guid.NewGuid(), AdminObjectKind.User, name, $"CN={name},DC=example,DC=test", "example.test");
+        var selection = new QuerySelection(max: 2);
+        var (ann, bob, cat) = (Item("Ann"), Item("Bob"), Item("Cat"));
+        selection.Loading("stale-users\ndays=30", run: 0);
+
+        // Old rows are still on screen while the first results load.
+        Assert.False(selection.Add(ann));
+        selection.Loaded();
+        Assert.True(selection.Add(ann));
+        Assert.True(selection.Add(bob));
+        Assert.False(selection.Add(cat));
+
+        // Another page of the same results keeps it, and nothing changes while that page loads.
+        selection.Loading("stale-users\ndays=30", run: 0);
+        selection.Remove(ann.Id);
+        selection.Clear();
+        Assert.Equal(2, selection.Count);
+        selection.Loaded();
+
+        // Running it again, or with another parameter, empties it.
+        selection.Loading("stale-users\ndays=30", run: 1);
+        Assert.Equal(0, selection.Count);
+        selection.Loaded();
+        Assert.True(selection.Add(cat));
+        selection.Loading("stale-users\ndays=60", run: 1);
+        Assert.Empty(selection.Items);
+    }
+
+    [Fact]
     public async Task Admins_get_the_query_pack_and_results_with_a_download_link()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

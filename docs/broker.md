@@ -1125,7 +1125,10 @@ shared with every admin.
 
 **Bulk actions** (enable, disable, unlock, add to or remove from a group, move to an OU, set an allow-listed attribute,
 expire the LAPS password) always start with a dry run that lists, for each object, what would change, what's already
-that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes:
+that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes. The
+selection belongs to one run of one query: running another query, changing a parameter or running it again empties it
+(another page of the same results keeps it), and while results load nothing can be selected or changed, so rows still on
+screen from before never end up in a bulk action:
 
 - Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
   Directory's permissions apply; the preview also checks `allowedAttributesEffective` to show what the admin can't change.
