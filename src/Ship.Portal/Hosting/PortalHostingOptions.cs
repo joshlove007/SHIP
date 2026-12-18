@@ -21,6 +21,19 @@ public sealed class PortalHostingOptions
     /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
     public int HttpPort { get; set; } = 8080;
 
+    /// <summary>
+    /// Address to listen on, for example <c>0.0.0.0</c> or <c>127.0.0.1</c>. Empty means: every interface inside a container
+    /// (the official .NET images set DOTNET_RUNNING_IN_CONTAINER), loopback only everywhere else, so development and tests
+    /// never open the machine to the network.
+    /// </summary>
+    public string? ListenAddress { get; set; }
+
+    /// <summary>The configured or default address; null means every interface (IPv4 and IPv6, falling back to IPv4 only).</summary>
+    internal IPAddress? GetListenAddress() =>
+        !string.IsNullOrWhiteSpace(ListenAddress) ? IPAddress.Parse(ListenAddress)
+        : string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase) ? null
+        : IPAddress.Loopback;
+
     /// <summary>Where SHIP keeps its state. <c>/config</c> in the container image.</summary>
     public string? DataPath { get; set; }
 

@@ -2,7 +2,6 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -36,15 +35,18 @@ internal static class ShipClaims
 /// </summary>
 internal static class ShipAuthentication
 {
-    public const string SignInRateLimitPolicy = "signin";
     public const string SignInPath = "/signin";
 
     public static void AddShipAuthentication(this WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<BrokerClient>();
+        builder.Services.AddSingleton<PasswordAttemptLimiter>();
         builder.Services.AddSingleton<SessionActivity>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ClientAddress>();
+        builder.Services.AddScoped<CircuitHandler, ClientAddressCircuitHandler>();
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddCookie(options =>
             {
@@ -77,22 +79,11 @@ internal static class ShipAuthentication
             });
         builder.Services.AddAuthorization();
         builder.Services.AddCascadingAuthenticationState();
-        builder.Services.AddRateLimiter(options =>
-        {
-            options.AddPolicy(SignInRateLimitPolicy, context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-            options.OnRejected = (context, _) =>
-            {
-                context.HttpContext.Response.Redirect(SignInPage(BrokerErrorCodes.Throttled, "/"));
-                return ValueTask.CompletedTask;
-            };
-        });
     }
 
     public static void MapShipAuthentication(this WebApplication app)
     {
-        app.MapPost("/auth/signin", SignInAsync).RequireRateLimiting(SignInRateLimitPolicy);
+        app.MapPost("/auth/signin", SignInAsync);
         // No form fields are bound here, so the antiforgery check (which normally fails form binding) is done by hand.
         app.MapPost("/auth/signout", async (HttpContext context, SessionActivity activity, IAntiforgery antiforgery) =>
         {
@@ -165,9 +156,15 @@ internal static class ShipAuthentication
         [FromForm] string? password,
         [FromForm] string? returnUrl,
         HttpContext context,
-        BrokerClient broker)
+        BrokerClient broker,
+        PasswordAttemptLimiter limiter)
     {
         var target = SafeReturnUrl(returnUrl);
+        if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
+        {
+            return Results.LocalRedirect(SignInPage(BrokerErrorCodes.Throttled, target));
+        }
+
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
         {
             return Results.LocalRedirect(SignInPage("missing", target));
@@ -177,7 +174,15 @@ internal static class ShipAuthentication
         var result = await broker.SignInWithPasswordAsync(username, password, portalSessionId, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
-            return Results.LocalRedirect(SignInPage(result.ErrorCode, target));
+            // The broker only says "must change" after the current password checked out, so offering the change page
+            // with the username filled in reveals nothing new.
+            var page = SignInPage(result.ErrorCode, target);
+            if (result.ErrorCode == BrokerErrorCodes.PasswordChangeRequired)
+            {
+                page += $"&user={Uri.EscapeDataString(username.Trim())}";
+            }
+
+            return Results.LocalRedirect(page);
         }
 
         var identity = new ClaimsIdentity(
