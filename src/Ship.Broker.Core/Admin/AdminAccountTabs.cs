@@ -261,15 +261,14 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
                     "must change password together with password never expires");
             }
 
-            // Turning off "Password never expires" makes a pending must change count again; when pwdLastSet can't be read
-            // (hidden by the policy), SHIP can't tell whether one is pending.
-            var mustChangeUnknown = !mustChange && read.Source.Values.Text(AdminAccountFields.MustChangePassword) is null &&
-                                    optionChanges.Any(change => change.Bit == DontExpirePassword && !change.On);
+            // When pwdLastSet can't be read (hidden by the policy), SHIP can't tell whether a must change is pending, and with the
+            // password expiring one would count: then denying the change, or not knowing whether it's denied, could strand them.
+            var mustChangeUnknown = !mustChange && read.Source.Values.Text(AdminAccountFields.MustChangePassword) is null && !Has(finalFlags, DontExpirePassword);
             if (mustChangeUnknown && (finalCannot || (cannotChange is null && current.CannotChangePassword is null)))
             {
                 return Plan.Refused(AdminErrorCodes.ConflictingOptions,
-                    "SHIP can't read whether this user has to change their password at next logon, and they may not be allowed to change it, so it won't turn off \"Password never expires\" here.",
-                    "password never expires off while must change can't be read and changing the password may be denied");
+                    "SHIP can't read whether this user has to change their password at next logon, and they may not be allowed to change it, so it won't make this change here.",
+                    "must change can't be read while changing the password may be denied");
             }
 
             // Permissions SHIP couldn't read may deny the change: then the user couldn't sign in either.

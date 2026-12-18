@@ -13,6 +13,7 @@ internal static class AdminServices
         services.AddBrokerPolicy<AdminPolicy>(policy, AdminPolicy.SectionName);
         services.AddSingleton<AdminGate>();
         services.AddSingleton<AdminActions>();
+        services.AddSingleton<AdminAccountLocks>();
         services.AddSingleton<IBrokerOperation, AdminCapabilitiesOperation>();
         services.AddSingleton<IBrokerOperation, AdminSearchUsersOperation>();
         services.AddSingleton<IBrokerOperation, AdminGetUserOperation>();

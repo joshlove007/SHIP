@@ -16,7 +16,7 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
         {
             try
             {
-                return ReadDacl(connection, user) is { } descriptor ? ChangePasswordRights.IsDenied(descriptor) : null;
+                return ReadDacl(connection, user, out var sid) is { } descriptor ? ChangePasswordRights.IsDenied(descriptor, sid) : null;
             }
             catch (Exception ex) when (ex is DirectoryOperationException or FormatException)
             {
@@ -29,14 +29,15 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
         {
             try
             {
+                byte[]? sid = null;
                 return AsUser(admin, connection => DaclWrite.Apply(
-                    () => ReadDacl(connection, user),
+                    () => ReadDacl(connection, user, out sid),
                     descriptor =>
                     {
                         byte[]? updated;
                         try
                         {
-                            updated = ChangePasswordRights.Change(descriptor, cannotChange);
+                            updated = ChangePasswordRights.Change(descriptor, cannotChange, sid);
                         }
                         catch (Exception ex) when (ex is FormatException or InvalidOperationException)
                         {
@@ -80,12 +81,15 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
             }
         }, cancellationToken);
 
-    /// <summary>The user's DACL (and nothing else of its security descriptor), or null when it isn't a user the admin can see.</summary>
-    private static byte[]? ReadDacl(LdapConnection connection, Guid user)
+    /// <summary>
+    /// The user's DACL (and nothing else of its security descriptor) and SID, or null when it isn't a user the admin can see.
+    /// </summary>
+    private static byte[]? ReadDacl(LdapConnection connection, Guid user, out byte[]? sid)
     {
-        var request = new SearchRequest(GuidDn(user), AdminDirectoryText.AllUsersFilter, SearchScope.Base, "nTSecurityDescriptor");
+        var request = new SearchRequest(GuidDn(user), AdminDirectoryText.AllUsersFilter, SearchScope.Base, "nTSecurityDescriptor", "objectSid");
         request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
         var response = (SearchResponse)connection.SendRequest(request);
+        sid = response.Entries.Count == 1 ? Bytes(response.Entries[0], "objectSid") : null;
         return response.Entries.Count == 1 ? Bytes(response.Entries[0], "nTSecurityDescriptor") : null;
     }
 

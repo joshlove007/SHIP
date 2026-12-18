@@ -961,18 +961,22 @@ Besides users, the console has:
     reads it back; if its own entries aren't what it wrote (someone wrote over it at the same moment), it starts again from
     a fresh read, up to 3 times, and otherwise reports a conflict. Protecting a new object or OU from accidental deletion
     and clearing that protection write the same way. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
-    shows as on when any entry denies Everyone, SELF or Authenticated Users the right, inherited ones included, and that
-    counts denies of all extended rights (no object type) and of full control too; if clearing it would leave such an
+    shows as on when any entry denies Everyone, SELF, Authenticated Users or the user's own SID the right, inherited ones
+    included, and that counts denies of all extended rights (no object type) and of full control too, or when no such
+    entry allows it at all (Windows refuses what nothing allows); if clearing it would leave such an
     entry SHIP doesn't remove (an inherited one, one that also covers other rights, or one for Authenticated Users),
     nothing is written and the admin
     is told to use ADUC's Security tab, so the account is never left reading as unable to change its password.
   - SHIP never turns on "Use only Kerberos DES encryption types" (DES is broken and gone from current Windows); it can be
     turned off. "Must change" together with "Password never expires" (Windows ignores it) or with "Cannot change password"
     (the user couldn't sign in) is refused with an explanation, and so is "must change" when SHIP can't read the account's
-    permissions; a password reset with "must change at next sign-in" is refused the same way (checked last, right before
-    the reset), a new or copied user that would inherit a deny of changing its password is removed again rather than
-    created having to change it, and "Password never expires" isn't turned off while `pwdLastSet` is hidden and changing
-    the password may be denied. Reversible encryption and "no preauthentication" are allowed
+    permissions; a password reset with "must change at next sign-in" is refused the same way (checked with the account
+    locked, right before the reset, and resets, the Account tab and attribute edits of one account take turns), an
+    attribute edit that would start a must change (pwdLastSet to 0, or "Password never expires" off with one pending) is
+    refused for a user who may not change their password, a new or copied user that would inherit a deny of changing its password is removed again rather than
+    created having to change it, and while `pwdLastSet` is hidden (so a pending must change can't be
+    seen) neither "Password never expires" is turned off nor "User cannot change password" turned on when changing the
+    password is or may be denied. Reversible encryption and "no preauthentication" are allowed
     with a strong warning, and event 7401 records them, as it does turning off smart card required or "sensitive".
   - Logon hours are stored in UTC (bit 0 of the 21 bytes is Sunday 00:00 UTC); the grid shows them in the admin's time
     zone, as their browser reports it, and says so. Expiry is stored like ADUC does: the FILETIME of the midnight after the

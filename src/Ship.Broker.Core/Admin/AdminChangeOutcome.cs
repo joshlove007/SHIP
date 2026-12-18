@@ -18,6 +18,12 @@ public enum AdminChangeOutcome
     /// </summary>
     MustChangeNotPossible,
 
+    /// <summary>
+    /// "Must change at next sign-in" was asked for a user who may not be allowed to change their password (their permissions
+    /// deny it, or SHIP couldn't read them), so they couldn't sign in. Nothing was changed.
+    /// </summary>
+    MayNotChangePassword,
+
     /// <summary>The object changed since it was read: a value to remove was gone, or a single-valued attribute was set meanwhile.</summary>
     Conflict,
 

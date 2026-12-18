@@ -36,7 +36,7 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
         PermissionsReadThrows.Contains(user) ? throw new InvalidOperationException("The connection to the DC dropped.") :
         Task.FromResult<bool?>(PermissionsUnreadable.Contains(user) ? null
-            : Descriptors.TryGetValue(user, out var descriptor) ? ChangePasswordRights.IsDenied(descriptor)
+            : Descriptors.TryGetValue(user, out var descriptor) ? ChangePasswordRights.IsDenied(descriptor, UserSid(user))
             : CannotChangePassword.Contains(user));
 
     public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken)
@@ -52,7 +52,7 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
         {
             return Task.FromResult(DaclWrite.Apply(
                 () => Descriptors.GetValueOrDefault(user),
-                descriptor => ChangePasswordRights.Change(descriptor, cannotChange) is { } updated ? DaclEdit.To(updated) : DaclEdit.Stop(AdminChangeOutcome.Unsupported),
+                descriptor => ChangePasswordRights.Change(descriptor, cannotChange, UserSid(user)) is { } updated ? DaclEdit.To(updated) : DaclEdit.Stop(AdminChangeOutcome.Unsupported),
                 updated =>
                 {
                     PermissionsWrites++;
@@ -72,4 +72,7 @@ internal sealed partial class FakeDirectory : IAdminAccountDirectory
 
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    private byte[]? UserSid(Guid user) =>
+        _objects.FirstOrDefault(item => item.Id == user)?.Text("objectSid") is { } sid ? SidBytes(sid) : null;
 }

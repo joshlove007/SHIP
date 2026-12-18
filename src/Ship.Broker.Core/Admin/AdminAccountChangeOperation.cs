@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.Admin;
 /// times. "User cannot change password" is a change to the account's permissions, made after the attributes.
 /// </summary>
 public sealed partial class AdminAccountChangeOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, ILogger<AdminAccountChangeOperation> logger) : IBrokerOperation
+    AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, AdminAccountLocks locks,
+    ILogger<AdminAccountChangeOperation> logger) : IBrokerOperation
 {
     /// <summary>How often a change is tried when the account changed between reading and writing it.</summary>
     public const int MaxAttempts = 3;
@@ -48,6 +49,8 @@ public sealed partial class AdminAccountChangeOperation(
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminAccountTabs.SelfNote, "admin tried to change their own account settings");
         }
 
+        // "Must change password" and "cannot change password" have to agree; resets and attribute edits of this account wait.
+        using var held = await locks.EnterAsync(state.Id, cancellationToken);
         AdminAccountTabs.Plan plan;
         var permissionsChanged = false;
         var attributesChanged = false;

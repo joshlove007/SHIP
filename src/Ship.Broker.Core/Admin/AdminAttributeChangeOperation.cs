@@ -9,7 +9,8 @@ namespace Ship.Broker.Core.Admin;
 /// modify, as the admin, so Active Directory's permissions decide. Every value is checked against the attribute's syntax
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
-public sealed partial class AdminAttributeChangeOperation(AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects) : IBrokerOperation
+public sealed partial class AdminAttributeChangeOperation(
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, IAdminAccountDirectory accounts, AdminAccountLocks locks) : IBrokerOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -58,6 +59,17 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
             return stale;
         }
 
+        // Like the Account tab: an edit that starts a must change at next logon for a user who may not change their password
+        // would leave them unable to sign in. Checked with the account locked, as resets and the Account tab are.
+        using var held = await locks.EnterAsync(state.Id, cancellationToken);
+        if (state.Details.Summary.Kind == AdminObjectKind.User && StartsMustChange(source.Values, input.Changes) &&
+            await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, state.Id, cancellationToken) != true)
+        {
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.ConflictingOptions,
+                "This would make the user change their password at next logon, but they may not be allowed to change it (\"User cannot change password\", or SHIP couldn't read their permissions), so they couldn't sign in.",
+                "the edit starts a must change for a user who may not change their password");
+        }
+
         var outcome = await actions.ApplyAsync(admin, action, state,
             () => objects.Directory.ModifyAsync(admin.Account, state.Id, plan.Modifications, permissive: false, cancellationToken));
         if (outcome != AdminChangeOutcome.Done)
@@ -69,6 +81,28 @@ public sealed partial class AdminAttributeChangeOperation(AdminObjectActions act
         return await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
             ? BrokerResponse.Ok(request.Id, sheets.Build(updated))
             : AdminObjectActions.NotFound(request);
+    }
+
+    /// <summary>
+    /// Whether the edits make "must change password at next logon" count when it didn't: pwdLastSet becomes 0 or
+    /// "Password never expires" is turned off with one pending. A pwdLastSet SHIP can't read counts as maybe pending, and
+    /// flags it can't read as expiring.
+    /// </summary>
+    internal static bool StartsMustChange(AdminEntry values, IReadOnlyList<AdminAttributeEdit> changes)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(changes);
+        if (!changes.Any(change => change.Name.Equals("userAccountControl", StringComparison.OrdinalIgnoreCase) || change.Name.Equals("pwdLastSet", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        string? Now(string name) => values.Text(name);
+        string? After(string name) => changes.FirstOrDefault(change => change.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } change ? (change.Add.Count > 0 ? change.Add[0] : null) : Now(name);
+        static bool Counts(string? pwdLastSet, string? flags) =>
+            (pwdLastSet is null || pwdLastSet.Trim() == "0") &&
+            !(long.TryParse(flags, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value) && (value & 0x10000) != 0);
+        return Counts(After("pwdLastSet"), After("userAccountControl")) && !Counts(Now("pwdLastSet"), Now("userAccountControl"));
     }
 
     /// <summary>What could stop the admin's own account from signing in: account flags, expiry, workstations and logon hours.</summary>

@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.Admin;
 /// admin and the target are, so they say nothing to anyone else.
 /// </summary>
 public sealed class AdminResetPasswordOperation(
-    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminPasswordScreen screen, AdminResetNotice notice) : IBrokerOperation
+    AdminActions actions, IAdminDirectory directory, IAdminAccountDirectory accounts, AdminAccountLocks locks, AdminPasswordScreen screen, AdminResetNotice notice)
+    : IBrokerOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -32,18 +33,22 @@ public sealed class AdminResetPasswordOperation(
             {
                 var summary = user.Summary;
                 var owner = new PasswordOwner(summary.SamAccountName, summary.SamAccountName, summary.DisplayName, user.GivenName, user.Surname);
-                if (await screen.CheckAsync(admin.Account.SamAccountName, owner, input.NewPassword, "admin reset by " + admin.Account.SamAccountName, input.AcceptProblems, ct)
-                    is { } refusal)
-                {
-                    return new AdminActions.Refusal(refusal.Respond, refusal.Reason);
-                }
-
-                // Last before the reset (the screen may wait on a breach lookup), so the permissions are as fresh as they can be.
-                return input.MustChangeAtNextSignIn ? await CannotChangeAsync(admin, user, ct) : null;
+                return await screen.CheckAsync(admin.Account.SamAccountName, owner, input.NewPassword, "admin reset by " + admin.Account.SamAccountName, input.AcceptProblems, ct)
+                    is { } refusal ? new AdminActions.Refusal(refusal.Respond, refusal.Reason) : null;
             },
             async (admin, user, ct) =>
             {
-                var outcome = await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
+                AdminChangeOutcome outcome;
+                using (await locks.EnterAsync(user.Summary.Id, ct))
+                {
+                    // Checked with the account locked, right before the reset, so "User cannot change password" can't be turned on
+                    // in between: a user who may not change their password couldn't sign in having to.
+                    outcome = input.MustChangeAtNextSignIn &&
+                              await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, user.Summary.Id, ct) != true
+                        ? AdminChangeOutcome.MayNotChangePassword
+                        : await directory.ResetPasswordAsync(admin.Account, user.Summary.Id, input.NewPassword, input.MustChangeAtNextSignIn, input.Unlock, ct);
+                }
+
                 // The password changed in both cases, so the user hears about it either way.
                 if (input.Notify && outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
                 {
@@ -54,21 +59,4 @@ public sealed class AdminResetPasswordOperation(
             },
             cancellationToken);
     }
-
-    /// <summary>
-    /// Why the user can't be made to change their password at next sign-in when their permissions deny changing it (they
-    /// couldn't sign in at all), or can't be read (fail closed); null when they may change it. Direct LDAP mode doesn't read
-    /// permissions as the admin, so it isn't checked there.
-    /// </summary>
-    private async Task<AdminActions.Refusal?> CannotChangeAsync(AdminSession admin, AdminUserDetails user, CancellationToken cancellationToken) =>
-        await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, user.Summary.Id, cancellationToken) switch
-        {
-            true => null,
-            false => new AdminActions.Refusal(request => BrokerResponse.Fail(request.Id, AdminErrorCodes.MustChangeNotPossible,
-                    "This user isn't allowed to change their password (\"User cannot change password\" is on), so they can't be made to change it at next sign-in. Untick that option, or turn off \"User cannot change password\" on the Account tab first."),
-                "the user can't change their password, so must change at next sign-in can't apply"),
-            null => new AdminActions.Refusal(request => BrokerResponse.Fail(request.Id, AdminErrorCodes.MustChangeNotPossible,
-                    "SHIP couldn't read this user's permissions, so it can't tell whether they may change their password. Untick \"must change at next sign-in\", or check the account's permissions."),
-                "the account's permissions can't be read, so must change at next sign-in might not be possible"),
-        };
 }
