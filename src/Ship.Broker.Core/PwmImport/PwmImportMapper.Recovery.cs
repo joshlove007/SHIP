@@ -381,7 +381,7 @@ public static partial class PwmImportMapper
         string.IsNullOrWhiteSpace(query) || string.Equals(query.Replace(" ", string.Empty, StringComparison.Ordinal), "(objectClass=*)", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// PWM's ways to prove who you are, as SHIP's email code and security questions. The problem says why turning recovery on
+    /// PWM's ways to prove who you are, as SHIP's email code, security questions and authenticator app. The problem says why turning recovery on
     /// with them would ask for less than PWM did (or that they couldn't be used at all).
     /// </summary>
     private static (List<PwmProposal> Proposals, string? Problem) MapRecoveryMethods(Context context)
@@ -432,7 +432,7 @@ public static partial class PwmImportMapper
 
         foreach (var (method, label) in new[]
                  {
-                     ("PREVIOUS_AUTH", "a previous sign-in"), ("ATTRIBUTES", "answers from directory attributes"), ("OTP", "an authenticator app"),
+                     ("PREVIOUS_AUTH", "a previous sign-in"), ("ATTRIBUTES", "answers from directory attributes"),
                      ("REMOTE_RESPONSES", "external responses"), ("OAUTH", "OAuth"),
                  })
         {
@@ -444,8 +444,9 @@ public static partial class PwmImportMapper
         }
 
         var questions = State("CHALLENGE_RESPONSES");
-        var shipOptional = new[] { token, questions }.Count(state => state == "optional");
-        if (token == "disabled" && questions == "disabled")
+        var otp = State("OTP");
+        var shipOptional = new[] { token, questions, otp }.Count(state => state == "optional");
+        if (token == "disabled" && questions == "disabled" && otp == "disabled")
         {
             const string none = "SHIP can't check any of the ways PWM used to prove who someone is, so the recovery methods weren't imported.";
             context.Note(RecoveryArea, "recovery.verificationMethods", null, none);
@@ -463,6 +464,11 @@ public static partial class PwmImportMapper
         [
             new(section, nameof(Recovery.RecoveryPolicy.EmailCode), Use(token), [.. from, "challenge.token.sendMethod"]) { Note = note, Recommended = !weaker },
             new(section, nameof(Recovery.RecoveryPolicy.SecurityQuestions), Use(questions), from) { Note = note, Recommended = !weaker },
+            new(section, nameof(Recovery.RecoveryPolicy.Authenticator), Use(otp), from)
+            {
+                Note = otp == "disabled" ? note : string.Join(' ', new[] { note, AuthenticatorRecoveryNote }.OfType<string>()),
+                Recommended = !weaker,
+            },
             new(section, nameof(Recovery.RecoveryPolicy.MinimumOptionalMethods), (int)Math.Clamp(minimumOptional, 0, shipOptional), from) { Note = note, Recommended = !weaker },
         ];
         return (proposals, note);

@@ -84,13 +84,18 @@ public class PwmImportTests
         Assert.Equal(["OU=People,DC=example,DC=test"], Change(preview, "Recovery.AllowedOus").Value.EnumerateArray().Select(item => item.GetString()));
 
         Assert.Equal("OU=Registered,OU=People,DC=example,DC=test", Change(preview, "Registration.CreateIn").Value.GetString());
-        Assert.False(Change(preview, "Registration.Enabled").Recommended);
-        Assert.Contains("checked new accounts' email addresses", Change(preview, "Registration.Enabled").Note, StringComparison.Ordinal);
+        // PWM emailed new users a code first, and so does SHIP now, so registration can be turned on as it was.
+        Assert.True(Change(preview, "Registration.Enabled").Recommended);
+        Assert.Null(Change(preview, "Registration.Enabled").Note);
+        var verify = Change(preview, "Registration.VerifyRecoveryEmail");
+        Assert.Equal("Required", verify.Value.GetString());
+        Assert.True(verify.Recommended);
+        Assert.DoesNotContain(preview.Changes, change => change.Id == "Profile.VerifyRecoveryEmail");
         var suffix = Change(preview, "Registration.UpnSuffix");
         Assert.Equal("example.test", suffix.Value.GetString());
         Assert.True(suffix.Recommended);
         Assert.Contains(preview.Notes, note => note.PwmSetting == "newUser.form (default): mobile" && note.Kind == PwmImportNoteKind.AlreadyMatches);
-        Assert.Contains(preview.Notes, note => note.PwmSetting == "newUser.email.verification");
+        Assert.DoesNotContain(preview.Notes, note => note.PwmSetting == "newUser.email.verification");
 
         Assert.Equal(["otherMailbox", "mobile"], Change(preview, "Profile.EditableAttributes").Value.EnumerateArray().Select(item => item.GetString()));
         Assert.True(Change(preview, "Profile.PhotoEnabled").Value.GetBoolean());
@@ -204,7 +209,7 @@ public class PwmImportTests
     {
         var preview = await PreviewOkAsync(Configuration(
             ("recovery.queryMatch", "USER_PERMISSION", ["""{type:"ldapGroup","ldapBase":"CN=Kids,OU=Groups,DC=example,DC=test"}"""], "default"),
-            ("recovery.verificationMethods", "VERIFICATION_METHOD", ["""{"methodSettings":{"TOKEN":{"enabledState":"required"},"OTP":{"enabledState":"required"}},"minOptionalRequired":0}"""], "default"),
+            ("recovery.verificationMethods", "VERIFICATION_METHOD", ["""{"methodSettings":{"TOKEN":{"enabledState":"required"},"ATTRIBUTES":{"enabledState":"required"}},"minOptionalRequired":0}"""], "default"),
             ("email.smtp.type", "SELECT", ["SMTP"], "default"),
             ("email.default.fromAddress", "STRING", ["not an address"], null),
             ("challenge.randomChallenges", "CHALLENGE", ["""{"text":"What is your favorite color?","adminDefined":true}""", """{"text":"broken""", """{"text":"x","text":"y"}"""], "default")));
@@ -215,7 +220,7 @@ public class PwmImportTests
         var emailCode = Change(preview, "Recovery.EmailCode");
         Assert.Equal("Required", emailCode.Value.GetString());
         Assert.False(emailCode.Recommended);
-        Assert.Contains("an authenticator app", emailCode.Note, StringComparison.Ordinal);
+        Assert.Contains("answers from directory attributes", emailCode.Note, StringComparison.Ordinal);
         Assert.False(Change(preview, "Mail.Security").Recommended);
         Assert.DoesNotContain(preview.Changes, change => change.Id == "Mail.From");
         Assert.Equal(["What is your favorite color?"], Change(preview, "SecurityQuestions.Questions").Value.EnumerateArray().Select(item => item.GetString()));
@@ -226,30 +231,73 @@ public class PwmImportTests
     public async Task Recovery_and_profile_editing_are_not_turned_on_for_you_with_fewer_checks_than_PWM_made()
     {
         var preview = await PreviewOkAsync(Configuration(
-            ("recovery.verificationMethods", "VERIFICATION_METHOD", ["""{"methodSettings":{"CHALLENGE_RESPONSES":{"enabledState":"required"},"OTP":{"enabledState":"required"}}}"""], "default"),
+            ("recovery.verificationMethods", "VERIFICATION_METHOD", ["""{"methodSettings":{"CHALLENGE_RESPONSES":{"enabledState":"required"},"ATTRIBUTES":{"enabledState":"required"}}}"""], "default"),
             ("updateAttributes.enable", "BOOLEAN", ["true"], null),
             ("updateAttributes.queryMatch", "USER_PERMISSION", ["""{type:"ldapGroup","ldapBase":"CN=Parents,OU=Groups,DC=example,DC=test"}"""], "default"),
             ("updateAttributes.form", "FORM", ["""{"name":"mobile","type":"tel"}"""], "default"),
             ("newUser.enable", "BOOLEAN", ["true"], null),
+            ("newUser.sms.verification", "BOOLEAN", ["true"], "default"),
             ("challenge.requiredChallenges", "CHALLENGE", ["""{"text":"What is your library card number?","adminDefined":true}"""], "default")));
 
         var enabled = Change(preview, "Recovery.Enabled");
         Assert.True(enabled.Value.GetBoolean());
         Assert.False(enabled.Recommended);
-        Assert.Contains("an authenticator app", enabled.Note, StringComparison.Ordinal);
+        Assert.Contains("answers from directory attributes", enabled.Note, StringComparison.Ordinal);
         Assert.False(Change(preview, "Recovery.SecurityQuestions").Recommended);
         Assert.False(Change(preview, "Profile.EditableAttributes").Recommended);
         Assert.Contains("only let some people", Change(preview, "Profile.EditableAttributes").Note, StringComparison.Ordinal);
 
-        // PWM checks new users' email addresses by default, which SHIP can't do yet.
+        // PWM also checked new users' phone numbers, which SHIP can't; their email addresses (PWM's default) it can.
         Assert.False(Change(preview, "Registration.Enabled").Recommended);
-        Assert.Contains("checked new accounts' email addresses", Change(preview, "Registration.Enabled").Note, StringComparison.Ordinal);
+        Assert.Contains("checked new accounts' phone numbers", Change(preview, "Registration.Enabled").Note, StringComparison.Ordinal);
+        Assert.Equal("Required", Change(preview, "Registration.VerifyRecoveryEmail").Value.GetString());
 
         // Without its random questions in the file, PWM asked two of its own sample questions on top of the required one.
         var correct = Change(preview, "Recovery.CorrectAnswersRequired");
         Assert.Equal(3, correct.Value.GetInt32());
         Assert.False(correct.Recommended);
         Assert.False(Change(preview, "SecurityQuestions.QuestionsToSet").Recommended);
+    }
+
+    [Fact]
+    public async Task Email_checks_and_authenticator_apps_carry_over_but_never_their_secrets()
+    {
+        var preview = await PreviewOkAsync(Configuration(
+            ("recovery.verificationMethods", "VERIFICATION_METHOD", ["""{"methodSettings":{"TOKEN":{"enabledState":"optional"},"OTP":{"enabledState":"optional"}},"minOptionalRequired":1}"""], "default"),
+            ("updateAttributes.enable", "BOOLEAN", ["true"], null),
+            ("updateAttributes.form", "FORM", ["""{"name":"otherMailbox","type":"email"}"""], "default"),
+            ("updateAttributes.email.verification", "BOOLEAN", ["true"], "default"),
+            ("otp.enabled", "BOOLEAN", ["true"], "default"),
+            ("otp.secret.recoveryCodes", "NUMERIC", ["8"], "default"),
+            ("otp.secret.ldap.attribute", "STRING", ["pwmOtpSecret"], "default"),
+            ("otp.forceSetup", "SELECT", ["FORCE"], "default")));
+        var encrypted = await PreviewOkAsync(Configuration(
+            ("otp.enabled", "BOOLEAN", ["true"], "default"),
+            ("otp.secret.encrypt", "BOOLEAN", ["true"], null)));
+
+        Assert.Equal("Required", Change(preview, "Profile.VerifyRecoveryEmail").Value.GetString());
+        Assert.True(Change(preview, "Profile.VerifyRecoveryEmail").Recommended);
+        Assert.DoesNotContain(preview.Notes, note => note.PwmSetting.StartsWith("updateAttributes.email", StringComparison.Ordinal));
+
+        Assert.Equal("Optional", Change(preview, "Recovery.Authenticator").Value.GetString());
+        Assert.True(Change(preview, "Recovery.Authenticator").Recommended);
+        Assert.Contains("authenticator apps turned on", Change(preview, "Recovery.Authenticator").Note, StringComparison.Ordinal);
+        Assert.True(Change(preview, "Authenticator.Enabled").Value.GetBoolean());
+        Assert.Equal(8, Change(preview, "Authenticator.RecoveryCodes").Value.GetInt32());
+        Assert.Contains(preview.Notes, note => note.PwmSetting == "otp.forceSetup");
+
+        // PWM's attribute is offered so its authenticators keep working, but not picked: users may be able to write it.
+        var storage = Change(preview, "Authenticator.Storage");
+        Assert.Equal("DirectoryAttribute", storage.Value.GetString());
+        Assert.False(storage.Recommended);
+        Assert.Contains("can't write it themselves", storage.Note, StringComparison.Ordinal);
+        Assert.Equal("pwmOtpSecret", Change(preview, "Authenticator.Attribute").Value.GetString());
+        Assert.DoesNotContain(preview.Changes, change => change.Id == "Authenticator.PwmFormat");
+
+        // Secrets PWM encrypted with its own key can't be read, so nothing points SHIP at them.
+        Assert.DoesNotContain(encrypted.Changes, change => change.Id == "Authenticator.Storage");
+        Assert.Contains(encrypted.Notes, note => note.PwmSetting == "otp.secret.encrypt" && note.Reason.Contains("set up their authenticator app again", StringComparison.Ordinal));
+        Assert.Equal(5, Change(encrypted, "Authenticator.RecoveryCodes").Value.GetInt32());
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Registration;
 using Ship.Channel;
@@ -34,15 +35,26 @@ public static partial class PwmImportMapper
         var (external, _) = context.Flag("newUser.external.verification", RegistrationArea, pwmDefault: false);
         if (enabled is { } on)
         {
-            // SHIP can't check a registrant's email address or phone yet, so turning registration on where PWM did (with its
-            // default, an email check) is the admin's call. A value that can't be read counts as a check.
-            var stricter = on && (verified != false || texted != false || external != false);
+            // SHIP checks a registrant's email address the way PWM did (a code sent to it, below), but not a phone number or an
+            // outside service, so turning registration on where PWM checked those is the admin's call. A value that can't be
+            // read counts as a check.
+            var stricter = on && (texted != false || external != false);
             context.Propose(new PwmProposal(section, nameof(RegistrationPolicy.Enabled), on, ["newUser.enable"])
             {
                 Note = stricter
-                    ? "PWM checked new accounts' email addresses or phone numbers first, and SHIP can't yet. Turn on Approve new accounts first if someone should look at new accounts."
+                    ? "PWM checked new accounts' phone numbers (or used an outside service) first, and SHIP can't. Turn on Approve new accounts first if someone should look at new accounts."
                     : null,
                 Recommended = !stricter,
+            });
+        }
+
+        // PWM emails new users a code by default; SHIP does the same with the recovery email on its form. Only ever turned
+        // on from here: PWM without the check never turns SHIP's off.
+        if (verified != false && (enabled is true || context.Has("newUser.email.verification")))
+        {
+            context.Propose(new PwmProposal(section, nameof(RegistrationPolicy.VerifyRecoveryEmail), nameof(VerificationMode.Required), ["newUser.email.verification"])
+            {
+                Note = "SHIP emails the code to the recovery email new users enter, and needs mail set up (under Mail) to send it.",
             });
         }
 
@@ -94,12 +106,13 @@ public static partial class PwmImportMapper
             }
         }
 
-        foreach (var (key, check) in new[] { ("newUser.email.verification", verified), ("newUser.sms.verification", texted), ("newUser.external.verification", external) })
+        foreach (var (key, check) in new[] { ("newUser.sms.verification", texted), ("newUser.external.verification", external) })
         {
-            if (check is true && (key != "newUser.email.verification" || enabled is true || context.Has(key)))
+            if (check is true)
             {
-                context.Note(RegistrationArea, key, "true",
-                    "SHIP doesn't check new accounts' email addresses or phone numbers yet. Turn on Approve new accounts first if someone should look at new accounts.");
+                context.Note(RegistrationArea, key, "true", key == "newUser.sms.verification"
+                    ? "SHIP doesn't check new accounts' phone numbers yet. Turn on Approve new accounts first if someone should look at new accounts."
+                    : "SHIP can't ask an outside service about new accounts. Turn on Approve new accounts first if someone should look at new accounts.");
             }
         }
 
@@ -177,12 +190,20 @@ public static partial class PwmImportMapper
         });
         context.Propose(new PwmProposal(section, nameof(ProfilePolicy.PhotoEnabled), photo, ["updateAttributes.form"]) { Note = limitedNote, Recommended = !limited });
 
-        foreach (var key in new[] { "updateAttributes.email.verification", "updateAttributes.sms.verification" })
+        // Like PWM, SHIP can email a code to a new recovery email before saving it. Only ever turned on from here.
+        if (context.Flag("updateAttributes.email.verification", ProfileArea, pwmDefault: false).Value != false)
         {
-            if (context.Text(key, ProfileArea) is { } verify && string.Equals(verify.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+            context.Propose(new PwmProposal(section, nameof(ProfilePolicy.VerifyRecoveryEmail), nameof(VerificationMode.Required), ["updateAttributes.email.verification"])
             {
-                context.Note(ProfileArea, key, verify, "SHIP doesn't send a code to check a new email address or phone number yet.");
-            }
+                Note = editable.Contains(ProfileAttributes.RecoveryEmail, StringComparer.Ordinal)
+                    ? "SHIP emails the code to the new address, and needs mail set up (under Mail) to send it."
+                    : "Applies once people may edit their recovery email. SHIP emails the code to the new address, and needs mail set up (under Mail) to send it.",
+            });
+        }
+
+        if (context.Text("updateAttributes.sms.verification", ProfileArea) is { } texted && string.Equals(texted.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Note(ProfileArea, "updateAttributes.sms.verification", texted, "SHIP doesn't send a code to check a new phone number yet.");
         }
     }
 

@@ -27,6 +27,7 @@ public static partial class PwmImportMapper
         var context = new Context(configuration);
         MapQuestions(context);
         MapRecovery(context);
+        MapAuthenticator(context);
         MapRegistration(context);
         MapProfile(context);
         MapMail(context);

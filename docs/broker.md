@@ -854,18 +854,23 @@ reading the file. It adds no settings to `policy.json`.
 | Each question's `minLength` and `maxLength` | `MinimumAnswerLength` (the longest minimum) and `MaximumAnswerLength` |
 | `challenge.caseInsensitive`, `challenge.forceSetup`, `challenge.userAttribute`, `recovery.response.readPreference` | `CaseInsensitive`, `PromptAfterSignIn`, `Storage` and `Attribute` (only when PWM read answers from LDAP) |
 | `recovery.enable`, `recovery.queryMatch` | `Recovery`: `Enabled` and `AllowedOus` (everyone, or the bases of match-all LDAP queries) |
-| `recovery.verificationMethods`, `challenge.token.sendMethod` | `EmailCode` (`TOKEN`, sent by email), `SecurityQuestions` (`CHALLENGE_RESPONSES`), `MinimumOptionalMethods` |
+| `recovery.verificationMethods`, `challenge.token.sendMethod` | `EmailCode` (`TOKEN`, sent by email), `SecurityQuestions` (`CHALLENGE_RESPONSES`), `Authenticator` (`OTP`), `MinimumOptionalMethods` |
 | `challenge.allowUnlock` | `UnlockOnReset` |
 | `newUser.enable`, `newUser.createContext` | `Registration`: `Enabled`, `CreateIn`, and `UpnSuffix` guessed from the OU's domain |
+| `newUser.email.verification` (on by default in PWM) | `Registration:VerifyRecoveryEmail`: `Required`, so a code goes to the recovery email before the account is created |
 | `updateAttributes.enable`, `updateAttributes.form` | `Profile`: `EditableAttributes` (`otherMailbox`, `mobile`) and `PhotoEnabled` (a `jpegPhoto` photo field) |
+| `updateAttributes.email.verification` | `Profile:VerifyRecoveryEmail`: `Required`, so a new recovery email is confirmed with a code before it's saved |
+| `otp.enabled`, `otp.secret.recoveryCodes` | `Authenticator`: `Enabled` and `RecoveryCodes` |
+| `otp.secret.readPreference`, `otp.secret.writePreference`, `otp.secret.encrypt`, `otp.secret.ldap.attribute` | `Authenticator`: `Storage` (`DirectoryAttribute`) and `Attribute`, only when PWM kept unencrypted secrets in LDAP, and never picked for you (see below) |
 | `email.smtp.address`, `email.smtp.port`, `email.smtp.type`, `email.smtp.username`, `email.default.fromAddress` | `Mail`: `Host`, `Port`, `Security`, `Username`, `From` and `FromName` |
 | Display text `Title_Application`, a background color and a `data:` image in `display.css.customStyle` | General: site name, accent color and logo |
 
 The preview also says what doesn't carry over and why: password rules (SHIP uses the domain's password policy), the idle
 timeout (SHIP's is 30 minutes), code length and lifetime (SHIP's codes are 8 digits for 15 minutes), registration form
 fields SHIP's fixed form doesn't have, profile fields other than recovery email, mobile phone and photo, recovery methods
-SHIP can't check yet (SMS, authenticator apps, attributes, OAuth), extra PWM profiles (only the first is imported), other
-languages, and logos linked from other sites (SHIP never downloads them).
+SHIP can't check yet (SMS, attributes, OAuth), phone number checks, authenticators PWM kept in its database or encrypted
+with its own key (people set them up again), extra PWM profiles (only the first is imported), other languages, and logos
+linked from other sites (SHIP never downloads them).
 
 How it's protected:
 
@@ -877,10 +882,12 @@ How it's protected:
   are only ever known by name; their values are dropped as the file is read, and the file is wiped from memory afterwards.
   The SMTP password in particular is never imported: enter it on the import page (or later under Mail). Changing the mail
   server needs it entered again anyway. Values of PWM settings SHIP doesn't use are never sent back to the portal, only
-  their names.
+  their names. Authenticator secrets aren't in the file at all: offering PWM's attribute as the place to keep them (only
+  when PWM stored them there unencrypted) is never picked for you, because PWM usually saved that attribute as the user, and
+  SHIP refuses authenticator sign-ins for anyone who can write it. Check that permission first.
 - **Nothing less careful is picked for you.** A change is offered but not picked when it would make SHIP ask for less than
   PWM did (a recovery method SHIP can't check was required, which also leaves recovery itself unpicked; mail without
-  encryption; registration where PWM checked email addresses or phone numbers first, which is PWM's default; profile
+  encryption; registration where PWM checked phone numbers or asked an outside service first; profile
   editing PWM only allowed for some people; question counts when some of PWM's questions aren't imported or it used its own
   sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain,
   when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
