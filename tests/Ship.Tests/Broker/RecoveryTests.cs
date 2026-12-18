@@ -116,6 +116,20 @@ public class RecoveryTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task A_directory_error_on_an_existing_account_gets_the_same_answer_as_an_unknown_one()
+    {
+        var unknown = await StartAsync("nobody.here");
+        _directory.FailRecoveryLookups = true;
+
+        var response = await StartAsync("josh.lovelace");
+
+        Assert.True(response.Success);
+        Assert.Equal(unknown.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6012);
+    }
+
     [Theory]
     [InlineData("josh.lovelace")]
     [InlineData("nobody.here")]
@@ -206,6 +220,20 @@ public class RecoveryTests
         var verified = await VerifiedAsync();
 
         Assert.True((await ResetAsync(verified.ResetToken)).Success);
+        var again = await ResetAsync(verified.ResetToken, "Another-Secret-43");
+
+        Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+    }
+
+    [Fact]
+    public async Task A_reset_whose_answer_was_lost_uses_up_the_token()
+    {
+        var verified = await VerifiedAsync();
+        _directory.LoseResetResponses = true;
+
+        await Assert.ThrowsAsync<TimeoutException>(() => ResetAsync(verified.ResetToken));
+        _directory.LoseResetResponses = false;
         var again = await ResetAsync(verified.ResetToken, "Another-Secret-43");
 
         Assert.Equal(RecoveryErrorCodes.InvalidToken, again.ErrorCode);
@@ -335,6 +363,7 @@ public class RecoveryTests
     {
         Assert.Equal(allowed, RecoveryEligibility.IsInAllowedOus(distinguishedName, ["OU=Staff,DC=example,DC=test"]));
         Assert.True(RecoveryEligibility.IsInAllowedOus(distinguishedName, []));
+        Assert.False(RecoveryEligibility.IsInAllowedOus(distinguishedName, [" "]));
     }
 
     private async Task AssertUnavailableAsync()

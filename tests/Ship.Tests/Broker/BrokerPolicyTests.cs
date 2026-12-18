@@ -54,4 +54,15 @@ public class BrokerPolicyTests
 
         Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ null ] } }""")]
+    [InlineData("""{ "Recovery": { "AllowedOus": [ "OU=Staff,DC=example,DC=test", { "Name": "x" } ] } }""")]
+    public void A_null_or_an_object_inside_a_list_is_refused_rather_than_dropped(string json)
+    {
+        // Dropping it would leave [] for AllowedOus, which means "the whole domain".
+        var error = Assert.Throws<InvalidOperationException>(() => Bind<RecoveryPolicy>(json, RecoveryPolicy.SectionName));
+
+        Assert.Contains("Recovery:AllowedOus", error.Message, StringComparison.Ordinal);
+    }
 }

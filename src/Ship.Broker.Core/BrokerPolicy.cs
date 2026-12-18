@@ -55,9 +55,14 @@ public static class BrokerPolicy
         }
     }
 
-    // A JSON array. An empty one is present with no children and an empty (or null) value.
-    private static string[] ReadList(IConfigurationSection setting) =>
-        string.IsNullOrEmpty(setting.Value)
-            ? [.. setting.GetChildren().Select(item => item.Value).OfType<string>()]
-            : throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list, for example [ \"first\", \"second\" ].");
+    // A JSON array of text. An empty one is present with no children and an empty (or null) value. A null or an object
+    // inside it is refused rather than dropped: dropping it could turn a list that was meant to narrow something (like
+    // AllowedOus) into an empty one, which means "no restriction".
+    private static string[] ReadList(IConfigurationSection setting)
+    {
+        var items = string.IsNullOrEmpty(setting.Value) ? setting.GetChildren().ToList() : null;
+        return items is not null && items.All(item => item.Value is not null)
+            ? [.. items.Select(item => item.Value!)]
+            : throw new InvalidOperationException($"{setting.Path} in {FileName} must be a list of text, for example [ \"first\", \"second\" ].");
+    }
 }

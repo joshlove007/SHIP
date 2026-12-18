@@ -337,6 +337,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 6009 | Error | Sending the reset notice failed |
 | 6010 | Error | The password was reset, but unlocking the account failed |
 | 6011 | Warning | Active Directory refused the new password, with its result code |
+| 6012 | Error | Looking up an account for recovery failed; it was refused like any other |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |

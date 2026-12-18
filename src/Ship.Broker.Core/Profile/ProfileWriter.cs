@@ -44,7 +44,9 @@ public sealed partial class ProfileWriter(IProfileDirectory directory, IOptions<
         outcome = await directory.WriteOwnAttributesAsync(account, forBroker, WriteAs.Broker, cancellationToken);
         if (outcome != DirectoryWriteOutcome.Written)
         {
-            return Finish(account, forBroker, outcome, WriteAs.Broker);
+            var failed = Finish(account, forBroker, outcome, WriteAs.Broker);
+            // The user's part is already in the directory, so say so instead of reporting a clean failure.
+            return userOnly.Count > 0 ? ProfileWriteOutcome.PartlyWritten : failed;
         }
 
         LogWroteWithBrokerRights(logger, account.SamAccountName, forBroker);
