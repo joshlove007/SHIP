@@ -665,6 +665,10 @@ How it's protected:
   [direct LDAP mode](ldap.md#authenticator-apps) the files and the key are in the portal's key folder (`/config/keys`)
   instead, and `DirectoryAttribute` is refused; the same applies when that folder is lost, and `authenticators.json`
   (in `/config`, outside `keys`) still remembers who had one unless the whole of `/config` is lost.
+- **A set-up replaces only what it started from.** One set up while signing in (with just the password) is only ever the
+  first: once the account has one, every other sign-in still waiting to set one up has to start over and give a code
+  from it. One set up in My profile replaces only the authenticator stored when that set-up began; if it changed
+  meanwhile (set up, replaced or removed in another browser), confirming is refused and the user starts again.
 - **Changes need a recent sign-in** (`SaveMaxSignInAge`), so a session left open on a shared computer can't add someone
   else's phone. A required authenticator can't be removed in My profile, only replaced.
 - **Admins** see an "Authenticator set", "No authenticator" or "Authenticator lost" chip on a user's page in the admin console and can reset it

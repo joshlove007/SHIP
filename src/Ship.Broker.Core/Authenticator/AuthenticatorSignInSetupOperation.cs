@@ -26,6 +26,21 @@ public sealed class AuthenticatorSignInSetupOperation(
             return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.ChallengeExpired, "That sign-in has expired. Sign in again.");
         }
 
-        return BrokerResponse.Ok(request.Id, OtpAuthUri.Setup(challenges.SetupSecretFor(pending), account, authenticators.Policy.Issuer.Trim(), pending.ExpiresAt));
+        // Set up meanwhile (from another browser): this sign-in must give a code from that one instead, so it starts over.
+        if ((await authenticators.ReadWithoutSecretAsync(account, cancellationToken)).IsSet)
+        {
+            challenges.Complete(input.Challenge, pending);
+            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.ChallengeExpired, "That sign-in has expired. Sign in again.");
+        }
+
+        var secret = challenges.SetupSecretFor(pending);
+        try
+        {
+            return BrokerResponse.Ok(request.Id, OtpAuthUri.Setup(secret, account, authenticators.Policy.Issuer.Trim(), pending.ExpiresAt));
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
+        }
     }
 }
