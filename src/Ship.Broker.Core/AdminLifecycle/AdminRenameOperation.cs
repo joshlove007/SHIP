@@ -111,6 +111,12 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
                 "it would change the name Admin:Group uses");
         }
 
+        if (newSam is not null && kind == AdminObjectKind.User && AdminSelfChanges.IsSelf(admin, state.Details.Sid) &&
+            AdminSelfChanges.NameRefusal(admin, newSam) is { } badName)
+        {
+            return actions.Refuse(request, admin, Action, state, badName.Code, badName.Message, badName.Reason);
+        }
+
         if ((newSam is not null || newUpn is not null) &&
             await actions.Directory.IsNameTakenAsync(new AdminNameCheck(newSam, newUpn, state.Id), cancellationToken))
         {

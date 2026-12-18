@@ -516,6 +516,25 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task You_cant_give_your_own_account_a_name_SHIP_wont_sign_in()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        var session = await SignInAsync();
+        var sam = Value(Self, "sAMAccountName")!;
+
+        var edited = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh$"]));
+        var renamed = await SendAsync(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Self), FakeDirectory.JoshAsTarget.Summary.DisplayName, SamAccountName: "josh$"));
+        var fine = await EditAsync(session, Self, true, new AdminAttributeEdit("sAMAccountName", [sam], ["josh.l"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, edited.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
+        Assert.Contains("couldn't sign in again", renamed.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(fine.Success, fine.ErrorMessage);
+        Assert.Single(Modifies());
+    }
+
+    [Fact]
     public async Task Resetting_your_own_password_with_must_change_is_refused_while_you_cant_change_it()
     {
         _directory.CannotChangePassword.Add(Self);

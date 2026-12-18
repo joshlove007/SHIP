@@ -1007,7 +1007,8 @@ tabs may change the admin's own account even when it's protected and `AllowProte
 recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either way SHIP never lets admins:
 
 - disable their own account (the Disable button, the Account tab's "Account is disabled", or the disabled bit of
-  `userAccountControl`), change its account type bits, or delete it (or an OU it's in);
+  `userAccountControl`), change its account type bits, delete it (or an OU it's in), or give it a `sAMAccountName` SHIP
+  doesn't sign in (one ending with `$`), in All attributes or with Rename;
 - take themselves out of the admin group, directly (Members) or by changing their own `primaryGroupID` (refused outright:
   the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group), or through nested groups:
   removing a member from a group, removing a group from a group (on a group's page or as a bulk action), or deleting a

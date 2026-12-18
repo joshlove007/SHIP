@@ -87,6 +87,11 @@ public sealed partial class AdminSelfChanges(
                 "admin tried to change their own primary group"), []);
         }
 
+        if (modifications.FirstOrDefault(modification => Is(modification, "sAMAccountName")) is { } name && NameRefusal(admin, Final(name)) is { } badName)
+        {
+            return (badName, []);
+        }
+
         var flags = DirectoryText.AccountAttributeText.UserAccountControl(source.Head.Text("userAccountControl"));
         if (BecomesMustChange(modifications, source.Values.Text("pwdLastSet"), flags) &&
             MustChangeRefusal(await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken)) is { } refused)
@@ -102,6 +107,20 @@ public sealed partial class AdminSelfChanges(
     /// and "Password never expires" ends up off. A pwdLastSet or userAccountControl SHIP couldn't read counts as the risky
     /// value, so a change touching either one is then checked like one that turns "must change" on.
     /// </summary>
+    /// <summary>
+    /// Why a new sAMAccountName for the admin's own account is refused: SHIP's sign-in wouldn't take it (it ends with $, like a
+    /// computer's, or is empty), so they'd be signed out for good. Null when it's fine.
+    /// </summary>
+    public static Refusal? NameRefusal(AdminSession admin, string? samAccountName)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        return !string.IsNullOrWhiteSpace(samAccountName) && AccountPolicy.CanSignIn(admin.Account with { SamAccountName = samAccountName.Trim(), IsEnabled = true })
+            ? null
+            : new Refusal(AdminErrorCodes.SelfAction,
+                "SHIP doesn't sign in accounts with that pre-Windows 2000 name (one ending with $ is taken for a computer's), so you couldn't sign in again. Choose another name.",
+                "admin tried to give their own account a sAMAccountName SHIP doesn't sign in");
+    }
+
     private static bool BecomesMustChange(IReadOnlyList<AdminModification> modifications, string? pwdLastSet, long? flags)
     {
         var changedPwdLastSet = modifications.FirstOrDefault(modification => Is(modification, "pwdLastSet"));
