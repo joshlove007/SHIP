@@ -248,9 +248,27 @@ else
             return;
         }
 
-        if (Catalog.Saved.FirstOrDefault(query => query.Id == id) is not { } saved)
+        if (Catalog.Saved.All(query => query.Id != id))
         {
             _loadError = "That saved query doesn't exist, or it's another admin's personal query.";
+            return;
+        }
+
+        // The catalog lists saved queries without their definitions; the editor asks for this one's.
+        var signedIn = await GetUserAsync();
+        var loaded = await QueryCalls.GetAsync(signedIn, id, CancellationToken.None);
+        if (version != _draftVersion)
+        {
+            return;
+        }
+
+        if (loaded.Value is not { Definition: not null } saved)
+        {
+            if (!TryHandleSessionError(signedIn, loaded.ErrorCode))
+            {
+                _loadError = ShipText.Describe(loaded.ErrorCode, loaded.ErrorMessage);
+            }
+
             return;
         }
 
@@ -264,11 +282,12 @@ else
         _description = saved?.Description;
         _shared = saved?.Shared ?? false;
         _canUnshare = saved is null || saved.IsMine;
-        _kind = saved?.Definition.Kind ?? AdminQueryObjectKind.Users;
-        _match = saved?.Definition.Match ?? AdminQueryMatch.All;
-        _groups = saved is null
+        var definition = saved?.Definition;
+        _kind = definition?.Kind ?? AdminQueryObjectKind.Users;
+        _match = definition?.Match ?? AdminQueryMatch.All;
+        _groups = definition is null
             ? [new DraftGroup()]
-            : [.. saved.Definition.Groups.Select(group =>
+            : [.. definition.Groups.Select(group =>
             {
                 var draft = new DraftGroup { Match = group.Match };
                 draft.Conditions.Clear();

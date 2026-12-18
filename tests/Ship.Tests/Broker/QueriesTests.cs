@@ -351,6 +351,26 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task The_catalog_lists_saved_queries_without_definitions_and_the_editor_gets_one_at_a_time()
+    {
+        var josh = await SignInAsync();
+        var kim = await SignInKimAsync();
+        // The largest definition the builder allows: 10 groups of 10 conditions with 256-character values.
+        var largest = new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+            [.. Enumerable.Range(0, AdminCustomQuery.MaxGroups).Select(group => new AdminQueryGroup(AdminQueryMatch.All,
+                [.. Enumerable.Range(0, AdminCustomQuery.MaxConditions).Select(i => new AdminQueryCondition("description", AdminQueryOperator.IsNot, new string('é', AdminCustomQuery.MaxValueLength)))]))]);
+        var mine = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(josh, null, "Mine", null, false, largest));
+
+        var catalog = await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, josh);
+        var full = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Get, new AdminQueryGetRequest(josh, mine.Id));
+        var kims = await SendAsync(AdminQueryOperations.Get, new AdminQueryGetRequest(kim, mine.Id));
+
+        Assert.Null(Assert.Single(catalog.Saved).Definition);
+        Assert.Equal(AdminCustomQuery.MaxGroups * AdminCustomQuery.MaxConditions, full.Definition!.Groups.Sum(group => group.Conditions.Count));
+        Assert.Equal(AdminQueryErrorCodes.UnknownQuery, kims.ErrorCode);
+    }
+
+    [Fact]
     public async Task Saved_queries_are_personal_or_shared_and_only_the_owner_makes_a_shared_one_personal()
     {
         var josh = await SignInAsync();
