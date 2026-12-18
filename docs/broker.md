@@ -23,9 +23,10 @@ The portal answers only `/broker/channel` on this port, and only to clients pres
 ## 2. Install and pair the broker
 
 1. Open `https://<your SHIP site>/setup` and enter the setup code from the container log (`docker logs ship`).
-2. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
+2. Choose **A broker on a domain controller** (the other choice, direct LDAP, is in [ldap.md](ldap.md)).
+3. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
    create the pairing command.
-3. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
+4. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
    PowerShell 7) and paste the command. It looks like this, all on one line:
 
 ```powershell
@@ -70,7 +71,7 @@ the policy below.
 
 ### Let SHIP install it for you (WinRM)
 
-Instead of pasting the command, you can open **Install it for me** in step 3 and enter the DC's name and a domain admin's
+Instead of pasting the command, you can open **Install it for me** in step 4 and enter the DC's name and a domain admin's
 username and password once. The portal signs in to the DC with WinRM, runs exactly the same pinned command there (with this
 setup's pairing token), and shows what the installer prints as it goes. The broker pairs itself as usual, and the setup page
 shows **Connected**.
@@ -78,7 +79,8 @@ shows **Connected**.
 The password is held in the portal's memory only while that install runs. It is never written to disk, the log or the
 page, and SHIP drops it when the install ends, however it ends (finished, failed, cancelled, or five minutes without an
 answer to the certificate question below). Only someone who entered the setup code sees the option, and only one install runs
-at a time.
+at a time. It's part of the broker choice in step 2: while it runs, setup can't switch to [direct LDAP](ldap.md), and once
+direct LDAP is chosen (or being set up) nothing is installed for you, so a portal never ends up with both.
 
 What the DC needs:
 

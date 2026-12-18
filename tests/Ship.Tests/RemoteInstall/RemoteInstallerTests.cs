@@ -222,6 +222,39 @@ public sealed class RemoteInstallerTests : IDisposable
         Assert.Equal(0, _connector.Probes);
     }
 
+    [Fact]
+    public async Task Installing_a_broker_for_you_and_switching_to_direct_LDAP_never_happen_together()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var enrollment = Factory.Services.GetRequiredService<EnrollmentService>();
+        var ldap = Factory.Services.GetRequiredService<Ship.Portal.DirectLdap.DirectLdapSetupService>();
+        var settings = new Ship.Ldap.LdapConnectionSettings { Server = "dc01.example.test", BaseDn = "DC=example,DC=test", BindDn = "CN=svc-ship,DC=example,DC=test" };
+        _connector.Probe = new HttpsProbe(true, Certificate, Trusted: true, null);
+        _connector.WinRm = new FakeWinRm { HoldReceive = new TaskCompletionSource() };
+
+        // While SHIP installs a broker for you, setup can't switch to direct LDAP, and the install's pairing code stays valid.
+        var run = Start();
+        await WaitForAsync(run, RemoteInstallStage.Installing);
+        var refused = await ldap.UseAsync(settings, null, "192.0.2.10", ct);
+
+        Assert.False(refused.Succeeded);
+        Assert.Contains("installing the broker", refused.Problem, StringComparison.Ordinal);
+        Assert.False(enrollment.IsBlocked);
+        Assert.NotNull(enrollment.PendingUntil);
+
+        run.Cancel();
+        await run.Finished.WaitAsync(ct);
+
+        // Once direct LDAP is being set up (pairing is blocked), nothing is installed for you.
+        var token = Token;
+        enrollment.Block();
+        var probes = _connector.Probes;
+
+        Assert.Null(Installer.TryStart(Request(token: token), out var problem));
+        Assert.Contains("direct LDAP", problem, StringComparison.Ordinal);
+        Assert.Equal(probes, _connector.Probes);
+    }
+
     [Theory]
     [InlineData(false, "true")]
     [InlineData(true, "false")]

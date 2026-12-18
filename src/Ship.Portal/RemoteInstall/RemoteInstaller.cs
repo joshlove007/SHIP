@@ -25,12 +25,15 @@ internal sealed partial class RemoteInstaller(
     IWinRmConnector connector,
     BrokerRelease release,
     SetupCodeService setup,
+    EnrollmentService enrollment,
     IOptions<RemoteInstallOptions> options,
     TimeProvider timeProvider,
     ILogger<RemoteInstaller> logger)
 {
     public static readonly TimeSpan ConfirmTimeout = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(20);
+
+    private const string DirectLdapProblem = "SHIP is set up to use direct LDAP (or is being), so no broker can be paired with it.";
 
     private readonly Lock _gate = new();
     private RemoteInstallRun? _current;
@@ -71,6 +74,16 @@ internal sealed partial class RemoteInstaller(
         RemoteInstallRun run;
         lock (_gate)
         {
+            // Checked again here, where the install becomes current: the switch to direct LDAP blocks pairing first and then
+            // looks for a running install, so one of the two always sees the other.
+            if (enrollment.IsBlocked)
+            {
+                credential.Dispose();
+                problem = DirectLdapProblem;
+                LogRefused(logger, request.Client, "direct LDAP is being set up or in use");
+                return null;
+            }
+
             if (_current is { IsFinished: false })
             {
                 credential.Dispose();
@@ -94,6 +107,11 @@ internal sealed partial class RemoteInstaller(
         if (!IsAvailable)
         {
             return "Installing for you isn't available on this portal. Paste the command instead.";
+        }
+
+        if (enrollment.IsBlocked)
+        {
+            return DirectLdapProblem;
         }
 
         if (!setup.IsSetupOpen)

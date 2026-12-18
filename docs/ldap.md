@@ -184,7 +184,9 @@ and setup opens again, so you can pair a broker instead. The new setup code only
 website: the password file is still mounted, and setup could send it to whatever server is entered there. For the same
 reason, a setup code that was shown on the website (to the admin who unpaired a broker) can pair a broker but can't turn
 on direct LDAP; restart the container for a code from the log. A pairing command made during setup stops working once
-direct LDAP is chosen, and no broker can pair while direct LDAP is configured. `policy.json` and the key files stay. If
+direct LDAP is chosen, and no broker can pair while direct LDAP is configured. For the same reason direct LDAP can't be
+chosen while SHIP is installing a broker for you (**Install it for me**), and that option is refused once direct LDAP is
+being set up. `policy.json` and the key files stay. If
 the settings come from the environment, remove the `Ship__Ldap__…` variables and restart.
 
 If a broker is paired (`/config/broker.json`) and direct LDAP settings are present too, SHIP keeps using the broker and

@@ -14,6 +14,7 @@ internal sealed partial class DirectLdapSetupService(
     DirectLdapHost host,
     SetupCodeService setup,
     EnrollmentService enrollment,
+    Ship.Portal.RemoteInstall.RemoteInstaller remoteInstall,
     DirectLdapOptions options,
     ILoggerFactory loggers,
     ILogger<DirectLdapSetupService> logger)
@@ -76,11 +77,23 @@ internal sealed partial class DirectLdapSetupService(
 
     private async Task<LdapConnectionTestResult> UseOnceAsync(LdapConnectionSettings settings, string? adminGroup, string client, CancellationToken cancellationToken)
     {
+        if (remoteInstall.Current is { IsFinished: false })
+        {
+            return LdapConnectionTestResult.Failed(InstallRunning);
+        }
+
         // From here no broker can pair, with a command made earlier in setup or one made while the test below runs; a
         // broker that paired just before is caught by the setup check after the test.
         enrollment.Block();
         try
         {
+            // An install of the broker for you that started just before the block can't pair any more; say why.
+            if (remoteInstall.Current is { IsFinished: false })
+            {
+                enrollment.Unblock();
+                return LdapConnectionTestResult.Failed(InstallRunning);
+            }
+
             var result = await TestAsync(settings, adminGroup, cancellationToken);
             if (!result.Succeeded)
             {
@@ -131,6 +144,9 @@ internal sealed partial class DirectLdapSetupService(
         LogTurnedOff(logger, admin);
         setup.ReopenInLogOnly();
     }
+
+    private const string InstallRunning =
+        "SHIP is installing the broker on a domain controller for you right now. Wait for it to finish, or cancel it, before choosing direct LDAP.";
 
     private static string? Clean(string? group) => string.IsNullOrWhiteSpace(group) ? null : group.Trim();
 
