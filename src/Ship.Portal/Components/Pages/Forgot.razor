@@ -262,6 +262,7 @@
     private bool _loadingPolicy;
     private string? _error;
     private string? _notice;
+    private PasswordRefusal? _refusal;
     private int _codeLength = 8;
     private bool _codeOffered = true;
     private bool _questionsOffered;
@@ -316,7 +317,7 @@
 
     private bool AnswersComplete => _questions.Count > 0 && _questions.All(question => !string.IsNullOrWhiteSpace(_answers.GetValueOrDefault(question.Text)));
 
-    private PasswordCheck Check => new(Policy, _new, _verified?.SamAccountName, _verified?.DisplayName, Confirm: _confirm);
+    private PasswordCheck Check => new(Policy, _new, _verified?.SamAccountName, _verified?.DisplayName, Confirm: _confirm) { Refusal = _refusal };
 
     private bool CanReset => !_busy && _verified?.ResetToken is not null && Check.AllMet;
 
@@ -540,9 +541,17 @@
             if (result.Value is { } reset)
             {
                 _new = _confirm = null;
+                _refusal = null;
                 _verified = null;
                 _updateQuestions = reset.UpdateQuestions;
                 _step = Step.Done;
+                return;
+            }
+
+            if (result.ErrorCode == PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
+            {
+                _refusal = new PasswordRefusal(_new!, problems);
+                _error = ShipText.PasswordNotAllowed;
                 return;
             }
 
@@ -550,6 +559,7 @@
             if (result.ErrorCode is RecoveryErrorCodes.InvalidToken or BrokerErrorCodes.Denied)
             {
                 _new = _confirm = null;
+                _refusal = null;
                 _verified = null;
                 _proven = false;
                 _step = Step.Account;
@@ -575,7 +585,8 @@
     {
         BrokerErrorCodes.InvalidRequest => "Check what you entered and try again.",
         RecoveryErrorCodes.Unavailable or RecoveryErrorCodes.InvalidCode or RecoveryErrorCodes.InvalidToken or RecoveryErrorCodes.InvalidAnswers or RecoveryErrorCodes.InvalidAuthenticatorCode or
-            RecoveryErrorCodes.MethodUnavailable or BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied
+            RecoveryErrorCodes.MethodUnavailable or BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied or
+            PasswordQualityErrorCodes.RulesUnavailable
             => message ?? ShipText.SomethingWentWrong,
         _ => ShipText.Describe(errorCode),
     };

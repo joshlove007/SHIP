@@ -5,13 +5,34 @@ using Ship.Portal.Auth;
 namespace Ship.Portal.Broker;
 
 /// <summary>A broker answer: either a value or an error code from <see cref="BrokerErrorCodes"/>.</summary>
-internal sealed record BrokerResult<T>(T? Value, string? ErrorCode, string? ErrorMessage)
+/// <param name="PasswordProblems">
+/// When a new password wasn't accepted (<see cref="PasswordQualityErrorCodes.NotAllowed"/> or
+/// <see cref="PasswordQualityErrorCodes.Warning"/>): the rules it breaks.
+/// </param>
+internal sealed record BrokerResult<T>(T? Value, string? ErrorCode, string? ErrorMessage, IReadOnlyList<PasswordProblem>? PasswordProblems = null)
     where T : class
 {
     public static BrokerResult<T> From(BrokerResponse response) =>
         response.Success && response.PayloadAs<T>() is { } value
             ? new BrokerResult<T>(value, null, null)
-            : new BrokerResult<T>(null, response.ErrorCode ?? BrokerErrorCodes.BrokerError, response.ErrorMessage);
+            : new BrokerResult<T>(null, response.ErrorCode ?? BrokerErrorCodes.BrokerError, response.ErrorMessage, PasswordProblemsOf(response));
+
+    private static IReadOnlyList<PasswordProblem>? PasswordProblemsOf(BrokerResponse response)
+    {
+        if (response.ErrorCode is not (PasswordQualityErrorCodes.NotAllowed or PasswordQualityErrorCodes.Warning))
+        {
+            return null;
+        }
+
+        try
+        {
+            return response.PayloadAs<PasswordQualityReport>()?.Problems;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>Typed calls to the broker. Never throws for broker problems; they come back as error codes.</summary>

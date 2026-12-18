@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 using Ship.Core.Naming;
 using Ship.Core.Registration;
@@ -20,6 +21,7 @@ public sealed partial class RegistrationCreateOperation(
     IOptionsMonitor<RegistrationPolicy> policy,
     RegistrationThrottle throttle,
     RegistrationEmailProofs proofs,
+    PasswordQualityChecker quality,
     ILogger<RegistrationCreateOperation> logger) : IBrokerOperation, IDisposable
 {
     /// <summary>first.last, then first.last1 ... first.last99.</summary>
@@ -67,6 +69,17 @@ public sealed partial class RegistrationCreateOperation(
             var fields = string.Join(", ", invalid);
             LogRefused(logger, $"invalid fields: {fields}");
             return BrokerResponse.Fail(request.Id, RegistrationErrorCodes.InvalidFields, $"Check these fields: {fields}.");
+        }
+
+        // Before anything is created, against the names the registrant typed (and the username they'd get if it's free), so
+        // the answer depends on nothing but their own input.
+        var names = new AccountNameGenerator(suffix).Generate(input.GivenName, input.Initials, input.Surname, 0);
+        var owner = new PasswordOwner(names.SamAccountName, names.SamAccountName, names.DisplayName, input.GivenName, input.Surname);
+        var verdict = await quality.CheckAsync(input.Password, owner, "registration", cancellationToken);
+        if (!verdict.IsAllowed)
+        {
+            LogRefused(logger, "the password breaks the password rules: " + verdict.Codes);
+            return verdict.ToResponse(request);
         }
 
         RegistrationEmailGrant? grant = null;

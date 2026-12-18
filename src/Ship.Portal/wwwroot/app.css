@@ -368,6 +368,45 @@ h1:focus {
   color: var(--mud-palette-text-primary);
 }
 
+.ship-checklist li.failed,
+.ship-checklist li.warning {
+  align-items: flex-start;
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-strength {
+  margin-top: .75rem;
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-strength-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: .25rem;
+  margin-bottom: .35rem;
+}
+
+.ship-strength-bar span {
+  height: .35rem;
+  border-radius: .2rem;
+  background: var(--mud-palette-lines-default);
+}
+
+.ship-strength[data-score="0"] .ship-strength-bar span.on,
+.ship-strength[data-score="1"] .ship-strength-bar span.on {
+  background: var(--mud-palette-error);
+}
+
+.ship-strength[data-score="2"] .ship-strength-bar span.on {
+  background: var(--mud-palette-warning);
+}
+
+.ship-strength[data-score="3"] .ship-strength-bar span.on,
+.ship-strength[data-score="4"] .ship-strength-bar span.on {
+  background: var(--mud-palette-success);
+}
+
 .ship-auth-link + .ship-auth-link {
   margin-left: 1rem;
 }

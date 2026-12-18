@@ -62,4 +62,44 @@ public class PasswordRulesTests
 
         Assert.DoesNotContain(results, result => result.Description.Contains("name", StringComparison.Ordinal));
     }
+
+    private static readonly PasswordQualityRules Quality = new(
+        MinimumLength: 14, MaxCharacterRun: 3, MinimumStrength: 3, RejectsAccountNames: true, RejectsSeasonsWithYears: true,
+        ChecksBannedWords: true, ChecksBreaches: true, AdminResets: PasswordRuleMode.Warn);
+
+    [Theory]
+    [InlineData("Short-Pass-77", PasswordProblemCodes.TooShort)]
+    [InlineData("L0v3lace-Garden-Party", PasswordProblemCodes.AccountName)]
+    [InlineData("Quiet-Rivers-1234-x", PasswordProblemCodes.CharacterRun)]
+    [InlineData("Quiet-Rivers-Summer2025", PasswordProblemCodes.SeasonAndYear)]
+    [InlineData("P@ssw0rd!P@ssw0rd!", PasswordProblemCodes.TooWeak)]
+    public void SHIPs_own_rules_are_checked_live_with_their_codes(string password, string failing)
+    {
+        var results = PasswordRules.Evaluate(Policy with { Quality = Quality }, password, "josh.lovelace", "Josh Lovelace");
+
+        Assert.Equal([failing], results.Where(result => !result.IsMet).Select(result => result.Code));
+        Assert.True(PasswordRules.AllMet(PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers-Glow-7x", "josh.lovelace", "Josh Lovelace")));
+    }
+
+    [Fact]
+    public void A_longer_minimum_replaces_the_domains_unless_the_rules_only_warn()
+    {
+        var enforced = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "josh.lovelace", "Josh Lovelace");
+        var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
+
+        Assert.Equal(["At least 14 characters"], enforced.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
+        Assert.Equal(["At least 10 characters", "At least 14 characters"], warned.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
+        Assert.False(PasswordRules.AllMet(enforced));
+        Assert.True(PasswordRules.AllMet(warned));
+    }
+
+    [Fact]
+    public void Generated_passwords_meet_SHIPs_rules_too()
+    {
+        var policy = Policy with { Quality = Quality with { MinimumLength = 24, MaxCharacterRun = 2 } };
+
+        var passwords = Enumerable.Range(0, 20).Select(_ => PasswordGenerator.Generate(policy, "ann", "Ann Example")).ToList();
+
+        Assert.All(passwords, password => Assert.True(PasswordRules.AllMet(PasswordRules.Evaluate(policy, password, "ann", "Ann Example")), password));
+    }
 }

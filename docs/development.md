@@ -32,6 +32,7 @@ Ship.Broker.Core/
   OneTimeCodes/    codes the broker mails to prove someone reads a mailbox
   DirectoryText/   LDAP filter and DN escaping, login names, photo data URLs
   Passwords/       sign-in with a password, password changes, CredentialGate, SignInThrottle
+  PasswordQuality/ SHIP's own rules for new passwords (PasswordRules): PasswordQualityChecker, breached passwords (HIBP)
   Entra/           sign-in with Microsoft Entra ID: token checks, signing keys, account matching
   Registration/    self-registration
   Questions/       security questions: answer formats (PWM's and SHIP's), where answers are stored, setting them up
@@ -72,6 +73,10 @@ A feature folder holds everything that belongs to the feature and nothing else:
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
+- **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
+  `PasswordRules`) after its proof is checked and before the directory call, and answers a refusal with
+  `verdict.ToResponse(request)`. The page keeps the refusal as a `PasswordRefusal` on its `PasswordCheck`, so the
+  checklist shows the reasons until the password changes. Admin flows decide warn or enforce from `AdminResets`.
 
 ## Active Directory code
 
@@ -115,7 +120,7 @@ Never log passwords, codes, tokens or attribute values.
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, the broker installer 3100 to 3199, direct LDAP mode
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the broker installer 3100 to 3199, direct LDAP mode
 3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
 its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of

@@ -136,10 +136,15 @@ public sealed record AdminUserRequest(SessionRequest Session, string Target);
 public sealed record AdminSetEnabledRequest(SessionRequest Session, string Target, bool Enabled);
 
 /// <summary>Payload of <see cref="AdminOperations.ResetPassword"/>.</summary>
-public sealed record AdminPasswordResetRequest(SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock)
+/// <param name="AcceptWeakPassword">
+/// Use the password even though it breaks SHIP's password rules, after a <see cref="PasswordQualityErrorCodes.Warning"/>.
+/// Only counts when the policy warns about admin resets rather than enforcing the rules.
+/// </param>
+public sealed record AdminPasswordResetRequest(
+    SessionRequest Session, string Target, string NewPassword, bool MustChangeAtNextSignIn, bool Unlock, bool AcceptWeakPassword = false)
 {
     public override string ToString() =>
-        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock} }}";
+        $"{nameof(AdminPasswordResetRequest)} {{ Target = {Target}, MustChangeAtNextSignIn = {MustChangeAtNextSignIn}, Unlock = {Unlock}, AcceptWeakPassword = {AcceptWeakPassword} }}";
 }
 
 public sealed record AdminGroupMembership(string Name, string DistinguishedName);

@@ -178,7 +178,7 @@ public static partial class PwmImportMapper
         else if (source is not null)
         {
             context.Note(PasswordsArea, "password.policy.source", source,
-                "SHIP checks new passwords against the domain's own password policy only. Set length and complexity in Group Policy, or with a fine-grained password policy.");
+                "SHIP checks new passwords against the domain's own password policy, plus its own rules under Settings, Password rules (a longer minimum length, banned words, names, breached passwords). Set complexity in Group Policy, or with a fine-grained password policy.");
         }
 
         foreach (var setting in context.Starting("password.policy.").Where(setting => setting.Key != "password.policy.source").ToList())
@@ -190,7 +190,7 @@ public static partial class PwmImportMapper
             }
 
             context.Note(PasswordsArea, setting.Name, setting.Values.Count == 1 ? setting.Values[0].Text : null,
-                "SHIP checks new passwords against the domain's password policy (shown as a checklist), not rules of its own. Set this in Group Policy or a fine-grained password policy if you need it.");
+                "SHIP checks new passwords against the domain's password policy (shown as a checklist) and its own rules under Settings, Password rules (a longer minimum length, banned words, names, repeated characters, strength, breached passwords). Set this there, or in Group Policy or a fine-grained password policy, if you need it.");
         }
     }
 

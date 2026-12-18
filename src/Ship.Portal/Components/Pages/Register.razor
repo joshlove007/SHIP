@@ -225,6 +225,7 @@
     private bool _loadingPolicy;
     private bool _unavailable;
     private string? _error;
+    private PasswordRefusal? _refusal;
     private RegistrationResult? _result;
 
     // Codes and the proof they earn belong to this page, like a sign-in session, so another browser can't use them.
@@ -270,7 +271,7 @@
         get
         {
             var preview = Preview;
-            return new(Policy, _password, preview?.SamAccountName, preview?.DisplayName, Confirm: _confirm);
+            return new(Policy, _password, preview?.SamAccountName, preview?.DisplayName, Confirm: _confirm) { Refusal = _refusal };
         }
     }
 
@@ -374,6 +375,7 @@
             {
                 _result = result.Value;
                 _password = _confirm = null;
+                _refusal = null;
                 _proof = null;
                 return;
             }
@@ -392,10 +394,17 @@
                 return;
             }
 
+            if (result.ErrorCode == PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
+            {
+                _refusal = new PasswordRefusal(_password ?? string.Empty, problems);
+                _error = ShipText.PasswordNotAllowed;
+                return;
+            }
+
             _error = result.ErrorCode switch
             {
                 BrokerErrorCodes.PasswordRejected or RegistrationErrorCodes.InvalidFields or RegistrationErrorCodes.RateLimited or
-                    RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified => result.ErrorMessage,
+                    RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified or PasswordQualityErrorCodes.RulesUnavailable => result.ErrorMessage,
                 _ => ShipText.Describe(result.ErrorCode, "Your account couldn't be created. Try again later, or ask an administrator."),
             };
         }

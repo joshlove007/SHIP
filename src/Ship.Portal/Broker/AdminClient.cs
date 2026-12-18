@@ -74,10 +74,10 @@ internal sealed class AdminClient(BrokerClient broker, TimeProvider timeProvider
         broker.CallAsync<AdminUserDetails>(AdminOperations.GetUser, new AdminUserRequest(ShipClaims.ToSessionRequest(user), Target(id)), cancellationToken);
 
     public Task<BrokerResult<AdminUserDetails>> ResetPasswordAsync(
-        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>
+        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, bool acceptWeakPassword, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(
             AdminOperations.ResetPassword,
-            new AdminPasswordResetRequest(ShipClaims.ToSessionRequest(user), Target(id), newPassword, mustChangeAtNextSignIn, unlock),
+            new AdminPasswordResetRequest(ShipClaims.ToSessionRequest(user), Target(id), newPassword, mustChangeAtNextSignIn, unlock, acceptWeakPassword),
             cancellationToken);
 
     public Task<BrokerResult<AdminUserDetails>> UnlockAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
