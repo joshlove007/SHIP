@@ -1,22 +1,27 @@
 using System.DirectoryServices.Protocols;
 using System.Globalization;
 using System.Net.NetworkInformation;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
-using Microsoft.Win32.SafeHandles;
+using System.Text;
 using Ship.Broker.Core;
-using Ship.Channel;
+using Ship.Broker.Core.DirectoryText;
 
 namespace Ship.Broker;
 
 /// <summary>
-/// Active Directory on the local domain controller. Lookups run as the broker (LocalSystem, which acts as the DC's
-/// computer account). Profile reads run as the user themself through S4U, so AD's own permissions decide what they see.
+/// Active Directory on the local domain controller, over a signed and sealed LDAP connection to localhost. This file holds
+/// what every feature shares: account lookups, the connection, and the two identities a call can run as.
+/// <see cref="AsBroker"/> uses the broker's own rights (LocalSystem, which acts as the DC's computer account) and is only
+/// for what users can't do themselves; <see cref="AsUser"/> acts as the signed-in user through S4U, so AD's own
+/// permissions decide. Each feature's calls are in <c>ActiveDirectory.&lt;Feature&gt;.cs</c>; the decisions about what
+/// may be done are in Ship.Broker.Core, never here.
 /// </summary>
 internal sealed partial class ActiveDirectory : IAccountDirectory
 {
     private const int AccountDisabled = 0x2;
+    private const int NormalAccount = 0x200;
     private const int DontExpirePassword = 0x10000;
+    private const string UsersFilter = "(&(objectCategory=person)(objectClass=user))";
 
     private static readonly string[] AccountAttributes =
         ["objectSid", "sAMAccountName", "userPrincipalName", "displayName", "userAccountControl"];
@@ -33,76 +38,31 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
     }
 
     public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            using var connection = Open();
-            var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(login), SearchScope.Subtree, AccountAttributes));
-            return response.Entries.Count == 1 ? ToAccount(response.Entries[0]) : null;
-        }, cancellationToken);
-
-    /// <summary>Users whose sAMAccountName or userPrincipalName is <paramref name="login"/>.</summary>
-    private string LoginFilter(string login)
-    {
-        var escaped = LdapFilter.Escape(login);
-        var terms = $"(sAMAccountName={escaped})(userPrincipalName={escaped})";
-        // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix.
-        var at = login.LastIndexOf('@');
-        if (at > 0 && string.Equals(login[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
-        {
-            terms += $"(sAMAccountName={LdapFilter.Escape(login[..at])})";
-        }
-
-        return $"(&(objectCategory=person)(objectClass=user)(|{terms}))";
-    }
+        Task.Run(() => AsBroker(connection => FindUserByLogin(connection, login, AccountAttributes) is { } entry ? ToAccount(entry) : null), cancellationToken);
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            try
-            {
-                sid = new SecurityIdentifier(sid).Value;
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
+        Task.Run(() => NormalizeSid(sid) is { } normalized
+            ? AsBroker(connection => FindUserBySid(connection, normalized, AccountAttributes) is { } entry ? ToAccount(entry) : null)
+            : null, cancellationToken);
 
-            using var connection = Open();
-            try
-            {
-                var response = (SearchResponse)connection.SendRequest(new SearchRequest(
-                    $"<SID={sid}>", "(&(objectCategory=person)(objectClass=user))", SearchScope.Base, AccountAttributes));
-                return response.Entries.Count == 1 ? ToAccount(response.Entries[0]) : null;
-            }
-            catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
-            {
-                return null;
-            }
-        }, cancellationToken);
+    /// <summary>Runs <paramref name="action"/> on a connection bound with the broker's own rights.</summary>
+    private static T AsBroker<T>(Func<LdapConnection, T> action)
+    {
+        using var connection = Open();
+        return action(connection);
+    }
 
-    public Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            if (NativeMethods.LogonUser(account.SamAccountName, _dnsDomain, password, NativeMethods.LogonNetwork, NativeMethods.ProviderDefault, out var token))
-            {
-                token.Dispose();
-                return PasswordCheck.Valid;
-            }
+    /// <summary>
+    /// Runs <paramref name="action"/> on a connection bound as <paramref name="account"/>, through S4U: a logon for the
+    /// user without their password, valid only on this machine.
+    /// </summary>
+    private T AsUser<T>(DirectoryAccount account, Func<LdapConnection, T> action)
+    {
+        using var identity = S4UIdentity(account);
+        return WindowsIdentity.RunImpersonated(identity.AccessToken, () => AsBroker(action));
+    }
 
-            var error = Marshal.GetLastPInvokeError();
-            token.Dispose();
-            switch (error)
-            {
-                case NativeMethods.ErrorPasswordMustChange or NativeMethods.ErrorPasswordExpired:
-                    return PasswordCheck.ChangeRequired;
-                case NativeMethods.ErrorLogonFailure:
-                    return PasswordCheck.Invalid;
-                default:
-                    // Disabled, locked out, logon hours and so on. The user gets the generic message; the admin gets the reason.
-                    LogLogonRefused(_logger, account.SamAccountName, error, new System.ComponentModel.Win32Exception(error).Message);
-                    return PasswordCheck.Invalid;
-            }
-        }, cancellationToken);
+    private WindowsIdentity S4UIdentity(DirectoryAccount account) => new($"{account.SamAccountName}@{_dnsDomain}");
 
     /// <summary>LDAP to the local DC with Kerberos/NTLM as the current (or impersonated) identity, signed and sealed.</summary>
     private static LdapConnection Open()
@@ -119,25 +79,110 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         return connection;
     }
 
-    private static string ReadDefaultNamingContext()
+    private static string ReadDefaultNamingContext() => AsBroker(connection =>
     {
-        using var connection = Open();
         var response = (SearchResponse)connection.SendRequest(new SearchRequest(null, "(objectClass=*)", SearchScope.Base, "defaultNamingContext"));
         return Text(response.Entries[0], "defaultNamingContext") ?? throw new InvalidOperationException("The DC didn't report its naming context.");
+    });
+
+    /// <summary>The one user whose sAMAccountName or userPrincipalName is <paramref name="login"/>, or null.</summary>
+    private SearchResultEntry? FindUserByLogin(LdapConnection connection, string login, string[] attributes)
+    {
+        var response = (SearchResponse)connection.SendRequest(new SearchRequest(_baseDn.Value, LoginFilter(login), SearchScope.Subtree, attributes));
+        return response.Entries.Count == 1 ? response.Entries[0] : null;
+    }
+
+    /// <summary>The SID in its canonical form, or null when it isn't one. Checked before anything is sent to AD.</summary>
+    private static string? NormalizeSid(string sid)
+    {
+        try
+        {
+            return new SecurityIdentifier(sid).Value;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The user with this SID (as returned by <see cref="NormalizeSid"/>), or null.</summary>
+    private static SearchResultEntry? FindUserBySid(LdapConnection connection, string sid, string[] attributes)
+    {
+        try
+        {
+            var response = (SearchResponse)connection.SendRequest(new SearchRequest($"<SID={sid}>", UsersFilter, SearchScope.Base, attributes));
+            return response.Entries.Count == 1 ? response.Entries[0] : null;
+        }
+        catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.NoSuchObject)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Users whose sAMAccountName or userPrincipalName is <paramref name="login"/>.</summary>
+    private string LoginFilter(string login)
+    {
+        var escaped = LdapFilter.Escape(login);
+        var terms = $"(sAMAccountName={escaped})(userPrincipalName={escaped})";
+        // name@<AD DNS domain> is the implicit UPN even when the account's UPN uses another suffix.
+        var at = login.LastIndexOf('@');
+        if (at > 0 && string.Equals(login[(at + 1)..], _dnsDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            terms += $"(sAMAccountName={LdapFilter.Escape(login[..at])})";
+        }
+
+        return $"(&(objectCategory=person)(objectClass=user)(|{terms}))";
     }
 
     private DirectoryAccount ToAccount(SearchResultEntry entry)
     {
         var sid = new SecurityIdentifier(Bytes(entry, "objectSid") ?? throw new InvalidOperationException("Account has no objectSid."), 0).Value;
         var sam = Text(entry, "sAMAccountName") ?? throw new InvalidOperationException("Account has no sAMAccountName.");
-        var flags = int.TryParse(Text(entry, "userAccountControl"), CultureInfo.InvariantCulture, out var value) ? value : 0;
         return new DirectoryAccount(
             sid,
             sam,
             Text(entry, "userPrincipalName") ?? $"{sam}@{_dnsDomain}",
             Text(entry, "displayName") ?? sam,
             entry.DistinguishedName,
-            (flags & AccountDisabled) == 0);
+            (UserAccountControl(entry) & AccountDisabled) == 0);
+    }
+
+    /// <summary>
+    /// What an entry's pwdLastSet, msDS-UserPasswordExpiryTimeComputed and userAccountControl say about its password.
+    /// pwdLastSet = 0 means "must change at next sign-in"; a computed expiry of Int64.MaxValue means it never expires.
+    /// </summary>
+    private static (bool MustChange, bool NeverExpires) PasswordState(SearchResultEntry entry)
+    {
+        var mustChange = Text(entry, "pwdLastSet") == "0";
+        var neverExpires = !mustChange && ((UserAccountControl(entry) & DontExpirePassword) != 0 ||
+            Text(entry, "msDS-UserPasswordExpiryTimeComputed") == long.MaxValue.ToString(CultureInfo.InvariantCulture));
+        return (mustChange, neverExpires);
+    }
+
+    private static int UserAccountControl(SearchResultEntry entry) =>
+        int.TryParse(Text(entry, "userAccountControl"), CultureInfo.InvariantCulture, out var flags) ? flags : 0;
+
+    /// <summary>
+    /// A new password as unicodePwd takes it: in quotes, as UTF-16LE. AD only accepts it over an encrypted connection
+    /// (<see cref="Open"/> seals it). Callers clear the bytes when they're done.
+    /// </summary>
+    private static byte[] UnicodePwd(string password) => Encoding.Unicode.GetBytes($"\"{password}\"");
+
+    /// <summary>Replaces one attribute's values; with no value it removes the attribute (and succeeds when it wasn't set).</summary>
+    private static DirectoryAttributeModification Replace(string name, object? value)
+    {
+        var modification = new DirectoryAttributeModification { Name = name, Operation = DirectoryAttributeOperation.Replace };
+        switch (value)
+        {
+            case byte[] bytes:
+                modification.Add(bytes);
+                break;
+            case string text:
+                modification.Add(text);
+                break;
+        }
+
+        return modification;
     }
 
     private static string[] Texts(SearchResultEntry entry, string name) =>
@@ -164,22 +209,5 @@ internal sealed partial class ActiveDirectory : IAccountDirectory
         {
             return null;
         }
-    }
-
-    [LoggerMessage(EventId = 1004, Level = LogLevel.Warning, Message = "Windows refused the sign-in for {Account}: error {Error} ({Reason}).")]
-    private static partial void LogLogonRefused(ILogger logger, string account, int error, string reason);
-
-    private static partial class NativeMethods
-    {
-        public const int LogonNetwork = 3;
-        public const int ProviderDefault = 0;
-        public const int ErrorLogonFailure = 1326;
-        public const int ErrorPasswordExpired = 1330;
-        public const int ErrorPasswordMustChange = 1907;
-
-        [LibraryImport("advapi32.dll", EntryPoint = "LogonUserW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static partial bool LogonUser(string userName, string domain, string password, int logonType, int logonProvider, out SafeAccessTokenHandle token);
     }
 }

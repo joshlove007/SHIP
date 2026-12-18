@@ -1,0 +1,23 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core.Operations;
+
+namespace Ship.Broker.Core.Admin;
+
+internal static class AdminServices
+{
+    /// <summary>The directory admin console. The host registers an <see cref="IAdminDirectory"/>.</summary>
+    public static IServiceCollection AddAdmin(this IServiceCollection services, IConfiguration policy)
+    {
+        services.AddBrokerPolicy<AdminPolicy>(policy, AdminPolicy.SectionName);
+        services.AddSingleton<AdminGate>();
+        services.AddSingleton<AdminActions>();
+        services.AddSingleton<IBrokerOperation, AdminCapabilitiesOperation>();
+        services.AddSingleton<IBrokerOperation, AdminSearchUsersOperation>();
+        services.AddSingleton<IBrokerOperation, AdminGetUserOperation>();
+        services.AddSingleton<IBrokerOperation, AdminResetPasswordOperation>();
+        services.AddSingleton<IBrokerOperation, AdminUnlockOperation>();
+        services.AddSingleton<IBrokerOperation, AdminSetEnabledOperation>();
+        return services;
+    }
+}

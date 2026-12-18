@@ -1,8 +1,9 @@
 using Ship.Broker.Core;
+using Ship.Broker.Core.Recovery;
 
 namespace Ship.Tests.Broker;
 
-// Forgotten-password support: recovery emails, admin markers and group membership per account.
+// Forgotten passwords: recovery emails, admin markers and group membership per account.
 internal sealed partial class FakeDirectory : IRecoveryDirectory
 {
     public const string JoshRecoveryEmail = "josh@personal.example";

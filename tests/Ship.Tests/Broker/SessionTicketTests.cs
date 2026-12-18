@@ -1,12 +1,14 @@
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Sessions;
 
 namespace Ship.Tests.Broker;
 
 public class SessionTicketTests
 {
-    private const string PortalSession = "portal-session-0123456789";
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+    private const string PortalSession = TestBroker.PortalSession;
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
     private readonly EphemeralTicketKey _key = new();
 
     [Fact]

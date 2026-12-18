@@ -1,0 +1,14 @@
+namespace Ship.Broker.Core;
+
+/// <summary>What happened when <see cref="IAccountDirectory.ChangePasswordAsync"/> changed a password.</summary>
+public enum PasswordChangeOutcome
+{
+    Changed,
+    WrongCurrentPassword,
+
+    /// <summary>The current password was right but the new one breaks a rule (length, complexity, history, minimum age).</summary>
+    Rejected,
+
+    /// <summary>The account may not change its password (for example "user cannot change password").</summary>
+    Denied,
+}

@@ -46,7 +46,7 @@ internal sealed partial class FakeDirectory : IAccountDirectory
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));
 
-    public async Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
+    public async Task<PasswordCheckOutcome> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _passwordChecks);
         if (CheckDelay > TimeSpan.Zero)
@@ -55,9 +55,9 @@ internal sealed partial class FakeDirectory : IAccountDirectory
         }
 
         var expected = ChangedPasswords.TryGetValue(account.Sid, out var changed) ? changed : Password;
-        return password != expected || !account.IsEnabled ? PasswordCheck.Invalid
-            : account.Sid == Expired.Sid && changed is null ? PasswordCheck.ChangeRequired
-            : PasswordCheck.Valid;
+        return password != expected || !account.IsEnabled ? PasswordCheckOutcome.Invalid
+            : account.Sid == Expired.Sid && changed is null ? PasswordCheckOutcome.ChangeRequired
+            : PasswordCheckOutcome.Valid;
     }
 
     public static readonly PasswordPolicy Policy = new(10, true, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(90));

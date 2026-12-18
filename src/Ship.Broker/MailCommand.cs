@@ -20,7 +20,7 @@ internal static class MailCommand
             return 1;
         }
 
-        var settings = LoadSettings();
+        var settings = LoadPolicy();
         if (BrokerDataDirectory.Ensure())
         {
             Console.WriteLine($"{BrokerDataDirectory.Path} could be changed by other users, so its old contents were discarded. Pair the broker again.");
@@ -64,13 +64,13 @@ internal static class MailCommand
             return 1;
         }
 
-        var settings = LoadSettings();
+        var settings = LoadPolicy();
         var mailer = new SmtpBrokerMailer(Options.Create(settings));
         if (!mailer.IsConfigured)
         {
             await Console.Error.WriteLineAsync(settings.HasServer
                 ? "policy.json names an SMTP username but no password is stored. Run: ship-broker mail set-password"
-                : $"Mail isn't configured. Add a \"Mail\" section with at least Host and From to {PolicyPath}.");
+                : $"Mail isn't configured. Add a \"Mail\" section with at least Host and From to {PolicyFile.DefaultPath}.");
             return 1;
         }
 
@@ -97,13 +97,7 @@ internal static class MailCommand
         return 0;
     }
 
-    private static string PolicyPath => Path.Combine(BrokerDataDirectory.Path, "policy.json");
-
-    private static MailSettings LoadSettings()
-    {
-        var policy = new ConfigurationBuilder().AddJsonFile(PolicyPath, optional: true, reloadOnChange: false).Build();
-        return policy.GetSection(MailSettings.SectionName).Get<MailSettings>() ?? new MailSettings();
-    }
+    private static MailPolicy LoadPolicy() => BrokerPolicy.Read<MailPolicy>(PolicyFile.Load(), MailPolicy.SectionName);
 
     private static async Task<bool> IsElevatedAsync()
     {

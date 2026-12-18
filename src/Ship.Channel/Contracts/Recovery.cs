@@ -13,6 +13,7 @@ public static class RecoveryOperations
     public const string Reset = "recovery.reset";
 }
 
+/// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to password recovery. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
 public static class RecoveryErrorCodes
 {
     /// <summary>Recovery is turned off on the broker or mail isn't set up there. The user should contact an administrator.</summary>
