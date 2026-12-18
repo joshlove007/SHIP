@@ -87,6 +87,11 @@ public sealed partial class RecoveryFlow(
             LogAuthenticatorUnreadable(logger, ex, candidate.Account.SamAccountName);
             return null;
         }
+        catch (OperationCanceledException)
+        {
+            record?.Wipe();
+            throw;
+        }
     }
 
     /// <summary>Whether the account can use its authenticator under <paramref name="profile"/> (<see cref="AuthenticatorAsync"/>), without keeping the secret.</summary>

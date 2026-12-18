@@ -82,6 +82,7 @@ public sealed partial class RecoveryAuthenticatorOperation(
         var policy = authenticators.Policy;
         if (!throttle.TryReserve(AuthenticatorUse.Recovery, account.Sid, policy))
         {
+            record.Wipe();
             return "codes are paused after too many wrong ones";
         }
 
