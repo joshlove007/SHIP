@@ -1186,7 +1186,8 @@ own permissions decide; these settings and the rules below only narrow them. Non
   and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
   name typed. It's never offered for critical objects, the admin's own account or an OU it's in, or the admin group (or an
   OU holding it). An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
-  recent sign-in and is recorded on its own (event 7201). Active Directory's tree delete removes everything inside an
+  recent sign-in and is recorded on its own (event 7201). The preview lists every reason SHIP won't delete it, and offers
+  to clear the protection only when that's the only one. Active Directory's tree delete removes everything inside an
   object without checking each one, so the broker reads what's inside with its own rights first: nothing inside may be
   critical, protected from accidental deletion, protected while `Admin:AllowProtectedAccounts` is off, or hidden from the
   admin, and there may be no more than `MaxSubtreeDelete` objects. The admin confirms the count (which must still match) and

@@ -554,6 +554,32 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task The_delete_preview_lists_every_blocker_and_offers_clearing_protection_only_when_that_alone_blocks()
+    {
+        var alone = _directory.AddOu($"OU=Alone,{Domain}", protectedFromDeletion: true);
+        var full = _directory.AddOu($"OU=Full,{Domain}", protectedFromDeletion: true);
+        _directory.AddObjectUser($"CN=Someone,OU=Full,{Domain}", "someone");
+        var session = await SignInAsync();
+        Task<AdminDeletePreview> PreviewAsync(Guid id) =>
+            OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(id)));
+
+        var onlyProtection = await PreviewAsync(alone);
+        var notEmptyToo = await PreviewAsync(full);
+        _policy["AdminLifecycle:AllowDelete"] = "false";
+        _broker = null;
+        session = await SignInAsync();
+        var turnedOff = await PreviewAsync(alone);
+
+        Assert.True(onlyProtection.OnlyProtectionBlocks);
+        Assert.Single(onlyProtection.Blockers!);
+        Assert.False(notEmptyToo.OnlyProtectionBlocks);
+        Assert.Contains(notEmptyToo.Blockers!, blocker => blocker.Contains("isn't empty", StringComparison.Ordinal));
+        Assert.False(turnedOff.OnlyProtectionBlocks);
+        Assert.Contains("turned off", turnedOff.Blocker, StringComparison.Ordinal);
+        Assert.Equal(2, turnedOff.Blockers!.Count);
+    }
+
+    [Fact]
     public async Task Protection_from_accidental_deletion_is_cleared_as_its_own_audited_step_with_a_recent_sign_in()
     {
         var empty = _directory.AddOu($"OU=Empty,{Domain}", protectedFromDeletion: true);

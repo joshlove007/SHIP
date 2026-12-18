@@ -66,7 +66,7 @@
                     </MudAlert>
                 }
 
-                @if (preview.ProtectedFromDeletion == true)
+                @if (preview.OnlyProtectionBlocks)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
                         It's protected from accidental deletion. If it really should go, clear that first; it's recorded on its own.
@@ -76,9 +76,24 @@
                         </div>
                     </MudAlert>
                 }
-                else if (preview.Blocker is { } blocker)
+                else if ((preview.Blockers is { Count: > 0 } all ? all : preview.Blocker is { } one ? [one] : []) is { Count: > 0 } blockers)
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@blocker</MudAlert>
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                        @if (blockers.Count == 1)
+                        {
+                            @blockers[0]
+                        }
+                        else
+                        {
+                            <span>SHIP won't delete it:</span>
+                            <ul class="ship-delete-losses mt-1">
+                                @foreach (var reason in blockers)
+                                {
+                                    <li>@reason</li>
+                                }
+                            </ul>
+                        }
+                    </MudAlert>
                 }
 
                 @if (CanDelete)

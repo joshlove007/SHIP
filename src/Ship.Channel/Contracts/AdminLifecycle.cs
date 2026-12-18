@@ -170,6 +170,8 @@ public sealed record AdminLifecycleResult(IReadOnlyList<AdminLifecycleOutcome> O
 /// <param name="RecycleBinEnabled">Whether the AD Recycle Bin is on, so a deleted object can be restored; null when unknown.</param>
 /// <param name="Blocker">Why SHIP won't delete it at all, when that's the case.</param>
 /// <param name="SubtreeAllowed">Whether the policy lets this console delete an OU together with what's inside.</param>
+/// <param name="Blockers">Every reason SHIP won't delete it (<paramref name="Blocker"/> is the first).</param>
+/// <param name="OnlyProtectionBlocks">Its own protection from accidental deletion is the only reason: clearing it would let it be deleted.</param>
 public sealed record AdminDeletePreview(
     AdminObjectSummary Target,
     string ConfirmText,
@@ -182,7 +184,9 @@ public sealed record AdminDeletePreview(
     bool? RecycleBinEnabled,
     bool NeedsRecentSignIn,
     string? Blocker,
-    bool SubtreeAllowed);
+    bool SubtreeAllowed,
+    IReadOnlyList<string>? Blockers = null,
+    bool OnlyProtectionBlocks = false);
 
 /// <summary>Payload of <see cref="AdminLifecycleOperations.Delete"/>.</summary>
 /// <param name="ConfirmText">The object's name, typed by the admin.</param>

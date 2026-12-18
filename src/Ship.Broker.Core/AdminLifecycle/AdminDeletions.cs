@@ -37,7 +37,8 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             hidden = inside.Ids.Count(id => !visible.Contains(id)) + (inside.Count - inside.Ids.Count);
         }
 
-        var blocker = Blocker(admin, state, policy, protectedFromDeletion, inside, hidden);
+        var blockers = Blockers(admin, state, policy, protectedFromDeletion, inside, hidden);
+        (string Code, string Message, string Reason)? blocker = blockers.Count > 0 ? blockers[0] : null;
         var preview = new AdminDeletePreview(
             summary,
             AdminObjectText.ParseLink(dn).Name,
@@ -50,88 +51,101 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             recycleBin,
             summary.IsProtected || inside.Any || inside.ProtectedAccounts > 0,
             blocker?.Message,
-            policy.AllowSubtreeDelete || (inside.Any && !AdminObjectText.IsContainer(summary.Kind)));
+            policy.AllowSubtreeDelete || (inside.Any && !AdminObjectText.IsContainer(summary.Kind)),
+            [.. blockers.Select(item => item.Message)],
+            blockers is [var only] && only == OwnProtection);
         return new Plan(preview, blocker);
     }
 
-    private (string Code, string Message, string Reason)? Blocker(
+    /// <summary>
+    /// Every reason SHIP won't delete it, most fundamental first (the first is the refusal the delete gives). All of them, so
+    /// the dialog never offers to clear protection from accidental deletion while something else would still stop it.
+    /// </summary>
+    private List<(string Code, string Message, string Reason)> Blockers(
         AdminSession admin, AdminObjectState state, AdminLifecyclePolicy policy, bool? protectedFromDeletion, AdminLifecycleActions.Inside inside, int hidden)
     {
         var dn = state.Entry.DistinguishedName;
         var kind = state.Details.Summary.Kind;
+        var blockers = new List<(string Code, string Message, string Reason)>();
         if (!policy.AllowDelete)
         {
-            return (AdminLifecycleErrorCodes.DeleteDisabled, "Deleting objects is turned off in the broker policy.", "deleting is turned off");
+            blockers.Add((AdminLifecycleErrorCodes.DeleteDisabled, "Deleting objects is turned off in the broker policy.", "deleting is turned off"));
         }
 
         if (actions.Rule(admin, state, needsRecentSignIn: false) is { Code: not AdminErrorCodes.ReauthenticationRequired } refused)
         {
-            return refused;
+            blockers.Add(refused);
         }
 
         if (!AdminLifecycleText.IsLifecycleKind(kind) || AdminLifecycleText.IsInSystemArea(dn))
         {
-            return (AdminErrorCodes.WrongKind, "SHIP doesn't delete this kind of object.", "not something SHIP deletes");
+            blockers.Add((AdminErrorCodes.WrongKind, "SHIP doesn't delete this kind of object.", "not something SHIP deletes"));
         }
 
         if (string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase) ||
             AdminLifecycleText.IsAtOrUnder(admin.Account.DistinguishedName, dn) || inside.HoldsAdmin)
         {
-            return (AdminErrorCodes.SelfAction, "You can't delete your own account here, or an OU it's in.", "the admin's own account");
+            blockers.Add((AdminErrorCodes.SelfAction, "You can't delete your own account here, or an OU it's in.", "the admin's own account"));
         }
 
         if (actions.IsAdminGroup(kind, state.Details.Summary.SamAccountName, dn) || inside.HoldsAdminGroup)
         {
-            return (AdminErrorCodes.SelfAction, "The group that runs the directory admin console is " + (inside.HoldsAdminGroup ? "inside it" : "this one") + ", so SHIP doesn't delete it.",
-                "the admin group");
+            blockers.Add((AdminErrorCodes.SelfAction, "The group that runs the directory admin console is " + (inside.HoldsAdminGroup ? "inside it" : "this one") + ", so SHIP doesn't delete it.",
+                "the admin group"));
         }
 
         if (protectedFromDeletion == true)
         {
-            return (AdminLifecycleErrorCodes.ProtectedFromDeletion,
-                "It's protected from accidental deletion. Clear that first if it really should go.", "protected from accidental deletion");
+            blockers.Add(OwnProtection);
         }
 
         if (!inside.Any)
         {
-            return null;
+            return blockers;
         }
 
         // OUs and containers need the policy's say-so; a user or computer with objects of its own (devices, BitLocker keys)
         // goes with them, as in ADUC, after the same checks and the confirmed count.
         if (AdminObjectText.IsContainer(kind) && !policy.AllowSubtreeDelete)
         {
-            return (AdminLifecycleErrorCodes.NotEmpty, "It isn't empty. Move or delete what's inside first.", "not empty, and the policy doesn't allow deleting what's inside");
+            blockers.Add((AdminLifecycleErrorCodes.NotEmpty, "It isn't empty. Move or delete what's inside first.", "not empty, and the policy doesn't allow deleting what's inside"));
+            return blockers;
         }
 
         if (inside.Truncated)
         {
-            return (AdminLifecycleErrorCodes.TooMany,
+            blockers.Add((AdminLifecycleErrorCodes.TooMany,
                 $"There are more than {policy.MaxSubtreeDelete} objects inside, more than SHIP deletes in one go. Empty it in smaller steps first.",
-                $"more than MaxSubtreeDelete ({policy.MaxSubtreeDelete}) objects inside");
+                $"more than MaxSubtreeDelete ({policy.MaxSubtreeDelete}) objects inside"));
         }
 
         if (hidden > 0)
         {
-            return (AdminErrorCodes.AccessDenied, "Some objects inside it are hidden from you, so SHIP won't delete them unseen. Ask an admin who can see everything inside.",
-                $"{hidden} objects inside aren't visible to the admin");
+            blockers.Add((AdminErrorCodes.AccessDenied, "Some objects inside it are hidden from you, so SHIP won't delete them unseen. Ask an admin who can see everything inside.",
+                $"{hidden} objects inside aren't visible to the admin"));
         }
 
         if (inside.Critical > 0)
         {
-            return (AdminErrorCodes.ProtectedAccount, "Something inside is critical to the domain (such as a domain controller), so SHIP won't delete it.", "critical objects inside");
+            blockers.Add((AdminErrorCodes.ProtectedAccount, "Something inside is critical to the domain (such as a domain controller), so SHIP won't delete it.", "critical objects inside"));
         }
 
         if (inside.ProtectedAccounts > 0 && !actions.Gate.Policy.AllowProtectedAccounts)
         {
-            return (AdminErrorCodes.ProtectedAccount, "Protected accounts or groups (such as Domain Admins members) are inside, and changes to them are turned off on this broker.",
-                "protected accounts inside and the policy doesn't allow changing them");
+            blockers.Add((AdminErrorCodes.ProtectedAccount, "Protected accounts or groups (such as Domain Admins members) are inside, and changes to them are turned off on this broker.",
+                "protected accounts inside and the policy doesn't allow changing them"));
         }
 
-        return inside.ProtectedFromDeletion > 0
-            ? (AdminLifecycleErrorCodes.ProtectedFromDeletion,
+        if (inside.ProtectedFromDeletion > 0)
+        {
+            blockers.Add((AdminLifecycleErrorCodes.ProtectedFromDeletion,
                 $"{inside.ProtectedFromDeletion} object{(inside.ProtectedFromDeletion == 1 ? " inside is" : "s inside are")} protected from accidental deletion. Clear that on each first, or move them out.",
-                "objects inside are protected from accidental deletion")
-            : null;
+                "objects inside are protected from accidental deletion"));
+        }
+
+        return blockers;
     }
+
+    private static readonly (string Code, string Message, string Reason) OwnProtection = (AdminLifecycleErrorCodes.ProtectedFromDeletion,
+        "It's protected from accidental deletion. Clear that first if it really should go.", "protected from accidental deletion");
 }
