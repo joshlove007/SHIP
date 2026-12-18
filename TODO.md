@@ -198,6 +198,9 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       after changing networks
 - [ ] Extra host names on the NAS: ad.josh-nas.com and passwordreset.josh-nas.com as reverse proxy rules to the same
       container, redirecting to ship.josh-nas.com; the env names with dots accepted by Container Manager
+- [ ] Nested admin routes as the admin: memberOf with extended DNs and the primary group read by SID, removing yourself
+      from a group nested in SHIP Admins refused, a second route allowing it; a self reset with must-change while the
+      change-password deny is set; ReadCannotChangePasswordAsync for your own account as a delegated admin
 
 ## Follow-ups
 

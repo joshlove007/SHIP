@@ -5,17 +5,20 @@ namespace Ship.Broker.Core.Admin;
 /// <summary>
 /// Whether the acting admin would still be in the admin group (<see cref="AdminPolicy.Group"/>) after a change that removes
 /// memberships (a member from a group, a group from a group) or groups (deleting one, or an OU holding one). It follows the
-/// admin's membership the way their token does: their own memberOf and primary group, then each group's memberOf, read as
-/// the admin, up to <see cref="MaxGroups"/> groups. The answer is null when that can't be told for sure (memberOf hidden,
-/// cut short or unreadable, a link without its objectGUID, too many groups, or no route visible even before the change),
-/// and callers refuse unless it's true.
+/// admin's membership the way their token does: their own memberOf and primary group, then each security group's memberOf
+/// (distribution groups never count), read as the admin, up to <see cref="MaxGroups"/> groups. The answer is null when that
+/// can't be told for sure (memberOf hidden, cut short or unreadable, a group whose type can't be read, a link without its
+/// objectGUID, too many groups, or no route visible even before the change), and callers refuse unless it's true.
 /// </summary>
 public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<AdminPolicy> policy)
 {
     /// <summary>The most groups followed before the answer counts as unknown.</summary>
     public const int MaxGroups = 500;
 
-    private static readonly string[] Attributes = ["objectGUID", "sAMAccountName", "memberOf", "primaryGroupID"];
+    private static readonly string[] Attributes = ["objectGUID", "sAMAccountName", "memberOf", "primaryGroupID", "groupType"];
+
+    /// <summary>groupType's security-enabled bit: only security groups go in a token, so only they make a route.</summary>
+    private const long SecurityEnabled = 0x80000000;
 
     /// <summary>A membership the change removes: <paramref name="Member"/> stops being in <paramref name="Group"/>.</summary>
     public readonly record struct Edge(Guid Member, Guid Group);
@@ -98,6 +101,18 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
                     }
 
                     if (removedEdges.Contains(new Edge(id, parentId)) || removedGroup?.Invoke(parent.DistinguishedName) == true || !visited.Add(parentId))
+                    {
+                        continue;
+                    }
+
+                    // A distribution group never puts anyone in a token, even nested in a security group: a dead end.
+                    if (parent.Number("groupType") is not { } groupType)
+                    {
+                        unknown = true;
+                        continue;
+                    }
+
+                    if ((groupType & SecurityEnabled) == 0)
                     {
                         continue;
                     }

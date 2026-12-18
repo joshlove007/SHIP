@@ -1012,7 +1012,8 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   the old primary group stops counting, and SHIP can't be sure they'd stay in the admin group), or through nested groups:
   removing a member from a group, removing a group from a group (on a group's page or as a bulk action), or deleting a
   group or an OU holding one is refused when the admin would no longer reach the admin group by any route SHIP can see.
-  SHIP follows the admin's memberOf and primary group, then each group's memberOf, as the admin, up to 500 groups; when it
+  SHIP follows the admin's memberOf and primary group, then each security group's memberOf (distribution groups are never
+  in a token, so they never count), as the admin, up to 500 groups; when it
   can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or no route visible at all) it refuses
   too. These are checked and made one at a time per admin;
 - make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or

@@ -303,6 +303,26 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_distribution_list_is_never_counted_as_a_route_into_the_admin_group()
+    {
+        // Josh is in SHIP Admins through IT, and seemingly through the IT News list, which no token ever includes.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var news = _directory.AddGroup(4978, "IT News", josh.DistinguishedName);
+        _directory.Object(news).Values["groupType"] = ["8"];
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(_directory.Object(it).DistinguishedName);
+        admins.Add(_directory.Object(news).DistinguishedName);
+        var session = await SignInAsync();
+
+        var itLeavesAdmins = await MembershipAsync(session, FakeDirectory.ShipAdminsGroupId, it, add: false);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, itLeavesAdmins.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task A_route_into_the_admin_group_that_cant_be_read_refuses_removing_a_group()
     {
         _policy["Admin:HiddenAttributes:0"] = "memberOf";
