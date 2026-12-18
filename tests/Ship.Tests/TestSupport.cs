@@ -89,12 +89,20 @@ internal sealed class PortalFactory : WebApplicationFactory<Program>
 
     public PortalFactory(params (string Key, string Value)[] settings) => _settings = settings;
 
+    /// <summary>Service overrides applied after the app's own registrations (for example a fake clock).</summary>
+    public Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? TestServices { get; init; }
+
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
         builder.UseSetting("Ship:Hosting:DataPath", _data.Path);
         foreach (var (key, value) in _settings)
         {
             builder.UseSetting(key, value);
+        }
+
+        if (TestServices is { } testServices)
+        {
+            Microsoft.AspNetCore.TestHost.WebHostBuilderExtensions.ConfigureTestServices(builder, testServices);
         }
     }
 

@@ -1,0 +1,187 @@
+@page "/me"
+@attribute [Authorize]
+@inject BrokerClient Broker
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+
+<PageTitle>My profile · SHIP</PageTitle>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+}
+else if (Profile is null)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading your profile…</MudText>
+    </MudStack>
+}
+else
+{
+    <MudPaper Class="ship-profile-hero pa-6 mb-4" Outlined="true">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Wrap="Wrap.Wrap">
+            @if (HasPhoto)
+            {
+                <img class="ship-avatar" src="/me/photo" alt="Profile photo of @Profile.Account.DisplayName" />
+            }
+            else
+            {
+                <div class="ship-avatar ship-avatar-initials" aria-hidden="true">@Initials</div>
+            }
+            <div>
+                <MudText Typo="Typo.h4" HtmlTag="h1">@Profile.Account.DisplayName</MudText>
+                <MudText Class="mud-text-secondary">@Profile.Account.UserPrincipalName</MudText>
+                @if (JobLine is { Length: > 0 } job)
+                {
+                    <MudText Typo="Typo.body2" Class="mt-1">@job</MudText>
+                }
+            </div>
+        </MudStack>
+    </MudPaper>
+
+    <MudGrid Spacing="3">
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-6 ship-card" Outlined="true">
+                <MudText Typo="Typo.h6" Class="mb-3">Contact details</MudText>
+                <dl class="ship-details">
+                    <dt>Email</dt>
+                    <dd>@(Profile.Mail ?? NotSet)</dd>
+                    <dt>Recovery email</dt>
+                    <dd>@(Profile.RecoveryEmail ?? NotSet)</dd>
+                    <dt>Mobile</dt>
+                    <dd>@(Profile.Mobile ?? NotSet)</dd>
+                    <dt>Username</dt>
+                    <dd>@Profile.Account.SamAccountName</dd>
+                </dl>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">Editing your details and photo is coming soon.</MudText>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-6 ship-card" Outlined="true">
+                <MudText Typo="Typo.h6" Class="mb-3">Password</MudText>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
+                    <MudIcon Icon="@PasswordStatus.Icon" Color="PasswordStatus.Color" />
+                    <MudText><b>@PasswordStatus.Text</b></MudText>
+                </MudStack>
+                <dl class="ship-details">
+                    <dt>Last changed</dt>
+                    <dd>@(Profile.PasswordLastSet?.ToLocalTime().ToString("D") ?? "Unknown")</dd>
+                    <dt>Expires</dt>
+                    <dd>@ExpiryText</dd>
+                </dl>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12">
+            <MudPaper Class="pa-6" Outlined="true">
+                <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
+                @if (Profile.Groups.Count == 0)
+                {
+                    <MudText Class="mud-text-secondary">Only the domain's default group.</MudText>
+                }
+                else
+                {
+                    <MudChipSet T="string" ReadOnly="true">
+                        @foreach (var group in Profile.Groups)
+                        {
+                            <MudChip T="string" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small">@group</MudChip>
+                        }
+                    </MudChipSet>
+                }
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    private const string NotSet = "Not set";
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    // Read once while prerendering and handed to the interactive session, so the broker is asked once per visit.
+    [PersistentState]
+    public UserProfile? Profile { get; set; }
+
+    // The photo itself is served by /me/photo; keeping it out of the persisted state keeps it under SignalR's message limit.
+    [PersistentState]
+    public bool HasPhoto { get; set; }
+
+    private string? _error;
+
+    private string Initials =>
+        string.Concat(new[] { Profile?.GivenName, Profile?.Surname }.Where(part => !string.IsNullOrEmpty(part)).Select(part => char.ToUpperInvariant(part![0])))
+        is { Length: > 0 } initials ? initials : (Profile?.Account.DisplayName[..1].ToUpperInvariant() ?? "?");
+
+    private string JobLine => string.Join(" · ", new[] { Profile?.Title, Profile?.Department, Profile?.Company }.Where(part => !string.IsNullOrWhiteSpace(part)));
+
+    private string ExpiryText => Profile switch
+    {
+        { PasswordMustChange: true } => "Now: it must be changed at next sign-in",
+        { PasswordNeverExpires: true } => "Never",
+        { PasswordExpires: { } expires } => expires.ToLocalTime().ToString("D"),
+        _ => "Unknown",
+    };
+
+    private (string Text, string Icon, Color Color) PasswordStatus
+    {
+        get
+        {
+            if (Profile is null)
+            {
+                return ("Unknown", Icons.Material.Outlined.HelpOutline, Color.Default);
+            }
+
+            if (Profile.PasswordMustChange)
+            {
+                return ("Must be changed", Icons.Material.Outlined.ErrorOutline, Color.Error);
+            }
+
+            if (Profile.PasswordNeverExpires)
+            {
+                return ("Doesn't expire", Icons.Material.Outlined.VerifiedUser, Color.Success);
+            }
+
+            if (Profile.PasswordExpires is not { } expires)
+            {
+                return ("Expiry unknown", Icons.Material.Outlined.HelpOutline, Color.Default);
+            }
+
+            var days = (expires - DateTimeOffset.UtcNow).TotalDays;
+            return days switch
+            {
+                <= 0 => ("Expired", Icons.Material.Outlined.ErrorOutline, Color.Error),
+                < 14 => ($"Expires in {Math.Ceiling(days)} days", Icons.Material.Outlined.Schedule, Color.Warning),
+                _ => ($"Good for {Math.Floor(days)} more days", Icons.Material.Outlined.VerifiedUser, Color.Success),
+            };
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Profile is not null)
+        {
+            return;
+        }
+
+        var user = (await AuthenticationState).User;
+        var result = await Broker.GetMyProfileAsync(user, CancellationToken.None);
+        if (result.Value is { } profile)
+        {
+            HasPhoto = profile.PhotoDataUrl is not null;
+            Profile = profile with { PhotoDataUrl = null };
+        }
+        else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+        {
+            ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+        }
+        else
+        {
+            _error = result.ErrorCode == BrokerErrorCodes.Unavailable
+                ? "SHIP can't reach the domain controller right now. Try again shortly."
+                : "Your profile couldn't be loaded. Try again in a moment.";
+        }
+    }
+}

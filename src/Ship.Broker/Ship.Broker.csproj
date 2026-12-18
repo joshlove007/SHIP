@@ -10,6 +10,7 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Ship.Broker.Core\Ship.Broker.Core.csproj" />
     <ProjectReference Include="..\Ship.Channel\Ship.Channel.csproj" />
     <ProjectReference Include="..\Ship.Core\Ship.Core.csproj" />
   </ItemGroup>

@@ -13,6 +13,21 @@
             <span class="ship-brand-tag">Self-Hosted Identity Portal</span>
         </a>
         <MudSpacer />
+        <AuthorizeView>
+            <Authorized>
+                <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
+                           Class="ship-user-button">@ShipClaims.DisplayNameOf(context.User)</MudButton>
+                <form method="post" action="/auth/signout" class="ship-inline-form">
+                    <AntiforgeryToken />
+                    <MudTooltip Text="Sign out">
+                        <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
+                    </MudTooltip>
+                </form>
+            </Authorized>
+            <NotAuthorized>
+                <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
+            </NotAuthorized>
+        </AuthorizeView>
         <MudTooltip Text="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")">
             <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
                            Color="Color.Inherit" OnClick="ToggleDarkMode" aria-label="Toggle dark mode" />

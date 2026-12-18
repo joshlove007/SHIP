@@ -10,6 +10,8 @@ public class SecurityHeadersTests
         var csp = SecurityHeaders.BuildContentSecurityPolicy([]);
 
         Assert.EndsWith("frame-ancestors 'self'", csp, StringComparison.Ordinal);
+        // Blazor's <base href="/"> must be allowed or the browser ignores it.
+        Assert.Contains("base-uri 'self'", csp, StringComparison.Ordinal);
     }
 
     [Fact]

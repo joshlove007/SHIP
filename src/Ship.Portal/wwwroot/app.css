@@ -82,3 +82,153 @@ h1:focus {
   word-break: break-all;
   white-space: pre-wrap;
 }
+
+/* App bar user area */
+.ship-inline-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.ship-user-button {
+  text-transform: none;
+}
+
+/* Sign-in page (rendered as plain HTML, so it styles itself from MudBlazor's palette variables) */
+.ship-auth {
+  display: flex;
+  justify-content: center;
+  padding: 2rem 0 4rem;
+}
+
+.ship-auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 2.5rem 2rem;
+  border-radius: 16px;
+  background: var(--mud-palette-surface);
+  border: 1px solid var(--mud-palette-lines-default);
+  box-shadow: 0 20px 50px -24px rgba(15, 23, 42, .35);
+  text-align: center;
+}
+
+.ship-auth-card h1 {
+  margin: .75rem 0 .25rem;
+  font-size: 1.6rem;
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+
+.ship-auth-muted {
+  margin: 0 0 1.5rem;
+  color: var(--mud-palette-text-secondary);
+  font-size: .9rem;
+}
+
+.ship-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  text-align: left;
+}
+
+.ship-auth-form label {
+  font-size: .85rem;
+  font-weight: 600;
+  margin-top: .5rem;
+}
+
+.ship-auth-form input {
+  font: inherit;
+  padding: .7rem .85rem;
+  border-radius: 10px;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  background: var(--mud-palette-background);
+  color: var(--mud-palette-text-primary);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.ship-auth-form input:focus {
+  outline: none;
+  border-color: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 25%, transparent);
+}
+
+.ship-auth-form button {
+  margin-top: 1.25rem;
+  padding: .75rem;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #0d9488);
+  cursor: pointer;
+}
+
+.ship-auth-form button:hover {
+  filter: brightness(1.08);
+}
+
+.ship-auth-alert {
+  margin-bottom: 1rem;
+  padding: .75rem 1rem;
+  border-radius: 10px;
+  text-align: left;
+  font-size: .9rem;
+  background: color-mix(in srgb, var(--mud-palette-error) 12%, transparent);
+  color: var(--mud-palette-error);
+}
+
+.ship-auth-alert-info {
+  background: color-mix(in srgb, var(--mud-palette-warning) 14%, transparent);
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-auth-link {
+  display: inline-block;
+  margin-top: 1.25rem;
+  font-size: .85rem;
+  color: var(--mud-palette-primary);
+}
+
+/* Profile */
+.ship-profile-hero {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--mud-palette-primary) 10%, transparent), color-mix(in srgb, var(--mud-palette-secondary) 10%, transparent));
+}
+
+.ship-avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 4px var(--mud-palette-surface);
+}
+
+.ship-avatar-initials {
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+  font-weight: 650;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #0d9488);
+}
+
+.ship-card {
+  height: 100%;
+}
+
+.ship-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: .5rem 1.5rem;
+  margin: 0 0 1rem;
+}
+
+.ship-details dt {
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

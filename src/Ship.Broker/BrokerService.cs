@@ -59,7 +59,7 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
                 using (socket)
                 {
                     backoff = TimeSpan.FromSeconds(1);
-                    await client.RunSessionAsync(socket, BrokerRequestHandler.CreateHello(), stoppingToken);
+                    await client.RunSessionAsync(socket, BrokerInfo.CreateHello(), stoppingToken);
                 }
 
                 LogDisconnected(logger);
@@ -78,18 +78,18 @@ internal sealed partial class BrokerService(BrokerChannelClient client, ILogger<
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{Directory} could be changed by users other than SYSTEM and Administrators, so its contents were discarded. Pair the broker again from the SHIP setup page.")]
+    [LoggerMessage(EventId = 3001, Level = LogLevel.Error, Message = "{Directory} could be changed by users other than SYSTEM and Administrators, so its contents were discarded. Pair the broker again from the SHIP setup page.")]
     private static partial void LogDiscardedUntrustedSettings(ILogger logger, string directory);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]
+    [LoggerMessage(EventId = 3002, Level = LogLevel.Warning, Message = "The broker isn't paired with a SHIP portal yet ({SettingsPath} is missing). Run 'ship-broker enroll <token>' from the SHIP setup page.")]
     private static partial void LogNotEnrolled(ILogger logger, string settingsPath);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "The broker certificate {Thumbprint} is missing from LocalMachine\\My. Pair the broker again from the SHIP setup page.")]
+    [LoggerMessage(EventId = 3003, Level = LogLevel.Error, Message = "The broker certificate {Thumbprint} is missing from LocalMachine\\My. Pair the broker again from the SHIP setup page.")]
     private static partial void LogCertificateMissing(ILogger logger, string thumbprint);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't reach the SHIP portal at {ChannelUrl}: {Reason}. Retrying in {Seconds} s.")]
+    [LoggerMessage(EventId = 3004, Level = LogLevel.Warning, Message = "Couldn't reach the SHIP portal at {ChannelUrl}: {Reason}. Retrying in {Seconds} s.")]
     private static partial void LogConnectFailed(ILogger logger, Uri channelUrl, string reason, double seconds);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "The SHIP portal closed the connection; reconnecting.")]
+    [LoggerMessage(EventId = 3005, Level = LogLevel.Information, Message = "The SHIP portal closed the connection; reconnecting.")]
     private static partial void LogDisconnected(ILogger logger);
 }

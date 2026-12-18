@@ -1,0 +1,81 @@
+using Ship.Broker.Core;
+using Ship.Channel;
+
+namespace Ship.Tests.Broker;
+
+/// <summary>An in-memory directory with a few known accounts, standing in for Active Directory.</summary>
+internal sealed class FakeDirectory : IAccountDirectory
+{
+    public const string Password = "Correct-Horse-1";
+
+    public static readonly DirectoryAccount Josh = new(
+        "S-1-5-21-100-200-300-1105", "josh.lovelace", "josh.lovelace@example.test", "Josh Lovelace", "CN=Josh Lovelace,CN=Users,DC=example,DC=test", true);
+
+    public static readonly DirectoryAccount Expired = new(
+        "S-1-5-21-100-200-300-1106", "old.timer", "old.timer@example.test", "Old Timer", "CN=Old Timer,CN=Users,DC=example,DC=test", true);
+
+    public static readonly DirectoryAccount BuiltInAdministrator = new(
+        "S-1-5-21-100-200-300-500", "Administrator", "Administrator@example.test", "Administrator", "CN=Administrator,CN=Users,DC=example,DC=test", true);
+
+    public static readonly DirectoryAccount Disabled = new(
+        "S-1-5-21-100-200-300-1107", "gone.away", "gone.away@example.test", "Gone Away", "CN=Gone Away,CN=Users,DC=example,DC=test", false);
+
+    private readonly List<DirectoryAccount> _accounts = [Josh, Expired, BuiltInAdministrator, Disabled];
+    private int _passwordChecks;
+
+    public int PasswordChecks => Volatile.Read(ref _passwordChecks);
+
+    public bool ProfileMustChange { get; set; }
+
+    public string? PhotoDataUrl { get; set; }
+
+    /// <summary>Makes password checks slow, like a real DC, so concurrent attempts overlap.</summary>
+    public TimeSpan CheckDelay { get; set; }
+
+    public void Replace(DirectoryAccount account)
+    {
+        _accounts.RemoveAll(existing => existing.Sid == account.Sid);
+        _accounts.Add(account);
+    }
+
+    public Task<DirectoryAccount?> FindByLoginAsync(string login, CancellationToken cancellationToken) =>
+        Task.FromResult(_accounts.SingleOrDefault(account =>
+            string.Equals(account.SamAccountName, login, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(account.UserPrincipalName, login, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
+        Task.FromResult(_accounts.SingleOrDefault(account => account.Sid == sid));
+
+    public async Task<PasswordCheck> CheckPasswordAsync(DirectoryAccount account, string password, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _passwordChecks);
+        if (CheckDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(CheckDelay, cancellationToken);
+        }
+
+        return password != Password || !account.IsEnabled ? PasswordCheck.Invalid
+            : account.Sid == Expired.Sid ? PasswordCheck.ChangeRequired
+            : PasswordCheck.Valid;
+    }
+
+    public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        Task.FromResult(new UserProfile(
+            account.ToSummary(),
+            account.DistinguishedName,
+            "Josh",
+            "Lovelace",
+            "M",
+            account.UserPrincipalName,
+            "josh@personal.example",
+            "+1 555 0100",
+            "Owner",
+            "IT",
+            null,
+            ["Domain Users", "Homepage Admin"],
+            DateTimeOffset.UtcNow.AddDays(-10),
+            ProfileMustChange ? null : DateTimeOffset.UtcNow.AddDays(80),
+            false,
+            ProfileMustChange,
+            PhotoDataUrl));
+}
