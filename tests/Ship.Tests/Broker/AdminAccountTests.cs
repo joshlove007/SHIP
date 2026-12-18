@@ -639,6 +639,34 @@ public class AdminAccountTests
         Assert.False(ChangePasswordRights.IsDenied(_directory.Descriptors[Ann]));
     }
 
+    [Fact]
+    public void Clearing_deletion_protection_leaves_entries_that_only_protect_whats_below()
+    {
+        const int deleteBoth = 0x10000 | 0x40;
+        var owner = Sid(1, 5, 32, 544);
+        var forChildren = Entry(ChangePasswordRights.AccessDenied, 0x08 | 0x02, deleteBoth, null, ChangePasswordRights.Everyone);
+        var own = Entry(ChangePasswordRights.AccessDenied, 0, deleteBoth | 0x20, null, ChangePasswordRights.Everyone);
+        var inherited = Entry(ChangePasswordRights.AccessDenied, ChangePasswordRights.InheritedAce, deleteBoth, null, ChangePasswordRights.Everyone);
+
+        // "This object's descendants only" protects what's below, not the object.
+        var childrenOnly = Descriptor(owner, forChildren);
+        Assert.False(DeletionProtection.IsProtected(childrenOnly));
+        Assert.Null(DeletionProtection.Clear(childrenOnly, out var stillProtected));
+        Assert.False(stillProtected);
+
+        var both = Descriptor(owner, own, forChildren);
+        Assert.True(DeletionProtection.IsProtected(both));
+        var cleared = DeletionProtection.Clear(both, out stillProtected)!;
+        Assert.False(stillProtected);
+        Assert.False(DeletionProtection.IsProtected(cleared));
+        var left = ChangePasswordRights.Read(cleared).Dacl;
+        Assert.Equal([0x20, deleteBoth], left.Select(entry => entry.Mask));
+        Assert.Equal(forChildren, left[1].Raw);
+
+        Assert.NotNull(DeletionProtection.Clear(Descriptor(owner, own, inherited), out stillProtected));
+        Assert.True(stillProtected);
+    }
+
     [Theory]
     [InlineData(0x7FFFFFFCu)]
     [InlineData(0x80000000u)]

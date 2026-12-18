@@ -1,7 +1,5 @@
 using System.DirectoryServices.Protocols;
 using System.Globalization;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminLifecycle;
@@ -108,7 +106,7 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
                             continue;
                         }
 
-                        var isProtected = Bytes(entry, "nTSecurityDescriptor") is { } descriptor ? DeniesEveryoneDelete(new RawSecurityDescriptor(descriptor, 0)) : (bool?)null;
+                        var isProtected = Bytes(entry, "nTSecurityDescriptor") is { } descriptor ? ProtectedFromDeletion(descriptor) : null;
                         found.Add(new AdminSubtreeEntry(
                             new AdminEntry(read.DistinguishedName, read.Attributes.Where(pair => !pair.Key.Equals("nTSecurityDescriptor", StringComparison.OrdinalIgnoreCase))),
                             isProtected));
@@ -138,42 +136,11 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
             () => ReadAnyDacl(connection, target),
             bytes =>
             {
-                var descriptor = new RawSecurityDescriptor(bytes, 0);
-                if (descriptor.DiscretionaryAcl is not { } acl)
-                {
-                    return DaclEdit.Stop(AdminChangeOutcome.Done);
-                }
-
-                var changed = false;
-                for (var i = acl.Count - 1; i >= 0; i--)
-                {
-                    if (acl[i] is QualifiedAce ace && IsDeleteDenyForEveryone(ace) && !ace.IsInherited)
-                    {
-                        ace.AccessMask &= ~DeleteAndDeleteTree;
-                        if (ace.AccessMask == 0)
-                        {
-                            acl.RemoveAce(i);
-                        }
-
-                        changed = true;
-                    }
-                }
-
                 // Inherited entries aren't the object's own to remove: when one still protects it, nothing is written.
-                if (DeniesEveryoneDelete(descriptor))
-                {
-                    return DaclEdit.Stop(AdminChangeOutcome.Unsupported);
-                }
-
-                if (!changed)
-                {
-                    return DaclEdit.Stop(AdminChangeOutcome.Done);
-                }
-
-                // Only the DACL is written (the control), so the owner, group and auditing stay as they are.
-                var updated = new byte[descriptor.BinaryLength];
-                descriptor.GetBinaryForm(updated, 0);
-                return DaclEdit.To(updated);
+                var updated = DeletionProtection.Clear(bytes, out var stillProtected);
+                return stillProtected ? DaclEdit.Stop(AdminChangeOutcome.Unsupported)
+                    : updated is null ? DaclEdit.Stop(AdminChangeOutcome.Done)
+                    : DaclEdit.To(updated);
             },
             updated => WriteDacl(connection, target, updated),
             AdminChangeOutcome.AccessDenied)), cancellationToken);
@@ -200,13 +167,18 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
             }
         }), cancellationToken);
 
-    /// <summary>Whether the DACL holds ADUC's "Protect object from accidental deletion" entry: Everyone denied delete and delete subtree.</summary>
-    private static bool DeniesEveryoneDelete(RawSecurityDescriptor descriptor) =>
-        descriptor.DiscretionaryAcl?.OfType<QualifiedAce>().Any(ace => IsDeleteDenyForEveryone(ace) && (ace.AccessMask & DeleteAndDeleteTree) == DeleteAndDeleteTree) ?? false;
-
-    private static bool IsDeleteDenyForEveryone(QualifiedAce ace) =>
-        ace.AceQualifier == AceQualifier.AccessDenied && ace.SecurityIdentifier == new SecurityIdentifier(WellKnownSidType.WorldSid, null) &&
-        (ace.AccessMask & DeleteAndDeleteTree) != 0 && !(ace is ObjectAce objectAce && objectAce.ObjectAceFlags.HasFlag(ObjectAceFlags.ObjectAceTypePresent));
+    /// <summary>Whether a descriptor read from the directory protects its object from accidental deletion; null when it can't be read.</summary>
+    private static bool? ProtectedFromDeletion(byte[] descriptor)
+    {
+        try
+        {
+            return DeletionProtection.IsProtected(descriptor);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 
     private AdminChangeOutcome LifecycleChange(DirectoryAccount admin, string action, Guid target, Func<LdapConnection, AdminChangeOutcome> change)
     {

@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace Ship.Broker.Core.Admin;
 
 /// <summary>
@@ -64,8 +62,7 @@ public static class DaclWrite
     private static IEnumerable<string> OwnEntries(byte[] descriptor)
     {
         // No DACL at all reads as no entries.
-        if (descriptor.Length >= 20 &&
-            ((BinaryPrimitives.ReadUInt16LittleEndian(descriptor.AsSpan(2)) & 0x0004) == 0 || BinaryPrimitives.ReadUInt32LittleEndian(descriptor.AsSpan(16)) == 0))
+        if (!ChangePasswordRights.HasDacl(descriptor))
         {
             return [];
         }

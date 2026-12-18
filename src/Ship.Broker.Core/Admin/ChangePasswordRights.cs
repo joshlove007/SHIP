@@ -100,7 +100,12 @@ public static class ChangePasswordRights
         var at = deny ? 0 : entries.TakeWhile(entry => entry.IsDeny && !entry.IsInherited).Count();
         var type = deny ? AccessDeniedObject : AccessAllowedObject;
         entries.InsertRange(at, [NewEntry(type, Self), NewEntry(type, Everyone)]);
+        return Write(control, owner, group, sacl, entries);
+    }
 
+    /// <summary>A self-relative security descriptor of these parts, with <paramref name="entries"/> as its DACL.</summary>
+    internal static byte[] Write(ushort control, byte[]? owner, byte[]? group, byte[]? sacl, IReadOnlyList<Entry> entries)
+    {
         var aclLength = 8 + entries.Sum(entry => entry.Raw.Length);
         if (aclLength > ushort.MaxValue)
         {
@@ -138,6 +143,11 @@ public static class ChangePasswordRights
 
         return result;
     }
+
+    /// <summary>Whether a self-relative security descriptor has a DACL at all (the DACL flag, and an offset to one).</summary>
+    internal static bool HasDacl(byte[] descriptor) =>
+        descriptor.Length < HeaderLength ||
+        ((BinaryPrimitives.ReadUInt16LittleEndian(descriptor.AsSpan(2)) & DaclPresent) != 0 && BinaryPrimitives.ReadUInt32LittleEndian(descriptor.AsSpan(16)) != 0);
 
     /// <summary>The parts of a self-relative security descriptor; the DACL as its entries.</summary>
     internal static (ushort Control, byte[]? Owner, byte[]? Group, byte[]? Sacl, List<Entry> Dacl) Read(byte[] descriptor)
