@@ -229,6 +229,18 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             found.Values[name] = values;
         }
 
+        // Members of this group are denied changing their password (an entry for the group in their permissions).
+        if (GroupDeniesChangePassword == target)
+        {
+            foreach (var memberDn in found.Values.GetValueOrDefault("member") ?? [])
+            {
+                if (_objects.FirstOrDefault(item => string.Equals(item.DistinguishedName, memberDn, StringComparison.OrdinalIgnoreCase)) is { } member)
+                {
+                    CannotChangePassword.Add(member.Id);
+                }
+            }
+        }
+
         // The signed-in admin's membership of the admin group runs through this one membership (a group they're in).
         if (AdminAccessThrough is { } edge && edge.Group == target && GroupMembers.TryGetValue(AdminGroup, out var admins))
         {
@@ -245,6 +257,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>A group whose members are denied changing their own password.</summary>
+    public Guid? GroupDeniesChangePassword { get; set; }
 
     /// <summary>A group and a member of it through which Josh is in the admin group: removing that membership takes him out.</summary>
     public (Guid Group, string MemberDn)? AdminAccessThrough { get; set; }

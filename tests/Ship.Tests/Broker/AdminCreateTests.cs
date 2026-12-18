@@ -168,6 +168,19 @@ public class AdminCreateTests
     }
 
     [Fact]
+    public async Task A_new_user_that_a_chosen_group_denies_changing_its_password_is_removed_again()
+    {
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(AdminCreateOperations.Create, User(session, NewUser(mustChange: true), memberOf: [Id(FakeDirectory.StaffGroupId)]));
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, refused.ErrorCode);
+        Assert.DoesNotContain(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("CN=New Person,", StringComparison.Ordinal));
+        Assert.Empty(Logs(7250));
+    }
+
+    [Fact]
     public async Task A_password_the_domain_refuses_removes_the_new_user_again()
     {
         var session = await SignInAsync();

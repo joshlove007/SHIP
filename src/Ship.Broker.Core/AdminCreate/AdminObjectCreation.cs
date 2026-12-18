@@ -249,6 +249,32 @@ public sealed partial class AdminObjectCreation(
         }
     }
 
+    /// <summary>
+    /// After the groups are joined: a new user who must change their password at next sign-in may now be denied changing
+    /// it through a group they joined, and then couldn't sign in, so it's removed again. Null when that's not the case.
+    /// </summary>
+    public async Task<BrokerResponse?> CheckAfterGroupsAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string what, UserStart? user)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        if (user is not { MustChangePassword: true })
+        {
+            return null;
+        }
+
+        using (await locks.EnterAsync(id, CancellationToken.None))
+        {
+            if (await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, id, CancellationToken.None) == true)
+            {
+                return null;
+            }
+        }
+
+        LogFinishFailed(logger, null, admin.Account.SamAccountName, what, "after joining its groups the new user may not be allowed to change their password, so must change can't apply");
+        return await UndoAsync(request, admin, id, dn, AdminErrorCodes.MustChangeNotPossible,
+            "The new user might not be allowed to change their password once in the groups you chose (one of them denies it, or SHIP couldn't read their permissions), so they couldn't sign in having to change it. It was removed again; create it without \"must change password\", or leave out that group.");
+    }
+
     /// <summary>Records a finished creation (event 7250). <paramref name="details"/> is empty or starts with " (".</summary>
     public void Created(AdminSession admin, string kind, string name, Guid id, string container, string details)
     {
