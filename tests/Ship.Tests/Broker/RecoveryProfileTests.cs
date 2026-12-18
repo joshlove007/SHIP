@@ -199,6 +199,28 @@ public class RecoveryProfileTests
         Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unknown_accounts_get_as_many_questions_as_a_real_account_at_the_highest_settings(bool pepperFails)
+    {
+        // Users write their own questions, so the admin's list can be empty while recovery asks the most it can: 10.
+        QuestionsOnly();
+        _policy["SecurityQuestions:AllowCustomQuestions"] = "true";
+        _policy["SecurityQuestions:QuestionsToSet"] = "10";
+        _policy["SecurityQuestions:QuestionsToAsk"] = "10";
+        _policy["SecurityQuestions:Questions"] = BrokerPolicy.EmptyList;
+        if (pepperFails)
+        {
+            _answerPepper = new FlakyPepper(_pepper);
+        }
+
+        var decoys = await QuestionsAsync("nobody.here");
+
+        Assert.Equal(10, decoys.Count);
+        Assert.Equal(10, decoys.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
     [Fact]
     public async Task A_pepper_that_fails_once_is_tried_again_and_the_failure_looks_like_any_other_account()
     {

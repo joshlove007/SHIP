@@ -21,6 +21,16 @@ public sealed partial class SecurityQuestions(
     // Hashing for decoy work only needs to cost the same, not to be secret, so it never depends on the real pepper.
     private static readonly IAnswerPepper DecoyPepper = new EphemeralAnswerPepper();
 
+    // Only for decoys, after the admin's questions and SHIP's defaults: together there are always more than the most
+    // questions recovery can ask (QuestionsToAsk is at most 10), so a decoy set is never shorter than a real one.
+    private static readonly string[] ExtraDecoys =
+    [
+        "What was the name of your first teacher?",
+        "What was your childhood nickname?",
+        "In what town did your parents meet?",
+        "What was the name of the street you lived on in third grade?",
+    ];
+
     private readonly Lock _gate = new();
     private byte[]? _selectionKey;
 
@@ -80,17 +90,22 @@ public sealed partial class SecurityQuestions(
     {
         ArgumentNullException.ThrowIfNull(login);
         var seed = "decoy\n" + DirectoryText.LoginName.LookupKey(login, knownSuffixes).ToUpperInvariant();
-        var pool = Policy.Pool.Count >= Policy.EffectiveQuestionsToAsk ? Policy.Pool : new SecurityQuestionsPolicy().Pool;
+        // Always exactly as many as a real account is asked. When users may write their own questions the admin's list can
+        // be shorter than that, so it's topped up from SHIP's defaults and a few more.
+        var count = Policy.EffectiveQuestionsToAsk;
+        var pool = Policy.Pool.Count >= count
+            ? Policy.Pool
+            : [.. Policy.Pool.Concat(new SecurityQuestionsPolicy().Pool).Concat(ExtraDecoys).Distinct(StringComparer.OrdinalIgnoreCase)];
         try
         {
-            return [.. Shuffle(pool, seed).Take(Policy.EffectiveQuestionsToAsk)];
+            return [.. Shuffle(pool, seed).Take(count)];
         }
 #pragma warning disable CA1031 // Without the pepper every account gets these, real or not, so it stays uniform.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             LogPepperUnavailable(logger, ex);
-            return [.. pool.Take(Policy.EffectiveQuestionsToAsk)];
+            return [.. pool.Take(count)];
         }
     }
 
