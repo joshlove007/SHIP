@@ -26,7 +26,7 @@ namespace Ship.Broker.Core.Recovery;
 /// </code>
 /// </example>
 [SettingsSection("Forgotten passwords", Description = "Who may reset a forgotten password, and how they prove who they are.", Order = 40)]
-public sealed class RecoveryPolicy
+public sealed class RecoveryPolicy : IValidatableObject
 {
     public const string SectionName = "Recovery";
 
@@ -90,4 +90,13 @@ public sealed class RecoveryPolicy
 
     /// <summary>Every profile, the default one last.</summary>
     public IEnumerable<RecoveryProfile> AllProfiles => Profiles.Where(profile => profile is not null).Append(DefaultProfile);
+
+    /// <summary>The rule between the default profile's settings: no more optional methods asked for than are turned on.</summary>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (RecoveryProfile.OptionalMethodsProblem(EmailCode, SecurityQuestions, MinimumOptionalMethods) is { } problem)
+        {
+            yield return problem;
+        }
+    }
 }

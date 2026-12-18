@@ -566,6 +566,9 @@ public class RecoveryProfileTests
         { RecoveryMethodUse.Required, RecoveryMethodUse.Optional, 1, true, false, true, true, RecoveryStep.Questions },
         { RecoveryMethodUse.Required, RecoveryMethodUse.Optional, 0, true, false, true, true, RecoveryStep.Done },
         { RecoveryMethodUse.Off, RecoveryMethodUse.Off, 0, false, false, true, true, RecoveryStep.Impossible },
+        // Asking for more optional methods than are turned on is never lowered to what's there.
+        { RecoveryMethodUse.Required, RecoveryMethodUse.Off, 1, true, false, true, true, RecoveryStep.Impossible },
+        { RecoveryMethodUse.Required, RecoveryMethodUse.Optional, 2, true, true, true, true, RecoveryStep.Impossible },
     };
 
     [Theory]
@@ -576,6 +579,21 @@ public class RecoveryProfileTests
         var profile = new RecoveryProfile { EmailCode = email, SecurityQuestions = questions, MinimumOptionalMethods = minimumOptional };
 
         Assert.Equal(expected, profile.Next(emailProven, questionsProven, emailPossible, questionsPossible));
+    }
+
+    [Fact]
+    public void Asking_for_more_optional_methods_than_are_turned_on_is_refused_by_the_policy()
+    {
+        var profile = new RecoveryProfile { EmailCode = RecoveryMethodUse.Required, SecurityQuestions = RecoveryMethodUse.Off, MinimumOptionalMethods = 1 };
+        var policy = new RecoveryPolicy { EmailCode = RecoveryMethodUse.Required, SecurityQuestions = RecoveryMethodUse.Optional, MinimumOptionalMethods = 2 };
+        var fine = new RecoveryProfile { EmailCode = RecoveryMethodUse.Required, SecurityQuestions = RecoveryMethodUse.Optional, MinimumOptionalMethods = 1 };
+
+        var profileErrors = profile.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(profile)).ToList();
+        var policyErrors = policy.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(policy)).ToList();
+
+        Assert.Equal([nameof(RecoveryProfile.MinimumOptionalMethods)], Assert.Single(profileErrors).MemberNames);
+        Assert.Equal([nameof(RecoveryPolicy.MinimumOptionalMethods)], Assert.Single(policyErrors).MemberNames);
+        Assert.Empty(fine.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(fine)));
     }
 
     [Fact]

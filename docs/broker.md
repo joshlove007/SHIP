@@ -292,7 +292,7 @@ settings at the top of the section: an emailed code, never for protected account
 | `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
 | `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
 | `SecurityQuestions` | `Off` | For everyone no profile matches: `Off`, `Optional` or `Required` |
-| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones. With no required method at least one is always needed |
+| `MinimumOptionalMethods` | `0` | Optional methods needed on top of the required ones. With no required method at least one is always needed. It can't be more than the methods set to `Optional` (Settings refuses that; a hand-written policy that does it lets nobody recover rather than ask for less) |
 | `CorrectAnswersRequired` | `2` | How many of the questions asked must be answered right (out of `SecurityQuestions:QuestionsToAsk`) |
 | `UnlockOnReset` | `true` | Clears a lockout when the password is reset |
 | `NotifyOnReset` | `true` | Emails the recovery address after a reset (if there is one), so the owner notices a reset they didn't make |
