@@ -445,6 +445,22 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task A_pwdLastSet_that_cant_be_read_counts_as_must_change_for_your_own_account()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "userAccountControl", (0x200 | 0x10000).ToString(CultureInfo.InvariantCulture));
+        _directory.Object(Self).Values.Remove("pwdLastSet");
+        _directory.PermissionsUnreadable.Add(Self);
+        var session = await SignInAsync();
+
+        // Without pwdLastSet SHIP can't tell whether turning off "Password never expires" makes "must change" count.
+        var bitOff = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["66048"], ["512"]));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, bitOff.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task With_self_changes_off_the_primary_group_of_your_own_account_is_still_refused()
     {
         var session = await SignInAsync();

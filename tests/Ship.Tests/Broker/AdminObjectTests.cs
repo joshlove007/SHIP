@@ -595,6 +595,9 @@ public class AdminObjectTests
         Assert.Empty(Modifies());
         Assert.Contains(new AdminPolicy { HiddenAttributes = ["mail", " AdminCount "] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
             result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
+        // pwdLastSet decides whether a change to an admin's own account would make them change a password they can't.
+        Assert.Contains(new AdminPolicy { HiddenAttributes = ["pwdLastSet"] }.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object())),
+            result => result.MemberNames.Contains(nameof(AdminPolicy.HiddenAttributes)));
     }
 
     [Fact]

@@ -117,13 +117,14 @@ public sealed class AdminPolicy : IValidatableObject
     public TimeSpan RevealMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 
     /// <summary>
-    /// What the broker reads to decide what's allowed (protected, critical, which object it is). Hiding one would make
-    /// protected and critical objects look ordinary, so they can't be hidden.
+    /// What the broker reads to decide what's allowed (protected, critical, which object it is, and whether a change to an
+    /// admin's own account would make them change a password they can't). Hiding one would make protected and critical objects
+    /// look ordinary, or such a change look safe, so they can't be hidden.
     /// </summary>
     public static IReadOnlySet<string> DecisionAttributes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "objectGUID", "objectClass", "objectSid", "sAMAccountName", "userAccountControl", "adminCount", "isCriticalSystemObject",
-        "allowedAttributes", "allowedAttributesEffective", "showInAdvancedViewOnly",
+        "allowedAttributes", "allowedAttributesEffective", "showInAdvancedViewOnly", "pwdLastSet",
     };
 
     /// <summary>

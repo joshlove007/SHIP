@@ -98,19 +98,23 @@ public sealed partial class AdminSelfChanges(
     }
 
     /// <summary>
-    /// Whether the change makes Windows ask for a new password at next logon when it didn't before: pwdLastSet ends up 0 and
-    /// "Password never expires" ends up off (or can't be told).
+    /// Whether the change could make Windows ask for a new password at next logon when it didn't before: pwdLastSet ends up 0
+    /// and "Password never expires" ends up off. A pwdLastSet or userAccountControl SHIP couldn't read counts as the risky
+    /// value, so a change touching either one is then checked like one that turns "must change" on.
     /// </summary>
     private static bool BecomesMustChange(IReadOnlyList<AdminModification> modifications, string? pwdLastSet, long? flags)
     {
-        var finalPwdLastSet = modifications.FirstOrDefault(modification => Is(modification, "pwdLastSet")) is { } changed ? Final(changed) : pwdLastSet;
-        var finalFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is { } options ? Number(Final(options)) : flags;
-        if (finalPwdLastSet?.Trim() != "0")
+        var changedPwdLastSet = modifications.FirstOrDefault(modification => Is(modification, "pwdLastSet"));
+        var changedFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl"));
+        if (changedPwdLastSet is null && changedFlags is null)
         {
             return false;
         }
 
-        var after = finalFlags is not { } final || (final & PasswordFlags.DontExpirePassword) == 0;
+        var finalPwdLastSet = changedPwdLastSet is not null ? Final(changedPwdLastSet) : pwdLastSet;
+        var finalFlags = changedFlags is not null ? Number(Final(changedFlags)) : flags;
+        var after = (finalPwdLastSet is null || finalPwdLastSet.Trim() == "0") &&
+                    (finalFlags is not { } final || (final & PasswordFlags.DontExpirePassword) == 0);
         var before = pwdLastSet?.Trim() == "0" && flags is { } current && (current & PasswordFlags.DontExpirePassword) == 0;
         return after && !before;
     }
