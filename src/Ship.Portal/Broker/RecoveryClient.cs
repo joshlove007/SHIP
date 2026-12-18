@@ -37,6 +37,9 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
         string? client, string username, IReadOnlyList<RecoveryAnswer> answers, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Answer, new RecoveryAnswerRequest(username, portalSessionId, answers), cancellationToken);
 
+    public Task<BrokerResult<RecoveryVerifyResult>> AuthenticatorAsync(string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Authenticator, new RecoveryAuthenticatorRequest(username, portalSessionId, code), cancellationToken);
+
     public Task<BrokerResult<RecoveryResetResult>> ResetAsync(string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken) =>
         passwordAttempts.TryAcquire(client)
             ? CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken)

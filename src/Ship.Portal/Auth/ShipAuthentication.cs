@@ -40,6 +40,8 @@ internal static class ShipAuthentication
     public static void AddShipAuthentication(this WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<BrokerClient>();
+        builder.Services.AddSingleton<Profile.AuthenticatorClient>();
+        builder.Services.AddSingleton<RecoveryCodeHandoff>();
         builder.Services.AddSingleton<PasswordAttemptLimiter>();
         builder.Services.AddSingleton<SessionActivity>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
@@ -96,6 +98,7 @@ internal static class ShipAuthentication
     public static void MapShipAuthentication(this WebApplication app)
     {
         app.MapPost("/auth/signin", SignInAsync);
+        app.MapShipSecondFactor();
         // No form fields are bound here, so the antiforgery check (which normally fails form binding) is done by hand.
         app.MapPost("/auth/signout", async (HttpContext context, SessionActivity activity, IAntiforgery antiforgery) =>
         {
@@ -197,8 +200,7 @@ internal static class ShipAuthentication
             return Results.LocalRedirect(page);
         }
 
-        await CompleteSignInAsync(context, signIn, portalSessionId);
-        return Results.LocalRedirect(target);
+        return await SecondFactorSignIn.FinishAsync(context, signIn, portalSessionId, target);
     }
 
     /// <summary>Keeps the broker's ticket in the session cookie and starts tracking the session, however the user signed in.</summary>

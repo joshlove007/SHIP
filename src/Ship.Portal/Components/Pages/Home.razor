@@ -3,6 +3,7 @@
 @using Ship.Portal.Profile
 @inject AdminClient Admin
 @inject QuestionsClient Questions
+@inject AuthenticatorClient Authenticators
 @inject Ship.Portal.People.PeopleClient PeopleSearch
 
 <ShipPageTitle />
@@ -18,6 +19,15 @@
               Icon="@Icons.Material.Outlined.Quiz">
         Set up your security questions so you can reset your password yourself if you ever forget it.
         <MudLink Href="/me#questions" Class="ml-1">Set them up now</MudLink>
+    </MudAlert>
+}
+
+@if (View?.AuthenticatorDue == true && !_authenticatorPromptDismissed)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _authenticatorPromptDismissed = true"
+              Icon="@Icons.Material.Outlined.PhonelinkLock">
+        Your organization requires an authenticator app for your account@(View.AuthenticatorRequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}." : ".")
+        <MudLink Href="/me#authenticator" Class="ml-1">Set it up now</MudLink>
     </MudAlert>
 }
 
@@ -66,6 +76,7 @@
     public HomeView? View { get; set; }
 
     private bool _questionsPromptDismissed;
+    private bool _authenticatorPromptDismissed;
 
     private IEnumerable<Feature> Features
     {
@@ -95,10 +106,14 @@
         // The broker's policy can ask users without enough security answers to set them up; it's a nudge, not a gate.
         var promptQuestions = (await Questions.GetMineAsync(user, CancellationToken.None)).Value?.PromptToSetUp == true;
         var peopleEnabled = (await PeopleSearch.GetOptionsAsync(user, CancellationToken.None)).Value?.Enabled == true;
-        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled);
+        // Only reached during the set-up deadline: after it, signing in itself makes them set one up.
+        var authenticator = (await Authenticators.GetMineAsync(user, CancellationToken.None)).Value;
+        var authenticatorDue = authenticator is { Enabled: true, Required: true, IsSet: false };
+        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null);
     }
 
-    public sealed record HomeView(string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false);
+    public sealed record HomeView(
+        string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }

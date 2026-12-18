@@ -1,0 +1,58 @@
+@page "/signin/code"
+@attribute [ExcludeFromInteractiveRouting]
+@inject BrandingStore Branding
+
+<ShipPageTitle Text="Enter your code" />
+
+<div class="ship-auth">
+    <div class="ship-auth-card">
+        <img class="ship-auth-logo" src="@Branding.Current.LogoUrl" alt="" width="56" height="56" />
+        <h1>Enter your code</h1>
+
+        @if (_pending is null)
+        {
+            <div class="ship-auth-alert" role="alert">This sign-in has expired. Sign in again to get a new one.</div>
+            <a class="ship-auth-link" href="/signin">Sign in again</a>
+        }
+        else
+        {
+            <p class="ship-auth-muted">Open the authenticator app on your phone and enter the 6-digit code it shows for this site.</p>
+
+            @if (Message is not null)
+            {
+                <div class="ship-auth-alert" role="alert">@Message</div>
+            }
+
+            <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
+                <AntiforgeryToken />
+
+                <label for="code">Code</label>
+                <input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="64"
+                       aria-describedby="code-help" required autofocus />
+                <p id="code-help" class="ship-auth-hint">Lost your phone? Enter one of your recovery codes instead.</p>
+
+                <button type="submit">Continue</button>
+            </form>
+
+            <a class="ship-auth-link" href="/signin">Cancel and sign in again</a>
+        }
+    </div>
+</div>
+
+@code {
+    private SecondFactorSignIn.Pending? _pending;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    protected override void OnInitialized()
+    {
+        _pending = SecondFactorSignIn.ReadPending(HttpContext);
+        HttpContext.Response.Headers.CacheControl = "no-store";
+    }
+
+    private string? Message => SecondFactorText.Describe(Error);
+}

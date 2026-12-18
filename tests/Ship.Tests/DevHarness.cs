@@ -12,7 +12,8 @@ namespace Ship.Tests.Hosting;
 /// and stop it with Ctrl+C. Sign in as josh.lovelace (an admin) or jane.doe with <see cref="FakeDirectory.Password"/>;
 /// one-time codes are written to %TEMP%\ship-dev-mail.txt. Security questions are on: set them up in My profile, then try
 /// Forgot password with a code, the questions, or (for dana.admin, a protected account) both. People search is on, with a small org
-/// chart around josh.lovelace.
+/// chart around josh.lovelace. Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
+/// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// </summary>
 public class DevHarness
 {
@@ -30,6 +31,7 @@ public class DevHarness
             ["Recovery:AllowedOus:1"] = "CN=Users,DC=example,DC=test",
             ["Recovery:EmailCode"] = "Optional",
             ["Recovery:SecurityQuestions"] = "Optional",
+            ["Recovery:Authenticator"] = "Optional",
             ["Recovery:Profiles:0:Name"] = "Administrators",
             ["Recovery:Profiles:0:Groups:0"] = "Domain Admins",
             ["Recovery:Profiles:0:AllowProtectedAccounts"] = "true",
@@ -44,6 +46,9 @@ public class DevHarness
             ["SecurityQuestions:Questions:2"] = "What was the name of your first school?",
             ["SecurityQuestions:Questions:3"] = "In what city were you born?",
             ["SecurityQuestions:Questions:4"] = "What was the make of your first car?",
+            // Authenticator apps: admins (josh.lovelace, dana.admin) set one up while signing in; jane.doe may in My profile.
+            ["Authenticator:Enabled"] = "true",
+            ["Authenticator:SignIn"] = "RequiredForAdmins",
             // Settings: every section has something to look at; mail "sends" to the file below.
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
@@ -66,6 +71,7 @@ public class DevHarness
             {
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
             },
             factory: factory);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);

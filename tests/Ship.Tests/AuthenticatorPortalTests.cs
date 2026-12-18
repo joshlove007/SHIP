@@ -1,0 +1,144 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Ship.Broker.Core.Authenticator;
+using Ship.Channel;
+using Ship.Tests.Broker;
+using Ship.Tests.Hosting;
+
+namespace Ship.Tests;
+
+public partial class AuthenticatorPortalTests
+{
+    private readonly FakeAuthenticatorFiles _files = new();
+    private readonly FixedAuthenticatorKey _key = new(6);
+
+    private async Task<PortalWithBroker> StartAsync(string signIn = "Optional") =>
+        await PortalWithBroker.StartAsync(
+            policy: new Dictionary<string, string?> { ["Authenticator:Enabled"] = "true", ["Authenticator:SignIn"] = signIn },
+            brokerServices: services =>
+            {
+                services.AddSingleton<IAuthenticatorStore>(_files);
+                services.AddSingleton<IAuthenticatorKey>(_key);
+            });
+
+    private byte[] Enroll()
+    {
+        var secret = Authenticators.NewSecret();
+        var sid = FakeDirectory.Josh.Sid;
+        _files.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, DateTimeOffset.UtcNow, [], OtpFormat.Ship), sid, _key.Value.Span);
+        return secret;
+    }
+
+    private static string CurrentCode(byte[] secret) => Totp.Compute(secret, Totp.StepAt(DateTimeOffset.UtcNow));
+
+    /// <summary>Loads <paramref name="page"/> for its antiforgery token and posts the code like the form does.</summary>
+    private static async Task<HttpResponseMessage> PostCodeAsync(HttpClient browser, string page, string code)
+    {
+        var html = await browser.GetStringAsync(new Uri(page, UriKind.Relative));
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(html),
+            ["code"] = code,
+        });
+        return await browser.PostAsync(new Uri("/auth/signin/code", UriKind.Relative), content);
+    }
+
+    [Fact]
+    public async Task Signing_in_with_an_authenticator_asks_for_a_code_before_the_session_exists()
+    {
+        await using var portal = await StartAsync();
+        var secret = Enroll();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        Assert.Equal("/signin/code", signIn.Headers.Location?.OriginalString);
+        using var notYet = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.Redirect, notYet.StatusCode);
+
+        using var wrong = await PostCodeAsync(browser, "/signin/code", "000000");
+        Assert.Equal("/signin/code?error=authenticator_invalid_code", wrong.Headers.Location?.OriginalString);
+        Assert.Contains("That code didn&#x27;t work", await browser.GetStringAsync(new Uri(wrong.Headers.Location!.OriginalString, UriKind.Relative), ct), StringComparison.Ordinal);
+
+        using var right = await PostCodeAsync(browser, "/signin/code", CurrentCode(secret));
+        Assert.Equal("/me", right.Headers.Location?.OriginalString);
+        var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
+        Assert.Contains("Authenticator app", profile, StringComparison.Ordinal);
+        Assert.Contains("On: signing in asks for a code", profile, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_code_without_a_sign_in_waiting_for_it_goes_back_to_sign_in()
+    {
+        await using var portal = await StartAsync();
+        using var browser = portal.CreateBrowser();
+
+        var page = await browser.GetStringAsync(new Uri("/signin/code", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var posted = await PostCodeAsync(browser, "/signin", "123456");
+
+        Assert.Contains("This sign-in has expired", page, StringComparison.Ordinal);
+        Assert.Equal("/signin?error=authenticator_challenge_expired", posted.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task When_one_is_required_signing_in_sets_it_up_and_shows_the_recovery_codes_once()
+    {
+        await using var portal = await StartAsync(signIn: "RequiredForEveryone");
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
+        using var setupPage = await browser.GetAsync(new Uri("/signin/setup", UriKind.Relative), ct);
+        var setup = await setupPage.Content.ReadAsStringAsync(ct);
+        Assert.True(setupPage.Headers.CacheControl?.NoStore, "the page shows a secret");
+        Assert.Contains("<svg", setup, StringComparison.Ordinal);
+        var secret = Base32.Decode(GroupedKey().Match(setup).Groups[1].Value)!;
+
+        using var finished = await PostCodeAsync(browser, "/signin/setup", CurrentCode(secret));
+        Assert.Equal("/signin/recovery-codes?returnUrl=%2Fme", finished.Headers.Location?.OriginalString);
+        var codes = await browser.GetStringAsync(new Uri(finished.Headers.Location!.OriginalString, UriKind.Relative), ct);
+        var again = await browser.GetStringAsync(new Uri(finished.Headers.Location!.OriginalString, UriKind.Relative), ct);
+
+        Assert.Equal(10, RecoveryCode().Count(codes));
+        Assert.Contains("href=\"/me\"", codes, StringComparison.Ordinal);
+        Assert.Equal(0, RecoveryCode().Count(again));
+        Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
+    public async Task A_code_from_the_app_resets_a_forgotten_password_through_the_portal_without_email()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(
+            policy: new Dictionary<string, string?>
+            {
+                ["Authenticator:Enabled"] = "true",
+                ["Recovery:Enabled"] = "true",
+                ["Recovery:EmailCode"] = "Off",
+                ["Recovery:Authenticator"] = "Required",
+            },
+            brokerServices: services =>
+            {
+                services.AddSingleton<IAuthenticatorStore>(_files);
+                services.AddSingleton<IAuthenticatorKey>(_key);
+            });
+        var secret = Enroll();
+        var recovery = portal.Factory.Services.GetRequiredService<Ship.Portal.Broker.RecoveryClient>();
+        var ct = TestContext.Current.CancellationToken;
+        const string session = "portal-session-0123456789";
+
+        var started = await recovery.StartAsync("203.0.113.9", "josh.lovelace", session, ct);
+        var verified = await recovery.AuthenticatorAsync("203.0.113.9", "josh.lovelace", CurrentCode(secret), session, ct);
+        var reset = await recovery.ResetAsync("203.0.113.9", verified.Value!.ResetToken!, session, "Brand-New-Secret-42", ct);
+
+        Assert.True(started.Value is { CodeOffered: false, AuthenticatorOffered: true });
+        Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
+    }
+
+    [GeneratedRegex(@"<code>([A-Z2-7 ]{20,})</code>")]
+    private static partial Regex GroupedKey();
+
+    [GeneratedRegex(@"<code>[a-z2-9]{5}-[a-z2-9]{5}</code>")]
+    private static partial Regex RecoveryCode();
+}
