@@ -75,6 +75,7 @@
         if (result.Value is not null)
         {
             Snackbar.Add($"{target.Name} was renamed.", Severity.Success);
+            DirectoryChanges.Notify();
             await OnChanged.InvokeAsync();
         }
         else if (!TryHandleSessionError(principal, result.ErrorCode))

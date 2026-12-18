@@ -1,5 +1,6 @@
 @inject QueriesClient QueryCalls
 @inject IDialogService Dialogs
+@inject DirectoryChanges DirectoryChanges
 @using Ship.Portal.Queries
 @* A bulk action: choose what to do, see a dry run of what changes on each object (and what's skipped and why), then apply
    it a few objects at a time, with progress and each object's result. The broker checks every object again as it applies. *@
@@ -378,6 +379,10 @@
         {
             _busy = false;
             _step = Step.Done;
+            if (_changed && _plan?.Action == AdminBulkAction.Move)
+            {
+                DirectoryChanges.Notify();
+            }
         }
     }
 

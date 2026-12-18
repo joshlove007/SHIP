@@ -490,6 +490,7 @@
             {
                 _password = null;
                 _refusal = null;
+                DirectoryChanges.Notify();
                 if (id == Id)
                 {
                     _result = created;

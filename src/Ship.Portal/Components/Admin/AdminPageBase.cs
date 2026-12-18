@@ -34,6 +34,10 @@ public abstract class AdminPageBase : ComponentBase
     [Inject]
     private SessionActivity Activity { get; set; } = default!;
 
+    /// <summary>Tells the directory tree that objects were created, renamed, moved or deleted.</summary>
+    [Inject]
+    private protected DirectoryChanges DirectoryChanges { get; set; } = default!;
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
@@ -202,6 +206,11 @@ public abstract class AdminPageBase : ComponentBase
         }
 
         var failed = value.Objects.Where(item => !item.Done).ToList();
+        if (failed.Count < value.Objects.Count)
+        {
+            DirectoryChanges.Notify();
+        }
+
         if (failed.Count == 0)
         {
             Snackbar.Add(success, Severity.Success);
