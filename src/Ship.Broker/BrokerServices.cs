@@ -7,6 +7,7 @@ using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
@@ -36,12 +37,20 @@ internal static class BrokerServices
         services.AddSingleton<IAdminSecretsDirectory>(Instance);
         services.AddSingleton<IAdminAccountDirectory>(Instance);
         services.AddSingleton<IAdminCreateDirectory>(Instance);
+        services.AddSingleton<IQueryDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
     }
+
+    /// <summary>
+    /// Saved queries in <c>queries.json</c> in the data folder, written in one step and owned like the policy file. Registered
+    /// before the broker core, which otherwise keeps them in memory.
+    /// </summary>
+    public static IServiceCollection AddSavedQueryFile(this IServiceCollection services) =>
+        services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(Path.Combine(BrokerDataDirectory.Path, "queries.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
     /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, and

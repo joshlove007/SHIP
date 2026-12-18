@@ -20,7 +20,7 @@ namespace Ship.Tests.Hosting;
 /// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D). Bob Locked reports to Ann Example (the Organization
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
-/// templates).
+/// templates). The Queries page has something for most built-in queries to find.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
@@ -120,6 +120,8 @@ public class DevHarness
             "654321-765432-876543-987654-098765-109876-210987-321098");
         portal.Directory.AddBitLockerKey(FakeDirectory.DomainControllerId, Guid.Parse("0badc0de-0000-4000-8000-000000000001"), now.AddDays(-400),
             "111111-222222-333333-444444-555555-666666-777777-888888");
+        // The Queries page finds a locked-out user, an expiring password, an old Windows, an inactive account and so on.
+        portal.Directory.AddQuerySamples(DateTimeOffset.UtcNow);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));

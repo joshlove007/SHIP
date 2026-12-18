@@ -1,0 +1,335 @@
+@inherits AdminPageBase
+@using Ship.Portal.Queries
+@inject QueriesClient QueryCalls
+@* A query's results: a page at a time, with its own columns, a CSV download, and selection for bulk actions. *@
+
+<div class="ship-query-toolbar mb-2">
+    <MudText Typo="Typo.body2" Class="mud-text-secondary" aria-live="polite">@CountText</MudText>
+    <div class="ship-admin-actions">
+        @if (Catalog.Bulk.Enabled && Results is { Total: > 0 } results)
+        {
+            @if (_selected.Count > 0)
+            {
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="ClearSelection" Disabled="Busy">Clear selection</MudButton>
+            }
+            @if (results.Total > results.Rows.Count && _selected.Count < results.Total && results.Total <= Catalog.Bulk.MaxObjects)
+            {
+                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="SelectAllAsync" Disabled="Busy">
+                    @(_selectingAll ? "Selecting…" : $"Select all {results.Total}")
+                </MudButton>
+            }
+            <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlaylistAddCheck"
+                       Disabled="@(_selected.Count == 0 || Busy)" OnClick="BulkAsync">
+                @(_selected.Count == 0 ? "Change selected" : $"Change {_selected.Count} selected")
+            </MudButton>
+        }
+        <MudButton Href="@QueryEndpoints.ExportUrl(Spec)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                   UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+    </div>
+</div>
+
+@if (Results is { Truncated: true })
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+        More objects match than SHIP looks at (@Catalog.MaxResults.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)), so these results are incomplete. Narrow the query down.
+    </MudAlert>
+}
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+        @_error
+        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="ReloadAsync">Try again</MudButton>
+    </MudAlert>
+}
+
+<MudTable T="AdminQueryRow" Items="@(Results?.Rows ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading" Breakpoint="Breakpoint.Sm"
+          Class="ship-admin-table" RowsPerPage="AdminQueryRunRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+    <HeaderContent>
+        @if (Catalog.Bulk.Enabled)
+        {
+            <MudTh Style="width: 3rem">
+                <input type="checkbox" aria-label="Select everything on this page" checked="@AllOnPageSelected" disabled="@(Busy || Results is not { Rows.Count: > 0 })"
+                       @onchange="TogglePage" />
+            </MudTh>
+        }
+        <MudTh>Name</MudTh>
+        <MudTh>Location</MudTh>
+        <MudTh>Status</MudTh>
+        @foreach (var column in Columns)
+        {
+            <MudTh>@column.Label</MudTh>
+        }
+    </HeaderContent>
+    <RowTemplate>
+        @if (Catalog.Bulk.Enabled)
+        {
+            var row = context;
+            <MudTd>
+                <input type="checkbox" aria-label="@($"Select {row.Item.Name}")" checked="@_selected.ContainsKey(row.Item.Id)" disabled="@Busy"
+                       @onchange="e => Toggle(row.Item, e)" />
+            </MudTd>
+        }
+        <MudTd DataLabel="Name"><ObjectName Item="context.Item" Sub="@(context.Item.Detail ?? context.Item.SamAccountName)" /></MudTd>
+        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Item.Location</span></MudTd>
+        <MudTd DataLabel="Status"><ObjectStatusChips Item="context.Item" /></MudTd>
+        @for (var i = 0; i < Columns.Count; i++)
+        {
+            var column = Columns[i];
+            var value = i < context.Cells.Count ? context.Cells[i] : null;
+            <MudTd DataLabel="@column.Label">@CellText(column, value)</MudTd>
+        }
+    </RowTemplate>
+    <NoRecordsContent>
+        @if (!_loading && _error is null)
+        {
+            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
+                <MudIcon Icon="@Icons.Material.Outlined.TaskAlt" Size="Size.Large" Color="Color.Success" />
+                <MudText>Nothing found. Nothing you can see matches this query.</MudText>
+            </MudStack>
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (Results is { } paged && (paged.Page > 0 || (long)(paged.Page + 1) * paged.PageSize < paged.Total))
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">Page @(paged.Page + 1) of @(((paged.Total - 1) / paged.PageSize) + 1)</MudText>
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(paged.Page == 0 || _loading)"
+                               OnClick="() => PageChanged.InvokeAsync(paged.Page - 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@((long)(paged.Page + 1) * paged.PageSize >= paged.Total || _loading)"
+                               OnClick="() => PageChanged.InvokeAsync(paged.Page + 1)" />
+            </MudStack>
+        }
+    </PagerContent>
+</MudTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public QuerySpec Spec { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public AdminQueryCatalog Catalog { get; set; } = default!;
+
+    [Parameter]
+    public int Page { get; set; }
+
+    [Parameter]
+    public EventCallback<int> PageChanged { get; set; }
+
+    /// <summary>Goes up each time the admin presses Run, so the same query runs again rather than showing what's already there.</summary>
+    [Parameter]
+    public int RunCount { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
+    [PersistentState]
+    public AdminQueryResult? Results { get; set; }
+
+    [PersistentState]
+    public string? ResultsKey { get; set; }
+
+    private readonly Dictionary<Guid, AdminObjectSummary> _selected = [];
+    private string? _selectionKey;
+    private bool _loading;
+    private bool _selectingAll;
+    private bool _bulkOpen;
+    private string? _error;
+    private int _version;
+    private int _selectVersion;
+
+    private bool Busy => _selectingAll || _bulkOpen;
+
+    private string Key => $"{Spec.Key}\n{Page}\n{RunCount}";
+
+    private IReadOnlyList<AdminQueryColumn> Columns => Results?.Columns ?? [];
+
+    private bool AllOnPageSelected => Results is { Rows.Count: > 0 } results && results.Rows.All(row => _selected.ContainsKey(row.Item.Id));
+
+    private string CountText => Results switch
+    {
+        null when _loading => "Running the query…",
+        null => string.Empty,
+        { Total: 0 } => "Nothing found.",
+        { } results => $"{results.Total:N0} found{(_selected.Count > 0 ? $", {_selected.Count:N0} selected" : string.Empty)}.",
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_selectionKey != Spec.Key)
+        {
+            // Another query: what was selected belongs to the old one.
+            _selected.Clear();
+            _selectionKey = Spec.Key;
+            _selectVersion++;
+            _selectingAll = false;
+        }
+
+        if (Results is not null && ResultsKey == Key)
+        {
+            // Back on the results already shown: a run still going for another query or page must not replace them.
+            _version++;
+            _loading = false;
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private Task ReloadAsync()
+    {
+        ResultsKey = null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_version;
+        var key = Key;
+        var spec = Spec;
+        var page = Page;
+        _loading = true;
+        _error = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await QueryCalls.RunAsync(user, spec, page, CancellationToken.None);
+            if (version != _version || key != Key)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Results = value;
+                ResultsKey = key;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Results = null;
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _version)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private async Task SelectAllAsync()
+    {
+        var version = ++_selectVersion;
+        var spec = Spec;
+        _selectingAll = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await QueryCalls.RunAllAsync(user, spec, CancellationToken.None);
+            if (version != _selectVersion || spec.Key != Spec.Key)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                foreach (var row in value.Rows.Take(Catalog.Bulk.MaxObjects))
+                {
+                    _selected[row.Item.Id] = row.Item;
+                }
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+            }
+        }
+        finally
+        {
+            if (version == _selectVersion)
+            {
+                _selectingAll = false;
+            }
+        }
+    }
+
+    private void ClearSelection() => _selected.Clear();
+
+    private void Toggle(AdminObjectSummary item, ChangeEventArgs e)
+    {
+        if (e.Value is true)
+        {
+            if (_selected.Count >= Catalog.Bulk.MaxObjects)
+            {
+                Snackbar.Add($"A bulk action changes at most {Catalog.Bulk.MaxObjects} objects.", Severity.Warning);
+                return;
+            }
+
+            _selected[item.Id] = item;
+        }
+        else
+        {
+            _selected.Remove(item.Id);
+        }
+    }
+
+    private void TogglePage(ChangeEventArgs e)
+    {
+        foreach (var row in Results?.Rows ?? [])
+        {
+            if (e.Value is true && _selected.Count < Catalog.Bulk.MaxObjects)
+            {
+                _selected[row.Item.Id] = row.Item;
+            }
+            else if (e.Value is not true)
+            {
+                _selected.Remove(row.Item.Id);
+            }
+        }
+    }
+
+    private async Task BulkAsync()
+    {
+        if (!await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        _bulkOpen = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Change selected objects", new DialogParameters<BulkActionDialog>
+            {
+                { x => x.Principal, user },
+                { x => x.Targets, _selected.Values.ToList() },
+                { x => x.Options, Catalog.Bulk },
+            }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
+            if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
+            {
+                return;
+            }
+
+            if (outcome.ErrorCode is { } code && TryHandleSessionError(user, code))
+            {
+                return;
+            }
+
+            if (outcome.Changed)
+            {
+                _selected.Clear();
+                await ReloadAsync();
+            }
+        }
+        finally
+        {
+            _bulkOpen = false;
+        }
+    }
+
+    private static string CellText(AdminQueryColumn column, string? value) =>
+        column.Type == AdminQueryColumnType.Date
+            ? DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var time)
+                ? ShipText.Date(time)
+                : "Never"
+            : string.IsNullOrEmpty(value) ? "–" : value;
+}

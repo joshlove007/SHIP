@@ -62,8 +62,8 @@ ADUC replacement:
 - [~] A20 Organization tab: manager picker, direct reports (S) · A19 Reset dialog extras (S)
 - [~] A26 Windows LAPS password viewer with audited reveals (M) · A27 BitLocker recovery keys (S-M): LAPS and BitLocker tabs on
       computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
-- [ ] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
-- [ ] A34 Bulk actions with dry-run preview (M)
+- [~] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
+- [~] A34 Bulk actions with dry-run preview (M); expiring LAPS passwords waits for A26 (the hook is there)
 - [ ] A36 AD Recycle Bin browse and restore (M)
 - [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
 - [ ] A39 Per-attribute change history from replication metadata (M)

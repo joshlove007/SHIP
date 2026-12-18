@@ -1,0 +1,431 @@
+@inject QueriesClient QueryCalls
+@inject IDialogService Dialogs
+@using Ship.Portal.Queries
+@* A bulk action: choose what to do, see a dry run of what changes on each object (and what's skipped and why), then apply
+   it a few objects at a time, with progress and each object's result. The broker checks every object again as it applies. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.PlaylistAddCheck" Color="Color.Primary" />
+            <MudText Typo="Typo.h6">@Title</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-3">@_error</MudAlert>
+        }
+
+        @if (_step == Step.Choose)
+        {
+            <form id="ship-bulk-form" @onsubmit="PreviewAsync" @onsubmit:preventDefault="true">
+                <MudText Typo="Typo.body2" Class="mb-2">What should happen to the @Targets.Count selected @(Targets.Count == 1 ? "object" : "objects")?</MudText>
+                <MudRadioGroup T="AdminBulkAction" @bind-Value="_action" Disabled="_busy" aria-label="Action">
+                    @foreach (var (action, label) in Actions)
+                    {
+                        var unavailable = action == AdminBulkAction.ExpireLapsPassword && !Options.LapsAvailable ||
+                                          action == AdminBulkAction.SetAttribute && Options.Attributes.Count == 0;
+                        <MudRadio T="AdminBulkAction" Value="action" Disabled="unavailable" Color="Color.Primary" Class="d-flex">
+                            @label @(unavailable ? (action == AdminBulkAction.ExpireLapsPassword ? " (not available yet)" : " (no attributes allowed in Settings)") : null)
+                        </MudRadio>
+                    }
+                </MudRadioGroup>
+
+                @if (_action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-3" Wrap="Wrap.Wrap">
+                        <MudText Typo="Typo.body2">Group: <strong>@(_group?.Name ?? "none chosen")</strong></MudText>
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Disabled="_busy" OnClick="() => PickAsync(AdminObjectFilter.Group)">Choose a group</MudButton>
+                    </MudStack>
+                }
+                else if (_action == AdminBulkAction.Move)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-3" Wrap="Wrap.Wrap">
+                        <MudText Typo="Typo.body2">Move to: <strong>@(_container is null ? "none chosen" : $"{_container.Location}/{_container.Name}")</strong></MudText>
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Disabled="_busy" OnClick="() => PickAsync(AdminObjectFilter.Container)">Choose an OU</MudButton>
+                    </MudStack>
+                }
+                else if (_action == AdminBulkAction.SetAttribute)
+                {
+                    <MudStack Spacing="2" Class="mt-3">
+                        <MudSelect T="string" @bind-Value="_attribute" Label="Attribute" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy">
+                            @foreach (var name in Options.Attributes)
+                            {
+                                <MudSelectItem T="string" Value="name">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudTextField T="string" @bind-Value="_value" Label="New value" HelperText="Leave it empty to clear the attribute." Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" MaxLength="AdminBulkPreviewRequest.MaxValueLength" Disabled="_busy" />
+                    </MudStack>
+                }
+
+                <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
+                    Nothing changes yet: the next step shows what would change on each object, and what SHIP would skip and why.
+                </MudText>
+            </form>
+        }
+        else
+        {
+            <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mb-3">
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ma-0">@ChangeCount to change</MudChip>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0">@Count(AdminBulkItemState.NoChange) already that way</MudChip>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Class="ma-0">@Count(AdminBulkItemState.Skip) skipped</MudChip>
+            </MudStack>
+
+            @if (_step == Step.Applying || _step == Step.Done)
+            {
+                <MudProgressLinear Value="@Progress" Color="Color.Primary" Class="mb-2" aria-label="Progress" />
+                <MudText Typo="Typo.body2" Class="mb-3" aria-live="polite">@ProgressText</MudText>
+            }
+
+            @if (_summary is { } summary)
+            {
+                <MudAlert Severity="@(summary.Failed > 0 ? Severity.Warning : Severity.Success)" Variant="Variant.Outlined" Class="mb-3">
+                    @SummaryText(summary)
+                </MudAlert>
+            }
+
+            <div class="ship-bulk-items" role="region" aria-label="Objects" tabindex="0">
+                <MudSimpleTable Dense="true" Hover="true" Elevation="0" Outlined="true">
+                    <thead>
+                        <tr><th>Name</th><th>Location</th><th>Result</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in OrderedItems)
+                        {
+                            var (text, color) = StateOf(item);
+                            <tr>
+                                <td><MudIcon Icon="@AdminObjectUi.Icon(item.Kind)" Size="Size.Small" Class="mr-1" aria-hidden="true" />@item.Name</td>
+                                <td><span class="ship-admin-sub">@item.Location</span></td>
+                                <td>
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="color" Class="ma-0">@text</MudChip>
+                                    <div class="ship-admin-sub">@(_outcomes.TryGetValue(item.Id, out var outcome) ? outcome.Message : item.Detail)</div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        @switch (_step)
+        {
+            case Step.Choose:
+                <MudButton OnClick="CancelAsync" Disabled="_busy">Cancel</MudButton>
+                <MudButton ButtonType="ButtonType.Submit" form="ship-bulk-form" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanPreview || _busy)">
+                    @(_busy ? "Checking…" : "Preview changes")
+                </MudButton>
+                break;
+            case Step.Preview:
+                <MudButton OnClick="BackAsync" Disabled="_busy">Back</MudButton>
+                <MudButton OnClick="CancelAsync" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_plan?.PlanId is null || _busy)" OnClick="ApplyAsync">
+                    @(ChangeCount == 0 ? "Nothing to change" : $"Apply {ChangeCount} {(ChangeCount == 1 ? "change" : "changes")}")
+                </MudButton>
+                break;
+            case Step.Applying:
+                <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="_stopRequested" OnClick="() => _stopRequested = true">
+                    @(_stopRequested ? "Stopping…" : "Stop")
+                </MudButton>
+                break;
+            default:
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" OnClick="Close">Done</MudButton>
+                break;
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>What the results page does next: reload when anything changed, or handle a session error.</summary>
+    public sealed record Outcome(bool Changed, string? ErrorCode);
+
+    private enum Step
+    {
+        Choose,
+        Preview,
+        Applying,
+        Done,
+    }
+
+    // A few objects per request, so progress shows and one request never runs long.
+    private const int ChunkSize = 10;
+
+    private static readonly (AdminBulkAction Action, string Label)[] Actions =
+    [
+        (AdminBulkAction.Enable, "Enable"),
+        (AdminBulkAction.Disable, "Disable"),
+        (AdminBulkAction.Unlock, "Unlock"),
+        (AdminBulkAction.AddToGroup, "Add to a group"),
+        (AdminBulkAction.RemoveFromGroup, "Remove from a group"),
+        (AdminBulkAction.Move, "Move to an OU"),
+        (AdminBulkAction.SetAttribute, "Set an attribute"),
+        (AdminBulkAction.ExpireLapsPassword, "Expire the LAPS password"),
+    ];
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<AdminObjectSummary> Targets { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public AdminBulkOptions Options { get; set; } = default!;
+
+    private Step _step;
+    private AdminBulkAction _action = AdminBulkAction.Disable;
+    private AdminObjectSummary? _group;
+    private AdminObjectSummary? _container;
+    private string? _attribute;
+    private string? _value;
+    private AdminBulkPlan? _plan;
+    private AdminBulkSummary? _summary;
+    private readonly Dictionary<Guid, AdminBulkOutcome> _outcomes = [];
+    private bool _busy;
+    private bool _stopRequested;
+    private bool _changed;
+    private string? _error;
+    private string? _sessionError;
+
+    private string Title => _step == Step.Choose || _plan is null ? $"Change {Targets.Count} selected" : _plan.Description;
+
+    private bool CanPreview => _action switch
+    {
+        AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup => _group is not null,
+        AdminBulkAction.Move => _container is not null,
+        AdminBulkAction.SetAttribute => !string.IsNullOrEmpty(_attribute),
+        AdminBulkAction.ExpireLapsPassword => Options.LapsAvailable,
+        _ => true,
+    };
+
+    private int ChangeCount => Count(AdminBulkItemState.Change);
+
+    private int Count(AdminBulkItemState state) => _plan?.Items.Count(item => item.State == state) ?? 0;
+
+    private double Progress => ChangeCount == 0 ? 0 : 100.0 * _outcomes.Count / ChangeCount;
+
+    private string ProgressText => $"{_outcomes.Count} of {ChangeCount} applied" +
+        (_outcomes.Values.Count(outcome => outcome.State == AdminBulkOutcomeState.Failed) is var failed and > 0 ? $", {failed} failed." : ".");
+
+    // Failures first, then what changes, then the rest, so problems are easy to see.
+    private IEnumerable<AdminBulkItem> OrderedItems => (_plan?.Items ?? []).OrderBy(item =>
+        _outcomes.TryGetValue(item.Id, out var outcome) && outcome.State is AdminBulkOutcomeState.Failed or AdminBulkOutcomeState.Skipped ? 0
+        : item.State == AdminBulkItemState.Change ? 1
+        : item.State == AdminBulkItemState.Skip ? 2
+        : 3);
+
+    private (string Text, Color Color) StateOf(AdminBulkItem item) => _outcomes.TryGetValue(item.Id, out var outcome)
+        ? outcome.State switch
+        {
+            AdminBulkOutcomeState.Done => ("Done", Color.Success),
+            AdminBulkOutcomeState.NoChange => ("Already that way", Color.Default),
+            AdminBulkOutcomeState.Skipped => ("Skipped", Color.Warning),
+            _ => ("Failed", Color.Error),
+        }
+        : item.State switch
+        {
+            AdminBulkItemState.Change => (_step == Step.Preview ? "Will change" : "Not applied", Color.Primary),
+            AdminBulkItemState.NoChange => ("Already that way", Color.Default),
+            _ => ("Skipped", Color.Warning),
+        };
+
+    private static string SummaryText(AdminBulkSummary summary)
+    {
+        var parts = new List<string> { $"{summary.Done} changed" };
+        if (summary.Failed > 0)
+        {
+            parts.Add($"{summary.Failed} failed");
+        }
+
+        if (summary.Skipped > 0)
+        {
+            parts.Add($"{summary.Skipped} skipped");
+        }
+
+        if (summary.NoChange > 0)
+        {
+            parts.Add($"{summary.NoChange} already that way");
+        }
+
+        if (summary.NotRun > 0)
+        {
+            parts.Add($"{summary.NotRun} not applied");
+        }
+
+        return string.Join(", ", parts) + ".";
+    }
+
+    private async Task PickAsync(AdminObjectFilter filter)
+    {
+        var title = filter == AdminObjectFilter.Group ? "Choose a group" : "Choose an OU or container";
+        var dialog = await Dialogs.ShowAsync<ObjectPickerDialog>(title, new DialogParameters<ObjectPickerDialog>
+        {
+            { x => x.Principal, Principal },
+            { x => x.Title, title },
+            { x => x.ActionText, "Choose" },
+            { x => x.Filters, new[] { filter } },
+            { x => x.Multiple, false },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: List<AdminObjectSummary> { Count: 1 } picked })
+        {
+            if (filter == AdminObjectFilter.Group)
+            {
+                _group = picked[0];
+            }
+            else
+            {
+                _container = picked[0];
+            }
+        }
+    }
+
+    private async Task PreviewAsync()
+    {
+        if (!CanPreview || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var set = _action == AdminBulkAction.SetAttribute;
+            var result = await QueryCalls.PreviewAsync(Principal, _action, Targets.Select(target => target.Id),
+                _action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup ? _group?.Id : null,
+                _action == AdminBulkAction.Move ? _container?.Id : null,
+                set ? _attribute : null,
+                set ? _value?.Trim() ?? string.Empty : null,
+                CancellationToken.None);
+            if (result.Value is { } plan)
+            {
+                _plan = plan;
+                _outcomes.Clear();
+                _step = Step.Preview;
+            }
+            else if (!CloseForSession(result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_plan?.PlanId is not { } planId || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _step = Step.Applying;
+        try
+        {
+            var pending = _plan.Items.Where(item => item.State == AdminBulkItemState.Change).Select(item => item.Id).ToList();
+            foreach (var chunk in pending.Chunk(ChunkSize))
+            {
+                if (_stopRequested)
+                {
+                    break;
+                }
+
+                var result = await QueryCalls.ApplyAsync(Principal, planId, chunk, CancellationToken.None);
+                if (result.Value is not { } applied)
+                {
+                    // Show what was applied before handing a session problem (such as a sign-in that's no longer recent) to the page.
+                    if (IsSessionError(result.ErrorCode))
+                    {
+                        _sessionError = result.ErrorCode;
+                        _error = result.ErrorCode == AdminErrorCodes.ReauthenticationRequired
+                            ? "Your sign-in is no longer recent enough to go on. What was applied is listed below; sign in again to change the rest."
+                            : "Your session ended. What was applied is listed below.";
+                    }
+                    else
+                    {
+                        _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                    }
+
+                    break;
+                }
+
+                foreach (var outcome in applied.Items)
+                {
+                    _outcomes[outcome.Id] = outcome;
+                    _changed |= outcome.State == AdminBulkOutcomeState.Done;
+                }
+
+                _summary = applied.Summary;
+                StateHasChanged();
+            }
+
+            if (_summary is null)
+            {
+                // Stopped, or a part was refused: close the plan so the rest isn't applied later, and show where it got to.
+                var finished = await QueryCalls.FinishAsync(Principal, planId, CancellationToken.None);
+                _summary = finished.Value;
+            }
+        }
+        finally
+        {
+            _busy = false;
+            _step = Step.Done;
+        }
+    }
+
+    private async Task BackAsync()
+    {
+        await ReleaseAsync();
+        _step = Step.Choose;
+    }
+
+    private async Task CancelAsync()
+    {
+        await ReleaseAsync();
+        Dialog.Close(DialogResult.Ok(new Outcome(_changed, null)));
+    }
+
+    private void Close() => Dialog.Close(DialogResult.Ok(new Outcome(_changed, _sessionError)));
+
+    // A previewed plan that won't be applied is closed on the broker, which writes its summary.
+    private async Task ReleaseAsync()
+    {
+        if (_plan?.PlanId is { } planId && _summary is null)
+        {
+            _busy = true;
+            try
+            {
+                await QueryCalls.FinishAsync(Principal, planId, CancellationToken.None);
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+
+        _plan = null;
+    }
+
+    private static bool IsSessionError(string? errorCode) =>
+        errorCode is BrokerErrorCodes.InvalidSession or AdminErrorCodes.ReauthenticationRequired or AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled;
+
+    /// <summary>Hands an ended session, a needed re-sign-in or lost admin rights to the results page. True when it closed.</summary>
+    private bool CloseForSession(string? errorCode)
+    {
+        if (!IsSessionError(errorCode))
+        {
+            return false;
+        }
+
+        Dialog.Close(DialogResult.Ok(new Outcome(_changed, errorCode)));
+        return true;
+    }
+}

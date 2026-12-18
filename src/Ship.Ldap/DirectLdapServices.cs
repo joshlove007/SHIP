@@ -8,6 +8,7 @@ using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
@@ -54,6 +55,7 @@ public static class DirectLdapServices
         services.AddSingleton<IAdminSecretsDirectory>(Instance);
         services.AddSingleton<IAdminAccountDirectory>(Instance);
         services.AddSingleton<IAdminCreateDirectory>(Instance);
+        services.AddSingleton<IQueryDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();

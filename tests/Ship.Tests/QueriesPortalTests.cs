@@ -1,0 +1,116 @@
+using System.Globalization;
+using System.Net;
+using Ship.Channel;
+using Ship.Portal.Broker;
+using Ship.Portal.Queries;
+using Ship.Tests.Broker;
+using Ship.Tests.Hosting;
+
+namespace Ship.Tests;
+
+public class QueriesPortalTests
+{
+    private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+
+    private static async Task<HttpClient> SignInAsync(PortalWithBroker portal)
+    {
+        var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+        return browser;
+    }
+
+    [Fact]
+    public async Task Admins_get_the_query_pack_and_results_with_a_download_link()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        var bob = portal.Directory.Object(FakeDirectory.LockedBob.Summary.Id);
+        bob.Values["lockoutTime"] = [DateTime.UtcNow.AddMinutes(-5).ToFileTimeUtc().ToString(CultureInfo.InvariantCulture)];
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var list = await browser.GetStringAsync(new Uri("/admin/queries", UriKind.Relative), ct);
+        var run = await browser.GetStringAsync(new Uri("/admin/queries/run/locked-out-users", UriKind.Relative), ct);
+        var stale = await browser.GetStringAsync(new Uri("/admin/queries/run/stale-users?days=30", UriKind.Relative), ct);
+
+        Assert.Contains("href=\"/admin/queries\"", list, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/queries/run/kerberoastable\"", list, StringComparison.Ordinal);
+        Assert.Contains("crack the password offline", list, StringComparison.Ordinal);
+        Assert.Contains("Bob Locked", run, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ann Example", run, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/queries/export?query=locked-out-users\"", run, StringComparison.Ordinal);
+        Assert.Contains(portal.Directory.QuerySearches, search => search.LdapFilter.Contains("lastLogonTimestamp<=", StringComparison.Ordinal));
+        Assert.Contains("value=\"30\"", stale, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Exports_are_csv_that_spreadsheets_cannot_run()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.AddQueryUser(1, "=HYPERLINK(\"http://evil\")", "svc.evil", values: [("servicePrincipalName", "+cmd/evil")]);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        using var response = await browser.GetAsync(new Uri("/admin/queries/export?query=kerberoastable", UriKind.Relative), ct);
+        var csv = await response.Content.ReadAsStringAsync(ct);
+        var custom = QueryEndpoints.ExportUrl(QuerySpec.Builder(new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+            [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.evil")])])));
+        var customCsv = await browser.GetStringAsync(new Uri(custom, UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/csv", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("no-store", response.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("\"Name\",\"Type\",\"Username\"", csv.TrimStart('\uFEFF'), StringComparison.Ordinal);
+        Assert.Contains("\"'=HYPERLINK(\"\"http://evil\"\")\",\"User\",\"svc.evil\"", csv, StringComparison.Ordinal);
+        Assert.Contains("\"'+cmd/evil\"", csv, StringComparison.Ordinal);
+        Assert.Contains("svc.evil", customCsv, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/admin/queries/export?query=nope", HttpStatusCode.NotFound)]
+    [InlineData("/admin/queries/export?query=stale-users&p.days=3", HttpStatusCode.BadRequest)]
+    [InlineData("/admin/queries/export?filter=(objectClass=*)", HttpStatusCode.BadRequest)]
+    [InlineData("/admin/queries/export?custom=not-json", HttpStatusCode.BadRequest)]
+    public async Task Export_links_the_broker_would_refuse_get_a_plain_error(string path, HttpStatusCode status)
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+
+        using var response = await browser.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Empty(portal.Directory.QuerySearches);
+    }
+
+    [Fact]
+    public async Task Non_admins_get_no_queries_or_exports()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = "Other Admins" });
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        using var page = await browser.GetAsync(new Uri("/admin/queries", UriKind.Relative), ct);
+        using var export = await browser.GetAsync(new Uri("/admin/queries/export?query=disabled-users", UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, page.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, export.StatusCode);
+        Assert.Empty(portal.Directory.QuerySearches);
+    }
+
+    [Fact]
+    public async Task Queries_are_not_offered_where_the_console_cannot_act_as_the_admin()
+    {
+        // As in direct LDAP mode.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.ObjectsAvailable = false;
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var page = await browser.GetStringAsync(new Uri("/admin/queries", UriKind.Relative), ct);
+        using var export = await browser.GetAsync(new Uri("/admin/queries/export?query=disabled-users", UriKind.Relative), ct);
+
+        Assert.DoesNotContain("href=\"/admin/queries\"", page, StringComparison.Ordinal);
+        Assert.Contains("In direct LDAP mode the console manages users only", page, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, export.StatusCode);
+        Assert.Empty(portal.Directory.QuerySearches);
+    }
+}
