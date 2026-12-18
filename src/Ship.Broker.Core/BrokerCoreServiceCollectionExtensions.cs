@@ -11,7 +11,8 @@ public static class BrokerCoreServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the broker's decision logic and every operation. The host supplies the <see cref="IAccountDirectory"/>
-    /// (Active Directory on a DC, a fake in tests) and, optionally, a real <see cref="IBrokerMailer"/>.
+    /// and <see cref="IProfileEditingDirectory"/> (Active Directory on a DC, a fake in tests) and, optionally, a real
+    /// <see cref="IBrokerMailer"/>.
     /// </summary>
     /// <param name="policy">
     /// The broker's policy (from <c>C:\ProgramData\SHIP Broker\policy.json</c> on a DC). Each feature binds its own section,
@@ -44,6 +45,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<ResetTokenService>();
         services.AddSingleton<RecoveryThrottle>();
         services.AddSingleton<RecoveryCoordinator>();
+        services.AddOptions<ProfilePolicy>().Configure(profile => profile.Load(policy.GetSection(ProfilePolicy.SectionName)));
 
         // Operations, one line per feature.
         services.AddSingleton<IBrokerOperation, PingOperation>();
@@ -57,6 +59,11 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddSingleton<IBrokerOperation, RecoveryStartOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryVerifyOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryResetOperation>();
+        services.AddSingleton<ProfileWriter>();
+        services.AddSingleton<IBrokerOperation, ProfileOptionsOperation>();
+        services.AddSingleton<IBrokerOperation, ProfileUpdateOperation>();
+        services.AddSingleton<IBrokerOperation, ProfilePhotoSetOperation>();
+        services.AddSingleton<IBrokerOperation, ProfilePhotoRemoveOperation>();
         return services;
     }
 }

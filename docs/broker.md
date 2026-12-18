@@ -94,6 +94,19 @@ out keeps its default. A complete example for mail and password recovery:
     "AllowedOus": [ "OU=People,DC=example,DC=com" ],
     "UnlockOnReset": true,
     "NotifyOnReset": true
+## Policy
+
+What the broker lets people do is set on the DC in `C:\ProgramData\SHIP Broker\policy.json` (same locked-down folder as
+`broker.json`). The file is optional; anything left out uses the defaults. Restart the service after changing it.
+
+### Profile editing
+
+```json
+{
+  "Profile": {
+    "EditableAttributes": [ "otherMailbox", "mobile" ],
+    "PhotoEnabled": true,
+    "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
   }
 }
 ```
@@ -179,6 +192,14 @@ Events are written to the Application log in the 6000 range: 6001 code sent, 600
 example "protected (administrative) account"), 6003 sending failed, 6004 code verified, 6005 code refused, 6006 password
 reset, 6007 reset refused, 6008 recovery turned off or mail missing, 6009 notice failed, 6010 unlock failed, 6011 the domain
 rejected the new password. Codes, passwords and tokens are never logged.
+- `EditableAttributes`: which details users may edit on their own account. SHIP knows how to check `otherMailbox` (password
+  reset email) and `mobile`; other names are ignored. `[]` turns editing off.
+- `PhotoEnabled`: whether users may set and remove their own photo (`jpegPhoto`, plus a 96x96 `thumbnailPhoto`).
+- `BrokerWritableAttributes`: changes are always made as the signed-in user first, so AD's own permissions apply. Only when
+  AD says the user may not write an attribute, and it's on this list, does the broker write it with its own rights, and
+  only on that user's own account. `[]` means users can only change what AD already lets them change.
+
+The event log records who changed which attributes (never the values), with event IDs in the 5000 range.
 
 ## Troubleshooting
 

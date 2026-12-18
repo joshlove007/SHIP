@@ -1,8 +1,15 @@
 @page "/me"
 @attribute [Authorize]
+@using System.Security.Claims
+@using Ship.Core.Profile
+@using Ship.Portal.Components.Profile
+@using Ship.Portal.Profile
 @inject BrokerClient Broker
+@inject ProfileEditingClient Profiles
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 
 <PageTitle>My profile · SHIP</PageTitle>
 
@@ -21,13 +28,19 @@ else
 {
     <MudPaper Class="ship-profile-hero pa-6 mb-4" Outlined="true">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Wrap="Wrap.Wrap">
-            @if (HasPhoto)
+            @if (CanEditPhoto)
             {
-                <img class="ship-avatar" src="/me/photo" alt="Profile photo of @Profile.Account.DisplayName" />
+                <button type="button" class="ship-avatar-button" @onclick="OpenPhotoDialogAsync" title="Change your photo"
+                        aria-label="@(HasPhoto ? "Change or remove your photo" : "Add a photo")">
+                    @Avatar
+                    <span class="ship-avatar-badge" aria-hidden="true">
+                        <MudIcon Icon="@Icons.Material.Filled.PhotoCamera" Size="Size.Small" />
+                    </span>
+                </button>
             }
             else
             {
-                <div class="ship-avatar ship-avatar-initials" aria-hidden="true">@Initials</div>
+                @Avatar
             }
             <div>
                 <MudText Typo="Typo.h4" HtmlTag="h1">@Profile.Account.DisplayName</MudText>
@@ -43,18 +56,63 @@ else
     <MudGrid Spacing="3">
         <MudItem xs="12" md="6">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Contact details</MudText>
-                <dl class="ship-details">
-                    <dt>Email</dt>
-                    <dd>@(Profile.Mail ?? NotSet)</dd>
-                    <dt>Recovery email</dt>
-                    <dd>@(Profile.RecoveryEmail ?? NotSet)</dd>
-                    <dt>Mobile</dt>
-                    <dd>@(Profile.Mobile ?? NotSet)</dd>
-                    <dt>Username</dt>
-                    <dd>@Profile.Account.SamAccountName</dd>
-                </dl>
-                <MudText Typo="Typo.caption" Class="mud-text-secondary">Editing your details and photo is coming soon.</MudText>
+                <div class="ship-card-header">
+                    <MudText Typo="Typo.h6">Contact details</MudText>
+                    @if (EditableFields.Count > 0 && !_editing)
+                    {
+                        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit"
+                                   OnClick="StartEditing">Edit</MudButton>
+                    }
+                </div>
+
+                @if (_editing)
+                {
+                    @if (_editError is not null)
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_editError</MudAlert>
+                    }
+
+                    <MudForm @ref="_form" @bind-IsValid="_formValid">
+                        <MudStack Spacing="3">
+                            @foreach (var field in EditableFields)
+                            {
+                                <MudTextField T="string" @bind-Value="_drafts[field.Attribute]" Label="@field.Label" Variant="Variant.Outlined" Immediate="true"
+                                              InputType="@(field.Kind == ProfileFieldKind.Email ? InputType.Email : InputType.Telephone)"
+                                              HelperText="@HelpFor(field)" MaxLength="field.MaxLength" Clearable="true" Disabled="_saving"
+                                              Validation="@(new Func<string?, string?>(value => ProfileFields.Check(field, value).Error))"
+                                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = field.Kind == ProfileFieldKind.Email ? "email" : "tel" })" />
+                            }
+                        </MudStack>
+                    </MudForm>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Leave a field empty to remove it.</MudText>
+                    <div class="ship-form-actions">
+                        <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(_saving || !_formValid)">
+                            @if (_saving)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Saving…</span>
+                            }
+                            else
+                            {
+                                <span>Save changes</span>
+                            }
+                        </MudButton>
+                    </div>
+                }
+                else
+                {
+                    <dl class="ship-details">
+                        <dt>Email</dt>
+                        <dd>@(Profile.Mail ?? NotSet)</dd>
+                        <dt>Password reset email</dt>
+                        <dd>@(Profile.RecoveryEmail ?? NotSet)</dd>
+                        <dt>Mobile phone</dt>
+                        <dd>@(Profile.Mobile ?? NotSet)</dd>
+                        <dt>Username</dt>
+                        <dd>@Profile.Account.SamAccountName</dd>
+                    </dl>
+                }
             </MudPaper>
         </MudItem>
 
@@ -109,7 +167,39 @@ else
     [PersistentState]
     public bool HasPhoto { get; set; }
 
+    // What the broker's policy lets this user edit; null when the broker can't say (for example an older broker).
+    [PersistentState]
+    public ProfileEditingOptions? EditOptions { get; set; }
+
     private string? _error;
+    private ClaimsPrincipal _user = new();
+    private int _photoVersion;
+    private bool _editing;
+    private bool _saving;
+    private bool _formValid = true;
+    private string? _editError;
+    private MudForm? _form;
+    private readonly Dictionary<string, string?> _drafts = new(StringComparer.Ordinal);
+
+    private bool CanEditPhoto => EditOptions?.PhotoEnabled == true;
+
+    private IReadOnlyList<ProfileField> EditableFields =>
+        EditOptions is null ? [] : [.. ProfileFields.All.Where(known => EditOptions.EditableAttributes.Contains(known.Attribute, StringComparer.OrdinalIgnoreCase))];
+
+    // A new URL after each change, so the browser fetches the new photo instead of showing the one it already has.
+    private string PhotoUrl => _photoVersion == 0 ? "/me/photo" : $"/me/photo?v={_photoVersion}";
+
+    private RenderFragment Avatar => __builder =>
+    {
+        if (HasPhoto)
+        {
+            <img class="ship-avatar" src="@PhotoUrl" alt="Profile photo of @Profile?.Account.DisplayName" />
+        }
+        else
+        {
+            <div class="ship-avatar ship-avatar-initials" aria-hidden="true">@Initials</div>
+        }
+    };
 
     private string Initials =>
         string.Concat(new[] { Profile?.GivenName, Profile?.Surname }.Where(part => !string.IsNullOrEmpty(part)).Select(part => char.ToUpperInvariant(part![0])))
@@ -161,21 +251,31 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        _user = (await AuthenticationState).User;
         if (Profile is not null)
         {
             return;
         }
 
-        var user = (await AuthenticationState).User;
-        var result = await Broker.GetMyProfileAsync(user, CancellationToken.None);
+        if (await LoadProfileAsync())
+        {
+            EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
+        }
+    }
+
+    private async Task<bool> LoadProfileAsync()
+    {
+        var result = await Broker.GetMyProfileAsync(_user, CancellationToken.None);
         if (result.Value is { } profile)
         {
             HasPhoto = profile.PhotoDataUrl is not null;
             Profile = profile with { PhotoDataUrl = null };
+            return true;
         }
-        else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+
+        if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
         {
-            ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
+            ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
         }
         else
         {
@@ -183,5 +283,113 @@ else
                 ? "SHIP can't reach the domain controller right now. Try again shortly."
                 : "Your profile couldn't be loaded. Try again in a moment.";
         }
+
+        return false;
+    }
+
+    private string? CurrentValue(string attribute) => attribute switch
+    {
+        ProfileAttributes.RecoveryEmail => Profile?.RecoveryEmail,
+        ProfileAttributes.Mobile => Profile?.Mobile,
+        _ => null,
+    };
+
+    private static string? HelpFor(ProfileField field) => field.Attribute switch
+    {
+        ProfileAttributes.RecoveryEmail => "A personal address for resetting your password if you forget it.",
+        ProfileAttributes.Mobile => "Include the country code, for example +1.",
+        _ => null,
+    };
+
+    private void StartEditing()
+    {
+        _drafts.Clear();
+        foreach (var field in EditableFields)
+        {
+            _drafts[field.Attribute] = CurrentValue(field.Attribute);
+        }
+
+        _editError = null;
+        _formValid = true;
+        _editing = true;
+    }
+
+    private void CancelEditing()
+    {
+        _editing = false;
+        _editError = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_form is not null)
+        {
+            await _form.ValidateAsync();
+            if (!_form.IsValid)
+            {
+                return;
+            }
+        }
+
+        // Only what actually changed is sent, so an attribute the user can't write doesn't block one they can.
+        var changes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var field in EditableFields)
+        {
+            var value = ProfileFields.Check(field, _drafts.GetValueOrDefault(field.Attribute)).Value;
+            if (!string.Equals(value, CurrentValue(field.Attribute)?.Trim(), StringComparison.Ordinal))
+            {
+                changes[field.Attribute] = value;
+            }
+        }
+
+        if (changes.Count == 0)
+        {
+            _editing = false;
+            return;
+        }
+
+        _saving = true;
+        _editError = null;
+        try
+        {
+            var result = await Profiles.UpdateAsync(_user, changes, CancellationToken.None);
+            if (result.Value is null)
+            {
+                if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+                {
+                    ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
+                }
+
+                _editError = ProfileEditingClient.Explain(result);
+                return;
+            }
+
+            _editing = false;
+            await LoadProfileAsync();
+            Snackbar.Add("Your details were saved.", Severity.Success);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task OpenPhotoDialogAsync()
+    {
+        var parameters = new DialogParameters<ProfilePhotoDialog>
+        {
+            { dialog => dialog.User, _user },
+            { dialog => dialog.HasPhoto, HasPhoto },
+        };
+        var options = new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseButton = true, CloseOnEscapeKey = true };
+        var dialog = await Dialogs.ShowAsync<ProfilePhotoDialog>(HasPhoto ? "Change your photo" : "Add a photo", parameters, options);
+        if (await dialog.Result is not { Canceled: false, Data: ProfilePhotoDialog.Outcome outcome })
+        {
+            return;
+        }
+
+        await LoadProfileAsync();
+        _photoVersion++;
+        Snackbar.Add(outcome == ProfilePhotoDialog.Outcome.Saved ? "Your new photo was saved." : "Your photo was removed.", Severity.Success);
     }
 }

@@ -1,0 +1,218 @@
+@using System.Security.Claims
+@using Ship.Portal.Profile
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject AntiforgeryStateProvider Antiforgery
+@inject ProfileEditingClient Profiles
+@inject SessionActivity Activity
+@inject NavigationManager Navigation
+
+<MudDialog ActionsClass="ship-photo-actions">
+    <DialogContent>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4" ShowCloseIcon="true" CloseIconClicked="() => _error = null">@_error</MudAlert>
+        }
+
+        <label class="ship-photo-drop" @ref="_drop" hidden="@_hasImage" for="@_inputId">
+            <input id="@_inputId" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" class="ship-sr-only" @ref="_input" />
+            <MudIcon Icon="@Icons.Material.Outlined.AddAPhoto" Size="Size.Large" Color="Color.Primary" />
+            <span class="ship-photo-drop-title">Choose a photo</span>
+            <span class="ship-photo-drop-hint">or drop one here. JPEG, PNG or WebP.</span>
+        </label>
+
+        <div class="ship-photo-crop" hidden="@(!_hasImage)">
+            <canvas class="ship-photo-canvas" @ref="_canvas" tabindex="0"
+                    aria-label="Photo preview. Drag or use the arrow keys to move it; use the slider, the mouse wheel, a pinch, or plus and minus to zoom."></canvas>
+            <div class="ship-photo-zoom">
+                <MudIcon Icon="@Icons.Material.Outlined.ZoomOut" Size="Size.Small" />
+                <input type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom" @ref="_zoom" />
+                <MudIcon Icon="@Icons.Material.Outlined.ZoomIn" Size="Size.Small" />
+            </div>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">Drag to position your face inside the circle.</MudText>
+        </div>
+    </DialogContent>
+    <DialogActions>
+        @if (_hasImage)
+        {
+            <label class="ship-photo-another" for="@_inputId">Choose another</label>
+        }
+        else if (HasPhoto)
+        {
+            <MudButton Color="Color.Error" StartIcon="@Icons.Material.Outlined.Delete" Disabled="_busy" OnClick="RemoveAsync">Remove photo</MudButton>
+        }
+        <MudSpacer />
+        <MudButton OnClick="() => MudDialog.Cancel()" Disabled="_busy">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!_hasImage || _busy)" OnClick="SaveAsync">
+            @if (_busy)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                <span>Saving…</span>
+            }
+            else
+            {
+                <span>Save photo</span>
+            }
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    public enum Outcome
+    {
+        Saved,
+        Removed,
+    }
+
+    private readonly string _inputId = $"ship-photo-{Guid.NewGuid():N}";
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    [Parameter]
+    public bool HasPhoto { get; set; }
+
+    private ElementReference _input;
+    private ElementReference _drop;
+    private ElementReference _canvas;
+    private ElementReference _zoom;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _editor;
+    private DotNetObjectReference<ProfilePhotoDialog>? _self;
+    private bool _hasImage;
+    private bool _busy;
+    private string? _error;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        _self = DotNetObjectReference.Create(this);
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/profile-photo.js");
+            _editor = await _module.InvokeAsync<IJSObjectReference>("create", new { input = _input, drop = _drop, canvas = _canvas, zoom = _zoom }, _self);
+        }
+        catch (JSException)
+        {
+            _error = "The photo editor couldn't start in this browser. Try reloading the page.";
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page was closed while the dialog opened.
+        }
+    }
+
+    [JSInvokable]
+    public Task OnImageLoaded()
+    {
+        _hasImage = true;
+        _error = null;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnImageError(string message)
+    {
+        _error = message;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editor is null || Antiforgery.GetAntiforgeryToken() is not { } token)
+        {
+            _error = "This page has expired. Reload it and try again.";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await _editor.InvokeAsync<UploadResult>("upload", ProfileEditingEndpoints.PhotoPath, token.FormFieldName, token.Value);
+            if (result.Ok)
+            {
+                MudDialog.Close(DialogResult.Ok(Outcome.Saved));
+            }
+            else if (result.Status == StatusCodes.Status401Unauthorized)
+            {
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+            }
+            else
+            {
+                _error = result.Message ?? "Your photo couldn't be saved. Try again in a moment.";
+            }
+        }
+        catch (JSException)
+        {
+            _error = "This browser couldn't prepare the photo. Try another browser or picture.";
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page was closed; nothing left to update.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemoveAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Profiles.RemovePhotoAsync(User, CancellationToken.None);
+            if (result.Value is not null)
+            {
+                MudDialog.Close(DialogResult.Ok(Outcome.Removed));
+            }
+            else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+            {
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+            }
+            else
+            {
+                _error = ProfileEditingClient.Explain(result);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_editor is not null)
+            {
+                await _editor.InvokeVoidAsync("dispose");
+                await _editor.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser is gone; nothing to clean up there.
+        }
+
+        _self?.Dispose();
+    }
+
+    private sealed record UploadResult(bool Ok, int Status, string? Message);
+}

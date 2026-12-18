@@ -93,8 +93,8 @@ internal sealed partial class FakeDirectory : IAccountDirectory
             "Lovelace",
             "M",
             account.UserPrincipalName,
-            "josh@personal.example",
-            "+1 555 0100",
+            TextOf(account, ProfileAttributes.RecoveryEmail, "josh@personal.example"),
+            TextOf(account, ProfileAttributes.Mobile, "+1 555 0100"),
             "Owner",
             "IT",
             null,
@@ -103,5 +103,5 @@ internal sealed partial class FakeDirectory : IAccountDirectory
             ProfileMustChange ? null : DateTimeOffset.UtcNow.AddDays(80),
             false,
             ProfileMustChange,
-            PhotoDataUrl));
+            PhotoOf(account)));
 }

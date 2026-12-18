@@ -411,6 +411,162 @@ h1:focus {
   }
 }
 
+/* Profile editing */
+.ship-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  min-height: 36px;
+  margin-bottom: .75rem;
+}
+
+.ship-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.ship-avatar-button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+img.ship-avatar {
+  display: block;
+}
+
+.ship-avatar-button .ship-avatar {
+  transition: filter .15s ease;
+}
+
+.ship-avatar-button:hover .ship-avatar {
+  filter: brightness(.88);
+}
+
+.ship-avatar-button:focus-visible {
+  outline: 3px solid var(--mud-palette-primary);
+  outline-offset: 4px;
+}
+
+.ship-avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--mud-palette-primary-text);
+  background: var(--mud-palette-primary);
+  box-shadow: 0 0 0 3px var(--mud-palette-surface);
+}
+
+.ship-photo-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 240px;
+  padding: 2rem 1rem;
+  border: 2px dashed var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+.ship-photo-drop:hover,
+.ship-photo-drop:focus-within,
+.ship-photo-drop.dragging {
+  border-color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+}
+
+.ship-photo-drop-title {
+  font-weight: 600;
+}
+
+.ship-photo-drop-hint {
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-photo-crop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .75rem;
+}
+
+.ship-photo-drop[hidden],
+.ship-photo-crop[hidden] {
+  display: none !important;
+}
+
+.ship-photo-canvas {
+  width: min(320px, 100%);
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: var(--mud-palette-background-gray);
+  touch-action: none;
+  cursor: grab;
+}
+
+.ship-photo-canvas:active {
+  cursor: grabbing;
+}
+
+.ship-photo-canvas:focus-visible {
+  outline: 3px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.ship-photo-zoom {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: min(320px, 100%);
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-photo-zoom input {
+  flex: 1;
+  accent-color: var(--mud-palette-primary);
+}
+
+.ship-photo-another {
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--mud-palette-primary);
+  cursor: pointer;
+}
+
+.ship-photo-another:hover {
+  background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+}
+
+.ship-photo-actions {
+  flex-wrap: wrap;
+  row-gap: .25rem;
+}
+
+.ship-photo-actions .mud-button-root,
+.ship-photo-another {
+  white-space: nowrap;
+}
+
 .ship-sr-only {
   position: absolute;
   width: 1px;
