@@ -115,6 +115,14 @@ Non-blockers under the beta triage rule, logged rather than fixed now:
 - Writes waiting for the lock each hold one of the broker channel's 16 request slots, which sign-in and recovery share
   (needs about 16 queued writes within 30 s to matter).
 - Registration's password checks (including the breached-password lookup, up to 5 s) now run under the lock.
+- The router's lock wait is half the request's original lifetime, not what's left of it, so a queued write can still
+  start after the portal timed out. Bound it by the remaining time plus clock skew and check again after acquiring.
+- With the admin's own objectSid unreadable, the portal can't open their user page (ActiveDirectory.cs ToAccount
+  throws). Use the SID already resolved for the session when the objectGUID matches.
+- Account tab: a permission write that succeeds but can't be verified on read-back (DaclWrite.Apply) is reported as a
+  failure; it should be SavedButUnreadable.
+- Organization tab: a save that succeeds but fails on reload returns NotFound or an error; give it the same
+  SavedButUnreadable handling as the Account and All attributes tabs.
 - Reconfiguring direct LDAP disposes the old provider, lock included, while a write may still hold it; that write then
   reports a failure although its change was made (registration's own lock had the same issue).
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is

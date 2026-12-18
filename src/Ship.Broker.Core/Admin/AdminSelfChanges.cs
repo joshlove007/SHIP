@@ -98,11 +98,11 @@ public sealed partial class AdminSelfChanges(
             return (NeverExpiresRefusal, []);
         }
 
-        if (plan.CannotChangePassword == true && !await StaysUnexpiredAsync(admin, read.Source.Summary.Id, plan.Modifications, pwdLastSet, flags, cancellationToken))
+        if (plan.CannotChangePassword == true && !await NeverExpiresAsync(admin, read.Source.Summary.Id, plan.Modifications, pwdLastSet, flags, cancellationToken))
         {
             return (new Refusal(AdminErrorCodes.SelfAction,
-                "SHIP can't tell that your password won't have to be changed soon (or it already has to be), and with \"User cannot change password\" on you couldn't change it, so you couldn't sign in. Change your password first, or leave this off.",
-                "admin tried to deny themselves changing their password without knowing their password won't expire"), []);
+                "With \"User cannot change password\" on, you couldn't change your password when it expires, so you couldn't sign in. Turn on \"Password never expires\" in the same change (or set a password policy that never expires), or leave this off.",
+                "admin tried to deny themselves changing their password without proof their password never expires"), []);
         }
 
         return Guard(plan.Modifications, confirmed);
@@ -126,10 +126,12 @@ public sealed partial class AdminSelfChanges(
     }
 
     /// <summary>
-    /// Affirmative evidence the password won't have to be changed: "Password never expires" ends up on, or pwdLastSet is set
-    /// (not 0) and msDS-UserPasswordExpiryTimeComputed says it expires later than now. Anything unreadable is no evidence.
+    /// Proof the password will never have to be changed: "Password never expires" ends up on, or pwdLastSet is set (not 0)
+    /// and msDS-UserPasswordExpiryTimeComputed says never (the effective maximum password age, PSO included, is unlimited).
+    /// An expiry date, however far off, isn't proof: once it passes the admin couldn't change the password. Anything
+    /// unreadable is no proof.
     /// </summary>
-    private async Task<bool> StaysUnexpiredAsync(
+    private async Task<bool> NeverExpiresAsync(
         AdminSession admin, Guid account, IReadOnlyList<AdminModification> modifications, string? pwdLastSet, long? flags, CancellationToken cancellationToken)
     {
         var finalFlags = modifications.FirstOrDefault(modification => Is(modification, "userAccountControl")) is { } options ? Number(Final(options)) : flags;
@@ -144,8 +146,7 @@ public sealed partial class AdminSelfChanges(
         }
 
         var entry = await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(account), [ExpiryAttribute], 1, cancellationToken);
-        return entry?.Number(ExpiryAttribute) is { } expires &&
-               (expires >= MaxFileTime || (expires > 0 && DateTimeOffset.FromFileTime(expires) > timeProvider.GetUtcNow()));
+        return entry?.Number(ExpiryAttribute) is { } expires && expires >= MaxFileTime;
     }
 
     private const string ExpiryAttribute = "msDS-UserPasswordExpiryTimeComputed";

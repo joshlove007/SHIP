@@ -1030,7 +1030,8 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   pwdLastSet. Two saves (the Account tab, All attributes and resets) can't combine into a lockout: changes are made one
   at a time, each reading and checking the account again first.
 - turn on "User cannot change password" for themselves without proof their password won't have to be changed ("Password
-  never expires" on, or pwdLastSet set and `msDS-UserPasswordExpiryTimeComputed` later than now), or turn off "Password
+  never expires" on or turned on in the same change, or pwdLastSet set and `msDS-UserPasswordExpiryTimeComputed` saying
+  never, because the password policy has no maximum age; an expiry date, however far off, isn't enough), or turn off "Password
   never expires" while "cannot change password" is on or can't be read (the password could expire at once).
 
 And it asks them to confirm, with the reason, before saving a change to their own account that could lock them out:

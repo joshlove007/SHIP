@@ -515,7 +515,7 @@ public class AdminAccountTests
     public async Task A_change_to_your_own_account_that_only_partly_applies_is_still_recorded_with_what_you_confirmed()
     {
         _policy["Admin:AllowSelfChanges"] = "true";
-        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(30));
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", long.MaxValue.ToString(CultureInfo.InvariantCulture));
         var session = await SignInAsync();
         var seen = (await TabAsync(session, Self)).State;
         _directory.NextPermissionsOutcome = AdminChangeOutcome.AccessDenied;
@@ -562,13 +562,33 @@ public class AdminAccountTests
         var unknown = await ChangeAsync(session, Self, seen, cannot);
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(-1));
         var expired = await ChangeAsync(session, Self, seen, cannot);
+        // Expiring tomorrow isn't proof: once it does, Josh couldn't change it.
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(1));
+        var tomorrow = await ChangeAsync(session, Self, seen, cannot);
         // Later than a date can hold (a maximum password age of thousands of years) counts as never.
         Set(Self, "msDS-UserPasswordExpiryTimeComputed", "2650467744000000001");
         var later = await ChangeAsync(session, Self, seen, cannot);
 
         Assert.Equal(AdminErrorCodes.SelfAction, unknown.ErrorCode);
         Assert.Equal(AdminErrorCodes.SelfAction, expired.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, tomorrow.ErrorCode);
+        Assert.Contains("Password never expires", tomorrow.ErrorMessage, StringComparison.Ordinal);
         Assert.True(later.Success, later.ErrorMessage);
+        Assert.Contains(Self, _directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task Turning_on_cannot_change_password_for_yourself_with_password_never_expires_in_the_same_change_is_allowed()
+    {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        Set(Self, "msDS-UserPasswordExpiryTimeComputed", InDays(30));
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Self)).State;
+
+        var response = await ChangeAsync(session, Self, seen,
+            seen with { CannotChangePassword = true, Options = seen.Options with { PasswordNeverExpires = true } });
+
+        Assert.True(response.Success, response.ErrorMessage);
         Assert.Contains(Self, _directory.CannotChangePassword);
     }
 
