@@ -6,6 +6,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -45,6 +46,7 @@ public partial class HelpdeskTests
     private readonly DirectoryAccount _lee;
     private TimeSpan _floor = TimeSpan.Zero;
     private IBrokerRequestHandler? _broker;
+    private IServiceProvider? _services;
 
     public HelpdeskTests()
     {
@@ -62,7 +64,20 @@ public partial class HelpdeskTests
         services.AddSingleton<IAnswerPepper>(_pepper);
         services.AddSingleton<IAuthenticatorStore>(_authenticators);
         services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
-    });
+    }, built: provider => _services = provider);
+
+    /// <summary>The security notices waiting to be sent, taken off the queue.</summary>
+    private List<SecurityNotice> QueuedNotices()
+    {
+        var queue = _services!.GetRequiredService<NotificationOutbox>();
+        var notices = new List<SecurityNotice>();
+        while (queue.Reader.TryRead(out var notice))
+        {
+            notices.Add(notice);
+        }
+
+        return notices;
+    }
 
     private static string Id(AdminUserDetails user) => user.Summary.Id.ToString("D");
 
@@ -348,6 +363,52 @@ public partial class HelpdeskTests
         Assert.False(reset.User.Summary.LockedOut);
         Assert.DoesNotContain(reset.Password, reset.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(reset.Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Resets_unlocks_and_links_tell_the_user_naming_the_helpdesk_user_and_nothing_secret()
+    {
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
+
+        var reset = (await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).PayloadAs<HelpdeskResetResult>()!;
+        Assert.True((await UnlockAsync(kim, FakeDirectory.LockedBob)).Success);
+
+        var notices = QueuedNotices();
+        Assert.Equal([SecurityEvent.PasswordReset, SecurityEvent.AccountUnlocked], notices.Select(notice => notice.Kind));
+        Assert.All(notices, notice =>
+        {
+            Assert.Equal(FakeDirectory.LockedBob.Summary.Sid, notice.Sid);
+            Assert.True(notice.ByHelpdesk);
+            Assert.Equal(_kim.DisplayName, notice.Admin);
+            Assert.Null(notice.ClientAddress);
+            Assert.DoesNotContain(reset.Password!, notice.ToString(), StringComparison.Ordinal);
+        });
+
+        // A link tells the user once they use it (from their own browser's address), not when it's sent.
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        Assert.Empty(QueuedNotices());
+        var now = _time.GetUtcNow();
+        var used = await Broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), HelpdeskOperations.LinkReset, now, now.AddSeconds(30),
+            System.Text.Json.JsonSerializer.SerializeToElement(new HelpdeskLinkResetRequest(token, GoodPassword), ChannelProtocol.JsonOptions), "203.0.113.9"),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(used.Success, used.ErrorMessage);
+        var linked = Assert.Single(QueuedNotices());
+        Assert.Equal((SecurityEvent.PasswordSetWithLink, FakeDirectory.Ann.Summary.Sid, _kim.DisplayName, "203.0.113.9", true),
+            (linked.Kind, linked.Sid, linked.Admin, linked.ClientAddress, linked.ByHelpdesk));
+
+        // Each kind follows its own setting.
+        _policy["Notifications:PasswordReset"] = "false";
+        _policy["Notifications:AccountUnlocked"] = "false";
+        _broker = null;
+        var again = await SignInAsync();
+        await VerifyByCodeAsync(again, FakeDirectory.LockedBob);
+        Assert.True((await ResetAsync(again, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).Success);
+        Assert.True((await UnlockAsync(again, FakeDirectory.LockedBob)).Success);
+        Assert.Empty(QueuedNotices());
     }
 
     [Fact]

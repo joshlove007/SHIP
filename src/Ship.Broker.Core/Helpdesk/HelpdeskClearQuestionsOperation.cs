@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -8,10 +9,10 @@ namespace Ship.Broker.Core.Helpdesk;
 
 /// <summary>
 /// <see cref="HelpdeskOperations.ClearQuestions"/>: removes a user's security answers so they can set new ones. In the
-/// directory it runs with the helpdesk user's own rights.
+/// directory it runs with the helpdesk user's own rights. The user is told when <see cref="NotificationsPolicy.SecurityQuestionsChanged"/> is on.
 /// </summary>
 public sealed partial class HelpdeskClearQuestionsOperation(
-    HelpdeskActions actions, SecurityQuestions questions, QuestionsThrottle throttle, ILogger<HelpdeskClearQuestionsOperation> logger) : IBrokerOperation
+    HelpdeskActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<HelpdeskClearQuestionsOperation> logger) : IBrokerOperation
 {
     public string Name => HelpdeskOperations.ClearQuestions;
 
@@ -31,6 +32,7 @@ public sealed partial class HelpdeskClearQuestionsOperation(
         if (outcome == ResponseWriteOutcome.Written)
         {
             throttle.Reset(target.Sid);
+            notices.ByHelpdesk(SecurityEvent.SecurityQuestionsCleared, target.Sid, target.User.Summary.SamAccountName, helpdesk.Account);
             return AdminChangeOutcome.Done;
         }
 

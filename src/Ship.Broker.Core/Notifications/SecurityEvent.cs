@@ -18,7 +18,7 @@ public enum SecurityEvent
     /// <summary>The owner removed their authenticator app.</summary>
     AuthenticatorRemoved,
 
-    /// <summary>An admin reset the authenticator app.</summary>
+    /// <summary>An admin or the helpdesk reset the authenticator app.</summary>
     AuthenticatorReset,
 
     /// <summary>New recovery codes replaced the old ones.</summary>
@@ -27,12 +27,18 @@ public enum SecurityEvent
     /// <summary>The owner saved security questions.</summary>
     SecurityQuestionsSaved,
 
-    /// <summary>An admin cleared the security questions.</summary>
+    /// <summary>An admin or the helpdesk cleared the security questions.</summary>
     SecurityQuestionsCleared,
 
-    /// <summary>An admin unlocked the account.</summary>
+    /// <summary>An admin or the helpdesk unlocked the account.</summary>
     AccountUnlocked,
 
     /// <summary>A sign-in from a browser the portal hasn't seen this account in.</summary>
     NewSignIn,
+
+    /// <summary>The helpdesk reset the password (generated or typed).</summary>
+    PasswordReset,
+
+    /// <summary>The owner set a password with a set-password link the helpdesk sent.</summary>
+    PasswordSetWithLink,
 }

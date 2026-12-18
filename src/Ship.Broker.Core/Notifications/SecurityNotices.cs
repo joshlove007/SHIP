@@ -27,6 +27,16 @@ public sealed partial class SecurityNotices(
         Queue(kind, sid, samAccountName, clientAddress: null, admin.DisplayName, browser: null);
     }
 
+    /// <summary>
+    /// Tells the owner of an account the helpdesk changed, naming the helpdesk user. For a password the owner set with a
+    /// helpdesk link, <paramref name="request"/> is the owner's own and its address is passed on; otherwise it isn't.
+    /// </summary>
+    public void ByHelpdesk(SecurityEvent kind, string sid, string samAccountName, DirectoryAccount helpdesk, BrokerRequest? request = null)
+    {
+        ArgumentNullException.ThrowIfNull(helpdesk);
+        Queue(kind, sid, samAccountName, request?.ClientAddress, helpdesk.DisplayName, browser: null, byHelpdesk: true);
+    }
+
     /// <summary>After the owner changed their own details in My profile: a notice for a changed recovery email or mobile phone.</summary>
     public void ContactChanged(DirectoryAccount account, BrokerRequest request, IEnumerable<string> attributes)
     {
@@ -44,7 +54,7 @@ public sealed partial class SecurityNotices(
         }
     }
 
-    private void Queue(SecurityEvent kind, string sid, string samAccountName, string? clientAddress, string? admin, string? browser)
+    private void Queue(SecurityEvent kind, string sid, string samAccountName, string? clientAddress, string? admin, string? browser, bool byHelpdesk = false)
     {
         if (policy.CurrentOrNull() is not { } current)
         {
@@ -54,7 +64,7 @@ public sealed partial class SecurityNotices(
 
         if (current.IsOn(kind) && BrokerRequestsAddress(clientAddress) is var address)
         {
-            queue.TryEnqueue(new SecurityNotice(kind, sid, samAccountName, timeProvider.GetUtcNow(), address, admin, browser));
+            queue.TryEnqueue(new SecurityNotice(kind, sid, samAccountName, timeProvider.GetUtcNow(), address, admin, browser, byHelpdesk));
         }
     }
 

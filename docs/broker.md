@@ -906,9 +906,10 @@ administrator, plus `ContactText`).
 | `ContactText` | none | One line added to every security notice, for example "Call the help desk on 555-0100." |
 | `PasswordChanged` | `true` | The owner changed the password with the current one (Change password, also when it had expired) |
 | `ContactChanged` | `true` | The recovery email or mobile phone was changed or removed in My profile. Not sent to a recovery email that was just set; the old one is told by `Profile:NotifyPreviousRecoveryEmail` |
-| `AuthenticatorChanged` | `true` | An authenticator app was set up (in My profile or while signing in) or removed, an admin reset it, or new recovery codes were made |
-| `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin cleared them |
-| `AccountUnlocked` | `true` | An admin unlocked the account (in the console, or with a bulk action) |
+| `AuthenticatorChanged` | `true` | An authenticator app was set up (in My profile or while signing in) or removed, an admin or the helpdesk reset it, or new recovery codes were made |
+| `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin or the helpdesk cleared them |
+| `AccountUnlocked` | `true` | An admin (in the console, or with a bulk action) or the helpdesk unlocked the account |
+| `PasswordReset` | `true` | The helpdesk reset the password (generated or typed), or the owner set one with a set-password link the helpdesk sent; the notice names the helpdesk user |
 | `NewSignIn` | `false` | Someone signed in with a browser the portal hasn't seen the account in before. The portal remembers, in an encrypted cookie that lasts 400 days, hashes of the accounts that signed in with each browser (up to 20); clearing cookies makes a browser new again |
 | `RemindersEnabled` | `false` | Sends password expiry reminders once a day. Needs `PortalAddress` and `ReminderOus` |
 | `ReminderDays` | `[ "14", "7", "3", "1" ]` | How many days before expiry reminders go out (1 to 90, up to 10 of them). Each person gets each one at most once per password |
@@ -927,7 +928,9 @@ rights by the account's SID. Each account and each address gets at most 10 secur
 can't flood a mailbox. A notice the mail server refuses is tried again after 1 and 5 minutes, then dropped (event 6202).
 Anonymous flows tell nothing to whoever asked: the only notice they lead to is the one after a password reset through
 recovery (`Recovery:NotifyOnReset`), which goes to the account's own recovery email and now also says which IP address the
-reset came from. A reset by an admin is announced when the admin ticks "Notify the user" in the reset dialog. While the
+reset came from. A reset by an admin is announced when the admin ticks "Notify the user" in the reset dialog; a reset by
+the helpdesk follows `PasswordReset`, and a set-password link from the helpdesk tells the account's owner once it was
+used, never whoever used it. While the
 `Notifications` section can't be used, no security notices go out (event 6204); the changes themselves still work.
 
 **Reminders** run once a day after `ReminderTime`, or when an admin chooses **Send reminders now** in Settings; **Preview
@@ -1593,6 +1596,12 @@ How it works:
   helpdesk user who sent it, so Active Directory's delegation still decides. Any link that doesn't work gets the same
   answer. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
   must be changed at the next sign-in unless `RequireMustChange` is off.
+- **Telling the user.** A reset, an unlock, cleared security questions and a reset authenticator app send the user the
+  matching [security notice](#notifications-security-notices-and-password-expiry-reminders), naming the helpdesk user
+  (never the password): `Notifications:PasswordReset`, `AccountUnlocked`, `SecurityQuestionsChanged` and
+  `AuthenticatorChanged` turn them off. A link sends nothing extra when it goes out (the link itself is the email); once
+  the user sets a password with it, they get a notice saying so, from which address, and which helpdesk user sent the
+  link.
 - **Limits.** Each helpdesk user has hourly limits for actions and for caller checks; an account gets at most five codes
   or links per hour from the helpdesk, and a code can be sent again after a minute.
 - If this section can't be used (it breaks its rules), every helpdesk request is refused (event 2006), and links stop

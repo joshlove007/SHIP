@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
@@ -13,7 +14,8 @@ namespace Ship.Broker.Core.Helpdesk;
 /// enabled and on the helpdesk, and the account is still the same one, in scope and not protected. The password is then set
 /// as that helpdesk user (S4U), so Active Directory's delegation decides, exactly as if they had set it themselves. A link
 /// that can't be used gets the same answer whatever the reason, no sooner than the failure floor; a few links are worked on at
-/// once at most.
+/// once at most. Once the password is set, the account's owner gets a notice (<see cref="NotificationsPolicy.PasswordReset"/>)
+/// naming the helpdesk user who sent the link; nothing about it reaches whoever used the link.
 /// </summary>
 public sealed partial class HelpdeskLinkResetOperation(
     HelpdeskLinks links,
@@ -22,6 +24,7 @@ public sealed partial class HelpdeskLinkResetOperation(
     IAccountDirectory accounts,
     IAdminDirectory directory,
     PasswordQualityChecker quality,
+    SecurityNotices notices,
     IOptionsMonitor<HelpdeskPolicy> policy,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
@@ -119,6 +122,7 @@ public sealed partial class HelpdeskLinkResetOperation(
                     links.Spend(link);
                     spent = true;
                     LogReset(logger, target.Label, helpdesk.SamAccountName, outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.");
+                    notices.ByHelpdesk(SecurityEvent.PasswordSetWithLink, target.Sid, user.Summary.SamAccountName, helpdesk, request);
                     return (BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName)), false);
                 case AdminChangeOutcome.PasswordRejected:
                     usedATry = true;

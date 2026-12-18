@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -8,10 +9,11 @@ namespace Ship.Broker.Core.Helpdesk;
 
 /// <summary>
 /// <see cref="HelpdeskOperations.ResetAuthenticator"/>: removes a user's authenticator app and recovery codes, for example
-/// after a lost phone. In the directory it runs with the helpdesk user's own rights.
+/// after a lost phone. In the directory it runs with the helpdesk user's own rights. The user is told when
+/// <see cref="NotificationsPolicy.AuthenticatorChanged"/> is on.
 /// </summary>
 public sealed partial class HelpdeskResetAuthenticatorOperation(
-    HelpdeskActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, ILogger<HelpdeskResetAuthenticatorOperation> logger) : IBrokerOperation
+    HelpdeskActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, SecurityNotices notices, ILogger<HelpdeskResetAuthenticatorOperation> logger) : IBrokerOperation
 {
     public string Name => HelpdeskOperations.ResetAuthenticator;
 
@@ -32,6 +34,7 @@ public sealed partial class HelpdeskResetAuthenticatorOperation(
         {
             throttle.Reset(AuthenticatorUse.SignIn, target.Sid);
             throttle.Reset(AuthenticatorUse.Recovery, target.Sid);
+            notices.ByHelpdesk(SecurityEvent.AuthenticatorReset, target.Sid, target.User.Summary.SamAccountName, helpdesk.Account);
             return AdminChangeOutcome.Done;
         }
 

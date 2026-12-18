@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
@@ -17,7 +18,8 @@ namespace Ship.Broker.Core.Helpdesk;
 /// <item>a password the helpdesk types.</item>
 /// </list>
 /// SHIP's password rules always apply to generated and typed passwords (the helpdesk can't accept a warning), and by default
-/// they have to be changed at the next sign-in.
+/// they have to be changed at the next sign-in. A reset tells the user when <see cref="NotificationsPolicy.PasswordReset"/> is
+/// on; a link tells them when they use it (<see cref="HelpdeskLinkResetOperation"/>).
 /// </summary>
 public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskActions actions,
@@ -27,6 +29,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskLinks links,
     HelpdeskThrottle throttle,
     IBrokerMailer mailer,
+    SecurityNotices notices,
     ILogger<HelpdeskResetPasswordOperation> logger) : IBrokerOperation
 {
     /// <summary>The page of the portal a link opens; the token follows after #, so it never reaches a server log.</summary>
@@ -118,10 +121,21 @@ public sealed partial class HelpdeskResetPasswordOperation(
             return new HelpdeskActions.Refusal(r => refused.ToResponse(r), "no generated password met the password rules: " + refused.Codes);
         }
 
-        Task<AdminChangeOutcome> ChangeAsync(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, CancellationToken ct) =>
-            mode == HelpdeskResetMode.Link
-                ? Task.FromResult(SendLink(helpdesk, policy, target, out issued))
-                : directory.ResetPasswordAsync(helpdesk.Account, target.User.Summary.Id, password!, mustChange, unlock, ct);
+        async Task<AdminChangeOutcome> ChangeAsync(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, CancellationToken ct)
+        {
+            if (mode == HelpdeskResetMode.Link)
+            {
+                return SendLink(helpdesk, policy, target, out issued);
+            }
+
+            var outcome = await directory.ResetPasswordAsync(helpdesk.Account, target.User.Summary.Id, password!, mustChange, unlock, ct);
+            if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
+            {
+                notices.ByHelpdesk(SecurityEvent.PasswordReset, target.Sid, target.User.Summary.SamAccountName, helpdesk.Account);
+            }
+
+            return outcome;
+        }
 
         async Task<BrokerResponse> RespondAsync(
             BrokerRequest r, HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, AdminChangeOutcome outcome, CancellationToken ct) =>
