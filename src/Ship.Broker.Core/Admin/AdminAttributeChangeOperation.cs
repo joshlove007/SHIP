@@ -47,12 +47,12 @@ public sealed partial class AdminAttributeChangeOperation(
         }
 
         // A group's name and type decide the admin's route into the admin group: Admin:Group finds it by sAMAccountName, and
-        // only security groups go in a token. Checked (and written) under the admin's routes lock, taken before the account's.
+        // only security groups go in a token. Checked (and written) under the admin-group and routes locks, before the account's.
         var isGroup = state.Details.Summary.Kind == AdminObjectKind.Group;
         var changesType = isGroup && input.Changes.Any(change => string.Equals(change.Name, "groupType", StringComparison.OrdinalIgnoreCase));
-        // A name change waits too, so it's checked against the admin group Settings has published, not one being replaced.
+        // A name change waits too, so it's checked against the admin group Settings has published, whoever is changing it.
         using var routesHeld = isGroup && input.Changes.Any(change => AdminGroupAttributes.Contains(change.Name))
-            ? await locks.EnterRoutesAsync(admin!, cancellationToken)
+            ? await locks.EnterAdminGroupAsync(admin!, cancellationToken)
             : null;
         if (isGroup && IsAdminGroup(state) && input.Changes.FirstOrDefault(change => AdminGroupAttributes.Contains(change.Name)) is { } named)
         {

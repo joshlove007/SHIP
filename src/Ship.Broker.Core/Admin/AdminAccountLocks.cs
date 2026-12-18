@@ -6,6 +6,12 @@ namespace Ship.Broker.Core.Admin;
 /// while they read, check and write, so two saves that are fine alone (one sets "must change", the other "cannot change")
 /// can't both pass checks made on the old state. Changes made outside SHIP at the same moment aren't covered.
 /// </summary>
+/// <remarks>
+/// Three kinds of lock, always taken in this order (and the Settings service's own after them all), so two requests never
+/// wait on each other: the one admin-group lock (<see cref="EnterAdminGroupAsync"/>, for anything that could change which
+/// group <c>Admin:Group</c> names or whether it still finds it, whoever does it), then an admin's routes lock, then an
+/// account's lock.
+/// </remarks>
 public sealed class AdminAccountLocks
 {
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
@@ -21,6 +27,35 @@ public sealed class AdminAccountLocks
     {
         ArgumentNullException.ThrowIfNull(admin);
         return EnterAsync("routes:" + admin.Account.Sid, cancellationToken);
+    }
+
+    /// <summary>
+    /// Waits for the one admin-group lock, then <paramref name="admin"/>'s routes lock: for saving the Admin section of
+    /// Settings and for renaming, moving or deleting groups and OUs, or changing a group's sAMAccountName or groupType, so
+    /// that no admin's change can leave <c>Admin:Group</c> naming a group another admin just renamed, moved or deleted.
+    /// </summary>
+    public async Task<IDisposable> EnterAdminGroupAsync(AdminSession admin, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        var group = await EnterAsync("admin-group", cancellationToken);
+        try
+        {
+            return new Both(group, await EnterRoutesAsync(admin, cancellationToken));
+        }
+        catch
+        {
+            group.Dispose();
+            throw;
+        }
+    }
+
+    private sealed class Both(IDisposable outer, IDisposable inner) : IDisposable
+    {
+        public void Dispose()
+        {
+            inner.Dispose();
+            outer.Dispose();
+        }
     }
 
     private async Task<IDisposable> EnterAsync(string key, CancellationToken cancellationToken)

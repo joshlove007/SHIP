@@ -490,6 +490,38 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task Another_admins_rename_racing_a_new_admin_group_is_judged_against_the_new_group()
+    {
+        // Another admin makes Staff the admin group while Josh renames Staff.
+        var second = new DirectoryAccount("S-1-5-21-100-200-300-1201", "second.admin", "second.admin@example.test", "Second Admin",
+            "CN=Second Admin,CN=Users,DC=example,DC=test", true);
+        _directory.Replace(second);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(second.Sid);
+        _directory.GroupMembers["Staff"] = [second.Sid];
+        var josh = await Broker.SignInAsync(_time);
+        var other = await Broker.SignInAsync(_time, "second.admin");
+        Task<BrokerResponse>? rename = null;
+        var checks = 0;
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            // The second admin's save reads the section, checks they're an admin, then that they're in Staff: then Josh renames.
+            if (Interlocked.Increment(ref checks) == 3)
+            {
+                rename = SendAsync(AdminObjectOperations.ChangeAttributes, new AdminAttributeChangeRequest(josh, FakeDirectory.StaffGroupId.ToString("D"),
+                    [new AdminAttributeEdit("sAMAccountName", ["Staff"], ["Former Staff"])]));
+                await Task.Delay(100);
+            }
+        };
+
+        var saved = await SaveAsync(other, "Admin", new Dictionary<string, object?> { ["Group"] = "Staff" });
+        var renamed = await rename!;
+
+        Assert.Empty(saved.Errors);
+        Assert.Equal(AdminErrorCodes.SelfAction, renamed.ErrorCode);
+        Assert.Equal("Staff", _directory.Object(FakeDirectory.StaffGroupId).Text("sAMAccountName"));
+    }
+
+    [Fact]
     public async Task A_removal_racing_a_new_admin_group_is_judged_against_the_new_group()
     {
         // Josh is in Staff directly, and is about to make Staff the admin group.

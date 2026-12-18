@@ -1021,10 +1021,11 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   admin group's own `sAMAccountName` or `groupType`, and bulk actions never set either attribute.
   SHIP follows the admin's memberOf and primary group, then each security group's memberOf (distribution groups are never
   in a token, so they never count), as the admin, reading at most 500 objects; a deleted group, or anything inside a deleted
-  OU, is named by objectGUID, and moving groups or OUs, and saving the Admin section in Settings (a new `Group` is checked and
-  published under it), wait for the same per-admin lock; when it
-  can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or no route visible at all) it refuses
-  too. These are checked and made one at a time per admin;
+  OU, is named by objectGUID; when it can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or
+  no route visible at all) it refuses too. Removals are checked and made one at a time per admin. Anything that could
+  change which group `Admin:Group` finds (saving or resetting the Admin section in Settings, renaming, moving or deleting a
+  group or an OU, or changing a group's `sAMAccountName` or `groupType`) waits for one lock shared by all admins, so one
+  admin's change can't leave `Admin:Group` naming a group another admin just renamed, moved or deleted;
 - make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or
   resetting their own password with "must change") while "cannot change password" is on, or while SHIP can't read it or
   pwdLastSet. Changes to an account's password state (the Account tab, All attributes and resets) are made one at a time

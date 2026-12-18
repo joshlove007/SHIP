@@ -37,9 +37,10 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
             return missing!;
         }
 
-        // Deleting a group (or what holds one) is checked and done under the admin's routes lock, like removing a membership.
+        // Deleting a group (or what holds one) is checked and done under the admin-group lock and the admin's routes lock
+        // (AdminAccountLocks.EnterAdminGroupAsync), like removing a membership, and never while another admin changes Admin:Group.
         using var held = state.Details.Summary.Kind == AdminObjectKind.Group || AdminObjectText.IsContainer(state.Details.Summary.Kind)
-            ? await locks.EnterRoutesAsync(admin, cancellationToken)
+            ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
             : null;
         var (preview, blocker) = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
         if (blocker is { } blocked)

@@ -31,10 +31,10 @@ public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService sett
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        // A new admin group is checked and published under the admin's routes lock, so a removal of theirs running meanwhile
-        // is judged against the group that's configured when it runs, not the one being replaced.
+        // A new admin group is checked and published under the admin-group lock and the admin's routes lock, so a removal,
+        // rename, move or delete running meanwhile (by any admin) is judged against the group configured when it runs.
         using var held = string.Equals(input.Section.Trim(), AdminPolicy.SectionName, StringComparison.OrdinalIgnoreCase)
-            ? await locks.EnterRoutesAsync(admin, cancellationToken)
+            ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
             : null;
         return await settings.UpdateAsync(request, admin, input, cancellationToken);
     }

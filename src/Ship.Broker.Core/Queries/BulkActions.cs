@@ -172,7 +172,9 @@ internal sealed partial class BulkActions(
         {
             // A removal is checked and written under the admin's routes lock (see AdminGroupRoutes), so it's judged on what
             // the earlier ones, and the admin's other requests, already removed; moves take it too, as single moves do.
-            using var held = target.Request.Action is AdminBulkAction.RemoveFromGroup or AdminBulkAction.Move ? await locks.EnterRoutesAsync(admin, cancellationToken) : null;
+            using var held = target.Request.Action == AdminBulkAction.Move ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
+                : target.Request.Action == AdminBulkAction.RemoveFromGroup ? await locks.EnterRoutesAsync(admin, cancellationToken)
+                : null;
             for (var attempt = 1; ; attempt++)
             {
                 var evaluation = await EvaluateAsync(admin, target, id, cancellationToken);

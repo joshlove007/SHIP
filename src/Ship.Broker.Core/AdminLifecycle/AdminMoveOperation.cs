@@ -91,7 +91,7 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves
         // Moving a group or an OU waits for the admin's routes lock, so a delete checked by objectGUID meanwhile (and the
         // route check that came with it) can't be overtaken by a move.
         using var held = found.Any(state => state.Details.Summary.Kind == AdminObjectKind.Group || AdminObjectText.IsContainer(state.Details.Summary.Kind))
-            ? await locks.EnterRoutesAsync(admin, cancellationToken)
+            ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
             : null;
         foreach (var state in found)
         {
