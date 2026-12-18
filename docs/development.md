@@ -87,8 +87,49 @@ Never log passwords, codes, tokens or attribute values.
 | 3000s | Service |
 | 4000s | Self-registration |
 | 5000s | Profile editing |
-| 6000s | Forgotten passwords |
+| 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
 | 7000s | Directory admin console |
+| 8000s | Settings (policy changes) |
+| 9000s | People search |
+
+Entra sign-in uses 1100 to 1199 and the broker installer 3100 to 3199.
+
+## Settings
+
+Every setting an admin can change lives in a feature's policy class, and the Settings area builds its screens from those
+classes, so a feature never builds its own settings page:
+
+- Mark the class `[SettingsSection("Forgotten passwords", Description = "...", Order = 40)]` and describe each property with
+  `[Display(Name = "...", Description = "...", GroupName = "...", Order = n)]`. Validate with DataAnnotations (`Range`,
+  `RegularExpression`, `Required`, `MaxLength`). Use `[SettingEditor(SettingEditor.Group)]` and friends (in
+  `Ship.Broker.Core.Settings`) when the type alone doesn't say how to edit it. Nested objects and lists of objects (for
+  example recovery profiles) are fine; describe their properties the same way.
+- Secrets never go in a policy class. Store them like the mail password (DPAPI file readable only by SYSTEM and
+  Administrators) and expose a write-only `[SettingEditor(SettingEditor.Secret)]` property whose value is only ever "set" or
+  "not set".
+- Read policy through `IOptionsMonitor<T>.CurrentValue` at the moment you need it (never cache it in a field or a
+  constructor), so a change saved in Settings applies right away without restarting the broker.
+- Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
+  portal's `/config` folder; everything that decides who may do what stays in broker policy.
+
+## Portal UI
+
+Pages look and read like one app. Before adding a page, look at `ChangePassword.razor`, `Forgot.razor` and `MyProfile.razor`.
+
+- **Layout:** start with `<PageHeader Icon=... Title=... Color=...>explanation</PageHeader>` using the same icon and color as
+  the feature's Home tile; put forms in `<MudPaper Class="pa-6" Outlined="true">` inside `ship-narrow` (or a wider container
+  for dashboards and tables); put secondary links in `<div class="ship-page-footer">`. Success states are an outlined
+  `MudAlert` plus one full-width filled button with an arrow.
+- **Shared pieces** (`Components/Common`): `PasswordChecklist` with a `PasswordCheck` for every new-password field;
+  `ShipText` for dates (`Date`, `DateTime`, `Relative`), initials and the standard error messages (`Describe`,
+  `Unavailable`, `TooManyAttempts`); the scoped `ClientAddress` for per-client limits (never `HttpContext` in a component).
+- **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
+  friendly, plain sentences; no em dashes.
+- **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
+  ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
+  Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
+- **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400`; add
+  your feature's policy there so it can be clicked through. Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 
@@ -105,8 +146,9 @@ feature's directory interface, and `TestBroker` serves it automatically. Pass `l
 2. **Act as the user when you can.** Reads and writes on behalf of a signed-in user run as that user (`AsUser`, S4U
    impersonation), so AD's own permissions apply. Only fall back to the broker's own rights (`AsBroker`) for things users
    can't do themselves (self-registration, forgotten password), and then restrict it with an explicit allow-list.
-3. **Never reachable from anonymous flows:** built-in accounts (`AccountPolicy`), accounts with `adminCount=1`, and anything
-   outside the OUs the admin configured.
+3. **Never reachable from anonymous flows** unless an admin explicitly allows it: built-in accounts (`AccountPolicy`) never;
+   accounts with `adminCount=1` and members of protected groups only through a recovery profile that names them and
+   requires the stronger methods it lists; and never anything outside the OUs the admin configured.
 4. **No secrets in the container,** in configuration, logs, exceptions or test data. Records carrying passwords or codes
    override `ToString()`. Log usernames and outcomes, never secret values.
 5. **Same answer, same time** for failures that would otherwise reveal whether an account exists (`CredentialGate.FailAsync`).
