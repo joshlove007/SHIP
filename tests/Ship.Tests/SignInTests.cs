@@ -41,13 +41,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         var (server, client) = WebSocketPair.Create();
         // Portal and broker share one clock, as they effectively do in real life.
         var time = portalTime ?? TimeProvider.System;
-        var handler = new BrokerOperationHandler(
-            directory,
-            new SessionTicketService(new EphemeralTicketKey(), time),
-            new SignInThrottle(time),
-            new BrokerOperationOptions { MinimumFailureDuration = TimeSpan.Zero },
-            time,
-            NullLogger<BrokerOperationHandler>.Instance);
+        var handler = TestBroker.Create(directory, time);
         var broker = new BrokerChannelClient(handler, new ReplayGuard(time), NullLogger<BrokerChannelClient>.Instance);
         var hubTask = hub.RunConnectionAsync(server, CancellationToken.None);
         var brokerTask = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, "test", "DC1", "example.test"), CancellationToken.None);
