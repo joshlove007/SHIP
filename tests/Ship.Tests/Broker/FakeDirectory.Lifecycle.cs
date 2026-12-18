@@ -126,6 +126,7 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
 
     public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken)
     {
+        ActAs(admin);
         LifecycleCalls.Add($"{(newParentDn is null ? "rename" : "move")} {target} to {newRdn}{(newParentDn is null ? null : "," + newParentDn)} by {admin.SamAccountName}");
         if (Forced() is { } forced)
         {
@@ -266,6 +267,19 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
 
         NextLifecycleOutcome = null;
         return forced;
+    }
+
+    /// <summary>
+    /// Like S4U on a DC, which signs in as sAMAccountName@domain: once the admin's own entry has another sAMAccountName,
+    /// acting as the old one fails.
+    /// </summary>
+    private void ActAs(DirectoryAccount admin)
+    {
+        if (_objects.FirstOrDefault(item => string.Equals(item.Text("objectSid"), admin.Sid, StringComparison.OrdinalIgnoreCase)) is { } entry &&
+            !string.Equals(entry.Text("sAMAccountName"), admin.SamAccountName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new System.Security.SecurityException($"No account named {admin.SamAccountName} to act as.");
+        }
     }
 
     private void Relink(string oldDn, string? newDn)

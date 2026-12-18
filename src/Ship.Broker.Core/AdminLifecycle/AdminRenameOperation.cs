@@ -119,19 +119,53 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
         }
 
         var changed = string.Join(", ", modifications.Select(modification => modification.Name));
+        var label = AdminLifecycleActions.Label(state);
+        var self = string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
         if (modifications.Count > 0)
         {
-            var outcome = await actions.Objects.Directory.ModifyAsync(admin.Account, state.Id, modifications, permissive: false, cancellationToken);
+            AdminChangeOutcome outcome;
+            try
+            {
+                outcome = await actions.Objects.Directory.ModifyAsync(admin.Account, state.Id, modifications, permissive: false, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                actions.Refused(admin, Action, label, "the directory call failed: " + ex.GetType().Name);
+                throw;
+            }
+
             if (outcome != AdminChangeOutcome.Done)
             {
                 return actions.Failed(request, admin, Action, state, outcome);
+            }
+
+            if (self)
+            {
+                // The admin renamed their own account: acting as them from here on (S4U) needs the new names.
+                admin = admin with { Account = admin.Account with { SamAccountName = newSam ?? admin.Account.SamAccountName, UserPrincipalName = newUpn ?? admin.Account.UserPrincipalName } };
             }
         }
 
         if (renames)
         {
-            var outcome = await actions.Directory.MoveAsync(admin.Account, state.Id, AdminLifecycleText.Rdn(rdnType, name), null,
-                modifications.Count > 0 ? CancellationToken.None : cancellationToken);
+            AdminChangeOutcome outcome;
+            try
+            {
+                outcome = await actions.Directory.MoveAsync(admin.Account, state.Id, AdminLifecycleText.Rdn(rdnType, name), null,
+                    modifications.Count > 0 ? CancellationToken.None : cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && modifications.Count > 0)
+            {
+                actions.Partial(admin, Action, label, $"{changed} changed, but renaming it failed: {ex.GetType().Name}");
+                return BrokerResponse.Fail(request.Id, AdminLifecycleErrorCodes.PartiallyApplied,
+                    "The other names were changed, but the object's name wasn't. The broker's event log has the details.");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                actions.Refused(admin, Action, label, "the directory call failed: " + ex.GetType().Name);
+                throw;
+            }
+
             if (outcome != AdminChangeOutcome.Done)
             {
                 if (modifications.Count == 0)
@@ -140,17 +174,24 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IBroke
                 }
 
                 var (_, message, reason) = AdminLifecycleActions.Describe(outcome);
-                actions.Partial(admin, Action, AdminLifecycleActions.Label(state), $"{changed} changed, but the object's name didn't: {reason}");
+                actions.Partial(admin, Action, label, $"{changed} changed, but the object's name didn't: {reason}");
                 return BrokerResponse.Fail(request.Id, AdminLifecycleErrorCodes.PartiallyApplied,
                     $"The other names were changed, but the object's name wasn't. {message}");
             }
         }
 
-        actions.Done(admin, Action, AdminLifecycleActions.Label(state),
-            (renames ? $"named {name}" : "name kept") + (modifications.Count > 0 ? $", changed {changed}" : string.Empty));
-        return await actions.Objects.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
-            ? BrokerResponse.Ok(request.Id, updated.Details)
-            : BrokerResponse.Ok(request.Id, state.Details);
+        actions.Done(admin, Action, label, (renames ? $"named {name}" : "name kept") + (modifications.Count > 0 ? $", changed {changed}" : string.Empty));
+        try
+        {
+            return await actions.Objects.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), CancellationToken.None) is { } updated
+                ? BrokerResponse.Ok(request.Id, updated.Details)
+                : BrokerResponse.Ok(request.Id, state.Details);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // It's renamed; the portal reads it again itself.
+            return BrokerResponse.Ok(request.Id, state.Details);
+        }
     }
 
     /// <summary>The first name of a field the request sets that this kind of object doesn't have, or null.</summary>

@@ -337,6 +337,34 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task Admins_can_rename_their_own_account_and_the_rest_of_the_rename_acts_as_the_new_name()
+    {
+        var session = await SignInAsync();
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+
+        var renamed = await OkAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(josh), "Josh L", SamAccountName: "josh.l", UserPrincipalName: "josh.l@example.test"));
+
+        Assert.Equal($"CN=Josh L,OU=Staff,{Domain}", renamed.Summary.DistinguishedName);
+        Assert.Equal("josh.l", _directory.Object(josh).Text("sAMAccountName"));
+        Assert.Equal($"rename {josh} to CN=Josh L by josh.l", Assert.Single(_directory.LifecycleCalls));
+        Assert.Single(Events(7201));
+    }
+
+    [Fact]
+    public async Task Nothing_is_cleared_when_the_lifecycle_section_cannot_be_used()
+    {
+        _policy["AdminLifecycle:CopyAttributes:0"] = "mail";
+        var locked = _directory.AddOu($"OU=Locked,{Domain}", protectedFromDeletion: true);
+        var session = await SignInAsync();
+
+        await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(locked))));
+
+        Assert.Empty(_directory.LifecycleCalls);
+        Assert.True(_directory.Object(locked).ProtectedFromDeletion);
+    }
+
+    [Fact]
     public async Task Renaming_an_ou_moves_what_is_inside_and_the_admin_group_keeps_the_name_the_policy_uses()
     {
         var session = await SignInAsync();

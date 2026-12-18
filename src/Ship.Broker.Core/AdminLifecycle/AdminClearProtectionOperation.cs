@@ -28,6 +28,8 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
             return refusal!;
         }
 
+        // Read before anything changes: if the section can't be used, the request is refused with nothing cleared.
+        var policy = actions.Policy;
         var (state, missing) = await actions.ReadAsync(request, admin, target, Action, cancellationToken);
         if (state is null)
         {
@@ -56,7 +58,7 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
             actions.Done(admin, Action, AdminLifecycleActions.Label(state), "it can be moved and deleted now");
         }
 
-        var plan = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
+        var plan = await deletions.PlanAsync(admin, state, policy, cancellationToken);
         return BrokerResponse.Ok(request.Id, plan.Preview);
     }
 }
