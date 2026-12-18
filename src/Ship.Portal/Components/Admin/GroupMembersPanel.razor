@@ -53,7 +53,7 @@
         {
             <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.FlexEnd" Class="pa-2" Spacing="1">
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">
-                    @(list.Page * list.PageSize + 1)–@(list.Page * list.PageSize + list.Items.Count) of @list.Total
+                    @(list.Page * list.PageSize + 1)–@(list.Page * list.PageSize + list.Items.Count)@(list.Total is { } total ? $" of {total}" : string.Empty)
                 </MudText>
                 <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(list.Page == 0 || _loading)" OnClick="() => GoToAsync(list.Page - 1)" />
                 <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!list.HasMore || _loading)" OnClick="() => GoToAsync(list.Page + 1)" />
@@ -64,7 +64,11 @@
 
 @if (_list?.Truncated == true)
 {
-    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">This group has more members than SHIP reads at once, so only the first ones are listed. Filter by name to find others.</MudText>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
+        @(string.IsNullOrWhiteSpace(_query)
+            ? "This group has more members than SHIP reads at once, so only the first ones are listed and there's no total. Type part of a name to search all of its members."
+            : "More members match than SHIP lists at once. Type more of the name to narrow it down.")
+    </MudText>
 }
 <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2 d-block">
     Accounts whose primary group is this group (as with Domain Users) aren't listed, just as in Active Directory Users and Computers.

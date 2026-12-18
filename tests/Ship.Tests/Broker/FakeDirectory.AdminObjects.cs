@@ -128,7 +128,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
         var matches = _objects.Where(item =>
                 (search.Subtree ? item.DistinguishedName.EndsWith(baseDn, StringComparison.OrdinalIgnoreCase) : string.Equals(Parent(item.DistinguishedName), baseDn, StringComparison.OrdinalIgnoreCase)) &&
-                (search.Ids is null ? Matches(item, search) : search.Ids.Contains(item.Id)))
+                (search.Ids is null ? Matches(item, search) : search.Ids.Contains(item.Id)) &&
+                (search.MemberOfDn is not { } group || Object(group).Values.GetValueOrDefault("member")?.Contains(item.DistinguishedName, StringComparer.OrdinalIgnoreCase) == true))
             .ToList();
         return Task.FromResult(new AdminEntryPage([.. matches.Take(search.MaxEntries).Select(item => ToEntry(item, search.Attributes, int.MaxValue))], matches.Count > search.MaxEntries));
     }

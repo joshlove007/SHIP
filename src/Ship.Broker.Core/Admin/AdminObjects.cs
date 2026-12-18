@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -165,12 +166,29 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
 
     /// <summary>
     /// One page of a group's direct members, sorted and filtered by name. The member list is read in ranges (so groups with
-    /// thousands of members work) up to <see cref="MaxValues"/>; only the members on the page are looked up.
+    /// thousands of members work) up to <see cref="MaxValues"/>; only the members on the page are looked up. When the group
+    /// has more members than that, a filter searches the domain for its members by name instead (memberOf, as the admin), so
+    /// it finds the ones beyond the list too, and no total is given for the unfiltered list, which is only the first part.
     /// </summary>
     public async Task<AdminObjectList> MembersAsync(DirectoryAccount admin, AdminObjectState group, string text, int page, int pageSize, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(group);
+        var truncated = group.Entry.IsTruncated("member");
+        if (truncated && text.Length > 0)
+        {
+            var dn = group.Entry.DistinguishedName;
+            var search = new AdminEntrySearch(null, true, AdminObjectFilter.Any, text, false, true, null,
+                $"(&(memberOf={LdapFilter.Escape(dn)}){AdminObjectText.Filter(AdminObjectFilter.Any, text, containersOnly: false, advanced: true, rules.NeverRead)})",
+                Summary, MaxScanned) { MemberOfDn = dn };
+            var found = await SearchInDomainAsync(admin, search, cancellationToken);
+            var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
+                .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(item => item.DistinguishedName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return Page(group.Details.Summary, sorted, page, pageSize, found.More);
+        }
+
         var links = group.Entry.Texts("member").Select(AdminObjectText.ParseLink)
             .Where(link => text.Length == 0 || link.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase))
             .OrderBy(link => link.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -180,7 +198,8 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         var items = onPage.Select(link => link.Id is { } id && resolved.TryGetValue(id, out var summary)
             ? summary
             : new AdminObjectSummary(link.Id ?? Guid.Empty, AdminObjectKind.Other, link.Name, link.DistinguishedName, AdminDirectoryText.ContainerPath(link.DistinguishedName))).ToList();
-        return new AdminObjectList(group.Details.Summary, items, page, pageSize, links.Count > (page + 1) * pageSize, group.Entry.IsTruncated("member"), links.Count);
+        // Only the first members were read, so their count isn't the group's.
+        return new AdminObjectList(group.Details.Summary, items, page, pageSize, links.Count > (page + 1) * pageSize, truncated, truncated ? null : links.Count);
     }
 
     /// <summary>Summaries of known objects, by objectGUID. Objects the admin can't see are left out.</summary>
@@ -216,7 +235,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
             return entry;
         }
 
-        return await DomainDnAsync(admin, cancellationToken) is { } domain && AdminDirectoryText.IsInDomainNamingContext(entry.DistinguishedName, domain) ? entry : null;
+        return await DomainDnAsync(admin, cancellationToken) is { } domain && IsInDomain(entry, domain) ? entry : null;
     }
 
     private async Task<AdminEntryPage> SearchInDomainAsync(DirectoryAccount admin, AdminEntrySearch search, CancellationToken cancellationToken)
@@ -227,7 +246,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
             return new AdminEntryPage([], false);
         }
 
-        return found with { Entries = [.. found.Entries.Where(entry => AdminDirectoryText.IsInDomainNamingContext(entry.DistinguishedName, domain))] };
+        return found with { Entries = [.. found.Entries.Where(entry => IsInDomain(entry, domain))] };
     }
 
     private async Task<string?> DomainDnAsync(DirectoryAccount admin, CancellationToken cancellationToken)
@@ -239,6 +258,8 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
 
         return _domainDn;
     }
+
+    private static bool IsInDomain(AdminEntry entry, string domainDn) => AdminDirectoryText.IsInDomainNamingContext(entry.DistinguishedName, domainDn);
 
     /// <summary>The objectGUID of an entry, or null when it wasn't read.</summary>
     public static Guid? Id(AdminEntry entry) => entry?.Bytes("objectGUID") is { Length: 16 } bytes ? new Guid(bytes) : null;

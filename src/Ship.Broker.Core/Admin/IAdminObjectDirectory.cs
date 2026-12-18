@@ -57,7 +57,11 @@ public sealed record AdminEntrySearch(
     IReadOnlyList<Guid>? Ids,
     string LdapFilter,
     IReadOnlyList<string> Attributes,
-    int MaxEntries);
+    int MaxEntries)
+{
+    /// <summary>When set, only direct members of the group with this DN match (<see cref="LdapFilter"/> says so too, with memberOf).</summary>
+    public string? MemberOfDn { get; init; }
+}
 
 public sealed record AdminEntryPage(IReadOnlyList<AdminEntry> Entries, bool More);
 

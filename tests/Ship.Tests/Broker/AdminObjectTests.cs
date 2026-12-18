@@ -203,6 +203,24 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task Members_beyond_the_list_read_at_once_are_found_by_searching_the_domain()
+    {
+        var big = _directory.AddBigGroup(AdminObjects.MaxValues + 10);
+        var session = await SignInAsync();
+
+        var first = await OkAsync<AdminObjectList>(AdminObjectOperations.Members, new AdminMembersRequest(session, Id(big)));
+        var late = await OkAsync<AdminObjectList>(AdminObjectOperations.Members, new AdminMembersRequest(session, Id(big), Query: "Member 5005"));
+
+        // The list read is only the first part, so it has no total; a name search covers every member.
+        Assert.True(first.Truncated);
+        Assert.Null(first.Total);
+        Assert.Equal(["Member 5005"], late.Items.Select(item => item.Name));
+        Assert.Equal(1, late.Total);
+        var search = _directory.ObjectSearches[^1];
+        Assert.StartsWith("(&(memberOf=CN=Big Group,OU=Groups,DC=example,DC=test)", search.LdapFilter, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Members_are_added_and_removed_with_the_dns_the_directory_returned_and_each_group_is_audited()
     {
         var session = await SignInAsync();
