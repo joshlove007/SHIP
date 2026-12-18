@@ -62,12 +62,43 @@ The container runs as a non-root user (uid `1654`), so the `config` folder must 
 |---|---|---|
 | `Ship__Hosting__FrameAncestors__N` | none | Origins allowed to show SHIP in a frame |
 | `Ship__Hosting__TrustedProxyNetworks__N` | loopback and private ranges | Networks whose `X-Forwarded-*` headers are trusted. If your proxy isn't covered, every visitor appears to come from the proxy, which breaks per-visitor limits such as setup-code throttling |
+| `Ship__Hosting__PublicUrl` | none | SHIP's canonical address, such as `https://ship.example.com`, which extra host names redirect to |
+| `Ship__Hosting__HostRedirects__<host>` | none | An extra host name and the path on `PublicUrl` it redirects to, for example `Ship__Hosting__HostRedirects__ad.example.com=/admin`. See [Extra host names](#extra-host-names) |
 | `Ship__Hosting__ListenAddress` | all interfaces in Docker, `127.0.0.1` elsewhere | Address the website and broker channel listen on |
 | `Ship__Hosting__DataPath` | `/config` | Where keys and settings are stored |
 | `Ship__Broker__ChannelPort` | `8443` | TLS port the broker connects to (`0` turns it off) |
 | `Ship__Broker__AdvertisedUrl` | none | Broker channel address as seen from the DC; pre-fills the setup page |
 | `Ship__EntraSignIn__PublicBaseUrl` | taken from each request | SHIP's public address (`https://passwords.example.com`), for the Entra redirect URI. See [docs/entra.md](docs/entra.md) |
 | `Ship__EntraSignIn__ClientSecretFile` | none | A file (Docker secret) with an Entra client secret, if you don't use the certificate SHIP creates |
+
+### Extra host names
+
+You can give SHIP more than one name, for example to keep the addresses people already know from PWM and LDAP Account
+Manager. Pick one canonical address and map each extra name to a page on it:
+
+```yaml
+    environment:
+      - Ship__Hosting__PublicUrl=https://ship.example.com
+      - Ship__Hosting__HostRedirects__ad.example.com=/admin
+      - Ship__Hosting__HostRedirects__passwordreset.example.com=/
+```
+
+A request for `ad.example.com` (any path) is redirected (302) to `https://ship.example.com/admin`, keeping the query
+string when it's short plain text; the path always comes from this list, so the redirects can't be pointed anywhere else.
+Requests for any other host name are served as usual, and SHIP refuses to start when a name or path doesn't look right
+(a path must start with `/`, with no scheme, host or query string). Behind a reverse proxy SHIP sees the name the browser
+used through `X-Forwarded-Host`, which it only reads from `TrustedProxyNetworks`.
+
+On Synology (Control Panel › Login Portal › Advanced › Reverse Proxy), create one rule per host name, all pointing at the same container:
+
+| Source (HTTPS, port 443) | Destination (HTTP) |
+|---|---|
+| `ship.example.com` | `localhost:8091` |
+| `ad.example.com` | `localhost:8091` |
+| `passwordreset.example.com` | `localhost:8091` |
+
+Add the WebSocket custom header to the canonical rule (the extra names only ever redirect), and give each name a
+certificate (Control Panel › Security › Certificate, or one certificate with all the names).
 
 ## First-time setup
 

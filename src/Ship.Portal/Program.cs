@@ -77,6 +77,7 @@ _ = app.Services.GetRequiredService<SetupCodeService>();
 
 app.UseShipChannelPortIsolation(channel);
 app.UseForwardedHeaders();
+app.UseShipHostRedirects(hosting);
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);

@@ -96,6 +96,8 @@ Beyond:
 - [~] The console and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
       (trusted proxies only) and shows "only available from your network"; the broker refuses outside (7600) and Settings
       won't save a list that leaves out the saving admin (7601)
+- [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
+      path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
 
 ## Backlog
 
@@ -194,6 +196,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy: the address the portal sees (X-Forwarded-For from the proxy,
       IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
       after changing networks
+- [ ] Extra host names on the NAS: ad.josh-nas.com and passwordreset.josh-nas.com as reverse proxy rules to the same
+      container, redirecting to ship.josh-nas.com; the env names with dots accepted by Container Manager
 
 ## Follow-ups
 

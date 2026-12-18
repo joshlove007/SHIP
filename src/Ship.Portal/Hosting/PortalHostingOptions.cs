@@ -18,6 +18,19 @@ public sealed class PortalHostingOptions
     /// </summary>
     public IList<string> TrustedProxyNetworks { get; } = [];
 
+    /// <summary>
+    /// SHIP's canonical address, for example <c>https://ship.example.com</c>, which <see cref="HostRedirects"/> send people to.
+    /// Only needed with host redirects.
+    /// </summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// Extra host names that point at SHIP (each a reverse proxy rule to the same container), each with the path on
+    /// <see cref="PublicUrl"/> to send it to: <c>ad.example.com</c> to <c>/admin</c>, <c>passwordreset.example.com</c> to <c>/</c>.
+    /// Requests for any other host are served as usual.
+    /// </summary>
+    public IDictionary<string, string> HostRedirects { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
     public int HttpPort { get; set; } = 8080;
 
