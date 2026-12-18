@@ -497,7 +497,8 @@ public class SettingsTests
             "CN=Second Admin,CN=Users,DC=example,DC=test", true);
         _directory.Replace(second);
         _directory.GroupMembers[FakeDirectory.AdminGroup].Add(second.Sid);
-        _directory.GroupMembers["Staff"] = [second.Sid];
+        // Josh is in Staff too, so he stays an admin once it's the admin group.
+        _directory.GroupMembers["Staff"] = [second.Sid, FakeDirectory.Josh.Sid];
         var josh = await Broker.SignInAsync(_time);
         var other = await Broker.SignInAsync(_time, "second.admin");
         Task<BrokerResponse>? rename = null;

@@ -15,7 +15,7 @@ namespace Ship.Broker.Core.AdminCreate;
 /// </summary>
 public sealed partial class AdminCreateOperation(
     AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, ILogger<AdminCreateOperation> logger)
-    : IBrokerOperation
+    : IDirectoryWriteOperation
 {
     public string Name => AdminCreateOperations.Create;
 

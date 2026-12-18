@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// are; the rest move. Moving the admin's own account needs their confirmation. The rules for each object and the move
 /// itself are <see cref="AdminMoves"/>, which the Move bulk action uses too.
 /// </summary>
-public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves moves, AdminAccountLocks locks) : IBrokerOperation
+public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves moves) : IDirectoryWriteOperation
 {
     private const string Action = "move";
 
@@ -31,10 +31,6 @@ public sealed class AdminMoveOperation(AdminLifecycleActions actions, AdminMoves
             return refusal!;
         }
 
-        // Every move waits for the admin-group lock (AdminAccountLocks.EnterAdminGroupAsync), and the objects, what's inside
-        // them, the admin's own account and the destination are read and checked while holding it: a delete checked under
-        // the same lock (and the route check that came with it) can't be overtaken by a move, the admin's own account included.
-        using var held = await locks.EnterAdminGroupAsync(admin, cancellationToken);
         var maxObjects = moves.MaxObjects;
         var (destination, missing) = await actions.ReadAsync(request, admin, destinationTarget, Action, cancellationToken);
         if (destination is null)

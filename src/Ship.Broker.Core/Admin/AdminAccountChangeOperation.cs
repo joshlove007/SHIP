@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// times. "User cannot change password" is a change to the account's permissions, made after the attributes.
 /// </summary>
 public sealed partial class AdminAccountChangeOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, AdminAccountLocks locks, ILogger<AdminAccountChangeOperation> logger) : IBrokerOperation
+    AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, ILogger<AdminAccountChangeOperation> logger) : IDirectoryWriteOperation
 {
     /// <summary>How often a change is tried when the account changed between reading and writing it.</summary>
     public const int MaxAttempts = 3;
@@ -51,8 +51,6 @@ public sealed partial class AdminAccountChangeOperation(
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminAccountTabs.SelfNote, "admin tried to change their own account settings");
         }
 
-        // Read, checked and written while holding the account's lock, so another save can't pass its checks on the old state.
-        using var held = await locks.EnterAsync(state.Id, cancellationToken);
         AdminAccountTabs.Plan plan;
         IReadOnlyList<string> confirmed = [];
 
@@ -190,9 +188,20 @@ public sealed partial class AdminAccountChangeOperation(
             LogWeakened(logger, admin.Account.SamAccountName, state.Label, string.Join(", ", plan.Weakened));
         }
 
-        return await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
-            ? BrokerResponse.Ok(request.Id, updated.Tab)
-            : AdminObjectActions.NotFound(request);
+        // The change is made: if it can't be read back now, say it was saved rather than that it failed (or isn't there).
+        AdminAccountTab? updated;
+        try
+        {
+            updated = (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken))?.Tab;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            updated = null;
+        }
+
+        return updated is not null
+            ? BrokerResponse.Ok(request.Id, updated)
+            : BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, "The change was saved, but SHIP couldn't read it back. Reload the page to see it.");
     }
 
     private BrokerResponse Partial(BrokerRequest request, AdminSession admin, AdminObjectState state, string message)

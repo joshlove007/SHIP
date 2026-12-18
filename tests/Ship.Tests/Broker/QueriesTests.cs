@@ -573,6 +573,20 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_move_reads_the_destination_again_for_each_object()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob], container: FakeDirectory.GroupsOuId);
+        // Once Ann has moved, someone renames the destination.
+        _directory.AfterNextMove = () => _directory.MoveAsync(FakeDirectory.Josh, FakeDirectory.GroupsOuId, "OU=Teams", null, CancellationToken.None);
+
+        var applied = (await ApplyAsync(session, plan, Ann, Bob)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.All(applied.Items, item => Assert.Equal(AdminBulkOutcomeState.Done, item.State));
+        Assert.Equal($"move {Bob} to CN=Bob Locked,OU=Teams,DC=example,DC=test by josh.lovelace", _directory.LifecycleCalls[^1]);
+    }
+
+    [Fact]
     public async Task A_bulk_move_onto_a_name_already_there_says_so()
     {
         var session = await SignInAsync();

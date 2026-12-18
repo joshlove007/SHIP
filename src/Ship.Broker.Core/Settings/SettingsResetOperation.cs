@@ -5,7 +5,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Settings;
 
 /// <summary><see cref="SettingsOperations.Reset"/>: puts one section back to its defaults, for admins who signed in recently.</summary>
-public sealed class SettingsResetOperation(AdminGate gate, SettingsService settings, AdminAccountLocks locks) : IBrokerOperation
+public sealed class SettingsResetOperation(AdminGate gate, SettingsService settings) : IDirectoryWriteOperation
 {
     public string Name => SettingsOperations.Reset;
 
@@ -29,10 +29,6 @@ public sealed class SettingsResetOperation(AdminGate gate, SettingsService setti
             return BrokerResponse.Fail(request.Id, AdminErrorCodes.ReauthenticationRequired, "Changing settings needs a recent sign-in. Sign in again to continue.");
         }
 
-        // Like saving it: the Admin section is reset under the admin-group lock (see AdminAccountLocks).
-        using var held = string.Equals(input.Section.Trim(), AdminPolicy.SectionName, StringComparison.OrdinalIgnoreCase)
-            ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
-            : null;
         return await settings.ResetAsync(request, admin, input, cancellationToken);
     }
 }

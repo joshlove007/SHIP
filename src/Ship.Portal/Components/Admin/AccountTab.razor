@@ -492,6 +492,13 @@ else
                 Snackbar.Add($"The account settings of {updated.Target.Name} were saved.", Severity.Success);
                 await OnSaved.InvokeAsync();
             }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // It was saved: the draft goes, and the tab starts again from what the directory has now.
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+                await ReloadAsync();
+                await OnSaved.InvokeAsync();
+            }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
                 Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);

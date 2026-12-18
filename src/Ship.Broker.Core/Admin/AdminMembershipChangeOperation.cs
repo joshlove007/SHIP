@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.Admin;
 /// A removal that would take the acting admin out of the admin group, directly or through nested groups (Josh in IT, IT in
 /// SHIP Admins), is refused, and so is one where that can't be told (<see cref="AdminGroupRoutes"/>).
 /// </remarks>
-public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes, AdminAccountLocks locks) : IBrokerOperation
+public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes) : IDirectoryWriteOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -93,9 +93,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             groups.Add(group);
         }
 
-        // Removing the admin, or a group, could cut the admin's route into the admin group. Checked and written under the
-        // admin's routes lock, so two of their own removals can't each rely on the route the other removes.
-        using var held = input.Add ? null : await locks.EnterRoutesAsync(admin, cancellationToken);
+        // Removing the admin, or a group, could cut the admin's route into the admin group.
         if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
         {
             var removed = members.SelectMany(member => groups.Select(group => new AdminGroupRoutes.Edge(member.Id, group.Id))).ToList();

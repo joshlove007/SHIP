@@ -10,8 +10,8 @@ namespace Ship.Broker.Core.Admin;
 /// first, values to remove must still be there, and the audit event lists the attribute names (never the values).
 /// </summary>
 public sealed partial class AdminAttributeChangeOperation(
-    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminAccountLocks locks, AdminGroupRoutes routes, AdminLifecycle.IAdminLifecycleDirectory names)
-    : IBrokerOperation
+    AdminObjectActions actions, AdminAttributeSheets sheets, AdminObjects objects, AdminGroupRoutes routes, AdminLifecycle.IAdminLifecycleDirectory names)
+    : IDirectoryWriteOperation
 {
     public string Name => AdminObjectOperations.ChangeAttributes;
 
@@ -47,13 +47,9 @@ public sealed partial class AdminAttributeChangeOperation(
         }
 
         // A group's name and type decide the admin's route into the admin group: Admin:Group finds it by sAMAccountName, and
-        // only security groups go in a token. Checked (and written) under the admin-group and routes locks, before the account's.
+        // only security groups go in a token.
         var isGroup = state.Details.Summary.Kind == AdminObjectKind.Group;
         var changesType = isGroup && input.Changes.Any(change => string.Equals(change.Name, "groupType", StringComparison.OrdinalIgnoreCase));
-        // A name change waits too, so it's checked against the admin group Settings has published, whoever is changing it.
-        using var routesHeld = isGroup && input.Changes.Any(change => AdminGroupAttributes.Contains(change.Name))
-            ? await locks.EnterAdminGroupAsync(admin!, cancellationToken)
-            : null;
         if (isGroup && IsAdminGroup(state) && input.Changes.FirstOrDefault(change => AdminGroupAttributes.Contains(change.Name)) is { } named)
         {
             return actions.Refuse(request, admin!, action, state, AdminErrorCodes.SelfAction,
@@ -68,8 +64,6 @@ public sealed partial class AdminAttributeChangeOperation(
                 "a groupType change on a group the admin could depend on for the admin group, or that couldn't be told");
         }
 
-        // The values the plan and the self guards check are read while holding the account's lock (see AdminAccountLocks).
-        using var held = await locks.EnterAsync(state.Id, cancellationToken);
         if (await sheets.ReadAsync(admin!.Account, AdminTarget.FromGuid(state!.Id), cancellationToken) is not { } source)
         {
             return actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);

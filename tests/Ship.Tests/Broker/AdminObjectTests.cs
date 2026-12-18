@@ -1,8 +1,11 @@
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 using Ship.Core.Directory;
 
@@ -320,6 +323,86 @@ public class AdminObjectTests
 
         Assert.Equal(AdminErrorCodes.SelfAction, itLeavesAdmins.ErrorCode);
         Assert.Empty(Modifies());
+    }
+
+    /// <summary>Signs in a second admin, as another person using the console at the same time.</summary>
+    private async Task<SessionRequest> SecondAdminAsync()
+    {
+        var second = new DirectoryAccount("S-1-5-21-100-200-300-1201", "second.admin", "second.admin@example.test", "Second Admin",
+            "CN=Second Admin,CN=Users,DC=example,DC=test", true);
+        _directory.Replace(second);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(second.Sid);
+        return await Broker.SignInAsync(_time, "second.admin");
+    }
+
+    [Fact]
+    public async Task Another_admins_removal_is_made_before_yours_is_checked()
+    {
+        // Josh is in SHIP Admins through IT and through Ops, and nothing else.
+        var (it, admins) = OnlyThroughIt();
+        var josh = FakeDirectory.JoshAsTarget;
+        var ops = _directory.Object(_directory.AddGroup(4978, "Ops", josh.DistinguishedName));
+        admins.Add(ops.DistinguishedName);
+        var mine = await SignInAsync();
+        var other = await SecondAdminAsync();
+        Task<BrokerResponse>? own = null;
+        // The other admin takes Josh out of IT; just before that's written, Josh takes himself out of Ops.
+        _directory.BeforeNextModify = () => own = MembershipAsync(mine, ops.Id, josh.Summary.Id, add: false);
+
+        var removed = await MembershipAsync(other, it.Id, josh.Summary.Id, add: false);
+        var refused = await own!;
+
+        Assert.True(removed.Success, removed.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.SelfAction, refused.ErrorCode);
+        Assert.Contains(josh.DistinguishedName, Values(ops, "member"));
+    }
+
+    [Fact]
+    public async Task Two_admins_cant_give_two_accounts_the_same_sign_in_name_at_once()
+    {
+        var mine = await SignInAsync();
+        var other = await SecondAdminAsync();
+        var ann = _directory.Object(FakeDirectory.Ann.Summary.Id);
+        var bob = _directory.Object(FakeDirectory.LockedBob.Summary.Id);
+        var bobs = bob.Text("sAMAccountName")!;
+        Task<BrokerResponse>? second = null;
+        // Just before Josh's rename of Ann is written, the other admin gives Bob the same name.
+        _directory.BeforeNextModify = () => second = EditAsync(other, bob.Id, new AdminAttributeEdit("sAMAccountName", [bobs], ["pat"]));
+
+        var first = await EditAsync(mine, ann.Id, new AdminAttributeEdit("sAMAccountName", [ann.Text("sAMAccountName")!], ["pat"]));
+        var clash = await second!;
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.Equal(AdminLifecycleErrorCodes.NameTaken, clash.ErrorCode);
+        Assert.Equal("pat", ann.Text("sAMAccountName"));
+        Assert.Equal(bobs, bob.Text("sAMAccountName"));
+    }
+
+    [Fact]
+    public async Task A_change_waits_for_the_one_before_it_or_says_the_broker_is_busy_and_reads_dont_wait()
+    {
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
+            services: services => services.AddSingleton(new DirectoryWriteLock(TimeSpan.FromMilliseconds(100))));
+        var session = await broker.SignInAsync(_time);
+        var ann = Id(FakeDirectory.Ann.Summary.Id);
+        BrokerResponse? read = null;
+        BrokerResponse? busy = null;
+        // While Josh's first change is being checked, he reads Ann's page and saves another change.
+        _directory.BeforeMembershipCheck = async () =>
+        {
+            _directory.BeforeMembershipCheck = null;
+            read = await broker.SendAsync(_time, AdminObjectOperations.Get, new AdminObjectRequest(session, ann));
+            busy = await broker.SendAsync(_time, AdminObjectOperations.ChangeAttributes,
+                new AdminAttributeChangeRequest(session, ann, [new AdminAttributeEdit("description", [], ["Second"])]));
+        };
+
+        var first = await broker.SendAsync(_time, AdminObjectOperations.ChangeAttributes,
+            new AdminAttributeChangeRequest(session, ann, [new AdminAttributeEdit("title", [], ["First"])]));
+
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.True(read!.Success, read.ErrorMessage);
+        Assert.Equal(BrokerErrorCodes.Busy, busy!.ErrorCode);
+        Assert.Single(Modifies());
     }
 
     /// <summary>Josh is in SHIP Admins only through IT; the admins group lists IT instead of him.</summary>

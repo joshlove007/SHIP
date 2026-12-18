@@ -4,7 +4,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.SetEnabled"/>. Admins can't disable themselves here.</summary>
-public sealed class AdminSetEnabledOperation(AdminActions actions, IAdminDirectory directory) : IBrokerOperation
+public sealed class AdminSetEnabledOperation(AdminActions actions, IAdminDirectory directory) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.SetEnabled;
 

@@ -23,7 +23,6 @@ internal sealed partial class BulkActions(
     IAdminDirectory users,
     AdminMoves moves,
     AdminGroupRoutes routes,
-    AdminAccountLocks locks,
     IEnumerable<ILapsPasswordExpiry> laps,
     ILogger<BulkActions> logger)
 {
@@ -170,13 +169,22 @@ internal sealed partial class BulkActions(
         var label = $"{name} ({id:D})";
         try
         {
-            // A removal is checked and written under the admin's routes lock (see AdminGroupRoutes), so it's judged on what
-            // the earlier ones, and the admin's other requests, already removed; moves take it too, as single moves do.
-            using var held = target.Request.Action == AdminBulkAction.Move ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
-                : target.Request.Action == AdminBulkAction.RemoveFromGroup ? await locks.EnterRoutesAsync(admin, cancellationToken)
-                : null;
             for (var attempt = 1; ; attempt++)
             {
+                // A destination is read again by objectGUID for each object, so a destination renamed or moved since the
+                // preview (or since the last object) is checked and named as it is now.
+                if (target.Request.Action == AdminBulkAction.Move)
+                {
+                    var (container, refused) = await DestinationAsync(admin, target.Request, cancellationToken);
+                    if (refused is { } why)
+                    {
+                        LogSkipped(logger, account, target.Description, label, planId, why.Reason);
+                        return new AdminBulkOutcome(id, name, AdminBulkOutcomeState.Skipped, why.Message, why.Code);
+                    }
+
+                    target = target with { Container = container };
+                }
+
                 var evaluation = await EvaluateAsync(admin, target, id, cancellationToken);
                 label = $"{evaluation.Name} ({id:D})";
                 if (evaluation.State == AdminBulkItemState.Skip)
@@ -282,6 +290,13 @@ internal sealed partial class BulkActions(
     {
         // Read first, so a Copy, rename, move and delete section that can't be used refuses bulk moves as it refuses Move.
         _ = moves.MaxObjects;
+        var (container, refused) = await DestinationAsync(admin, request, cancellationToken);
+        return container is null ? (null, refused) : (new BulkTarget(request, $"Move to {Path(container.Details.Summary)}", Container: container), null);
+    }
+
+    private async Task<(AdminObjectState? Container, (string Code, string Message, string Reason)? Refusal)> DestinationAsync(
+        AdminSession admin, BulkRequest request, CancellationToken cancellationToken)
+    {
         if (await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(request.Container!.Value), cancellationToken) is not { } container)
         {
             return (null, (AdminErrorCodes.NotFound, "That OU or container doesn't exist anymore, or you can't see it.", "the destination doesn't exist or isn't visible to the admin"));
@@ -292,7 +307,7 @@ internal sealed partial class BulkActions(
             return (null, (AdminErrorCodes.WrongKind, problem, $"{container.Label} isn't a place objects can be moved to"));
         }
 
-        return (new BulkTarget(request, $"Move to {Path(container.Details.Summary)}", Container: container), null);
+        return (container, null);
     }
 
     /// <summary>

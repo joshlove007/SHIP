@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// admin confirmed to match what's inside now. Deleting protected accounts and deleting what's inside an OU need a recent
 /// sign-in.
 /// </summary>
-public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDeletions deletions, AdminAccountLocks locks) : IBrokerOperation
+public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IDirectoryWriteOperation
 {
     private const string Action = "delete";
     private const int MaxConfirmLength = 256;
@@ -37,11 +37,6 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
             return missing!;
         }
 
-        // Deleting a group (or what holds one) is checked and done under the admin-group lock and the admin's routes lock
-        // (AdminAccountLocks.EnterAdminGroupAsync), like removing a membership, and never while another admin changes Admin:Group.
-        using var held = state.Details.Summary.Kind == AdminObjectKind.Group || AdminObjectText.IsContainer(state.Details.Summary.Kind)
-            ? await locks.EnterAdminGroupAsync(admin, cancellationToken)
-            : null;
         var plan = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
         var (preview, blocker) = plan;
         if (blocker is { } blocked)
@@ -76,7 +71,7 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
         }
 
         // A tree delete removes whatever is inside when it runs: just before it, what's inside must still be exactly what was
-        // checked (moves through SHIP wait for the same lock; this catches changes made elsewhere meanwhile).
+        // checked (SHIP's own changes wait for the DirectoryWriteLock; this catches changes made outside SHIP meanwhile).
         if (plan.InsideCount > 0 || AdminObjectText.IsContainer(state.Details.Summary.Kind))
         {
             var now = await actions.InsideAsync(admin, state, AdminLifecycleActions.EverythingInside, actions.Policy.MaxSubtreeDelete, cancellationToken);

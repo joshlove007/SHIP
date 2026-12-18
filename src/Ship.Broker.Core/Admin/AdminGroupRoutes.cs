@@ -36,8 +36,7 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
     /// True when the admin is in the admin group now through a route SHIP can see, and still would be with
     /// <paramref name="removedEdges"/> and the groups in <paramref name="removedGroups"/> (by objectGUID) gone; false when
     /// they'd be out; null when it can't be told. The admin group is the one configured now (<see cref="AdminPolicy.Group"/>),
-    /// so callers holding the admin's routes lock (<see cref="AdminAccountLocks.EnterRoutesAsync"/>) check against what a
-    /// Settings change made meanwhile published.
+    /// and callers (all under the <see cref="Operations.DirectoryWriteLock"/>) check against what the last Settings change published.
     /// </summary>
     public async Task<bool?> KeepsAdminAsync(
         AdminSession admin, IReadOnlyCollection<Edge> removedEdges, IReadOnlySet<Guid>? removedGroups, CancellationToken cancellationToken)

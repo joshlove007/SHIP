@@ -98,6 +98,22 @@ Beyond:
       won't save a list that leaves out the saving admin (7601)
 - [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
+- [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
+      reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+
+## Known issues (from review)
+
+Non-blockers under the beta triage rule, logged rather than fixed now:
+
+- Changes users make to their own account (password change, recovery reset, My profile, security questions,
+  authenticator) don't take the directory write lock, so one can interleave with an admin's change to that account.
+- Changes made outside SHIP (ADUC, scripts, another broker) aren't ordered with SHIP's; checks see them only if they land
+  before the check runs (a tree delete re-reads what's inside just before it, the rest don't).
+- The lock is per broker process: two brokers serving one domain don't share it.
+- A long bulk apply or tree delete holds the lock; other admins' changes wait up to 30 s, then are refused as busy.
+- With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
+  only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
+  objectSid (the guards still apply).
 
 ## Backlog
 

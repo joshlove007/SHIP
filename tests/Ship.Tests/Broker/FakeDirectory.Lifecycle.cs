@@ -79,8 +79,17 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         }
 
         moved.Values["name"] = [DistinguishedNames.FirstValue(newDn)];
+        if (AfterNextMove is { } meanwhile)
+        {
+            AfterNextMove = null;
+            meanwhile();
+        }
+
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>Runs once after the next successful move or rename.</summary>
+    public Action? AfterNextMove { get; set; }
 
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, bool subtree, CancellationToken cancellationToken)
     {

@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// new one is added), so a change made meanwhile is refused instead of overwritten. Computers keep their pre-Windows 2000
 /// and DNS names: renaming those here would break the computer's trust with the domain.
 /// </summary>
-public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAccountLocks locks) : IBrokerOperation
+public sealed class AdminRenameOperation(AdminLifecycleActions actions) : IDirectoryWriteOperation
 {
     private const string Action = "rename";
 
@@ -103,9 +103,6 @@ public sealed class AdminRenameOperation(AdminLifecycleActions actions, AdminAcc
         }
 
         // Admin:Group names the group by its sAMAccountName or DN; changing that would lock every admin out of the console.
-        // Renaming a group, or an OU or container that could hold the admin group, waits for the admin-group lock, so the check
-        // below is made against the admin group Settings has published, whichever admin is changing it.
-        using var held = kind == AdminObjectKind.Group || AdminObjectText.IsContainer(kind) ? await locks.EnterAdminGroupAsync(admin, cancellationToken) : null;
         if ((newSam is not null && kind == AdminObjectKind.Group && actions.NamesAdminGroup(state.Details.Summary.SamAccountName)) ||
             (renames && actions.MovesAdminGroup(state)))
         {

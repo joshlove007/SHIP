@@ -8,7 +8,7 @@ namespace Ship.Broker.Core.Queries;
 /// would change, and haven't been applied yet, can be named; each is read and checked again first, so a change made since
 /// the preview is respected. One object failing doesn't stop the rest. The plan's summary event follows its last object.
 /// </summary>
-internal sealed class BulkApplyOperation(QueryAccess access, BulkActions actions, BulkPlans plans) : IBrokerOperation
+internal sealed class BulkApplyOperation(QueryAccess access, BulkActions actions, BulkPlans plans) : IDirectoryWriteOperation
 {
     public string Name => AdminQueryOperations.BulkApply;
 

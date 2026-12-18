@@ -657,6 +657,25 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_copy_into_an_ou_being_deleted_waits_for_the_delete()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        Task<BrokerResponse>? copy = null;
+        // A copy into the OU is started after the delete checked what's inside.
+        _directory.AfterSubtreeRead = () => copy = SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { Container = Id(ou) });
+
+        var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+        var copied = await copy!;
+
+        Assert.True(delete.Success, delete.ErrorMessage);
+        Assert.False(copied.Success);
+        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+    }
+
+    [Fact]
     public async Task Moving_your_own_account_waits_for_a_tree_delete_being_checked()
     {
         _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
@@ -678,7 +697,8 @@ public class AdminLifecycleTests
     }
 
     [Fact]
-    public async Task An_ou_is_not_deleted_with_critical_or_protected_objects_or_more_than_the_limit_inside()    {
+    public async Task An_ou_is_not_deleted_with_critical_or_protected_objects_or_more_than_the_limit_inside()
+    {
         _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
         _policy["AdminLifecycle:MaxSubtreeDelete"] = "2";
         var critical = _directory.AddOu($"OU=Critical,{Domain}");

@@ -1022,14 +1022,13 @@ recent sign-in (`ProtectedActionMaxSignInAge`) and event 7602 records it. Either
   SHIP follows the admin's memberOf and primary group, then each security group's memberOf (distribution groups are never
   in a token, so they never count), as the admin, reading at most 500 objects; a deleted group, or anything inside a deleted
   OU, is named by objectGUID; when it can't tell (memberOf hidden or cut short, a group it can't read, too many groups, or
-  no route visible at all) it refuses too. Removals are checked and made one at a time per admin. Anything that could
-  change which group `Admin:Group` finds (saving or resetting the Admin section in Settings, renaming or deleting a group or
-  an OU, any move, the admin's own account included, or changing a group's `sAMAccountName` or `groupType`) waits for one lock shared by all admins, so one
-  admin's change can't leave `Admin:Group` naming a group another admin just renamed, moved or deleted;
+  no route visible at all) it refuses too. Like every change, these are checked and made one at a time (see "One change
+  at a time" below), so another admin's change can't pull a route away between the check and the write, and no change can
+  leave `Admin:Group` naming a group another admin just renamed, moved or deleted;
 - make themselves change their password at next logon (pwdLastSet 0, turning off "Password never expires" while it's 0, or
   resetting their own password with "must change") while "cannot change password" is on, or while SHIP can't read it or
-  pwdLastSet. Changes to an account's password state (the Account tab, All attributes and resets) are made one at a time
-  per account, each reading and checking the account again first, so two saves can't combine into a lockout.
+  pwdLastSet. Two saves (the Account tab, All attributes and resets) can't combine into a lockout: changes are made one
+  at a time, each reading and checking the account again first.
 - turn on "User cannot change password" for themselves without proof their password won't have to be changed ("Password
   never expires" on, or pwdLastSet set and `msDS-UserPasswordExpiryTimeComputed` later than now), or turn off "Password
   never expires" while "cannot change password" is on or can't be read (the password could expire at once).
@@ -1039,6 +1038,17 @@ an expiry in the past, logon hours that allow no time (or not the current hour),
 happen on the domain controller, so Windows checks that list for them too), or turning on "Smart card is required" (which
 gives the account a random password). The confirmation is recorded with the change in event 7602. Moving their own
 account already needs confirming (see AdminLifecycle); the admin group is a group, so a move never takes anyone out of it.
+
+**One change at a time.** The broker makes the changes that SHIP makes to the directory one at a time, whoever asks for
+them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
+unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
+deleting and clearing protection), bulk actions, registration, and saving or resetting any Settings section. Each one
+waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
+into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
+other. A change that would wait longer than 30 seconds is refused with "SHIP is still making another change to the
+directory. Try again in a moment." Reading (browsing, searching, previews) never waits. Changes users make to their own
+account (password, profile, security questions, authenticator) don't wait either. Changes made outside SHIP (ADUC,
+scripts) aren't ordered with SHIP's, but they're seen by every check that runs after them.
 
 **Only from your network.** With `AllowedNetworks` set, the directory admin console, Settings (and the portal's own settings
 pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
@@ -1283,7 +1293,8 @@ own permissions decide; these settings and the rules below only narrow them. Non
   critical, protected from accidental deletion, protected while `Admin:AllowProtectedAccounts` is off, or hidden from the
   admin, and there may be no more than `MaxSubtreeDelete` objects. The admin confirms the count (which must still match) and
   needs a recent sign-in. Just before the tree delete, the broker reads what's inside again and deletes nothing if it's
-  no longer exactly what was checked (moves through SHIP wait until the delete is done). OUs and containers are only deleted with what's inside when `AllowSubtreeDelete` is on; a user
+  no longer exactly what was checked (changes through SHIP wait until the delete is done, so this catches changes made
+  outside SHIP). OUs and containers are only deleted with what's inside when `AllowSubtreeDelete` is on; a user
   or computer with objects of its own (devices, BitLocker recovery information) goes with them after the same checks, as in
   ADUC. Deleting a protected account needs a recent sign-in too.
 - Only objects in the domain's own partition are renamed, moved, deleted or used as a destination: never Configuration,

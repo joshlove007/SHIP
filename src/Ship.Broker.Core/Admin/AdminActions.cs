@@ -212,7 +212,7 @@ public sealed partial class AdminActions(
     {
         ArgumentNullException.ThrowIfNull(user);
         var summary = user.Summary;
-        return new DirectoryAccount(summary.Sid, summary.SamAccountName, summary.UserPrincipalName, summary.DisplayName, user.DistinguishedName, summary.Enabled);
+        return new DirectoryAccount(summary.Sid, summary.SamAccountName, summary.UserPrincipalName, summary.DisplayName, user.DistinguishedName, summary.Enabled, summary.Id);
     }
 
     internal static BrokerResponse NotFound(BrokerRequest request) =>

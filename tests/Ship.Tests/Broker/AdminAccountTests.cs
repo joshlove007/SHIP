@@ -132,6 +132,20 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public async Task A_saved_change_that_cannot_be_read_back_says_it_was_saved()
+    {
+        var session = await SignInAsync();
+        var seen = (await TabAsync(session, Ann)).State;
+        // Ann is hidden from the admin between the change and reading it back.
+        _directory.BeforeNextModify = () => _directory.HiddenFromAdmins.Add(Ann);
+
+        var response = await ChangeAsync(session, Ann, seen, seen with { Options = seen.Options with { NotDelegated = true } });
+
+        Assert.Equal(AdminErrorCodes.SavedButUnreadable, response.ErrorCode);
+        Assert.Equal((0x200 | 0x100000).ToString(CultureInfo.InvariantCulture), Value(Ann, "userAccountControl"));
+    }
+
+    [Fact]
     public async Task A_swap_that_loses_a_race_is_read_again_and_tried_again()
     {
         var session = await SignInAsync();
@@ -596,15 +610,25 @@ public class AdminAccountTests
     }
 
     [Fact]
-    public async Task Your_own_account_is_recognized_by_its_objectGUID_when_its_SID_cant_be_read()
+    public async Task Your_own_account_is_recognized_by_its_objectGUID_when_you_cant_read_your_own_SID()
     {
+        _policy["Admin:AllowSelfChanges"] = "true";
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        Set(Self, "adminCount", "1");
+        // Josh can't read his own objectSid, so reading himself as himself fails as it does in AD; the session's lookup (with
+        // the broker's rights, by <SID=...>) still says which object he is.
         _directory.Object(Self).Values.Remove("objectSid");
+        _directory.SidUnreadable.Add(Self);
+        _directory.Replace(FakeDirectory.Josh with { ObjectGuid = Self });
         var session = await SignInAsync();
 
+        var title = await SendAsync(AdminAccountOperations.ChangeOrganization, new AdminOrganizationChangeRequest(session, Id(Self), [new AdminAttributeEdit("title", [], ["Owner"])]));
         var disable = await EditAsync(session, Self, true, new AdminAttributeEdit("userAccountControl", ["512"], ["514"]));
 
+        Assert.True(title.Success, title.ErrorMessage);
+        Assert.Equal("Owner", Value(Self, "title"));
         Assert.Equal(AdminErrorCodes.SelfAction, disable.ErrorCode);
-        Assert.Empty(Modifies());
+        Assert.Single(Modifies());
     }
 
     [Fact]

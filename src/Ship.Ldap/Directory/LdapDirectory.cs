@@ -292,7 +292,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         var login = entry.Text(LoginAttribute) ?? throw new InvalidOperationException($"The account has no {LoginAttribute}.");
         var principal = entry.Text(PrincipalAttribute) ?? $"{login}@{_dnsDomain}";
         var display = entry.Text("displayName") ?? (_ad ? null : entry.Text("cn")) ?? login;
-        return new DirectoryAccount(ReadSid(entry), login, principal, display, entry.DistinguishedName, IsEnabled(entry));
+        return new DirectoryAccount(ReadSid(entry), login, principal, display, entry.DistinguishedName, IsEnabled(entry), TryReadId(entry));
     }
 
     /// <summary>

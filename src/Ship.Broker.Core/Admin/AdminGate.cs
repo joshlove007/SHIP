@@ -88,11 +88,18 @@ public sealed partial class AdminGate(
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Guid> _accountIds = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The admin's objectGUID, read as them once and remembered (it never changes for a SID); null when it can't be read, so
-    /// self checks fall back to the SID and treat an unknown target as the admin's own.
+    /// The admin's objectGUID: as the session's account was looked up by its SID with the broker's own rights (a base search on
+    /// &lt;SID=...&gt;, so nothing depends on the admin being able to read their own objectSid), or else read as them once and
+    /// remembered (it never changes for a SID); null when neither says, so self checks fall back to the SID and treat an
+    /// unknown target as the admin's own.
     /// </summary>
     private async Task<Guid?> AccountIdAsync(DirectoryAccount account, CancellationToken cancellationToken)
     {
+        if (account.ObjectGuid is { } resolved && resolved != Guid.Empty)
+        {
+            return resolved;
+        }
+
         if (_accountIds.TryGetValue(account.Sid, out var known))
         {
             return known;
@@ -110,6 +117,8 @@ public sealed partial class AdminGate(
 
                 return user.Summary.Id;
             }
+
+            LogAccountIdUnreadable(logger, null, account.SamAccountName);
         }
 #pragma warning disable CA1031 // A failed lookup only means the objectGUID isn't known; self checks then fail closed.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -138,7 +147,7 @@ public sealed partial class AdminGate(
     private static partial void LogConsoleRefused(ILogger logger, string account, string operation, string reason);
 
     [LoggerMessage(EventId = 7604, Level = LogLevel.Warning, Message = "Couldn't read the objectGUID of admin {Account}; changes that depend on telling their own account apart are refused where its SID can't be read.")]
-    private static partial void LogAccountIdUnreadable(ILogger logger, Exception exception, string account);
+    private static partial void LogAccountIdUnreadable(ILogger logger, Exception? exception, string account);
 
     [LoggerMessage(EventId = 7600, Level = LogLevel.Warning, Message = "Directory admin console refused {Account} from {Address} ({Operation}) under Admin:AllowedNetworks: {Reason}.")]
     private static partial void LogOutsideNetworks(ILogger logger, string account, string address, string operation, string reason);

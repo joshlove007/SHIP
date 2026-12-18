@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Admin;
 /// there, values fit the attribute, the manager is picked by objectGUID and looked up as the admin). The audit event lists
 /// the attribute names, never the values.
 /// </summary>
-public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminAttributeSheets sheets, AdminOrganizationTabs tabs) : IBrokerOperation
+public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions, AdminObjects objects, AdminAttributeSheets sheets, AdminOrganizationTabs tabs) : IDirectoryWriteOperation
 {
     public string Name => AdminAccountOperations.ChangeOrganization;
 

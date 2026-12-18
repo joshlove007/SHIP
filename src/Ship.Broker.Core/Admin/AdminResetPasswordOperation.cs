@@ -12,11 +12,10 @@ namespace Ship.Broker.Core.Admin;
 /// </summary>
 /// <remarks>
 /// An admin resetting their own password with "must change" is refused while they can't change it, or SHIP can't read
-/// whether they can (the lockout guard of <see cref="AdminSelfChanges"/>), checked and written under the account's lock
-/// (<see cref="AdminAccountLocks"/>).
+/// whether they can (the lockout guard of <see cref="AdminSelfChanges"/>).
 /// </remarks>
 public sealed class AdminResetPasswordOperation(
-    AdminActions actions, IAdminDirectory directory, AdminSelfChanges selfChanges, AdminAccountLocks locks, AdminPasswordScreen screen, AdminResetNotice notice) : IBrokerOperation
+    AdminActions actions, IAdminDirectory directory, AdminSelfChanges selfChanges, AdminPasswordScreen screen, AdminResetNotice notice) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.ResetPassword;
 
@@ -42,7 +41,6 @@ public sealed class AdminResetPasswordOperation(
             },
             async (admin, user, ct) =>
             {
-                using var held = await locks.EnterAsync(user.Summary.Id, ct);
                 if (input.MustChangeAtNextSignIn && AdminSelfChanges.IsSelf(admin, user.Summary.Id, user.Summary.Sid) &&
                     await selfChanges.ReadCannotChangePasswordAsync(admin, user.Summary.Id, ct) != false)
                 {
