@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -9,7 +10,7 @@ namespace Ship.Broker.Core.Admin;
 /// <see cref="AdminOperations.ClearQuestions"/>: removes a user's security answers, for example when they forgot them or
 /// they may be known to someone else. Always needs a recent sign-in. In the directory it runs with the admin's own rights.
 /// </summary>
-public sealed partial class AdminClearQuestionsOperation(AdminActions actions, SecurityQuestions questions, QuestionsThrottle throttle, ILogger<AdminClearQuestionsOperation> logger) : IBrokerOperation
+public sealed partial class AdminClearQuestionsOperation(AdminActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<AdminClearQuestionsOperation> logger) : IBrokerOperation
 {
     public string Name => AdminOperations.ClearQuestions;
 
@@ -26,6 +27,7 @@ public sealed partial class AdminClearQuestionsOperation(AdminActions actions, S
         if (outcome == ResponseWriteOutcome.Written)
         {
             throttle.Reset(user.Summary.Sid);
+            notices.ByAdmin(SecurityEvent.SecurityQuestionsCleared, user.Summary.Sid, user.Summary.SamAccountName, admin.Account);
             return AdminChangeOutcome.Done;
         }
 

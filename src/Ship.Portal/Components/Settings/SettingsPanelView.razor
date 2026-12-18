@@ -63,7 +63,18 @@
     @if (_result is { } result)
     {
         <MudAlert Severity="@(result.Succeeded ? Severity.Success : Severity.Error)" Variant="Variant.Outlined" Class="mt-4"
-                  ShowCloseIcon="true" CloseIconClicked="() => _result = null">@result.Message</MudAlert>
+                  ShowCloseIcon="true" CloseIconClicked="() => _result = null">
+            @result.Message
+            @if (result.Details is { Count: > 0 } details)
+            {
+                <ul class="ship-settings-action-details mt-2 mb-0">
+                    @foreach (var line in details)
+                    {
+                        <li>@line</li>
+                    }
+                </ul>
+            }
+        </MudAlert>
     }
 </MudPaper>
 

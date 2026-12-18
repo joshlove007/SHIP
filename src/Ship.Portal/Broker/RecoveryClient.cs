@@ -57,6 +57,7 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
             return new BrokerResult<T>(null, BrokerErrorCodes.Throttled, ThrottledMessage);
         }
 
-        return await broker.CallAsync<T>(operation, payload, cancellationToken);
+        // The address also goes into the notice the account's owner gets after a reset (never to whoever asked).
+        return await broker.CallAsync<T>(operation, payload, cancellationToken, clientAddress: client);
     }
 }

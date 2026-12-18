@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -11,7 +12,7 @@ namespace Ship.Broker.Core.Admin;
 /// sign-in. In the directory it runs with the admin's own rights.
 /// </summary>
 public sealed partial class AdminResetAuthenticatorOperation(
-    AdminActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, ILogger<AdminResetAuthenticatorOperation> logger) : IBrokerOperation
+    AdminActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, SecurityNotices notices, ILogger<AdminResetAuthenticatorOperation> logger) : IBrokerOperation
 {
     public string Name => AdminOperations.ResetAuthenticator;
 
@@ -29,6 +30,7 @@ public sealed partial class AdminResetAuthenticatorOperation(
         {
             throttle.Reset(AuthenticatorUse.SignIn, user.Summary.Sid);
             throttle.Reset(AuthenticatorUse.Recovery, user.Summary.Sid);
+            notices.ByAdmin(SecurityEvent.AuthenticatorReset, user.Summary.Sid, user.Summary.SamAccountName, admin.Account);
             return AdminChangeOutcome.Done;
         }
 

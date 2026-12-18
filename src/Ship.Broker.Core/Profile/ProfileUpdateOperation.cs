@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -14,7 +15,7 @@ namespace Ship.Broker.Core.Profile;
 /// <see cref="ContactVerificationOperations.SendProfileCode"/> instead; removing it is still done here.
 /// </summary>
 public sealed partial class ProfileUpdateOperation(
-    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
+    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, SecurityNotices notices, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
 {
     public string Name => ProfileOperations.Update;
 
@@ -71,6 +72,11 @@ public sealed partial class ProfileUpdateOperation(
         if (recoveryEmail is not null)
         {
             await notice.AfterWriteAsync(account, previous, outcome, recoveryEmail.Text);
+        }
+
+        if (outcome is ProfileWriteOutcome.Written or ProfileWriteOutcome.PartlyWritten)
+        {
+            notices.ContactChanged(account, request, changes.Select(change => change.Attribute));
         }
 
         return ProfileResponses.From(request, outcome, changes);

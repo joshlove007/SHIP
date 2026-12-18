@@ -48,17 +48,19 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     public Task<BrokerResult<PasswordPolicy>> GetPasswordPolicyAsync(CancellationToken cancellationToken) =>
         CallAsync<PasswordPolicy>(BrokerOperations.GetPasswordPolicy, null, cancellationToken);
 
-    public Task<BrokerResult<PasswordChangeResult>> ChangePasswordAsync(string username, string currentPassword, string newPassword, CancellationToken cancellationToken) =>
-        CallAsync<PasswordChangeResult>(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken);
+    public Task<BrokerResult<PasswordChangeResult>> ChangePasswordAsync(
+        string username, string currentPassword, string newPassword, string? clientAddress, CancellationToken cancellationToken) =>
+        CallAsync<PasswordChangeResult>(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken, clientAddress: clientAddress);
 
     /// <summary>For feature clients (registration, admin, ...) that wrap their own operations.</summary>
     /// <param name="timeout">How long to wait for the answer, for operations that wait on something slow (such as a mail server).</param>
-    internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    /// <param name="clientAddress">The browser's IP address (<see cref="ClientAddress"/>), for changes the account's owner is told about.</param>
+    internal async Task<BrokerResult<T>> CallAsync<T>(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null, string? clientAddress = null)
         where T : class
     {
         try
         {
-            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken, timeout));
+            return BrokerResult<T>.From(await hub.SendAsync(operation, payload, cancellationToken, timeout, clientAddress));
         }
         catch (BrokerUnavailableException ex)
         {

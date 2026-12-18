@@ -7,6 +7,7 @@ using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
@@ -60,6 +61,7 @@ public static class DirectLdapServices
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<INotificationDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();
         return services;
 

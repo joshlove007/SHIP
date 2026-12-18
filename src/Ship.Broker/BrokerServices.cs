@@ -6,6 +6,7 @@ using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
@@ -42,6 +43,7 @@ internal static class BrokerServices
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<INotificationDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
@@ -53,6 +55,13 @@ internal static class BrokerServices
     /// </summary>
     public static IServiceCollection AddSavedQueryFile(this IServiceCollection services) =>
         services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(Path.Combine(BrokerDataDirectory.Path, "queries.json"), BrokerDataDirectory.Protect));
+
+    /// <summary>
+    /// Which password expiry reminders went out, in <c>reminders.json</c> in the data folder, written in one step and owned like
+    /// the policy file. Registered before the broker core, which otherwise keeps it in memory (and would remind again after a restart).
+    /// </summary>
+    public static IServiceCollection AddReminderStateFile(this IServiceCollection services) =>
+        services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "reminders.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
     /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, and

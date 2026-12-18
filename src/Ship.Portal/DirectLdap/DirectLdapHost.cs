@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -16,7 +17,7 @@ namespace Ship.Portal.DirectLdap;
 /// Direct LDAP mode: runs the broker's decision logic (Ship.Broker.Core, the same code a broker runs on a DC) inside the
 /// portal, over <see cref="DirectLdapServices"/>' LDAP directory, and hands it to <see cref="BrokerHub"/> so every page and
 /// client works unchanged. Its policy is <c>policy.json</c> in the config folder; the answer pepper, the authenticator key,
-/// the authenticators and the SMTP password live in the key folder. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
+/// the authenticators, the SMTP password and which password expiry reminders went out live in the key folder. Notifications run in the background while it serves. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
 /// </summary>
 internal sealed partial class DirectLdapHost(
     LdapModeStore store,
@@ -31,6 +32,7 @@ internal sealed partial class DirectLdapHost(
     private readonly Lock _gate = new();
     private ServiceProvider? _broker;
     private PortalPolicyFile? _policyFile;
+    private CancellationTokenSource? _background;
 
     /// <summary>Why direct LDAP mode is configured but not running, or null.</summary>
     public string? Problem { get; private set; }
@@ -82,6 +84,7 @@ internal sealed partial class DirectLdapHost(
         services.AddSingleton(time);
         services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
         services.AddSingleton<IAuthenticatorKey>(new AuthenticatorKeyFile(options.KeysPath));
+        services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(options.KeysPath, "reminders.json")));
         services.AddMailPasswordStore(new MailPasswordFile(Path.Combine(options.KeysPath, "mail-password.bin"), new DataProtectedMailPassword(dataProtection)));
         services.AddSingleton<IBrokerMailer>(provider =>
         {
@@ -104,19 +107,26 @@ internal sealed partial class DirectLdapHost(
 
         ServiceProvider? previous;
         PortalPolicyFile? previousFile;
+        CancellationTokenSource? previousBackground;
+        var background = new CancellationTokenSource();
         lock (_gate)
         {
             previous = _broker;
             previousFile = _policyFile;
+            previousBackground = _background;
             _broker = broker;
             _policyFile = policyFile;
+            _background = background;
             Problem = null;
         }
 
         broker.GetRequiredService<AuthenticatorKeyCheck>().AtStart();
         hub.AttachLocal(broker.GetRequiredService<IBrokerRequestHandler>(), Hello(settings));
+        Stop(previousBackground);
         previous?.Dispose();
         previousFile?.Dispose();
+        // Security notices and password expiry reminders, as the broker service runs them on a DC.
+        _ = broker.GetRequiredService<NotificationWorker>().RunAsync(background.Token);
         LogStarted(logger, settings.Flavor, settings.Server, settings.EffectivePort, settings.Security, settings.BindDn, password.Path);
         if (document.Problem is { } policyProblem)
         {
@@ -134,17 +144,32 @@ internal sealed partial class DirectLdapHost(
     {
         ServiceProvider? previous;
         PortalPolicyFile? previousFile;
+        CancellationTokenSource? previousBackground;
         lock (_gate)
         {
             previous = _broker;
             previousFile = _policyFile;
+            previousBackground = _background;
             _broker = null;
             _policyFile = null;
+            _background = null;
         }
 
         hub.DetachLocal();
+        Stop(previousBackground);
         previous?.Dispose();
         previousFile?.Dispose();
+    }
+
+    private static void Stop(CancellationTokenSource? background)
+    {
+        if (background is null)
+        {
+            return;
+        }
+
+        background.Cancel();
+        background.Dispose();
     }
 
     public void Dispose() => Deactivate();

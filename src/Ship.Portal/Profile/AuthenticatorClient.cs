@@ -25,10 +25,10 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
     public Task<BrokerResult<AuthenticatorSetup>> BeginSetupAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<AuthenticatorSetup>(AuthenticatorOperations.BeginSetup, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    public async Task<BrokerResult<AuthenticatorSaved>> ConfirmSetupAsync(ClaimsPrincipal user, string code, CancellationToken cancellationToken)
+    public async Task<BrokerResult<AuthenticatorSaved>> ConfirmSetupAsync(ClaimsPrincipal user, string code, string? clientAddress, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<AuthenticatorSaved>(
-            AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(ShipClaims.ToSessionRequest(user), code), cancellationToken);
+            AuthenticatorOperations.ConfirmSetup, new AuthenticatorConfirmRequest(ShipClaims.ToSessionRequest(user), code), cancellationToken, clientAddress: clientAddress);
         if (result.Value is not null)
         {
             enrolled.Enrolled(user);
@@ -37,12 +37,12 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
         return result;
     }
 
-    public Task<BrokerResult<AuthenticatorSaved>> NewRecoveryCodesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
-        broker.CallAsync<AuthenticatorSaved>(AuthenticatorOperations.NewRecoveryCodes, ShipClaims.ToSessionRequest(user), cancellationToken);
+    public Task<BrokerResult<AuthenticatorSaved>> NewRecoveryCodesAsync(ClaimsPrincipal user, string? clientAddress, CancellationToken cancellationToken) =>
+        broker.CallAsync<AuthenticatorSaved>(AuthenticatorOperations.NewRecoveryCodes, ShipClaims.ToSessionRequest(user), cancellationToken, clientAddress: clientAddress);
 
-    public async Task<BrokerResult<AuthenticatorStatus>> RemoveAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
+    public async Task<BrokerResult<AuthenticatorStatus>> RemoveAsync(ClaimsPrincipal user, string? clientAddress, CancellationToken cancellationToken)
     {
-        var result = await broker.CallAsync<AuthenticatorStatus>(AuthenticatorOperations.Remove, ShipClaims.ToSessionRequest(user), cancellationToken);
+        var result = await broker.CallAsync<AuthenticatorStatus>(AuthenticatorOperations.Remove, ShipClaims.ToSessionRequest(user), cancellationToken, clientAddress: clientAddress);
         if (result.Value is { IsSet: false })
         {
             enrolled.Removed(user);
@@ -55,10 +55,10 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
     /// Remembers the account only when the broker says a code from its authenticator checked out (one it had, or one it
     /// just set up); a ticket issued without one (authenticator apps turned off meanwhile) says nothing about it.
     /// </summary>
-    public async Task<BrokerResult<SignInResult>> SignInVerifyAsync(string challenge, string portalSessionId, string code, CancellationToken cancellationToken)
+    public async Task<BrokerResult<SignInResult>> SignInVerifyAsync(string challenge, string portalSessionId, string code, string? clientAddress, CancellationToken cancellationToken)
     {
         var result = await broker.CallAsync<SignInResult>(
-            AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, portalSessionId, code), cancellationToken);
+            AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge, portalSessionId, code), cancellationToken, clientAddress: clientAddress);
         if (result.Value is { Ticket.Length: > 0, AuthenticatorConfirmed: true, Account: { } account })
         {
             enrolled.Enrolled(account);

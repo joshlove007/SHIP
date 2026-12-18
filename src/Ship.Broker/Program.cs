@@ -49,10 +49,12 @@ builder.Services.AddSingleton<ReplayGuard>();
 builder.Services.AddActiveDirectory();
 builder.Services.AddBrokerSecrets();
 builder.Services.AddSavedQueryFile();
+builder.Services.AddReminderStateFile();
 builder.Services.AddSmtpMail();
 builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
+builder.Services.AddHostedService<NotificationService>();
 
 await builder.Build().RunAsync();
 return 0;
