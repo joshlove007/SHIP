@@ -12,6 +12,7 @@ internal static class AdminCreateServices
     {
         services.AddBrokerPolicy<AdminTemplatesPolicy>(policy, AdminTemplatesPolicy.SectionName);
         services.AddSingleton<AdminTemplates>();
+        services.AddSingleton<AdminObjectCreation>();
         services.AddSingleton<IBrokerOperation, AdminCreateOptionsOperation>();
         services.AddSingleton<IBrokerOperation, AdminNameCheckOperation>();
         services.AddSingleton<IBrokerOperation, AdminCreateOperation>();

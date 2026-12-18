@@ -174,12 +174,6 @@ public sealed partial class AdminLifecycleActions(
         LogPartial(logger, admin.Account.SamAccountName, action, target, what);
     }
 
-    public void CleanupFailed(AdminSession admin, Exception? exception, string target)
-    {
-        ArgumentNullException.ThrowIfNull(admin);
-        LogCleanupFailed(logger, exception, admin.Account.SamAccountName, target);
-    }
-
     /// <summary>What a change that didn't go through means for the admin: (code, message, reason for the log).</summary>
     public static (string Code, string Message, string Reason) Describe(AdminChangeOutcome outcome) => outcome switch
     {
@@ -341,7 +335,4 @@ public sealed partial class AdminLifecycleActions(
 
     [LoggerMessage(EventId = 7204, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} of {Target} only partly applied: {What}.")]
     private static partial void LogPartial(ILogger logger, string admin, string action, string target, string what);
-
-    [LoggerMessage(EventId = 7205, Level = LogLevel.Critical, Message = "Admin {Admin}: couldn't remove the half-created user {Target} after a later step failed. Delete it by hand.")]
-    private static partial void LogCleanupFailed(ILogger logger, Exception? exception, string admin, string target);
 }

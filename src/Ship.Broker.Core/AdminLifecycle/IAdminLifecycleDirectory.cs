@@ -20,19 +20,6 @@ public interface IAdminLifecycleDirectory
     Task<bool> IsNameTakenAsync(AdminNameCheck check, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Adds a user, as the admin, at <paramref name="rdn"/> under <paramref name="containerDn"/> (a DN the broker read as
-    /// the admin), with every attribute in one LDAP add. Returns its objectGUID, or why it wasn't created.
-    /// </summary>
-    Task<AdminCreateResult> CreateUserAsync(
-        DirectoryAccount admin, string containerDn, string rdn, IReadOnlyList<AdminModification> attributes, CancellationToken cancellationToken);
-
-    /// <summary>Sets a new user's first password as the admin, and optionally makes them change it at next sign-in.</summary>
-    Task<AdminChangeOutcome> SetInitialPasswordAsync(DirectoryAccount admin, Guid user, string password, bool mustChange, CancellationToken cancellationToken);
-
-    /// <summary>Turns a new user's account on, as the admin, without undoing a change made meanwhile.</summary>
-    Task<AdminChangeOutcome> EnableAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken);
-
-    /// <summary>
     /// Renames and/or moves an object with one LDAP modify DN, as the admin. <paramref name="newRdn"/> is the escaped RDN
     /// (<c>CN=New name</c>); <paramref name="newParentDn"/> is a container the broker read as the admin, or null to stay.
     /// </summary>
@@ -58,9 +45,6 @@ public interface IAdminLifecycleDirectory
 
 /// <param name="Except">The object being renamed, whose own names don't count.</param>
 public sealed record AdminNameCheck(string? SamAccountName, string? UserPrincipalName, Guid? Except = null);
-
-/// <summary>The new object's objectGUID when <see cref="Outcome"/> is <see cref="AdminChangeOutcome.Done"/>.</summary>
-public sealed record AdminCreateResult(AdminChangeOutcome Outcome, Guid? Id);
 
 public sealed record AdminSubtreeEntry(AdminEntry Entry, bool? ProtectedFromDeletion);
 

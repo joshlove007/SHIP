@@ -15,9 +15,6 @@ namespace Ship.Broker;
 // DNs passed in were read as the admin by the broker core, never taken from the portal.
 internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
 {
-    // Windows error code inside the LDAP message when a UPN is already in use (Windows Server 2012 R2 and later).
-    private const string ErrorUpnInUse = "000021C8";
-
     public Task<bool> IsNameTakenAsync(AdminNameCheck check, CancellationToken cancellationToken) =>
         Task.Run(() => AsBroker(connection =>
         {
@@ -64,61 +61,6 @@ internal sealed partial class ActiveDirectory : IAdminLifecycleDirectory
                 return true;
             }
         }), cancellationToken);
-
-    public Task<AdminCreateResult> CreateUserAsync(
-        DirectoryAccount admin, string containerDn, string rdn, IReadOnlyList<AdminModification> attributes, CancellationToken cancellationToken) =>
-        Task.Run(() =>
-        {
-            var dn = $"{rdn},{containerDn}";
-            var names = string.Join(", ", attributes.Select(attribute => attribute.Name));
-            try
-            {
-                return AsUser(admin, connection =>
-                {
-                    var request = new AddRequest(dn);
-                    foreach (var attribute in attributes.Where(attribute => attribute.Add.Count > 0))
-                    {
-                        var values = new DirectoryAttribute { Name = attribute.Name };
-                        foreach (var value in attribute.Add)
-                        {
-                            values.Add(value);
-                        }
-
-                        request.Attributes.Add(values);
-                    }
-
-                    connection.SendRequest(request);
-                    var created = (SearchResponse)connection.SendRequest(new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, "objectGUID"));
-                    return created.Entries.Count == 1 && Bytes(created.Entries[0], "objectGUID") is { Length: 16 } guid
-                        ? new AdminCreateResult(AdminChangeOutcome.Done, new Guid(guid))
-                        : throw new InvalidOperationException("The new user was created but its objectGUID couldn't be read.");
-                });
-            }
-            catch (DirectoryOperationException ex)
-            {
-                var code = ex.Response?.ResultCode;
-                LogLifecycleChangeFailed(_logger, admin.SamAccountName, $"create ({names})", dn, code?.ToString() ?? "unknown", ex.Response?.ErrorMessage ?? ex.Message);
-                return new AdminCreateResult(code switch
-                {
-                    ResultCode.EntryAlreadyExists => AdminChangeOutcome.NameTaken,
-                    ResultCode.ConstraintViolation when ex.Response?.ErrorMessage?.Contains(ErrorUpnInUse, StringComparison.OrdinalIgnoreCase) == true => AdminChangeOutcome.NameTaken,
-                    _ => Outcome(code),
-                }, null);
-            }
-            catch (LdapException ex)
-            {
-                LogLifecycleChangeFailed(_logger, admin.SamAccountName, $"create ({names})", dn, ex.ErrorCode.ToString(CultureInfo.InvariantCulture), ex.Message);
-                return new AdminCreateResult(AdminChangeOutcome.Failed, null);
-            }
-        }, cancellationToken);
-
-    // The same as an admin's password reset (as the admin, refused with 0000052D when it breaks the domain's rules).
-    public Task<AdminChangeOutcome> SetInitialPasswordAsync(DirectoryAccount admin, Guid user, string password, bool mustChange, CancellationToken cancellationToken) =>
-        ResetPasswordAsync(admin, user, password, mustChange, unlock: false, cancellationToken);
-
-    // The same atomic swap of userAccountControl as the Enable button.
-    public Task<AdminChangeOutcome> EnableAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
-        SetEnabledAsync(admin, user, enabled: true, cancellationToken);
 
     public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken) =>
         Task.Run(() => LifecycleChange(admin, newParentDn is null ? "rename" : "move", target, connection =>

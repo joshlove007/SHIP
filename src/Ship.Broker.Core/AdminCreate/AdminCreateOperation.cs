@@ -9,22 +9,14 @@ namespace Ship.Broker.Core.AdminCreate;
 /// <see cref="AdminCreateOperations.Create"/>: creates a user, group, OU, contact or computer account as the admin (S4U), so
 /// Active Directory's permissions decide where each admin may create what. Every name is checked first (format, then
 /// uniqueness across the domain), the container, manager, members and groups are read as the admin by objectGUID, and a
-/// template is checked again against the directory. A user is created disabled, gets its password, and only then its final
-/// flags; if any step after the add fails, the object is deleted again rather than left half made. Joining groups comes last
-/// and is reported group by group, like the Member of tab.
+/// template is checked again against the directory. Then <see cref="AdminObjectCreation"/> creates it the way Copy does:
+/// a user disabled, then its password, then its final flags, deleted again if a step fails, and the groups last.
 /// </summary>
 public sealed partial class AdminCreateOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, ILogger<AdminCreateOperation> logger)
-    : IBrokerOperation, IDisposable
+    AdminObjectActions actions, AdminObjects objects, AdminTemplates templates, IAdminCreateDirectory directory, AdminObjectCreation creation, ILogger<AdminCreateOperation> logger)
+    : IBrokerOperation
 {
-    private const string FailedMessage = "The directory couldn't create it. The broker's event log has the details.";
-
-    // One creation at a time: the uniqueness check and the add must not interleave.
-    private readonly SemaphoreSlim _serial = new(1, 1);
-
     public string Name => AdminCreateOperations.Create;
-
-    public void Dispose() => _serial.Dispose();
 
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
     {
@@ -50,11 +42,7 @@ public sealed partial class AdminCreateOperation(
             return unavailable;
         }
 
-        BrokerResponse Refuse(string code, string message, string reason)
-        {
-            LogRefused(logger, admin.Account.SamAccountName, what, reason);
-            return BrokerResponse.Fail(request.Id, code, message);
-        }
+        BrokerResponse Refuse(string code, string message, string reason) => creation.Refuse(request, admin, what, code, message, reason);
 
         if (AdminNewObjects.Problems(input) is { Count: > 0 } invalid)
         {
@@ -169,59 +157,15 @@ public sealed partial class AdminCreateOperation(
         var entry = AdminNewObjects.Entry(input, dn, template?.Values ?? [], managedBy, members);
         var container = AdminDirectoryText.ContainerPath(dn);
 
-        await _serial.WaitAsync(cancellationToken);
-        Guid created;
-        try
+        var added = await creation.AddAsync(request, admin, input.Kind, entry, NameQuery(input, parent.DistinguishedName), what, input.Name, cancellationToken);
+        if (added.Id is not { } created)
         {
-            var clashes = await directory.FindNameClashesAsync(NameQuery(input, parent.DistinguishedName), cancellationToken);
-            if (clashes.Count > 0)
-            {
-                var taken = string.Join(" ", clashes.Order().Select(field => AdminNameCheckOperation.Message(input.Kind, field)));
-                return Refuse(AdminCreateErrorCodes.NameTaken, taken, $"names already in use: {string.Join(", ", clashes.Order())}");
-            }
-
-            AdminAddResult added;
-            try
-            {
-                added = await directory.AddAsync(admin.Account, entry, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // The add may have reached the directory even though no answer came back; nothing marks it as this one, so
-                // it's left for the admin to look at rather than deleted on a guess.
-                LogAddFailed(logger, ex, admin.Account.SamAccountName, what, container);
-                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError,
-                    $"SHIP didn't get a clear answer from the directory. Check whether {input.Name} was created in {container} before trying again.");
-            }
-
-            switch (added.Outcome)
-            {
-                case AdminAddOutcome.Created when added.Id is { } id:
-                    created = id;
-                    break;
-                case AdminAddOutcome.Created:
-                    LogLeftBehind(logger, null, admin.Account.SamAccountName, dn);
-                    return BrokerResponse.Fail(request.Id, AdminCreateErrorCodes.LeftBehind,
-                        $"{input.Name} was created in {container}, but SHIP couldn't read it back to finish it. Check it, or delete it in ADUC.");
-                case AdminAddOutcome.AlreadyExists:
-                    return Refuse(AdminCreateErrorCodes.NameTaken, "Something with one of these names was created meanwhile. Choose other names.", "Active Directory says a name is already in use");
-                case AdminAddOutcome.AccessDenied:
-                    return Refuse(AdminErrorCodes.AccessDenied, "Active Directory says you don't have permission to create that here.", "Active Directory denied access");
-                case AdminAddOutcome.ParentNotFound:
-                    return Refuse(AdminErrorCodes.NotFound, "That container doesn't exist anymore.", "the container disappeared");
-                case AdminAddOutcome.ValueRejected:
-                    return Refuse(AdminErrorCodes.ValueRejected, "Active Directory refused one of the values. Check the names and try again.", "Active Directory refused a value");
-                default:
-                    return Refuse(BrokerErrorCodes.BrokerError, FailedMessage, "the directory reported an error");
-            }
-        }
-        finally
-        {
-            _serial.Release();
+            return added.Failure!;
         }
 
         // The object exists from here on, so these steps don't stop when the portal gives up.
-        if (await FinishAsync(request, admin, input, created, dn, what) is { } failed)
+        var start = input.User is { } newUser ? new AdminObjectCreation.UserStart(newUser.Password, AdminNewObjects.FinalUserFlags(newUser), newUser.MustChangePassword) : null;
+        if (await creation.FinishAsync(request, admin, created, dn, what, start, protect: input.Ou is { ProtectFromAccidentalDeletion: true }) is { } failed)
         {
             return failed;
         }
@@ -255,88 +199,14 @@ public sealed partial class AdminCreateOperation(
 
         var detailText = details.Count == 0 ? string.Empty : $" ({string.Join(", ", details)})";
         var kind = Label(input.Kind);
-        LogCreated(logger, admin.Account.SamAccountName, kind, input.Name, created, container, detailText);
+        creation.Created(admin, kind, input.Name, created, container, detailText);
 
-        var outcomes = new List<AdminMembershipOutcome>();
-        var memberDn = new[] { System.Text.Encoding.UTF8.GetBytes(dn) };
-        foreach (var group in groups)
-        {
-            var join = $"add to group ({input.Name})";
-            var outcome = await actions.ApplyAsync(admin, join, group,
-                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], memberDn)], permissive: true, CancellationToken.None));
-            if (outcome == AdminChangeOutcome.Done)
-            {
-                actions.Done(admin, join, group);
-                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, true));
-            }
-            else
-            {
-                var refused = actions.Failed(request, admin, join, group, outcome);
-                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
-            }
-        }
+        var outcomes = await creation.JoinGroupsAsync(request, admin, dn, input.Name, groups);
 
         var summary = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(created), CancellationToken.None) is { } state
             ? state.Details.Summary
             : new AdminObjectSummary(created, Kind(input.Kind), input.Name, dn, container);
         return BrokerResponse.Ok(request.Id, new AdminCreateResult(summary, outcomes, notes));
-    }
-
-    /// <summary>
-    /// The steps after the add: a user's password and final flags, an OU's protection. Null when they all worked; otherwise
-    /// the object is deleted again and the response says why.
-    /// </summary>
-    private async Task<BrokerResponse?> FinishAsync(BrokerRequest request, AdminSession admin, AdminCreateRequest input, Guid id, string dn, string what)
-    {
-        var name = admin.Account.SamAccountName;
-        try
-        {
-            AdminChangeOutcome outcome;
-            string step;
-            if (input.User is { } user)
-            {
-                step = "setting the password";
-                outcome = await directory.SetPasswordAsync(admin.Account, id, user.Password, CancellationToken.None);
-                if (outcome == AdminChangeOutcome.PasswordRejected)
-                {
-                    LogPasswordRejected(logger, name, what);
-                    return await UndoAsync(request, admin, id, dn, AdminErrorCodes.PasswordRejected,
-                        "The domain didn't accept that password, so the user wasn't created. Make it longer or more complex, or generate one.");
-                }
-
-                if (outcome == AdminChangeOutcome.Done)
-                {
-                    step = "setting the account options";
-                    var flags = AdminNewObjects.FinalUserFlags(user);
-                    outcome = await directory.FinishUserAsync(admin.Account, id, AdminNewObjects.NewUserFlags, flags, user.MustChangePassword, CancellationToken.None);
-                }
-            }
-            else if (input.Ou is { ProtectFromAccidentalDeletion: true })
-            {
-                step = "protecting it from accidental deletion";
-                outcome = await directory.ProtectFromDeletionAsync(admin.Account, id, CancellationToken.None);
-            }
-            else
-            {
-                return null;
-            }
-
-            if (outcome == AdminChangeOutcome.Done)
-            {
-                return null;
-            }
-
-            LogFinishFailed(logger, null, name, what, $"{step} failed ({outcome})");
-            return await UndoAsync(request, admin, id, dn, outcome == AdminChangeOutcome.AccessDenied ? AdminErrorCodes.AccessDenied : BrokerErrorCodes.BrokerError,
-                outcome == AdminChangeOutcome.AccessDenied
-                    ? $"Active Directory didn't let you finish it ({step}), so it was removed again."
-                    : $"Something went wrong while {step}, so it was removed again. The broker's event log has the details.");
-        }
-        catch (Exception ex)
-        {
-            LogFinishFailed(logger, ex, name, what, "a step after creating it failed");
-            return await UndoAsync(request, admin, id, dn, BrokerErrorCodes.BrokerError, "Something went wrong after it was created, so it was removed again. The broker's event log has the details.");
-        }
     }
 
     /// <summary>
@@ -376,32 +246,10 @@ public sealed partial class AdminCreateOperation(
             $"The OU is protected, but SHIP couldn't also deny deleting children in {summary.Name}, as ADUC does ({(outcome == AdminChangeOutcome.AccessDenied ? "you can't change its permissions" : "the directory reported an error")}). Someone allowed to delete objects in {summary.Name} can still delete this OU.");
     }
 
-    private async Task<BrokerResponse> UndoAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string code, string message)
-    {
-        try
-        {
-            if (await directory.DeleteAsync(admin.Account, id, CancellationToken.None) is AdminChangeOutcome.Done or AdminChangeOutcome.NotFound)
-            {
-                return BrokerResponse.Fail(request.Id, code, message);
-            }
-        }
-        catch (Exception ex)
-        {
-            LogLeftBehind(logger, ex, admin.Account.SamAccountName, dn);
-            return BrokerResponse.Fail(request.Id, AdminCreateErrorCodes.LeftBehind, LeftBehindMessage(dn));
-        }
-
-        LogLeftBehind(logger, null, admin.Account.SamAccountName, dn);
-        return BrokerResponse.Fail(request.Id, AdminCreateErrorCodes.LeftBehind, LeftBehindMessage(dn));
-    }
-
     /// <summary>The refusal where objects can't be created (direct LDAP mode); null where they can.</summary>
     internal static BrokerResponse? Unavailable(AdminObjects objects, IAdminCreateDirectory directory, BrokerRequest request, AdminSession admin) =>
         objects.Unavailable(request, admin) ??
         (directory.IsAvailable ? null : BrokerResponse.Fail(request.Id, AdminErrorCodes.ObjectsUnavailable, AdminObjects.UnavailableMessage));
-
-    private static string LeftBehindMessage(string dn) =>
-        $"It was created but couldn't be finished, and SHIP couldn't remove it again. Delete {dn} in ADUC, then try again.";
 
     /// <summary>The names to check for this request; only the ones its kind has.</summary>
     internal static AdminNameQuery NameQuery(AdminCreateRequest input, string parent) =>
@@ -472,24 +320,6 @@ public sealed partial class AdminCreateOperation(
         return ids;
     }
 
-    [LoggerMessage(EventId = 7250, Level = LogLevel.Information, Message = "Admin {Admin} created {Kind} {Name} ({Id}) in {Container}{Details}.")]
-    private static partial void LogCreated(ILogger logger, string admin, string kind, string name, Guid id, string container, string details);
-
-    [LoggerMessage(EventId = 7251, Level = LogLevel.Warning, Message = "Admin {Admin}: creating {What} refused: {Reason}.")]
-    private static partial void LogRefused(ILogger logger, string admin, string what, string reason);
-
-    [LoggerMessage(EventId = 7253, Level = LogLevel.Warning, Message = "Admin {Admin}: creating {What} refused: the domain rejected the password. It was removed again.")]
-    private static partial void LogPasswordRejected(ILogger logger, string admin, string what);
-
-    [LoggerMessage(EventId = 7254, Level = LogLevel.Error, Message = "Admin {Admin}: creating {What} failed after it was created ({Reason}); removing it.")]
-    private static partial void LogFinishFailed(ILogger logger, Exception? exception, string admin, string what, string reason);
-
-    [LoggerMessage(EventId = 7255, Level = LogLevel.Critical, Message = "Admin {Admin}: {DistinguishedName} was created but couldn't be finished or removed. Delete it by hand.")]
-    private static partial void LogLeftBehind(ILogger logger, Exception? exception, string admin, string distinguishedName);
-
     [LoggerMessage(EventId = 7258, Level = LogLevel.Warning, Message = "Admin {Admin}: {What} is protected from accidental deletion, but Everyone wasn't denied deleting children of its parent {Parent}: {Reason}.")]
     private static partial void LogParentNotProtected(ILogger logger, Exception? exception, string admin, string what, string parent, string reason);
-
-    [LoggerMessage(EventId = 7257, Level = LogLevel.Error, Message = "Admin {Admin}: creating {What} in {Container} got no clear answer from the directory; it may or may not exist.")]
-    private static partial void LogAddFailed(ILogger logger, Exception exception, string admin, string what, string container);
 }

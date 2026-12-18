@@ -124,8 +124,12 @@ public static class AdminNewObjects
     public static int FinalUserFlags(AdminNewUser user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        return NormalAccount | (user.Disabled ? AccountDisabled : 0) | (user.PasswordNeverExpires ? DontExpirePassword : 0);
+        return FinalUserFlags(user.Disabled, user.PasswordNeverExpires);
     }
+
+    /// <summary>The userAccountControl a new user ends up with once its password is set.</summary>
+    public static int FinalUserFlags(bool disabled, bool passwordNeverExpires) =>
+        NormalAccount | (disabled ? AccountDisabled : 0) | (passwordNeverExpires ? DontExpirePassword : 0);
 
     /// <summary>
     /// The LDAP add: the template's values first, then the wizard's own (so a description typed in the wizard wins), then

@@ -1015,6 +1015,7 @@ Active Directory's permissions decide where each admin may create what; direct L
   domain's rules are shown as the admin types it), and only then its final flags (enabled or not, password never expires,
   must change at next sign-in; the last two can't be combined because Windows ignores "must change" then). If the domain
   refuses the password, or any step after the add fails, the account is deleted again, so no half-made account is left.
+  Copy on a user's page creates its user with the same code (see AdminLifecycle below).
 - **Groups** get their `groupType` from the scope (domain local, global, universal) and type (security, distribution), with
   their first members and `managedBy` in the same add. **OUs** are protected from accidental deletion unless the admin
   unticks it, with the entries ADUC adds: Everyone denied Delete and Delete subtree on the OU (if that fails the OU is
@@ -1133,13 +1134,16 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - **Copy** opens a form filled from the original the way ADUC's Copy is: the same OU, the attributes above (profile and home
   folder paths show the original's username as `%username%`, which becomes the new one) and the groups the original is
   directly in that the admin can see (up to 100; the primary group isn't copied, new users start in Domain Users). The
-  admin can change or drop each before creating. Names start empty and nothing identifying is copied. The new
-  pre-Windows 2000 and sign-in names are checked the way self-registration checks them: nobody may use them, or answer to
-  them at sign-in (`name@suffix` for every UPN suffix the forest knows), and the suffix must be one of those. The user is
-  created disabled in one LDAP add, then gets its password (refused passwords, 0000052D, remove the new user again), is
-  turned on unless the admin keeps it disabled, and is added to the groups (each reported on its own). "Must change at
-  next sign-in" and "Password never expires" exclude each other. Copying a protected user or into a protected group, or
-  copying `scriptPath`, needs a recent sign-in.
+  admin can change or drop each before creating. Names start empty and nothing identifying is copied. Object templates
+  (`AdminTemplates`) don't apply to a copy: the user being copied is the template. From there a copy is created exactly
+  like a user from the **New** wizard, by the same code: the names are checked the same way (nobody may use the
+  pre-Windows 2000 or sign-in name, or answer to them at sign-in as `name@suffix` for every UPN suffix the forest knows,
+  and nothing in the OU may have the full name), the suffix must be the forest's, the user is added disabled in one LDAP
+  add, then gets its password, then its final flags (turned on unless the admin keeps it disabled, password never expires,
+  must change at next sign-in); if any of those fails, the new user is removed again. The groups come last, each reported
+  on its own (events 7101 and 7102). "Must change at next sign-in" and "Password never expires" exclude each other. Like
+  every new user, a copy needs a recent sign-in, since it sets a password. It's recorded as a creation (7250 to 7257) and
+  as a copy of the original (7201).
 - **Rename** changes the name in the object's DN with a modify DN, and for users their first, last and display names,
   pre-Windows 2000 name and sign-in name (groups: their pre-Windows 2000 name), checked for uniqueness like Copy. Each
   name changes by removing the exact value read and adding the new one in one modify, so a change made meanwhile is refused
@@ -1167,7 +1171,7 @@ own permissions decide; these settings and the rules below only narrow them. Non
   ADUC. Deleting a protected account needs a recent sign-in too.
 - Only objects in the domain's own partition are renamed, moved, deleted or used as a destination: never Configuration,
   Schema or the DNS application partitions, which an objectGUID can also name.
-- Events 7201 to 7205 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
+- Events 7201 to 7204 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
   passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
   and the rest of the console don't depend on it.
 
@@ -1529,9 +1533,8 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, creating objects, or copying, renaming, moving or deleting objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | 7201 | Information | An admin copied a user, renamed, moved or deleted an object, or cleared its protection from accidental deletion: the action and the object's name, objectGUID and DN (for a copy, the new user and the original), never values or passwords |
 | 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, objects inside hidden from the admin, outside the domain partition, the typed name or count didn't match, too many objects, or Active Directory said no) |
-| 7203 | Warning | Active Directory refused creating, renaming, moving or deleting an object, or clearing its protection, with its result code and message |
-| 7204 | Warning | A copy or rename only partly applied: the new user stays disabled or wasn't added to a group, or the other names changed but the DN didn't |
-| 7205 | Critical | A copied user couldn't be removed again after its password was refused. Delete it by hand (it's disabled and has no password) |
+| 7203 | Warning | Active Directory refused renaming, moving or deleting an object, or clearing its protection, with its result code and message |
+| 7204 | Warning | A rename only partly applied: the other names changed but the DN didn't |
 | 7250 | Information | An admin created a user, group, OU, contact or computer: its name, objectGUID and container, the template it came from, and whether it's disabled or protected from accidental deletion. Groups it joined are 7101 events |
 | 7251 | Warning | Creating an object was refused, with the reason (invalid fields, a name in use, the container, the template, an old sign-in for a new user, or Active Directory said no). A member or group to join that's refused (critical, protected, old sign-in, the wrong kind of object) is a 7102 event, as in the Members tab |
 | 7252 | Warning | Active Directory refused creating an object or a step after it (password, flags, protection, removing it again), with its result code and message |

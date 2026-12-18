@@ -13,24 +13,12 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
     /// <summary>Every lifecycle change made on behalf of an admin: "action target by admin-sam".</summary>
     public List<string> LifecycleCalls { get; } = [];
 
-    /// <summary>Passwords set on users the console created, by objectGUID.</summary>
-    public Dictionary<Guid, (string Password, bool MustChange)> InitialPasswords { get; } = [];
-
     public bool RecycleBinEnabled { get; set; } = true;
-
-    /// <summary>When set, the next move, rename or delete returns this instead of being applied.</summary>
-    public AdminChangeOutcome? NextLifecycleOutcome { get; set; }
-
-    /// <summary>When set, the next enable of a new user returns this instead of being applied.</summary>
-    public AdminChangeOutcome? NextEnableOutcome { get; set; }
 
     private int _nextCreated = 50_000;
 
-    /// <summary>The attributes of the last user created, as sent.</summary>
-    public IReadOnlyList<AdminModification>? LastCreateAttributes { get; private set; }
-
-    /// <summary>The single value the last create sent for <paramref name="name"/>.</summary>
-    public byte[] LastCreate(string name) => LastCreateAttributes!.Single(attribute => attribute.Name == name).Add.Single();
+    /// <summary>When set, the next move, rename or delete returns this instead of being applied.</summary>
+    public AdminChangeOutcome? NextLifecycleOutcome { get; set; }
 
     public Task<bool> IsNameTakenAsync(AdminNameCheck check, CancellationToken cancellationToken)
     {
@@ -57,69 +45,6 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
              upns.Contains(item.Text("userPrincipalName") ?? string.Empty, StringComparer.OrdinalIgnoreCase))) ||
             _accounts.Any(account => sams.Contains(account.SamAccountName, StringComparer.OrdinalIgnoreCase) || upns.Contains(account.UserPrincipalName, StringComparer.OrdinalIgnoreCase));
         return Task.FromResult(taken);
-    }
-
-    public Task<AdminCreateResult> CreateUserAsync(
-        DirectoryAccount admin, string containerDn, string rdn, IReadOnlyList<AdminModification> attributes, CancellationToken cancellationToken)
-    {
-        var dn = $"{rdn},{containerDn}";
-        LifecycleCalls.Add($"create {dn} by {admin.SamAccountName}");
-        LastCreateAttributes = attributes;
-        if (_objects.Any(item => string.Equals(item.DistinguishedName, dn, StringComparison.OrdinalIgnoreCase)))
-        {
-            return Task.FromResult(new AdminCreateResult(AdminChangeOutcome.NameTaken, null));
-        }
-
-        if (_objects.All(item => !string.Equals(item.DistinguishedName, containerDn, StringComparison.OrdinalIgnoreCase)))
-        {
-            return Task.FromResult(new AdminCreateResult(AdminChangeOutcome.NotFound, null));
-        }
-
-        var number = Interlocked.Increment(ref _nextCreated);
-        var id = ObjectId(number);
-        var item = Make(id, dn, ["top", "person", "organizationalPerson", "user"], ("objectSid", $"{DomainSid}-{number}"), ("primaryGroupID", "513"));
-        foreach (var attribute in attributes.Where(attribute => attribute.Name != "objectClass"))
-        {
-            item.Values[attribute.Name] = [.. attribute.Add.Select(System.Text.Encoding.UTF8.GetString)];
-        }
-
-        _objects.Add(item);
-        return Task.FromResult(new AdminCreateResult(AdminChangeOutcome.Done, id));
-    }
-
-    /// <summary>Like a DC with <see cref="Policy"/>: too short, or containing the username, is refused.</summary>
-    public Task<AdminChangeOutcome> SetInitialPasswordAsync(DirectoryAccount admin, Guid user, string password, bool mustChange, CancellationToken cancellationToken)
-    {
-        LifecycleCalls.Add($"password {user} by {admin.SamAccountName}");
-        var item = _objects.FirstOrDefault(found => found.Id == user);
-        if (item is null)
-        {
-            return Task.FromResult(AdminChangeOutcome.NotFound);
-        }
-
-        if (password.Length < Policy.MinimumLength || password.Contains(item.Text("sAMAccountName") ?? "\0", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(AdminChangeOutcome.PasswordRejected);
-        }
-
-        InitialPasswords[user] = (password, mustChange);
-        item.Values["pwdLastSet"] = [mustChange ? "0" : "134094816000000000"];
-        return Task.FromResult(AdminChangeOutcome.Done);
-    }
-
-    public Task<AdminChangeOutcome> EnableAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken)
-    {
-        LifecycleCalls.Add($"enable {user} by {admin.SamAccountName}");
-        if (NextEnableOutcome is { } forced)
-        {
-            NextEnableOutcome = null;
-            return Task.FromResult(forced);
-        }
-
-        var item = _objects.First(found => found.Id == user);
-        var flags = long.Parse(item.Text("userAccountControl")!, CultureInfo.InvariantCulture);
-        item.Values["userAccountControl"] = [(flags & ~0x2L).ToString(CultureInfo.InvariantCulture)];
-        return Task.FromResult(AdminChangeOutcome.Done);
     }
 
     public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken)

@@ -38,7 +38,7 @@ public class AdminLifecycleTests
     }
 
     private List<string> Changes() =>
-        [.. _directory.LifecycleCalls, .. _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal))];
+        [.. _directory.LifecycleCalls, .. _directory.CreateCalls, .. _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal))];
 
     private IEnumerable<string> Events(int id) => _logs.GetSnapshot().Where(record => record.Id.Id == id).Select(record => record.Message);
 
@@ -133,7 +133,7 @@ public class AdminLifecycleTests
     }
 
     [Fact]
-    public async Task A_copy_is_created_disabled_as_the_admin_then_gets_its_password_is_enabled_and_joins_the_groups()
+    public async Task A_copy_is_created_like_a_new_user_disabled_then_its_password_then_its_flags_then_its_groups()
     {
         GiveAnnCopyableDetails();
         var session = await SignInAsync();
@@ -146,11 +146,12 @@ public class AdminLifecycleTests
         Assert.Equal(created.Id, result.Id);
         Assert.True(result.Enabled);
         Assert.Null(result.Warning);
-        Assert.Equal([$"create {dn} by josh.lovelace", $"password {result.Id} by josh.lovelace", $"enable {result.Id} by josh.lovelace"],
-            _directory.LifecycleCalls);
-        Assert.Equal("514", Encoding.UTF8.GetString(_directory.LastCreate("userAccountControl")));
+        Assert.Equal([$"add {dn} by josh.lovelace", $"password {result.Id} by josh.lovelace", $"finish {result.Id} by josh.lovelace"],
+            _directory.CreateCalls);
+        Assert.Equal(["514"], _directory.LastAdded!.Attributes.Single(attribute => attribute.Key == "userAccountControl").Value);
         Assert.Equal("512", created.Text("userAccountControl"));
-        Assert.Equal(("Long-enough-1", true), _directory.InitialPasswords[result.Id]);
+        Assert.Equal("0", created.Text("pwdLastSet"));
+        Assert.Equal("Long-enough-1", _directory.ResetPasswords[result.Id]);
         Assert.Equal("carl.copy@example.test", created.Text("userPrincipalName"));
         Assert.Equal(@"\\files\profiles\carl.copy", created.Text("profilePath"));
         Assert.Equal(@"\\ann.example-files\home\carl.copy\", created.Text("homeDirectory"));
@@ -161,6 +162,7 @@ public class AdminLifecycleTests
         Assert.Null(created.Text("employeeNumber"));
         Assert.Contains(dn, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
         Assert.True(Assert.Single(result.Groups).Done);
+        Assert.Contains("a copy of ann.example", Assert.Single(Events(7250)), StringComparison.Ordinal);
         var audit = Assert.Single(Events(7201));
         Assert.Contains("ann.example", audit, StringComparison.Ordinal);
         Assert.Contains($"carl.copy ({result.Id:D}, {dn})", audit, StringComparison.Ordinal);
@@ -179,7 +181,7 @@ public class AdminLifecycleTests
 
         var response = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session, sam: sam, upn: upn));
 
-        Assert.Equal(AdminLifecycleErrorCodes.NameTaken, response.ErrorCode);
+        Assert.Equal(AdminCreateErrorCodes.NameTaken, response.ErrorCode);
         Assert.Empty(Changes());
     }
 
@@ -207,24 +209,25 @@ public class AdminLifecycleTests
         var response = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session, password: "Short-1"));
 
         Assert.Equal(AdminErrorCodes.PasswordRejected, response.ErrorCode);
-        Assert.Contains("Nothing was created", response.ErrorMessage, StringComparison.Ordinal);
-        Assert.StartsWith("delete ", _directory.LifecycleCalls[^1], StringComparison.Ordinal);
-        Assert.DoesNotContain(_directory.LifecycleCalls, call => call.StartsWith("enable", StringComparison.Ordinal));
+        Assert.Contains("wasn't created", response.ErrorMessage, StringComparison.Ordinal);
+        Assert.StartsWith("delete ", _directory.CreateCalls[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(_directory.CreateCalls, call => call.StartsWith("finish", StringComparison.Ordinal));
         Assert.Throws<InvalidOperationException>(() => _directory.Object($"CN=Carl Copy,OU=Staff,{Domain}"));
     }
 
     [Fact]
-    public async Task A_copy_that_cannot_be_enabled_stays_disabled_and_says_so()
+    public async Task A_copy_whose_account_options_cannot_be_set_is_removed_again()
     {
         var session = await SignInAsync();
-        _directory.NextEnableOutcome = AdminChangeOutcome.AccessDenied;
+        _directory.FailSteps["finish"] = AdminChangeOutcome.AccessDenied;
 
-        var result = await OkAsync<AdminUserCopyResult>(AdminLifecycleOperations.CopyUser, Copy(session));
+        var response = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session));
 
-        Assert.False(result.Enabled);
-        Assert.Contains("still disabled", result.Warning, StringComparison.Ordinal);
-        Assert.Equal("514", _directory.Object(result.Id).Text("userAccountControl"));
-        Assert.Contains("still disabled", Assert.Single(Events(7204)), StringComparison.Ordinal);
+        Assert.Equal(AdminErrorCodes.AccessDenied, response.ErrorCode);
+        Assert.StartsWith("delete ", _directory.CreateCalls[^1], StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => _directory.Object($"CN=Carl Copy,OU=Staff,{Domain}"));
+        Assert.Single(Events(7254));
+        Assert.Empty(Events(7201));
     }
 
     [Theory]
@@ -245,16 +248,18 @@ public class AdminLifecycleTests
     }
 
     [Fact]
-    public async Task Copying_into_a_protected_group_or_a_logon_script_needs_a_recent_sign_in_and_must_change_needs_an_expiring_password()
+    public async Task A_copy_needs_a_recent_sign_in_like_a_new_user_and_must_change_needs_an_expiring_password()
     {
         var session = await SignInAsync();
         _time.Advance(TimeSpan.FromMinutes(16));
 
+        var plain = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session));
         var admins = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { Groups = [Id(FakeDirectory.DomainAdminsGroupId)] });
         var script = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { Attributes = [new AdminCopyField("scriptPath", ["logon.cmd"])] });
         var both = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { PasswordNeverExpires = true });
         var system = await SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { Container = Id(FakeDirectory.DomainControllersOuId) });
 
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, plain.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, admins.ErrorCode);
         Assert.Equal(AdminErrorCodes.ReauthenticationRequired, script.ErrorCode);
         Assert.Equal(AdminErrorCodes.MustChangeNotPossible, both.ErrorCode);

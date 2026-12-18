@@ -11,15 +11,6 @@ internal sealed partial class LdapDirectory : IAdminLifecycleDirectory
 {
     public Task<bool> IsNameTakenAsync(AdminNameCheck check, CancellationToken cancellationToken) => throw LifecycleUnavailable();
 
-    public Task<AdminCreateResult> CreateUserAsync(
-        DirectoryAccount admin, string containerDn, string rdn, IReadOnlyList<AdminModification> attributes, CancellationToken cancellationToken) =>
-        throw LifecycleUnavailable();
-
-    public Task<AdminChangeOutcome> SetInitialPasswordAsync(DirectoryAccount admin, Guid user, string password, bool mustChange, CancellationToken cancellationToken) =>
-        throw LifecycleUnavailable();
-
-    public Task<AdminChangeOutcome> EnableAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) => throw LifecycleUnavailable();
-
     public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken) =>
         throw LifecycleUnavailable();
 
