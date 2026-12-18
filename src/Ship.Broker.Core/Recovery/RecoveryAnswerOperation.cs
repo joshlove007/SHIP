@@ -96,7 +96,8 @@ public sealed partial class RecoveryAnswerOperation(
         }
 
         // Reserved before checking, so parallel requests can't all slip under the limit.
-        if (reason is null && !throttle.TryReserve(candidate!.Account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration))
+        var reservation = 0L;
+        if (reason is null && !throttle.TryReserve(candidate!.Account.Sid, policy.MaxWrongAnswers, policy.LockoutDuration, out reservation))
         {
             reason = "answers are paused after too many wrong ones";
         }
@@ -112,7 +113,7 @@ public sealed partial class RecoveryAnswerOperation(
         if (await questions.TryCountCorrectAsync(questionsAsked, typed, recovery.TimeLeft(started, hold), cancellationToken) is not { } correct)
         {
             // Too busy to check them in time: the same refusal, and the try isn't counted against the account.
-            throttle.Release(account.Sid);
+            throttle.Release(account.Sid, reservation);
             return ("the broker was busy checking other answers", format, 0);
         }
 

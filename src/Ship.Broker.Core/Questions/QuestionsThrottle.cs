@@ -16,11 +16,16 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
 
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private long _generations;
 
-    /// <summary>Takes one try from the account's budget; false while it is paused or the budget is used up.</summary>
-    public bool TryReserve(string sid, int maxWrongAnswers, TimeSpan lockout)
+    /// <summary>
+    /// Takes one try from the account's budget; false while it is paused or the budget is used up. <paramref name="reservation"/>
+    /// names the window the try came from, for <see cref="Release"/>.
+    /// </summary>
+    public bool TryReserve(string sid, int maxWrongAnswers, TimeSpan lockout, out long reservation)
     {
         var now = timeProvider.GetUtcNow();
+        reservation = 0;
         lock (_gate)
         {
             if (!_entries.TryGetValue(sid, out var entry) || (entry.LockedUntil is { } until ? until <= now : entry.WindowStart + lockout <= now))
@@ -30,7 +35,7 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
                     return false;
                 }
 
-                entry = new Entry(0, now, null);
+                entry = new Entry(0, now, null, ++_generations);
             }
 
             if (entry.LockedUntil is not null || entry.Count >= maxWrongAnswers)
@@ -39,6 +44,7 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
             }
 
             _entries[sid] = entry with { Count = entry.Count + 1 };
+            reservation = entry.Generation;
             return true;
         }
     }
@@ -59,12 +65,15 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
         }
     }
 
-    /// <summary>Gives back a reserved try that was never checked (the broker was too busy), so it doesn't count as wrong.</summary>
-    public void Release(string sid)
+    /// <summary>
+    /// Gives back a reserved try that was never checked (the broker was too busy), so it doesn't count as wrong. Only into
+    /// the window it came from: once that window ended (or answers were reset), the tries counted now are other requests'.
+    /// </summary>
+    public void Release(string sid, long reservation)
     {
         lock (_gate)
         {
-            if (_entries.TryGetValue(sid, out var entry) && entry.LockedUntil is null && entry.Count > 0)
+            if (_entries.TryGetValue(sid, out var entry) && entry.Generation == reservation && entry.LockedUntil is null && entry.Count > 0)
             {
                 _entries[sid] = entry with { Count = entry.Count - 1 };
             }
@@ -90,5 +99,5 @@ public sealed class QuestionsThrottle(TimeProvider timeProvider)
         return _entries.Count < MaxTracked;
     }
 
-    private sealed record Entry(int Count, DateTimeOffset WindowStart, DateTimeOffset? LockedUntil);
+    private sealed record Entry(int Count, DateTimeOffset WindowStart, DateTimeOffset? LockedUntil, long Generation);
 }

@@ -264,15 +264,41 @@ public class RecoveryProfileTests
         var throttle = new QuestionsThrottle(_time);
         var sid = FakeDirectory.Josh.Sid;
 
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
-        Assert.False(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+        Assert.False(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
         Assert.True(throttle.RecordFailure(sid, 3, TimeSpan.FromMinutes(30)));
         Assert.False(throttle.RecordFailure(sid, 3, TimeSpan.FromMinutes(30)));
 
         _time.Advance(TimeSpan.FromMinutes(30));
-        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30)));
+        Assert.True(throttle.TryReserve(sid, 3, TimeSpan.FromMinutes(30), out _));
+    }
+
+    [Fact]
+    public void A_try_given_back_after_its_window_ended_does_not_cancel_a_wrong_try_in_the_next()
+    {
+        var throttle = new QuestionsThrottle(_time);
+        var sid = FakeDirectory.Josh.Sid;
+        var lockout = TimeSpan.FromMinutes(30);
+
+        // Reserved in the first window, given back (the broker was busy) only after it ended.
+        Assert.True(throttle.TryReserve(sid, 2, lockout, out var old));
+        _time.Advance(lockout);
+        Assert.True(throttle.TryReserve(sid, 2, lockout, out var current));
+        throttle.Release(sid, old);
+
+        // The new window's wrong try still counts: one more, and answers pause.
+        Assert.NotEqual(old, current);
+        Assert.True(throttle.TryReserve(sid, 2, lockout, out _));
+        Assert.True(throttle.RecordFailure(sid, 2, lockout));
+        Assert.False(throttle.TryReserve(sid, 2, lockout, out _));
+
+        // Given back in the window it came from, it does free a try.
+        _time.Advance(lockout);
+        Assert.True(throttle.TryReserve(sid, 1, lockout, out var fresh));
+        throttle.Release(sid, fresh);
+        Assert.True(throttle.TryReserve(sid, 1, lockout, out _));
     }
 
     [Fact]
