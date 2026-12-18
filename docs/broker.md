@@ -1103,6 +1103,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 3209 | Information | Direct LDAP mode was turned on from the setup page, from which address |
 | 3210 | Information | Direct LDAP mode was turned off in Settings, by which admin; setup is open again |
 | 3211 | Warning | A connection test from the setup page failed, with why |
+| 3212 | Warning | Direct LDAP: an account's groups nest deeper than 10 levels or number more than 2000, so they count as unknown: the account counts as protected, and admin, recovery-profile and sign-in group checks for it are refused |
 | **3300s** | | **Remote install** ("Install it for me" on the setup page). Written by the portal to its own log (`docker logs ship`), not to the DC |
 | 3301 | Information | A remote install started: the DC, the account it signs in with and the browser's address |
 | 3302 | Information | The installer finished on the DC with exit code 0, and whether it ran over HTTPS or HTTP |

@@ -351,9 +351,11 @@ internal sealed partial class LdapDirectory : IAccountDirectory
     }
 
     /// <summary>
-    /// The groups the user is in, nested ones included, as SIDs (OpenLDAP: stand-ins) and DNs; null when they can't be
+    /// The groups the user is in, nested ones included, as SIDs (OpenLDAP: stand-ins) and DNs; null when they can't all be
     /// read. Active Directory computes them (tokenGroups, primary group included); for OpenLDAP SHIP follows member,
-    /// uniqueMember and memberUid upwards.
+    /// uniqueMember and memberUid upwards. Nesting deeper than <see cref="MaxGroupDepth"/> levels or more than
+    /// <see cref="MaxGroups"/> groups makes the list unknown (null), never a shorter list: a protected or recovery-profile
+    /// group past the limit must not read as absent. Callers treat null as "can't tell" and refuse.
     /// </summary>
     private async Task<IReadOnlyList<(string Sid, string? Dn)>?> GroupsOfAsync(ILdapSession session, LdapEntry user, CancellationToken cancellationToken)
     {
@@ -373,11 +375,21 @@ internal sealed partial class LdapDirectory : IAccountDirectory
                 terms += $"(memberUid={LdapFilter.Escape(uid)})";
             }
 
-            for (var depth = 0; depth < MaxGroupDepth && terms.Length > 0 && groups.Count < MaxGroups; depth++)
+            for (var depth = 0; terms.Length > 0; depth++)
             {
-                var level = (await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["entryUUID", "cn"], MaxGroups, cancellationToken))
-                    .Where(group => seen.Add(LdapDn.Normalize(group.DistinguishedName)))
-                    .ToList();
+                var found = await session.SearchAsync(BaseDn, LdapScope.Subtree, $"(&{GroupsFilter}(|{terms}))", ["entryUUID", "cn"], MaxGroups + 1, cancellationToken);
+                var level = found.Where(group => seen.Add(LdapDn.Normalize(group.DistinguishedName))).ToList();
+                if (level.Count == 0)
+                {
+                    break;
+                }
+
+                if (found.Count > MaxGroups || depth >= MaxGroupDepth || groups.Count + level.Count > MaxGroups)
+                {
+                    LogGroupsUnknown(_logger, user.DistinguishedName, MaxGroupDepth, MaxGroups);
+                    return null;
+                }
+
                 groups.AddRange(level.Select(group => (SidText.StandInFor(ReadId(group)), (string?)group.DistinguishedName)));
                 terms = string.Concat(level.Select(group => LdapFilter.Escape(group.DistinguishedName)).Select(escaped => $"(member={escaped})(uniqueMember={escaped})"));
             }
@@ -409,7 +421,13 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         }
 
         var inChain = await session.SearchAsync(BaseDn, LdapScope.Subtree,
-            $"(&(objectCategory=group)(member:{OpenLdapFilter.InChainRule}:={LdapFilter.Escape(user.DistinguishedName)}))", ["objectSid"], MaxGroups, cancellationToken);
+            $"(&(objectCategory=group)(member:{OpenLdapFilter.InChainRule}:={LdapFilter.Escape(user.DistinguishedName)}))", ["objectSid"], MaxGroups + 1, cancellationToken);
+        if (inChain.Count > MaxGroups)
+        {
+            LogGroupsUnknown(_logger, user.DistinguishedName, MaxGroupDepth, MaxGroups);
+            return null;
+        }
+
         var groups = inChain
             .Select(group => (Sid: SidText.FromBytes(group.FirstBytes("objectSid") ?? []), Dn: (string?)group.DistinguishedName))
             .Where(group => group.Sid is not null)
@@ -583,6 +601,9 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         string[] formats = ["yyyyMMddHHmmss'Z'", "yyyyMMddHHmmss.f'Z'", "yyyyMMddHHmmss.ff'Z'", "yyyyMMddHHmmss.fff'Z'", "yyyyMMddHHmmss.ffffff'Z'"];
         return DateTimeOffset.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time : null;
     }
+
+    [LoggerMessage(EventId = 3212, Level = LogLevel.Warning, Message = "The groups of {User} go deeper than {Depth} levels or number more than {Count}, so they count as unknown: the account counts as protected, and group checks for it are refused.")]
+    private static partial void LogGroupsUnknown(ILogger logger, string user, int depth, int count);
 
     [LoggerMessage(EventId = 3206, Level = LogLevel.Warning, Message = "The protected group '{Group}' wasn't found, so every account counts as protected until it is (DirectLdap:ProtectedGroups or Admin:Group).")]
     private static partial void LogProtectedGroupMissing(ILogger logger, string group);

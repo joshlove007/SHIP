@@ -201,6 +201,36 @@ public class DirectLdapTests
     }
 
     [Fact]
+    public async Task Groups_nested_past_the_limit_make_membership_unknown_rather_than_shorter()
+    {
+        // Jane is in Level 0, which is in Level 1, ... up to Level 11, the protected group: twelve levels above her.
+        var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);
+        var below = LdapBroker.Jane(server);
+        for (var level = 0; level <= 11; level++)
+        {
+            var dn = $"cn=Level {level},{LdapBroker.Other}";
+            server.AddGroup($"Level {level}", dn, 1500 + level, below);
+            below = dn;
+        }
+
+        var logs = new FakeLogCollector();
+        var broker = LdapBroker.Create(server, new Dictionary<string, string?> { ["DirectLdap:ProtectedGroups:0"] = "Level 11" }, logs);
+        var ct = TestContext.Current.CancellationToken;
+
+        var jane = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
+        var account = await broker.Directory.FindByLoginAsync("jane.doe", ct);
+        var inTop = await ((Ship.Broker.Core.Admin.IAdminDirectory)broker.Directory).IsMemberOfGroupAsync(account!, "Level 11", ct);
+        var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
+
+        Assert.Equal(1, jane!.AdminCount);
+        Assert.Null(jane.GroupSids);
+        Assert.False(inTop);
+        Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3212);
+        Assert.Equal(0, ann!.AdminCount);
+        Assert.NotNull(ann.GroupSids);
+    }
+
+    [Fact]
     public async Task A_protected_group_that_isnt_found_protects_everyone()
     {
         var server = LdapBroker.Sample(DirectoryFlavor.OpenLdap);

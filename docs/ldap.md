@@ -33,6 +33,9 @@ do whatever the service account can. That is exactly what the broker design avoi
   of `DirectLdap:ProtectedGroups` count as protected: forgotten-password recovery leaves them out unless a recovery profile
   names them and allows it, and admin changes to them need a recent sign-in. OpenLDAP has no `adminCount`, so name your
   administrators' group there. If a group named there can't be found, every account counts as protected until it can.
+  The same goes for one account whose groups can't all be read: in OpenLDAP SHIP follows nesting up to 10 levels and
+  2000 groups, and past that (or past 2000 groups from Active Directory's in-chain search) the account's membership counts
+  as unknown (event 3212): it counts as protected, isn't an admin, and no recovery profile or `AllowedGroups` matches it.
 
 If you can install the broker, prefer it.
 
