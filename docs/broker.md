@@ -1123,7 +1123,9 @@ shared with every admin.
   cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet never runs a value as a formula.
   The broker runs an export once and sends it in parts of about a million characters each (a channel message holds at
   most 16 MiB), keeping the rest for 5 minutes for the admin who started it; the portal writes the file as the parts
-  arrive and cuts the download off if one is missing. "Select all" gets only the objects, up to `MaxBulkObjects`.
+  arrive and cuts the download off if one is missing. "Select all" gets only the objects, up to `MaxBulkObjects`. A query
+  from the builder can be longer than a URL may be, so its download link carries a random token the portal keeps for 30
+  minutes for the admin it was made for; built-in and saved queries keep plain links.
 - Saved queries are kept in `queries.json` in the broker's data folder (SYSTEM and Administrators only), written in one step.
   Personal ones are only visible to the admin who saved them; shared ones can be changed or deleted by any admin, but only
   the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.

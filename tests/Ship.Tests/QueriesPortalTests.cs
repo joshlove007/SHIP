@@ -84,8 +84,7 @@ public class QueriesPortalTests
 
         using var response = await browser.GetAsync(new Uri("/admin/queries/export?query=kerberoastable", UriKind.Relative), ct);
         var csv = await response.Content.ReadAsStringAsync(ct);
-        var custom = QueryEndpoints.ExportUrl(QuerySpec.Builder(new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
-            [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.evil")])])));
+        var custom = Link(portal, FakeDirectory.Josh.Sid, new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.evil")]));
         var customCsv = await browser.GetStringAsync(new Uri(custom, UriKind.Relative), ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -95,6 +94,42 @@ public class QueriesPortalTests
         Assert.Contains("\"'=HYPERLINK(\"\"http://evil\"\")\",\"User\",\"svc.evil\"", csv, StringComparison.Ordinal);
         Assert.Contains("\"'+cmd/evil\"", csv, StringComparison.Ordinal);
         Assert.Contains("svc.evil", customCsv, StringComparison.Ordinal);
+    }
+
+    /// <summary>A builder definition's download link, made the way the results page makes it for the admin with <paramref name="sid"/>.</summary>
+    private static string Link(PortalWithBroker portal, string sid, params AdminQueryGroup[] groups) =>
+        portal.Factory.Services.GetRequiredService<QueryExportLinks>().UrlFor(
+            new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, sid)], "test")),
+            QuerySpec.Builder(new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All, groups)));
+
+    [Fact]
+    public async Task A_builder_query_of_any_length_downloads_through_a_short_link_only_for_the_admin_it_was_made_for()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        portal.Directory.AddQueryUser(1, "Long Query", "svc.long");
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Far more than fits in a URL as the definition itself.
+        var conditions = Enumerable.Range(0, 9)
+            .Select(group => new AdminQueryGroup(AdminQueryMatch.All, [.. Enumerable.Range(0, 10).Select(i =>
+                new AdminQueryCondition("description", AdminQueryOperator.IsNot, new string((char)('a' + i), 200) + group.ToString(CultureInfo.InvariantCulture)))]))
+            .Append(new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "svc.long")]))
+            .ToArray();
+        var mine = Link(portal, FakeDirectory.Josh.Sid, conditions);
+        var again = Link(portal, FakeDirectory.Josh.Sid, conditions);
+        var theirs = Link(portal, "S-1-5-21-100-200-300-9999", conditions);
+
+        var csv = await browser.GetStringAsync(new Uri(mine, UriKind.Relative), ct);
+        using var refused = await browser.GetAsync(new Uri(theirs, UriKind.Relative), ct);
+        using var unknown = await browser.GetAsync(new Uri(QueryEndpoints.LinkUrl("not-a-link"), UriKind.Relative), ct);
+
+        Assert.True(mine.Length < 200, mine);
+        Assert.Equal(mine, again);
+        Assert.Contains("svc.long", csv, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Single(portal.Directory.QuerySearches);
     }
 
     [Fact]

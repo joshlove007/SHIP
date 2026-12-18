@@ -1,6 +1,7 @@
 @inherits AdminPageBase
 @using Ship.Portal.Queries
 @inject QueriesClient QueryCalls
+@inject QueryExportLinks ExportLinks
 @* A query's results: a page at a time, with its own columns, a CSV download, and selection for bulk actions. *@
 
 <div class="ship-query-toolbar mb-2">
@@ -23,7 +24,7 @@
                 @(_selection.Count == 0 ? "Change selected" : $"Change {_selection.Count} selected")
             </MudButton>
         }
-        <MudButton Href="@QueryEndpoints.ExportUrl(Spec)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+        <MudButton Href="@_exportUrl" Disabled="@(_exportUrl is null)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
                    UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
     </div>
 </div>
@@ -128,6 +129,8 @@
     public string? ResultsKey { get; set; }
 
     private QuerySelection _selection = new(0);
+    private string? _exportUrl;
+    private string? _exportKey;
     private bool _loading;
     private bool _selectingAll;
     private bool _bulkOpen;
@@ -156,6 +159,12 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_exportKey != Spec.Key)
+        {
+            _exportKey = Spec.Key;
+            _exportUrl = ExportLinks.UrlFor(await GetUserAsync(), Spec);
+        }
+
         var selectionVersion = _selection.Version;
         if (Results is not null && ResultsKey == Key)
         {
