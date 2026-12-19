@@ -1,7 +1,7 @@
 'use strict';
 
-// SHIP's service worker (served at /sw.js by PwaEndpoints). It only makes the static shell load faster (styles, scripts,
-// fonts, icons) and shows a short "SHIP needs a connection" page when a page can't be reached. It never stores pages,
+// SHIP's service worker (served at /sw.js by PwaEndpoints). It only makes the static shell load faster (the fingerprinted
+// styles, scripts, fonts and icons) and shows a short "SHIP needs a connection" page when a page can't be reached. It never stores pages,
 // API answers, the Blazor connection or anything that depends on who is signed in: those go to the network exactly as
 // if the worker weren't there (WebSockets never pass through a service worker at all).
 //
@@ -52,7 +52,9 @@ const shouldCache = (request) => {
   return isShellAsset(url);
 };
 
-// Whether an answer is fit to keep: a complete, same-origin, cacheable file that isn't a page.
+// Whether an answer is fit to keep: a complete, same-origin file that isn't a page and that the server says never changes at
+// that address (the fingerprinted files, served as immutable). Files that may change in place (no-cache) aren't kept, so a
+// release never meets an older copy of them.
 const shouldStore = (response) => {
   if (!response || response.status !== 200 || response.type !== 'basic' || response.redirected) {
     return false;
@@ -60,7 +62,8 @@ const shouldStore = (response) => {
 
   const cacheControl = (response.headers.get('cache-control') || '').toLowerCase();
   const type = (response.headers.get('content-type') || '').toLowerCase();
-  return !cacheControl.includes('no-store') && !cacheControl.includes('private') && !type.startsWith('text/html');
+  return cacheControl.includes('immutable') && !cacheControl.includes('no-store') && !cacheControl.includes('no-cache') &&
+    !cacheControl.includes('private') && !type.startsWith('text/html');
 };
 
 const trim = async (cache) => {
@@ -70,24 +73,20 @@ const trim = async (cache) => {
   }
 };
 
-// The cached copy at once when there is one, refreshed in the background; otherwise the network.
+// The cached copy when there is one (it can't have changed); otherwise the network, keeping what may be kept.
 const fromShell = async (event) => {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(event.request);
-  const refresh = fetch(event.request).then(async (response) => {
-    if (shouldStore(response)) {
-      await cache.put(event.request, response.clone());
-      await trim(cache);
-    }
-
-    return response;
-  });
   if (cached) {
-    event.waitUntil(refresh.catch(() => undefined));
     return cached;
   }
 
-  return refresh;
+  const response = await fetch(event.request);
+  if (shouldStore(response)) {
+    event.waitUntil(cache.put(event.request, response.clone()).then(() => trim(cache)));
+  }
+
+  return response;
 };
 
 // Pages always come from the network and are never stored; only when there's no network at all does the offline page show.

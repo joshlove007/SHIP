@@ -263,7 +263,8 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   hold a kind and a GUID or query id, never an address; `PinButton` sits in `ObjectHeader` and on a query's page.
 - **Installable app:** the manifest (`/manifest.webmanifest`) and service worker (`/sw.js`, from `Pwa/sw.js`) come from
   `PwaEndpoints`. The worker only caches the static shell under `/_content/`, `/_framework/`, `/js/`, `/icons/` and single
-  files at the root, never pages, `/_blazor`, `/api` or anything with a query string; keep it that way, and extend
+  files at the root, and only files served as immutable (fingerprinted, so reference them with `@Assets`), never pages,
+  `/_blazor`, `/api` or anything with a query string; keep it that way, and extend
   `ShipScriptTests` when the rules change. A new release's worker waits and takes over on the next page load.
 - **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
   that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a

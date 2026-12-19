@@ -438,7 +438,7 @@ public class ShipScriptTests
               addAll: async (urls) => urls.forEach((url) => store.set(url, { offline: url })),
             };
             const headers = (values = {}) => ({ get: (name) => values[name.toLowerCase()] ?? null, has: (name) => name.toLowerCase() in values });
-            const respond = (type, status = 200) => ({ status, type: 'basic', redirected: false, headers: headers({ 'content-type': type }), clone() { return this; } });
+            const respond = (type, immutable) => ({ status: 200, type: 'basic', redirected: false, headers: headers({ 'content-type': type, 'cache-control': immutable ? 'max-age=31536000, immutable' : 'no-cache' }), clone() { return this; } });
             let offline = false;
             const fetched = [];
             const self = {
@@ -456,7 +456,9 @@ public class ShipScriptTests
                   throw new TypeError('offline');
                 }
 
-                return respond(/\.(css|js|png|svg)$/.test(keyOf(request)) ? 'text/css' : 'text/html; charset=utf-8');
+                // Fingerprinted files (app.k3j4.css) are immutable, as MapStaticAssets serves them; the rest may change.
+                const path = keyOf(request);
+                return respond(/\.(css|js|png|svg)$/.test(path) ? 'text/css' : 'text/html; charset=utf-8', /\.[a-z0-9]{4,}\.[a-z]+$/.test(path));
               },
               Response: { error: () => ({ error: true }) },
             };
@@ -482,7 +484,8 @@ public class ShipScriptTests
             assert.ok(!shouldCache(request('/app.css', { headers: headers({ range: 'bytes=0-1' }) })), 'a partial read');
 
             const answer = (status, type, values) => ({ status, type, redirected: false, headers: headers(values) });
-            assert.ok(shouldStore(answer(200, 'basic', { 'content-type': 'text/css' })));
+            assert.ok(shouldStore(answer(200, 'basic', { 'content-type': 'text/css', 'cache-control': 'max-age=31536000, immutable' })));
+            assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/javascript', 'cache-control': 'no-cache' })), 'may change in place');
             assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/html; charset=utf-8' })), 'a page');
             assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/css', 'cache-control': 'no-store' })), 'no-store');
             assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/css', 'cache-control': 'private, max-age=60' })), 'private');
@@ -516,9 +519,13 @@ public class ShipScriptTests
               assert.ok(fetched.includes('/admin/users'));
               assert.deepStrictEqual(puts, []);
 
-              // The shell is stored, and answered from the cache the next time.
+              // The fingerprinted shell is stored, and answered from the cache the next time; a file that may change isn't.
               await dispatch(request('/app.k3j4.css'));
+              await dispatch(request('/js/profile-photo.js'));
               assert.deepStrictEqual(puts, ['/app.k3j4.css']);
+              const before = fetched.length;
+              await dispatch(request('/app.k3j4.css'));
+              assert.strictEqual(fetched.length, before, 'answered from the cache');
 
               // No network: a page shows the offline page; nothing else is made up.
               offline = true;

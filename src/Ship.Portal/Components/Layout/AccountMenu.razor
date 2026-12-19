@@ -170,7 +170,8 @@ else
     {
         try
         {
-            await Browser.InvokeAsync<bool>("ship.pwa.install");
+            // No time limit: the browser's install sheet can stay open as long as the person likes.
+            await Browser.InvokeAsync<bool>("ship.pwa.install", CancellationToken.None, []);
         }
         catch (JSException)
         {
