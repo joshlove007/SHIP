@@ -202,6 +202,27 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Browsing_shows_one_Advanced_switch_on_the_list_or_else_in_the_tree()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+        static int Switches(string page) => System.Text.RegularExpressions.Regex.Count(page, "ship-sr-only\">: also show objects and containers ADUC");
+
+        var browse = await GetAsync("/admin/browse");
+        var contents = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}");
+        var overview = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}?tab=overview");
+
+        Assert.Equal(1, Switches(browse));
+        Assert.Equal(1, Switches(contents));
+        Assert.Contains("here and in the tree", contents, StringComparison.Ordinal);
+        // No list on this tab: the tree beside it has the switch.
+        Assert.Equal(1, Switches(overview));
+        Assert.DoesNotContain("here and in the tree", overview, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_console_needs_a_signed_in_user()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

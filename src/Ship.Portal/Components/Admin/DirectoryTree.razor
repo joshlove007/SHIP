@@ -11,6 +11,13 @@
                       Placeholder="Find an OU or container" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true"
                       Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        @if (Shell.AdvancedSwitches == 0)
+        {
+            @* Only where no list beside the tree shows the switch (an OU's other tabs, an object opened from here). *@
+            <MudTooltip Text="Also show objects and containers ADUC only shows with Advanced Features, such as System">
+                <MudSwitch T="bool" Value="Shell.Advanced" ValueChanged="value => Shell.Advanced = value" Color="Color.Primary" Size="Size.Small" Label="Advanced" Class="ml-1"><span class="ship-sr-only">: also show objects and containers ADUC only shows with Advanced Features, such as System</span></MudSwitch>
+            </MudTooltip>
+        }
 
     </div>
 
@@ -95,6 +102,8 @@
     private Guid? _current;
     private int _filterVersion;
     private int _refreshVersion;
+    private int _rootLoad;
+    private bool _shownAdvanced;
 
     private RenderFragment Node(AdminObjectSummary item, int depth) =>
         @<li>
@@ -168,12 +177,14 @@
         _error = null;
         _root = null;
         _branches.Clear();
-        var user = await GetUserAsync();
+        var load = ++_rootLoad;
         var advanced = Shell.Advanced;
+        _shownAdvanced = advanced;
+        var user = await GetUserAsync();
         var result = await Admin.GetChildrenAsync(user, null, containersOnly: true, advanced, null, 0, PageSize, CancellationToken.None);
-        if (advanced != Shell.Advanced)
+        if (load != _rootLoad)
         {
-            // The switch changed meanwhile; the load it started shows the right tree.
+            // A newer load (the switch changed meanwhile, or Try again) shows the right tree.
             return;
         }
 
@@ -256,10 +267,15 @@
     }
 
     // The one Advanced switch is on the list beside the tree (Browse, an OU's contents); the tree follows it.
+    // The switch changed (on the list beside the tree, or here), or where it's shown did.
     private void OnAdvancedChanged() => _ = InvokeAsync(async () =>
     {
-        _refreshVersion++;
-        await LoadRootAsync();
+        if (_rootLoad > 0 && _shownAdvanced != Shell.Advanced)
+        {
+            _refreshVersion++;
+            await LoadRootAsync();
+        }
+
         StateHasChanged();
     });
 

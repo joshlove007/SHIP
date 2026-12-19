@@ -127,6 +127,24 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task The_delegation_settings_point_to_browse_only_where_the_console_can_browse()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        var withObjects = await browser.GetStringAsync(new Uri("/settings/AdminDelegation", UriKind.Relative), ct);
+        portal.Directory.ObjectsAvailable = false;
+        // A fresh visit asks the broker again (the capabilities are cached for a while).
+        using var other = await SignInAsync(portal);
+        var withoutObjects = await other.GetStringAsync(new Uri("/settings/AdminDelegation", UriKind.Relative), ct);
+
+        Assert.Contains("href=\"/admin/browse\"", withObjects, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/browse\"", withoutObjects, StringComparison.Ordinal);
+        Assert.Contains("needs the SHIP broker on a domain controller", withoutObjects, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_Emails_section_previews_the_saved_wording_with_sample_values_encoded()
     {
         var policy = new Dictionary<string, string?>(AdminPolicy)

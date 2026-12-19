@@ -173,7 +173,7 @@ html .mud-appbar :focus-visible {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 1rem;
 }
 
@@ -257,6 +257,7 @@ html .ship-tile-link:focus-visible {
   top: 1.25rem;
   right: .9rem;
   color: var(--mud-palette-text-secondary);
+  pointer-events: none;
   transition: transform .15s ease, color .15s ease;
 }
 
@@ -3756,6 +3757,11 @@ html .ship-hours-toggle:focus-visible {
 .ship-query-unavailable {
   font-size: .8rem;
   color: var(--mud-palette-warning-darken);
+}
+
+.ship-query-meta {
+  font-size: .8rem;
+  color: var(--mud-palette-text-secondary);
 }
 
 .ship-query-row.unavailable .ship-object-icon,

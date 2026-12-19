@@ -66,6 +66,24 @@ public sealed class AdminShell : IDisposable
         }
     }
 
+    /// <summary>
+    /// How many lists on screen show the Advanced switch. With none (an OU's other tabs, an object opened from the tree),
+    /// the tree shows it itself, so there's always exactly one.
+    /// </summary>
+    public int AdvancedSwitches { get; private set; }
+
+    public void AddAdvancedSwitch()
+    {
+        AdvancedSwitches++;
+        AdvancedChanged?.Invoke();
+    }
+
+    public void RemoveAdvancedSwitch()
+    {
+        AdvancedSwitches = Math.Max(0, AdvancedSwitches - 1);
+        AdvancedChanged?.Invoke();
+    }
+
     /// <summary>The section the admin is working in (one of <see cref="Sections"/>' addresses), if known yet.</summary>
     public string? Section
     {

@@ -54,15 +54,16 @@ else
                         <span class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@(query.Shared ? Icons.Material.Outlined.Groups : Icons.Material.Outlined.Person)" Size="Size.Small" /></span>
                         <span class="ship-query-row-text">
                             <span class="ship-query-name">@query.Name</span>
-                            <span class="ship-query-description" id="@descriptionId">
-                                @if (!string.IsNullOrEmpty(query.Description))
-                                {
-                                    @query.Description<span aria-hidden="true"> · </span>
-                                }
+                            @if (!string.IsNullOrEmpty(query.Description))
+                            {
+                                <span class="ship-query-description" id="@descriptionId">@query.Description</span>
+                            }
+                            <span class="ship-query-meta" id="@($"{descriptionId}-meta")">
                                 @(query.Shared ? $"Shared by {query.Owner}" : "Only you can see it") · changed @ShipText.Date(query.Updated)
                             </span>
                         </span>
-                        <a class="ship-query-run" href="/admin/queries/saved/@query.Id.ToString("D")" aria-label="@($"Run {query.Name}")" aria-describedby="@descriptionId">
+                        <a class="ship-query-run" href="/admin/queries/saved/@query.Id.ToString("D")" aria-label="@($"Run {query.Name}")"
+                           aria-describedby="@(string.IsNullOrEmpty(query.Description) ? $"{descriptionId}-meta" : $"{descriptionId} {descriptionId}-meta")">
                             <MudIcon Icon="@Icons.Material.Outlined.PlayArrow" Size="Size.Small" aria-hidden="true" /> Run
                         </a>
                     </li>

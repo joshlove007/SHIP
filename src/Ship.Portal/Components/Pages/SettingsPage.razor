@@ -128,8 +128,15 @@
                     @if (string.Equals(details.Key, DelegationKey, StringComparison.OrdinalIgnoreCase))
                     {
                         <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ContentAlignment="HorizontalAlignment.Start">
-                            These settings decide what the wizard may do. To give someone permissions, open an OU in Browse and choose Delegate control.
-                            <MudLink Href="/admin/browse" Class="ship-link ml-1">Go to Browse</MudLink>
+                            @if (View.DirectoryObjects)
+                            {
+                                <span>These settings decide what the wizard may do. To give someone permissions, open an OU in Browse and choose Delegate control.</span>
+                                <MudLink Href="/admin/browse" Class="ship-link ml-1">Go to Browse</MudLink>
+                            }
+                            else
+                            {
+                                <span>These settings decide what the Delegate control wizard may do. The wizard works on OUs in the directory admin console, which needs the SHIP broker on a domain controller.</span>
+                            }
                         </MudAlert>
                     }
 
@@ -259,7 +266,8 @@
         SettingsSection? Details = null,
         string? Problem = null,
         DateTimeOffset? RecentSignInUntil = null,
-        string? Error = null);
+        string? Error = null,
+        bool DirectoryObjects = true);
 
     [Parameter]
     public string? Section { get; set; }
@@ -295,22 +303,41 @@
     // section list when General, Broker or Import loads, or once when the admin first searches from a section).
     private string? _search;
     private Dictionary<string, List<(string Label, string? Description)>>? _fields;
-    private bool _fieldsAsked;
+    private bool _fieldsLoading;
+
+    // The portal's own settings, with the same names and help as their editors (GeneralSettings).
+    private static readonly Dictionary<string, List<(string Label, string? Description)>> PortalFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [GeneralKey] =
+        [
+            ("Site name", "Shown in the top bar and in browser tabs."),
+            ("Tagline", "Shown next to the site name on wider screens. Leave it empty for none."),
+            ("Use my own accent color", "Buttons, links and highlights. Dark mode uses a lighter shade of it."),
+            ("Logo", "A square PNG, JPEG or WebP image. It appears in the top bar and on the sign-in page."),
+        ],
+    };
 
     private async Task OnSearchChanged(string? value)
     {
         _search = value;
-        if (!Searching || _fields is not null || _fieldsAsked)
+        if (!Searching || _fields is not null || _fieldsLoading)
         {
             return;
         }
 
-        // Only names and descriptions are kept; the values aren't.
-        _fieldsAsked = true;
-        var result = await SettingsApi.GetAsync(_user, null, CancellationToken.None);
-        if (result.Value is { } overview)
+        // Only names and descriptions are kept; the values aren't. A failed read is tried again on the next search.
+        _fieldsLoading = true;
+        try
         {
-            Remember(overview.Details);
+            var result = await SettingsApi.GetAsync(_user, null, CancellationToken.None);
+            if (result.Value is { } overview)
+            {
+                Remember(overview.Details);
+            }
+        }
+        finally
+        {
+            _fieldsLoading = false;
         }
     }
 
@@ -377,7 +404,8 @@
             var matches = new List<MenuEntry>();
             foreach (var entry in AllEntries)
             {
-                var fields = entry.Key is { } key && _fields?.GetValueOrDefault(key) is { } known ? known : [];
+                var fields = entry.Key is not { } key ? []
+                    : PortalFields.GetValueOrDefault(key) ?? _fields?.GetValueOrDefault(key) ?? [];
                 var hits = fields.Where(setting => SettingsMenu.Matches(_search, setting.Label, setting.Description)).Select(setting => setting.Label).Distinct().ToList();
                 if (hits.Count > 0 || SettingsMenu.Matches(_search, entry.Title, entry.Description, entry.Group, entry.Key is { } k ? SettingsMenu.WordsOf(k) : null))
                 {
@@ -514,14 +542,14 @@
                 }
 
                 // Only the open section's details are kept, so the state handed to the interactive session stays small.
-                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil);
+                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil, DirectoryObjects: allowed.DirectoryObjects);
             }
             else if (!TryHandleSessionError(result.ErrorCode))
             {
                 View = new SettingsView(Gate.Allowed, View?.Sections ?? [], null, null, allowed.RecentSignInUntil,
                     result.ErrorCode == SettingsErrorCodes.UnknownSection
                         ? "There's no such settings section. Pick one from the list."
-                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."));
+                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."), allowed.DirectoryObjects);
             }
         }
         finally
