@@ -152,6 +152,12 @@ public sealed partial class FamilyKids(
             return "its group membership couldn't be read";
         }
 
+        // Read later than the kid: if it moved out of the kids' OUs meanwhile, that's where it is now.
+        if (!InKidOus(account.Account.DistinguishedName, policy))
+        {
+            return "it isn't in the kids' OUs";
+        }
+
         if (RecoveryEligibility.IsProtected(account))
         {
             return "a protected account (adminCount=1, or a member of a protected group)";

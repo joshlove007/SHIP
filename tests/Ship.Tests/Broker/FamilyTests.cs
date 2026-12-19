@@ -257,6 +257,41 @@ public class FamilyTests
     }
 
     [Fact]
+    public async Task Bedtime_leaves_a_kid_alone_that_moved_out_of_the_kids_OUs_while_it_looked()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        // The kid's object still reads as inside, but the later membership lookup finds it in Staff already.
+        var account = _directory.Named("emma");
+        _directory.Replace(account with { DistinguishedName = "CN=Emma Parent,OU=Staff," + FakeDirectory.DomainDn });
+
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+        Assert.False(Disabled(_emma));
+    }
+
+    [Fact]
+    public async Task Bedtime_forgets_a_kid_someone_enabled_so_their_later_disable_stays()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.True(Disabled(_emma));
+
+        // An admin enables the account at night, then disables it again before morning.
+        _directory.Object(_emma).Values["userAccountControl"] = ["512"];
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 23, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        _directory.Object(_emma).Values["userAccountControl"] = ["514"];
+
+        _directory.BedtimeCalls.Clear();
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 18, 8, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+        Assert.True(Disabled(_emma));
+    }
+
+    [Fact]
     public async Task Bedtime_never_enables_a_paused_kid_or_one_disabled_by_someone_else()
     {
         var other = _directory.AddKid(2, "Other Kid", "other", _pam.DistinguishedName).Id;

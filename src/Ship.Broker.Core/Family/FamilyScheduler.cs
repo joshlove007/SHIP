@@ -170,6 +170,13 @@ public sealed partial class FamilyScheduler(
         var off = bedtime && allowed == false;
         if (off == kid.AtBedtime)
         {
+            // Someone enabled it during bedtime: it's theirs now, so a later disable of theirs is never undone in the morning.
+            if (kid.AtBedtime && entry.UserAccountControl is not null && !entry.Disabled)
+            {
+                kid.AtBedtime = false;
+                return true;
+            }
+
             return false;
         }
 
