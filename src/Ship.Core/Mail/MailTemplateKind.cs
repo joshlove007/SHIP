@@ -38,7 +38,7 @@ public enum MailTemplateKind
     [Display(Name = "Security notice", Description = "Sent after a change to an account its owner should know about (Settings, Notifications says which).")]
     SecurityNotice,
 
-    [Display(Name = "Account about to be disabled", Description = "Sent to someone whose account nobody has signed in to for a long time, before a scheduled stale account cleanup disables or moves it.")]
+    [Display(Name = "Account about to be disabled or moved", Description = "Sent to someone whose account nobody has signed in to for a long time, before a scheduled stale account cleanup disables or moves it.")]
     StaleAccountWarning,
 
     [Display(Name = "Stale accounts to review", Description = "Sent to the admins listed in Settings, Stale account cleanup, after each scheduled run, with a link to its report.")]
