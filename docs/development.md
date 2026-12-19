@@ -59,6 +59,7 @@ Ship.Broker.Core/
   Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
   Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
   SecureAccount/   "Wasn't me" links in security emails (issued and checked here), and the policy for them
+  Observability/   audit forwarding to syslog (AuditForwarder and its logger provider) and the counts the portal's /metrics asks for
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -169,7 +170,7 @@ it's about.
 Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
 3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399, finishing setup (the setup wizard's admin group, the
 setup code and finding the domain controller) 3400 to 3419 (the portal writes the bot check's, the remote install's, direct LDAP's and
-setup's 3410s to its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+setup's 3410s to its own log; list them in broker.md all the same), the PWM import 8100 to 8199, and audit forwarding 8300 to 8309 with the portal's metrics 8310 to 8319. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
 

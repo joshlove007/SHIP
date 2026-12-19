@@ -106,6 +106,19 @@ internal sealed partial class SessionActivity
     public static string IdOf(string portalSessionId) =>
         Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
 
+    /// <summary>How many sessions are live now (used within <see cref="IdleTimeout"/> and not expired), for the metrics.</summary>
+    public int ActiveCount
+    {
+        get
+        {
+            var now = _timeProvider.GetUtcNow();
+            lock (_gate)
+            {
+                return _sessions.Values.Count(session => IsLive(session, now));
+            }
+        }
+    }
+
     /// <summary>True while the session was used within <see cref="IdleTimeout"/>, hasn't expired and hasn't been ended.</summary>
     public bool IsActive(string? portalSessionId)
     {

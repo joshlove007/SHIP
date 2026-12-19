@@ -11,7 +11,8 @@ public enum BotCheckPurpose : byte
 /// <summary>A challenge for the browser: find a counter so SHA-256(nonce || counter) starts with <see cref="Difficulty"/> zero bits.</summary>
 /// <param name="Token">What the form sends back with the counter: the challenge, signed by the portal.</param>
 /// <param name="NonceHex">The 16 random bytes to hash, in hex, for the browser.</param>
-internal sealed record BotChallenge(string Token, string NonceHex, int Difficulty, DateTimeOffset ExpiresAt);
+/// <param name="ValidFor">How long it has left from when it was made: what a browser goes by, since its own clock can be off.</param>
+internal sealed record BotChallenge(string Token, string NonceHex, int Difficulty, DateTimeOffset ExpiresAt, TimeSpan ValidFor);
 
 /// <summary>A browser's answer: the challenge it was given and the counter it found (decimal).</summary>
 public sealed record BotCheckProof(string? Challenge, string? Counter);

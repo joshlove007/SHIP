@@ -45,7 +45,7 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
         }
 
         // Only a known operation's own name goes in the scope, never text the portal made up.
-        using var scope = AuditScope.Begin(_logger, operation.Name);
+        using var scope = AuditScope.Begin(_logger, operation.Name, request.ClientAddress);
         if (operation is not IDirectoryWriteOperation)
         {
             return await operation.HandleAsync(request, cancellationToken);

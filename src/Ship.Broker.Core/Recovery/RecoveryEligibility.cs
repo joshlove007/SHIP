@@ -62,7 +62,7 @@ public static class RecoveryEligibility
             var couldApply = !isProtected || profile is { AllowProtectedAccounts: true, IsExplicit: true };
             if (couldApply && MissingGroup(profile, groupSids) is { } missing)
             {
-                return RecoveryMatch.Refused($"the group '{missing}' in the recovery profile '{profile.Name}' wasn't found");
+                return RecoveryMatch.Unknown($"the group '{missing}' in the recovery profile '{profile.Name}' wasn't found");
             }
 
             if (couldApply && Matches(profile, candidate, groupSids))
