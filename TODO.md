@@ -204,13 +204,6 @@ Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-bl
 
 - Discovery's rootDSE reader refuses a BER length written in 4 bytes (it accepts up to 3), so a directory that answers
   that way isn't confirmed (NetworkDomainControllerProbe.ReadMessageAsync).
-- A late automatic "Find my domain controller" result can replace what the admin already typed as the DC host
-  (Setup.razor: a pick fills RemoteInstallForm's host).
-- A fast Back after saving a wizard step can show the view as it was before the save until the next load
-  (SetupWizardPage keeps the persisted view per step).
-- The registration step's UPN suffix list isn't kept across prerender, so it's fetched again by the interactive page.
-- The Home card's "Hide this" cookie is only read while prerendering, so the card can come back after an interactive
-  navigation to Home in the same visit.
 - A proxy that adds none of the headers SHIP looks for makes every visitor look like the home network (documented in
   broker.md; set Ship__Setup__RequireCode=Always).
 - DC discovery stores a placeholder result before it runs, so a second request from the same browser within 10 s (while
@@ -219,8 +212,6 @@ Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-bl
 - A rogue host on the LAN answering LDAP on 389 can show up as a DC card (documented: check the name before entering a
   domain admin's password).
 - The DNS SRV client doesn't check that the UDP reply came from the server it asked (only the query id).
-- The admin group picker defaults to "Domain Admins", which has another name on non-English domains (the claim then
-  refuses it as not found; the admin picks the group from the list).
 
 Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
 

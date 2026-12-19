@@ -128,6 +128,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     /// <summary>The most values admin reads return for an attribute, below what was asked (as when Active Directory stops early).</summary>
     public Dictionary<string, int> ValueLimits { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Attributes the admin's permissions don't let them read: admin reads leave them out, as Active Directory does.</summary>
+    public HashSet<string> AttributesUnreadable { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
     {
         // Reads run as the admin (S4U), which needs their current name.
@@ -268,6 +271,28 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             }
         }
 
+        // This group's entry is the only allow of changing a password: whoever it loses can't any more, whoever it gains can.
+        if (GroupAllowsChangePassword == target)
+        {
+            foreach (var modification in modifications.Where(modification => string.Equals(modification.Name, "member", StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (var (raw, allowed) in modification.Remove.Select(raw => (raw, false)).Concat(modification.Add.Select(raw => (raw, true))))
+                {
+                    if (_objects.FirstOrDefault(item => string.Equals(item.DistinguishedName, Encoding.UTF8.GetString(raw), StringComparison.OrdinalIgnoreCase)) is { } user)
+                    {
+                        if (allowed)
+                        {
+                            CannotChangePassword.Remove(user.Id);
+                        }
+                        else
+                        {
+                            CannotChangePassword.Add(user.Id);
+                        }
+                    }
+                }
+            }
+        }
+
         // The signed-in admin's membership of the admin group runs through this one membership (a group they're in).
         if (AdminAccessThrough is { } edge && edge.Group == target && GroupMembers.TryGetValue(AdminGroup, out var admins))
         {
@@ -287,6 +312,9 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
     /// <summary>A group whose members are denied changing their own password.</summary>
     public Guid? GroupDeniesChangePassword { get; set; }
+
+    /// <summary>A group whose entry is the only allow of changing a password: a user it loses can't change theirs, one it gains can.</summary>
+    public Guid? GroupAllowsChangePassword { get; set; }
 
     /// <summary>A group and a member of it through which Josh is in the admin group: removing that membership takes him out.</summary>
     public (Guid Group, string MemberDn)? AdminAccessThrough { get; set; }
@@ -330,7 +358,7 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 "MSDS-PARENTDISTNAME" => Parent(item.DistinguishedName) is { } parent ? [parent] : [],
                 _ => item.Values.GetValueOrDefault(name) ?? [],
             };
-            if (values.Count == 0)
+            if (values.Count == 0 || AttributesUnreadable.Contains(name))
             {
                 continue;
             }

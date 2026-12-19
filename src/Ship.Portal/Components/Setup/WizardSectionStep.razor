@@ -44,6 +44,14 @@ else
     }
 }
 
+@* What the broker wants checked, as Settings shows it at the top of the section (for example a lost authenticator key). *@
+@if (Details.Warning is { } warning)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.WarningAmber">
+        <MudText Style="white-space: pre-line">@warning</MudText>
+    </MudAlert>
+}
+
 <form @onsubmit="SubmitAsync">
     @if (Details.CanSave && _draft is not null)
     {
@@ -103,9 +111,9 @@ else
     [Parameter, EditorRequired]
     public SettingsSection Details { get; set; } = default!;
 
-    /// <summary>The settings this step shows; errors on the others are listed underneath.</summary>
+    /// <summary>The settings this step shows for the draft as it is now; errors on the others are listed underneath.</summary>
     [Parameter, EditorRequired]
-    public IReadOnlyList<string> Shown { get; set; } = [];
+    public Func<WizardDraft, IReadOnlyList<string>> Shown { get; set; } = _ => [];
 
     /// <summary>Settings to write even at their default, so the choice counts as made (the section itself is always kept).</summary>
     [Parameter]
@@ -161,9 +169,15 @@ else
 
     private SettingsPanelContext PanelContext => new(User, new Uri(Navigation.BaseUri));
 
-    private IReadOnlyList<string> OtherErrors =>
-        [.. _state.ServerErrors.Where(error => !Shown.Any(key => error.Key == key || error.Key.StartsWith(key + "[", StringComparison.Ordinal) || error.Key.StartsWith(key + ".", StringComparison.Ordinal)))
-            .Select(error => error.Key.Length == 0 || error.Key == Details.Key ? error.Value : $"{Label(error.Key)}: {error.Value}")];
+    private IReadOnlyList<string> OtherErrors => _draft is null ? [] : ErrorsNotShown(_state.ServerErrors, Shown(_draft), Details);
+
+    /// <summary>The errors for settings that aren't on screen (<paramref name="shown"/>), each with its setting's label.</summary>
+    internal static IReadOnlyList<string> ErrorsNotShown(IReadOnlyDictionary<string, string> errors, IReadOnlyList<string> shown, SettingsSection details) =>
+        [.. errors.Where(error => !shown.Any(key => IsUnder(error.Key, key)))
+            .Select(error => error.Key.Length == 0 || error.Key == details.Key ? error.Value : $"{Label(details, error.Key)}: {error.Value}")];
+
+    private static bool IsUnder(string path, string key) =>
+        path == key || path.StartsWith(key + "[", StringComparison.Ordinal) || path.StartsWith(key + ".", StringComparison.Ordinal);
 
     protected override void OnInitialized()
     {
@@ -193,7 +207,7 @@ else
 
     private bool Locked => _saving || !HasRecentSignIn;
 
-    private string Label(string path) => Details.Fields.FirstOrDefault(field => path == field.Key || path.StartsWith(field.Key + "[", StringComparison.Ordinal) || path.StartsWith(field.Key + ".", StringComparison.Ordinal))?.Label ?? path;
+    private static string Label(SettingsSection details, string path) => details.Fields.FirstOrDefault(field => IsUnder(path, field.Key))?.Label ?? path;
 
     private async Task<IReadOnlyList<SettingsDirectoryEntry>> SearchDirectoryAsync(SettingsDirectoryKind kind, string? query, CancellationToken cancellationToken)
     {

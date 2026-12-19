@@ -137,7 +137,9 @@
 
     /// <summary>
     /// What the page shows for one step: the gate, the progress worked out from policy.json, and the step's section (only
-    /// that one, so the state handed to the interactive session stays small).
+    /// that one, so the state handed to the interactive session stays small). <see cref="AdminGroup"/> is the group SHIP uses
+    /// once set, or the one to suggest while it can be claimed; <see cref="Suffixes"/> are the domain's UPN suffixes, on the
+    /// registration step.
     /// </summary>
     public sealed record WizardView(
         Gate Gate,
@@ -148,7 +150,8 @@
         IReadOnlyList<OtherSection>? Others = null,
         IReadOnlyDictionary<string, string>? Summary = null,
         DateTimeOffset? RecentSignInUntil = null,
-        string? Problem = null);
+        string? Problem = null,
+        IReadOnlyList<string>? Suffixes = null);
 
     [Parameter]
     public string? Step { get; set; }
@@ -169,10 +172,12 @@
     private ClaimsPrincipal _user = new();
     private bool _loading;
     private int _loadGeneration;
+    private bool _disposed;
 
     // The admin group step's own form.
     private SettingsEditState _groupState = default!;
     private string? _group = DefaultGroup;
+    private bool _groupChosen;
     private string? _claimError;
     private bool _claimNeedsSignIn;
     private bool _claiming;
@@ -182,6 +187,7 @@
 
     private IReadOnlyList<string>? _suffixes;
 
+    // Only when the domain's own name for Domain Admins (RID 512) can't be found.
     private const string DefaultGroup = "Domain Admins";
 
     private SetupStep? Current => SetupWizard.Find(Step);
@@ -238,6 +244,9 @@
             await LoadAsync();
         }
 
+        // A view handed over from prerendering wasn't loaded here.
+        SuggestGroup();
+
         if (View is { Gate: not (Gate.Allowed or Gate.Claim) } && HttpContext is { Response.HasStarted: false } http)
         {
             http.Response.StatusCode = View.Gate == Gate.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
@@ -289,7 +298,8 @@
                         return;
                     }
 
-                    View = new WizardView(Gate.Claim, key, [SetupWizard.SignIn.Key], RecentSignInUntil: status.Value.RecentSignInUntil);
+                    View = new WizardView(Gate.Claim, key, [SetupWizard.SignIn.Key], AdminGroup: status.Value.SuggestedGroup, RecentSignInUntil: status.Value.RecentSignInUntil);
+                    SuggestGroup();
                     return;
                 case SetupAdminState.NotDomainAdministrator:
                     View = new WizardView(Gate.NotDomainAdministrator, key, []);
@@ -338,6 +348,18 @@
                 return;
             }
 
+            // Loaded before the view is, so the suffixes go with it to the interactive session (a refresh keeps the picker).
+            if (step == SetupWizard.Registration && _suffixes is null)
+            {
+                var found = await Admin.GetUpnSuffixesAsync(_user, CancellationToken.None);
+                if (IsStale(generation, key))
+                {
+                    return;
+                }
+
+                _suffixes = found.Value?.Suffixes;
+            }
+
             var admin = SetupWizard.Section(settings.Details, "Admin");
             View = new WizardView(
                 Gate.Allowed,
@@ -348,16 +370,9 @@
                 step.Kind == SetupStepKind.More ? Others(settings) : null,
                 step.Kind == SetupStepKind.Summary ? Summarize(settings.Details) : null,
                 settings.RecentSignInUntil,
-                settings.Problem);
+                settings.Problem,
+                step == SetupWizard.Registration ? _suffixes ?? [] : null);
             _restrict = null;
-            if (step == SetupWizard.Registration && _suffixes is null)
-            {
-                var suffixes = await Admin.GetUpnSuffixesAsync(_user, CancellationToken.None);
-                if (!IsStale(generation, key))
-                {
-                    _suffixes = suffixes.Value?.Suffixes ?? [];
-                }
-            }
         }
         finally
         {
@@ -368,7 +383,17 @@
         }
     }
 
-    private bool IsStale(int generation, string? key) => generation != _loadGeneration || !string.Equals(key, Step, StringComparison.OrdinalIgnoreCase);
+    // The domain's own name for Domain Admins, unless the admin already picked a group.
+    private void SuggestGroup()
+    {
+        if (View is { Gate: Gate.Claim } && !_groupChosen)
+        {
+            _group = View.AdminGroup ?? DefaultGroup;
+        }
+    }
+
+    // A page that was left (disposed) is stale too, so a late answer can't navigate anywhere.
+    private bool IsStale(int generation, string? key) => _disposed || generation != _loadGeneration || !string.Equals(key, Step, StringComparison.OrdinalIgnoreCase);
 
     private static List<OtherSection> Others(SettingsOverview settings) =>
         [.. settings.Details.Where(section => !SetupWizard.WizardSections.Contains(section.Key))
@@ -435,7 +460,7 @@
         try
         {
             var result = await Setup.ClaimAdminAsync(_user, group, CancellationToken.None);
-            if (!string.Equals(step, Step, StringComparison.OrdinalIgnoreCase))
+            if (_disposed || !string.Equals(step, Step, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -475,10 +500,19 @@
     private void OnSectionSaved(SetupStep step)
     {
         // Only if the page is still on that step; the next step's load shows the new progress.
-        if (Current == step)
+        if (_disposed || Current != step)
         {
-            Navigation.NavigateTo(NextOf(step));
+            return;
         }
+
+        // The view still holds the section as it was before the save: a fast Back (before the next step has loaded) must
+        // load it again rather than show it.
+        if (View is { } view && string.Equals(view.For, step.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            View = view with { For = null };
+        }
+
+        Navigation.NavigateTo(NextOf(step));
     }
 
     private RenderFragment StepBody(SetupStep step) => step.Kind switch
@@ -512,7 +546,7 @@
             <form @onsubmit="ClaimAsync">
                 <MudPaper Class="pa-6 ship-wizard-body" Outlined="true">
                     <CascadingValue Value="_groupState" IsFixed="true">
-                        <DirectoryPicker Kind="SettingsDirectoryKind.Group" Label="Admin group" Value="@_group" ValueChanged="@(value => { _group = value; _claimError = null; })" />
+                        <DirectoryPicker Kind="SettingsDirectoryKind.Group" Label="Admin group" Value="@_group" ValueChanged="@(value => { _group = value; _groupChosen = true; _claimError = null; })" />
                     </CascadingValue>
                     <div class="ship-setting-help">
                         <span>
@@ -601,15 +635,9 @@
     private Func<WizardDraft, string?>? CheckFor(SetupStep step) =>
         step == SetupWizard.Networks ? draft => SetupWizard.NetworksProblem(Restricting(draft), draft.List("AllowedNetworks")) : null;
 
-    private static IReadOnlyList<string> ShownFor(SetupStep step) => step.Key switch
-    {
-        "signin-security" => ["Enabled", "SignIn", "EnrollmentDeadline"],
-        "admin-access" => ["AllowedNetworks"],
-        "recovery" => ["Enabled", "EmailCode", "SecurityQuestions", "Authenticator", "MinimumOptionalMethods", "AllowedOus"],
-        "registration" => ["Enabled", "CreateIn", "UpnSuffix", "RequireApproval", "VerifyRecoveryEmail"],
-        "mail" => ["Host", "Port", "Security", "From", "FromName", "Username", "Password"],
-        _ => [],
-    };
+    // What the step's body below shows right now; keep the two in step.
+    private Func<WizardDraft, IReadOnlyList<string>> ShownFor(SetupStep step) =>
+        draft => SetupWizard.OnScreen(step, draft.IsOn("Enabled"), draft.Text("SignIn"), step == SetupWizard.Networks && Restricting(draft));
 
     private RenderFragment SectionBody(SetupStep step, WizardDraft draft) => step.Key switch
     {
@@ -776,7 +804,7 @@
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mt-n4">
                     The built-in Users container (CN=Users) is fine for a family. An OU of their own lets you apply group policy to them.
                 </MudText>
-                @if (_suffixes is { Count: > 0 } suffixes && draft.Field("UpnSuffix") is { } suffixField)
+                @if (View?.Suffixes is { Count: > 0 } suffixes && draft.Field("UpnSuffix") is { } suffixField)
                 {
                     <div class="ship-setting">
                         <MudSelect T="string" Value="@draft.Text("UpnSuffix")" ValueChanged="@(value => draft.Set("UpnSuffix", value is null ? null : JsonValue.Create(value)))"
@@ -887,6 +915,8 @@
 
     public void Dispose()
     {
+        _disposed = true;
+        _loadGeneration++;
         if (Address is not null)
         {
             Address.Reconnected -= OnReconnected;

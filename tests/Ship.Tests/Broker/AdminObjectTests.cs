@@ -161,9 +161,162 @@ public class AdminObjectTests
         var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
         Assert.Equal((false, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.ErrorCode));
         Assert.Contains("Carl New must change their password", outcome.ErrorMessage, StringComparison.Ordinal);
+        // Dave was still added, so the group did change.
+        Assert.True(outcome.PartlyDone);
         var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
         Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", members);
         Assert.Contains($"CN=Dave New,OU=Staff,{FakeDirectory.DomainDn}", members);
+    }
+
+    [Fact]
+    public async Task A_user_who_must_change_their_password_is_put_back_in_a_group_that_was_their_only_allow()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var daveDn = $"CN=Dave New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        var dave = _directory.AddObjectUser(daveDn, "dave.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(dave).Values["pwdLastSet"] = ["133000000000000000"];
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        members.AddRange([carlDn, daveDn]);
+        _directory.GroupAllowsChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl), Id(dave)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, true, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.PartlyDone, outcome.ErrorCode));
+        Assert.Contains("Carl New must change their password", outcome.ErrorMessage, StringComparison.Ordinal);
+        members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.Contains(carlDn, members);
+        Assert.DoesNotContain(daveDn, members);
+        Assert.DoesNotContain(carl, _directory.CannotChangePassword);
+    }
+
+    [Fact]
+    public async Task A_user_put_back_in_one_group_is_still_watched_for_the_next_groups_removal()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(FakeDirectory.StaffGroupId).Values["member"].Add(carlDn);
+        var it = _directory.AddGroup(4978, "IT", carlDn);
+        _directory.GroupAllowsChangePassword = it;
+        var session = await SignInAsync();
+        // Reading Carl's permissions fails once, right after the removal from Staff, so he's put back there.
+        _directory.BeforeNextModify = () =>
+        {
+            _directory.PermissionsReadThrows.Add(carl);
+            _directory.BeforeNextModify = () => _directory.PermissionsReadThrows.Remove(carl);
+        };
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId), Id(it)], [Id(carl)], false));
+
+        var outcomes = response.PayloadAs<AdminMembershipChangeResult>()!.Groups;
+        Assert.All(outcomes, outcome => Assert.Equal(AdminErrorCodes.MustChangeNotPossible, outcome.ErrorCode));
+        Assert.Contains(carlDn, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+        Assert.Contains(carlDn, _directory.Object(it).Values["member"]);
+    }
+
+    [Fact]
+    public async Task A_put_back_that_throws_is_still_reported_with_what_was_removed()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(FakeDirectory.StaffGroupId).Values["member"].Add(carlDn);
+        _directory.GroupAllowsChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => _directory.BeforeNextModify = () => throw new InvalidOperationException("The admin's token couldn't be made.");
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, true, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.PartlyDone, outcome.ErrorCode));
+        Assert.Contains("couldn't put them back", outcome.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_add_that_denies_changing_the_password_is_noticed_for_a_user_whose_permissions_couldnt_be_read_before()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.PermissionsUnreadable.Add(carl);
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => _directory.PermissionsUnreadable.Remove(carl);
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl)], true));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, false, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.PartlyDone, outcome.ErrorCode));
+        Assert.DoesNotContain(carlDn, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
+    public async Task An_add_that_may_have_changed_nothing_doesnt_take_out_a_member_whose_old_deny_couldnt_be_read_before()
+    {
+        var ann = FakeDirectory.Ann.Summary.Id;
+        _directory.Object(ann).Values["pwdLastSet"] = ["0"];
+        _directory.CannotChangePassword.Add(ann);
+        _directory.PermissionsUnreadable.Add(ann);
+        // Ann is in Staff already, but the admin can't see that.
+        _directory.AttributesUnreadable.Add("member");
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => _directory.PermissionsUnreadable.Remove(ann);
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(ann)], true));
+
+        Assert.True(Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups).Done);
+        Assert.Contains(FakeDirectory.Ann.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
+    public async Task A_removal_from_a_group_whose_members_the_admin_cant_read_is_still_made_one_by_one()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.Contains(FakeDirectory.Ann.DistinguishedName, members);
+        _directory.AttributesUnreadable.Add("member");
+        var session = await SignInAsync();
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(FakeDirectory.Ann.Summary.Id), Id(carl)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.True(outcome.Done, outcome.ErrorMessage);
+        Assert.DoesNotContain(FakeDirectory.Ann.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values.GetValueOrDefault("member") ?? []);
+        // One strict modify each: the one that wasn't a member is skipped.
+        Assert.Equal(2, Modifies().Count(call => call.StartsWith($"modify {FakeDirectory.StaffGroupId} member", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_removal_that_stops_part_way_says_the_group_changed()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        var members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        members.Add(carlDn);
+        _directory.AttributesUnreadable.Add("member");
+        var session = await SignInAsync();
+        // Ann's removal works; Carl's is refused.
+        _directory.BeforeNextModify = () => _directory.BeforeNextModify = () => _directory.Object(FakeDirectory.StaffGroupId).DenyWrite.Add("member");
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(FakeDirectory.Ann.Summary.Id), Id(carl)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, true), (outcome.Done, outcome.PartlyDone));
+        Assert.Equal(AdminErrorCodes.AccessDenied, outcome.ErrorCode);
+        members = _directory.Object(FakeDirectory.StaffGroupId).Values["member"];
+        Assert.DoesNotContain(FakeDirectory.Ann.DistinguishedName, members);
+        Assert.Contains(carlDn, members);
     }
 
     [Fact]

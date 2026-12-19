@@ -9,4 +9,6 @@ internal sealed partial class LdapDirectory : ISetupDirectory
 {
     public Task<SetupCallerCheck> CheckCallerAsync(DirectoryAccount account, string? group, CancellationToken cancellationToken) =>
         Task.FromResult(new SetupCallerCheck(SetupAdministrator.NotSupported, group is null ? SetupGroupMembership.NotAsked : SetupGroupMembership.No));
+
+    public Task<string?> DomainAdminsGroupAsync(DirectoryAccount account, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }
