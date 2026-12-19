@@ -66,7 +66,10 @@ public sealed partial class CleanupReportOperations(
             visible.UnionWith((await objects.ResolveAsync(admin.Account, chunk, cancellationToken)).Keys);
         }
 
-        var shown = found.Entries.Where(entry => visible.Contains(entry.Id)).ToList();
+        // The run read sign-in dates with the broker's rights; an admin the policy hides them from doesn't get them here either.
+        var hidden = objects.Rules.NeverRead;
+        var datesHidden = hidden.Contains("lastLogon") || hidden.Contains("lastLogonTimestamp");
+        var shown = found.Entries.Where(entry => visible.Contains(entry.Id)).Select(entry => datesHidden ? entry with { LastSignIn = null } : entry).ToList();
         LogOpened(logger, admin.Account.SamAccountName, found.Summary.Id, shown.Count, found.Entries.Count - shown.Count);
         return BrokerResponse.Ok(request.Id, new AdminCleanupRun(found.Summary, found.Rules, shown, found.Entries.Count - shown.Count, await actions.ForAsync(admin, cancellationToken)));
     }

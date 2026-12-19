@@ -438,6 +438,14 @@ public class HygieneTests
         var report = response.PayloadAs<AdminCleanupRun>()!;
         Assert.Equal([shown.Id], report.Entries.Select(entry => entry.Id));
         Assert.Equal(1, report.Hidden);
+        Assert.NotNull(report.Entries[0].LastSignIn);
+
+        // Sign-in dates the policy hides from admins aren't shown from a report either.
+        _policy["Admin:HiddenAttributes:0"] = "lastLogon";
+        _broker = null;
+        session = await SignInAsync();
+        var redacted = (await Broker.SendAsync(_time, AdminHygieneOperations.Run, new AdminCleanupRunRequest(session, run.Summary.Id))).PayloadAs<AdminCleanupRun>()!;
+        Assert.Null(Assert.Single(redacted.Entries).LastSignIn);
         Assert.Equal(AdminHygieneErrorCodes.RunNotFound, (await Broker.SendAsync(_time, AdminHygieneOperations.Run, new AdminCleanupRunRequest(session, Guid.NewGuid()))).ErrorCode);
     }
 
