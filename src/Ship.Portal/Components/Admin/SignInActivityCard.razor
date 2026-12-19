@@ -402,7 +402,7 @@
         }
 
         var where = $"the Security log of {string.Join(", ", read)}";
-        return $"No lockouts or failed sign-ins for this account {(report.Truncated ? $"among the events SHIP read from {where}" : $"in {where}")} in the last {HoursText(report.Hours)}.";
+        return $"SHIP found no lockouts or failed sign-ins for this account {(report.Truncated ? $"among the events SHIP read from {where}" : $"in {where}")} in the last {HoursText(report.Hours)}.";
     }
 
     /// <summary>A DC's last lockout is red only while the account is locked now; an old one is just history.</summary>

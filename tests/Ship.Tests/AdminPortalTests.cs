@@ -697,10 +697,10 @@ public class AdminPortalTests
 
         var unreachable = new AdminLockoutLogRead("dc2.example.test", false, 0, false, "It couldn't be reached.");
 
-        Assert.Equal("No lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.", SignInActivityCard.NoSources(report));
-        Assert.Equal("No lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.",
+        Assert.Equal("SHIP found no lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.", SignInActivityCard.NoSources(report));
+        Assert.Equal("SHIP found no lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.",
             SignInActivityCard.NoSources(report with { Logs = [.. report.Logs, unreachable], MoreDomainControllers = true }));
-        Assert.Equal("No lockouts or failed sign-ins for this account among the events SHIP read from the Security log of DC1 in the last 24 hours.",
+        Assert.Equal("SHIP found no lockouts or failed sign-ins for this account among the events SHIP read from the Security log of DC1 in the last 24 hours.",
             SignInActivityCard.NoSources(report with { Truncated = true }));
         Assert.StartsWith("SHIP couldn't read any", SignInActivityCard.NoSources(report with { Logs = [unreachable] }), StringComparison.Ordinal);
     }
