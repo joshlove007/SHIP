@@ -32,7 +32,7 @@ internal sealed class QueriesClient(BrokerClient broker, ClientAddress address)
 
     /// <summary>A saved query with its definition (the catalog lists them without).</summary>
     public Task<BrokerResult<AdminSavedQuery>> GetAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminSavedQuery>(AdminQueryOperations.Get, new AdminQueryGetRequest(ShipClaims.ToSessionRequest(user), id), cancellationToken);
+        broker.CallAsync<AdminSavedQuery>(AdminQueryOperations.Get, new AdminQueryGetRequest(ShipClaims.ToSessionRequest(user, address), id), cancellationToken);
 
     public Task<BrokerResult<AdminSavedQuery>> SaveAsync(
         ClaimsPrincipal user, Guid? id, string name, string? description, bool shared, AdminCustomQuery definition, CancellationToken cancellationToken) =>

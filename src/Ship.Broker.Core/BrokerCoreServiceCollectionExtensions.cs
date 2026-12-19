@@ -18,6 +18,7 @@ using Ship.Broker.Core.PwmImport;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.RecycleBin;
 using Ship.Broker.Core.Registration;
 using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
@@ -91,6 +92,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdminCreate(policy);
         services.AddQueries(policy);
         services.AddAdminLifecycle(policy);
+        services.AddRecycleBin(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddPwmImport();
