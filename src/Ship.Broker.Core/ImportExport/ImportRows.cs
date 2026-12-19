@@ -25,6 +25,7 @@ internal sealed class ImportRows(
     private const int ShownValueLength = 80;
     private const int MaxKeyLength = 1024;
     private const int MaxGroupNameLength = 256;
+    private const int MaxSamAccountNameLength = 20;
 
     private static readonly string[] UserClasses = ["top", "person", "organizationalPerson", "user"];
 
@@ -250,10 +251,20 @@ internal sealed class ImportRows(
             prefix = generated?.UserPrincipalName[..generated.UserPrincipalName.LastIndexOf('@')] ?? sam;
         }
 
+        // A sign-in name alone gives the pre-Windows 2000 name too, as much of it as fits; the name checks below refuse one that can't be used.
+        sam ??= prefix is { Length: > 0 } ? prefix[..Math.Min(prefix.Length, MaxSamAccountNameLength)] : null;
+
+        // The New user wizard's rule: a first or last name. The wizard's own checks would say only "First name", so this says why.
+        if (given is null && surname is null)
+        {
+            return ImportWork.Skip(row.Line, display ?? sam ?? prefix, null, "A new user needs a first or last name (givenName or sn), as in the New user wizard.",
+                AdminCreateErrorCodes.InvalidFields);
+        }
+
         if (name is null || display is null || sam is null || prefix is null)
         {
             return ImportWork.Skip(row.Line, display ?? sam, null,
-                "A new user needs a first and last name, or a display name with a sign-in name (sAMAccountName or userPrincipalName).", AdminCreateErrorCodes.InvalidFields);
+                "A new user needs a first and last name, or a sign-in name (sAMAccountName or userPrincipalName) with its name.", AdminCreateErrorCodes.InvalidFields);
         }
 
         if (row.RemoveFromGroups is { Count: > 0 })
@@ -412,7 +423,8 @@ internal sealed class ImportRows(
         var values = Values(setup, row).Where(pair => pair.Value.Length > 0 || setup.Options.ClearEmptyValues).ToList();
         if (values.Count > 0)
         {
-            if (await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(summary.Id), cancellationToken) is not { } sheet)
+            // Only the mapped attributes are read; the sheet's head still brings what the protection and permission checks need.
+            if (await sheets.ReadAsync(admin.Account, AdminTarget.FromGuid(summary.Id), cancellationToken, [.. values.Select(pair => pair.Key)]) is not { } sheet)
             {
                 return Skip("It doesn't exist anymore, or you can't see it.", AdminErrorCodes.NotFound);
             }

@@ -32,6 +32,18 @@ public class ImportExportPortalTests
         Assert.Equal(["Cat", "", ""], file.Records[2].Cells);
     }
 
+    [Fact]
+    public void Escaped_quotes_count_toward_a_values_length_and_a_lone_cr_inside_quotes_is_a_line()
+    {
+        var quotes = CsvReader.Read("a\n\"" + string.Concat(Enumerable.Repeat("\"\"", CsvReader.MaxCellLength + 1)) + "\"\n", 10);
+        var lines = CsvReader.Read("a,b\r\"x\ry\",1\r\"p\r\nq\",2\rz,3\r", 10);
+
+        Assert.Contains("Line 2: a value is longer than", quotes.Problem, StringComparison.Ordinal);
+        Assert.Null(lines.Problem);
+        Assert.Equal([2, 4, 6], lines.Records.Select(record => record.Line));
+        Assert.Equal("x\ry", lines.Records[0].Cells[0]);
+    }
+
     [Theory]
     [InlineData("a;b;c\n1;\"2;3\";4\n", ';')]
     [InlineData("a\tb\tc\n1\t2;3\t4\n", '\t')]

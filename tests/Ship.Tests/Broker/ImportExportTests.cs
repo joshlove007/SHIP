@@ -22,6 +22,7 @@ public class ImportExportTests
     private readonly FakeLogCollector _logs = new();
     private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
     private int? _partChars;
+    private long? _previewBytes;
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
@@ -30,6 +31,11 @@ public class ImportExportTests
             if (_partChars is { } chars)
             {
                 services.AddSingleton(new ExportParts(_time, chars));
+            }
+
+            if (_previewBytes is { } bytes)
+            {
+                services.AddSingleton(new ImportPreviewLimit(bytes));
             }
         });
 
@@ -147,6 +153,44 @@ public class ImportExportTests
         Assert.Equal(AdminImportExportErrorCodes.ExportExpired, stolen.ErrorCode);
         Assert.Equal(first.Total, rows.Count);
         Assert.Equal(rows.Count, rows.Select(row => row.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task The_users_list_export_finds_what_the_list_finds_but_never_by_a_hidden_attribute()
+    {
+        _directory.AddQueryUser(1, "Pat Doe", "pdoe").Values["userPrincipalName"] = ["patricia.alias@example.test"];
+        var session = await SignInAsync();
+
+        var page = await OkAsync<AdminExportPage>(AdminImportExportOperations.Export, new AdminExportRequest(session, ["sAMAccountName"], AdminExportFormat.Csv, AdminObjectFilter.User, "patricia"));
+
+        Assert.Equal(["pdoe"], Assert.Single(page.Rows).Values[0].Text);
+
+        _policy["Admin:HiddenAttributes:0"] = "userPrincipalName";
+        _broker = null;
+        var hidden = await OkAsync<AdminExportPage>(AdminImportExportOperations.Export,
+            new AdminExportRequest(await SignInAsync(), ["sAMAccountName"], AdminExportFormat.Csv, AdminObjectFilter.User, "patricia"));
+
+        Assert.Empty(hidden.Rows);
+    }
+
+    [Fact]
+    public async Task An_object_too_large_for_one_part_loses_values_until_it_fits_and_says_so()
+    {
+        _partChars = 2000;
+        _directory.AddQueryUser(1, "Big Values", "big.values").Values["otherTelephone"] = [.. Enumerable.Range(0, 10).Select(i => i + new string('5', 499))];
+        var session = await SignInAsync();
+
+        var page = await OkAsync<AdminExportPage>(AdminImportExportOperations.Export,
+            new AdminExportRequest(session, ["sAMAccountName", "otherTelephone"], AdminExportFormat.Csv, AdminObjectFilter.User, "big.values"));
+
+        var row = Assert.Single(page.Rows);
+        Assert.True(page.Partial);
+        Assert.Null(page.Next);
+        Assert.Equal(["big.values"], row.Values[0].Text);
+        Assert.False(row.Values[0].Partial);
+        Assert.True(row.Values[1].Partial);
+        Assert.InRange(row.Values[1].Text.Count, 1, 3);
+        Assert.Equal(row.Values[1].Text, Enumerable.Range(0, row.Values[1].Text.Count).Select(i => i + new string('5', 499)));
     }
 
     [Fact]
@@ -274,6 +318,34 @@ public class ImportExportTests
     }
 
     [Fact]
+    public async Task A_preview_too_large_to_send_is_refused_and_keeps_no_plan()
+    {
+        _previewBytes = 400;
+        var session = await SignInAsync();
+
+        var response = await PreviewAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", "Engineer")), Row(3, "bob.locked", ("title", "Lead"))]);
+
+        Assert.Equal(AdminImportExportErrorCodes.TooManyRows, response.ErrorCode);
+        Assert.Contains("Split the file", response.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(Logs(7682));
+        Assert.Empty(Logs(7685));
+    }
+
+    [Fact]
+    public async Task Update_rows_read_only_the_mapped_attributes()
+    {
+        var session = await SignInAsync();
+        _directory.RequestedAttributes.Clear();
+
+        var plan = await PlanAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", "Engineer"))]);
+
+        Assert.Equal(AdminImportRowAction.Update, Line(plan, 2).Action);
+        Assert.Contains("title", _directory.RequestedAttributes, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("department", _directory.RequestedAttributes, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("otherTelephone", _directory.RequestedAttributes, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Group_columns_join_and_leave_groups_through_the_members_rules()
     {
         _policy["Admin:AllowProtectedAccounts"] = "false";
@@ -331,6 +403,26 @@ public class ImportExportTests
         Assert.Contains("CN=Nora Quinn," + StaffDn, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
         Assert.DoesNotContain(row.NewPassword, row.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(row.NewPassword, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_new_user_with_one_name_and_a_sign_in_name_takes_its_pre_windows_2000_name_from_it()
+    {
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.CreateUsers,
+        [
+            new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Lee", ["displayName"] = "Lee Long", ["userPrincipalName"] = "lee.with.a.very.long.name" }),
+            new AdminImportRow(3, null, new Dictionary<string, string> { ["givenName"] = "Ann", ["displayName"] = "Ann Again", ["userPrincipalName"] = "ann.example@corp.example.test" }),
+            new AdminImportRow(4, null, new Dictionary<string, string> { ["displayName"] = "No Names", ["userPrincipalName"] = "no.names" }),
+        ], parent: FakeDirectory.StaffOuId);
+
+        Assert.Null(Line(plan, 2).Problem);
+        Assert.Equal(AdminImportRowAction.Create, Line(plan, 2).Action);
+        Assert.Contains("New user Lee Long (lee.with.a.very.long, lee.with.a.very.long.name@corp.example.test) in example.test/Staff", Line(plan, 2).Changes);
+        Assert.Equal(AdminCreateErrorCodes.NameTaken, Line(plan, 3).Code);
+        Assert.Equal(AdminCreateErrorCodes.InvalidFields, Line(plan, 4).Code);
+        Assert.Contains("first or last name", Line(plan, 4).Problem, StringComparison.Ordinal);
     }
 
     [Fact]

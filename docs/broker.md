@@ -1831,8 +1831,10 @@ can read and change.
   Long lines are folded at 76 characters.
 - Like query downloads, an export is read once and sent in parts of about a million characters, the rest kept for 5 minutes
   for the admin who started it, and the download link is a random token the portal keeps for 30 minutes for that admin.
-  The file's name ends in `-incomplete` when more objects matched than `MaxExportRows`, some were left out, or an attribute
-  had more values than SHIP reads. Each export is event 7680, naming the attributes, never a value.
+  An object too large for one part on its own loses its largest attributes' last values until it fits. The Users list's
+  export searches the way the list does (display name, username, sign-in name and email, advanced objects included), never by
+  a hidden attribute. The file's name ends in `-incomplete` when more objects matched than `MaxExportRows`, some were left
+  out, or an attribute had more values than SHIP reads or than fit. Each export is event 7680, naming the attributes, never a value.
 
 **Import** works in four steps: upload, match the columns, preview, apply.
 
@@ -1847,7 +1849,8 @@ can read and change.
   attribute alone unless the admin chooses that they clear it. Columns can set the allowed attributes, join groups and
   leave them.
 - **Creating users:** each row is a new user, made the way the New user wizard makes it: the full name, display name,
-  sign-in name (`first.last`) and pre-Windows 2000 name are filled in from the first and last name unless the file has them,
+  sign-in name (`first.last`) and pre-Windows 2000 name are filled in from the first and last name unless the file has them
+  (with only one of them, the sign-in name is needed, and the pre-Windows 2000 name is its first 20 characters when missing),
   in the container the admin picks or the template's default OU, with a template's values, groups and options when one is
   chosen. Other columns are set once the user exists, after the template's values (a column replaces the template's value).
   Every new user gets a password generated from the domain's rules and SHIP's own, sent back once in the results; with
@@ -1867,7 +1870,8 @@ can read and change.
   one; groups that resolve to exactly one group the admin may change, and a group never leaves a group when that could
   take the admin out of the admin group (or SHIP can't tell), as the Members tab refuses it. Previews need a recent
   sign-in, like bulk actions. What a template writes (its values, groups, default OU and options, as it resolves) is part
-  of what the preview approved.
+  of what the preview approved. A preview whose answer wouldn't fit one channel message is refused (split the file), and no
+  plan is kept.
 - **Applying** needs that preview, from the same admin, within 30 minutes, and goes a few rows at a time, each under the
   directory write lock. Each row is read and checked again first and applied only when it would still do exactly what the
   preview showed; otherwise it's left alone ("it changed since the preview"). The changes go through the console's own
@@ -1876,7 +1880,7 @@ can read and change.
   self-lockout and admin group guards, a recent sign-in), and the Members tab's for groups (the admin's routes into the admin
   group, protected groups, users who must change their password). A user created whose group or value was then refused is
   reported as partly done. One row failing doesn't stop the rest, Stop ends the plan, and the results can be downloaded as
-  CSV. Events 7682 to 7685 and 7687 record previews, rows and plans, besides the console's own events for each change.
+  CSV (also from a preview where every row is skipped or already that way). Events 7682 to 7685 and 7687 record previews, rows and plans, besides the console's own events for each change.
 
 If the `ImportExport` section can't be used, every import and export request is refused (event 2006); the rest of the
 console keeps working.

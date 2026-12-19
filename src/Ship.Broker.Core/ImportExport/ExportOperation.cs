@@ -69,7 +69,10 @@ internal sealed partial class ExportOperation(
             }
 
             var search = input.Search?.Trim();
-            filter = AdminObjectText.Filter(list, search, containersOnly: false, advanced: false, neverRead);
+            // The Users list searches its own way (the sign-in name too, advanced objects included), so its export matches what it shows.
+            filter = list == AdminObjectFilter.User
+                ? AdminDirectoryText.UserSearchFilter(search, hidden: neverRead)
+                : AdminObjectText.Filter(list, search, containersOnly: false, advanced: false, neverRead);
             title = string.IsNullOrEmpty(search) ? Plural(kind) : $"{Plural(kind)} matching {search}";
         }
         else

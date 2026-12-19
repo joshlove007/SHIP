@@ -52,6 +52,11 @@ public static class CsvReader
                     if (i + 1 < text.Length && text[i + 1] == '"')
                     {
                         cell.Append('"');
+                        if (cell.Length > MaxCellLength)
+                        {
+                            return CsvFile.Failed($"Line {recordLine}: a value is longer than {MaxCellLength} characters.");
+                        }
+
                         i += 2;
                         continue;
                     }
@@ -61,7 +66,8 @@ public static class CsvReader
                     continue;
                 }
 
-                if (c == '\n')
+                // A line break inside quotes still counts as a line: LF, CRLF (once), or a lone CR.
+                if (c == '\n' || (c == '\r' && (i + 1 >= text.Length || text[i + 1] != '\n')))
                 {
                     line++;
                 }
