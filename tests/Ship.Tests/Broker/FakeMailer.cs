@@ -20,12 +20,20 @@ internal sealed partial class FakeMailer : IBrokerMailer
     /// <summary>When set, sending fails with this, the way a mail server's refusal does.</summary>
     public Exception? Failure { get; set; }
 
+    /// <summary>When set, sending a message it returns true for fails, the way a server refusing one recipient does.</summary>
+    public Func<BrokerMail, bool>? Refuses { get; set; }
+
     public Task SendAsync(BrokerMail mail, CancellationToken cancellationToken)
     {
         SignIn?.Invoke();
         if (Failure is { } failure)
         {
             return Task.FromException(failure);
+        }
+
+        if (Refuses?.Invoke(mail) == true)
+        {
+            return Task.FromException(new IOException("The mail server refused the recipient."));
         }
 
         _sent.Enqueue(mail);
