@@ -203,9 +203,6 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
   anymore" although it was made.
 - Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
   (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
-- A helpdesk reset with "must change at next sign-in" doesn't check that the user may change their password (the admin
-  reset's `PasswordChangeAllowed` rule), so a user with "cannot change password" can be left unable to sign in until the
-  helpdesk resets again without it.
 - The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
   lost access the way the wave 4 dialogs do; they show it as an error message.
 

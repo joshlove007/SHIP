@@ -81,7 +81,8 @@ public static class DelegationTasks
 
     /// <summary>
     /// The Helpdesk preset: exactly what SHIP's helpdesk does in Active Directory as the helpdesk user (S4U), for the actions the
-    /// <c>Helpdesk</c> section allows. Reset Password and pwdLastSet for password resets (must change at next sign-in), lockoutTime
+    /// <c>Helpdesk</c> section allows. Reset Password and pwdLastSet for password resets (must change at next sign-in), pwdLastSet
+    /// also for clearing answers or authenticators SHIP keeps in its own files (the AD right those changes need), lockoutTime
     /// for unlocking, reading userAccountControl and the profile fields the card shows, and writing the security answers or
     /// authenticator attribute only when SHIP keeps them in one and the helpdesk may clear or reset them. Nothing else: the
     /// broker reads recovery details, answers and group membership with its own rights. Null (with why) when the Helpdesk
@@ -101,6 +102,13 @@ public static class DelegationTasks
             entries.Add(new(AccessRights.ControlAccess, "right:User-Force-Change-Password", "user"));
             entries.Add(new(ReadWrite, "attribute:pwdLastSet", "user"));
             parts.Add("Reset Password and read and write pwdLastSet");
+        }
+        else if ((helpdesk.AllowClearQuestions && questions is { Enabled: true } && questions.Storage != ResponseStorage.DirectoryAttribute) ||
+                 (helpdesk.AllowResetAuthenticator && authenticator is { Enabled: true } && authenticator.Storage != AuthenticatorStorage.DirectoryAttribute))
+        {
+            // Answers or authenticators in SHIP's files are only cleared where the helpdesk user may write pwdLastSet (HelpdeskFileSecrets).
+            entries.Add(new(ReadWrite, "attribute:pwdLastSet", "user"));
+            parts.Add("read and write pwdLastSet");
         }
 
         if (helpdesk.AllowUnlock)

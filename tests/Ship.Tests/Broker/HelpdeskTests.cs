@@ -251,6 +251,33 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task Authenticators_in_SHIPs_files_are_only_reset_where_AD_lets_the_helpdesk_user_write_pwdLastSet()
+    {
+        var sid = FakeDirectory.Ann.Summary.Sid;
+        var secret = Authenticators.NewSecret();
+        _authenticators.Files[sid] = ShipOtpFormat.Write(new AuthenticatorRecord(secret, _time.GetUtcNow(), [], OtpFormat.Ship), sid, _authenticatorKey.Value.Span);
+        var kim = await SignInAsync();
+        Assert.True((await SendAsync(HelpdeskOperations.CheckAuthenticator,
+            new HelpdeskCodeRequest(kim, Id(FakeDirectory.Ann), Totp.Compute(secret, Totp.StepAt(_time.GetUtcNow()))))).Success);
+        Task<BrokerResponse> ResetAppAsync() => SendAsync(HelpdeskOperations.ResetAuthenticator, new HelpdeskUserRequest(kim, Id(FakeDirectory.Ann)));
+
+        _directory.Object(FakeDirectory.Ann.Summary.Id).DenyWrite.Add(HelpdeskFileSecrets.Marker);
+        var denied = await ResetAppAsync();
+        Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
+        Assert.Contains("pwdLastSet", denied.ErrorMessage, StringComparison.Ordinal);
+
+        // Rights that can't be read refuse as well.
+        _directory.Object(FakeDirectory.Ann.Summary.Id).DenyWrite.Clear();
+        _directory.HiddenFromAdmins.Add(FakeDirectory.Ann.Summary.Id);
+        Assert.Equal(AdminErrorCodes.AccessDenied, (await ResetAppAsync()).ErrorCode);
+        Assert.True(_authenticators.Files.ContainsKey(sid));
+
+        _directory.HiddenFromAdmins.Clear();
+        Assert.True((await ResetAppAsync()).Success);
+        Assert.False(_authenticators.Files.ContainsKey(sid));
+    }
+
+    [Fact]
     public async Task With_allowed_networks_the_helpdesk_only_works_from_inside_them_and_its_links_work_anywhere()
     {
         _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";
@@ -474,6 +501,23 @@ public partial class HelpdeskTests
         Assert.False(reset.User.Summary.LockedOut);
         Assert.DoesNotContain(reset.Password, reset.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(reset.Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_reset_with_must_change_is_refused_while_the_user_may_not_change_their_password()
+    {
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
+        var id = FakeDirectory.LockedBob.Summary.Id;
+        _directory.CannotChangePassword.Add(id);
+
+        var refused = await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated, unlock: true);
+
+        Assert.Equal(AdminErrorCodes.MustChangeNotPossible, refused.ErrorCode);
+        Assert.Contains("User cannot change password", refused.ErrorMessage, StringComparison.Ordinal);
+        Assert.False(_directory.ResetPasswords.ContainsKey(id));
+        _directory.CannotChangePassword.Remove(id);
+        Assert.True((await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated)).Success);
     }
 
     [Fact]
