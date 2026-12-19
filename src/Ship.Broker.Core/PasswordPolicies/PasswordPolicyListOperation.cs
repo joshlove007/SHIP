@@ -39,7 +39,7 @@ public sealed class PasswordPolicyListOperation(PasswordSettingsObjects policies
             return BrokerResponse.Ok(request.Id, new PasswordPolicyOverview(domain, [], false, false, UnreadableNote));
         }
 
-        var (found, truncated) = await policies.ListAsync(admin.Account, container, cancellationToken);
+        var (found, truncated, _) = await policies.ListAsync(admin.Account, container, cancellationToken);
         return BrokerResponse.Ok(request.Id, new PasswordPolicyOverview(domain, [.. found.Select(pso => pso.Summary)], truncated, policies.ChangesAllowed));
     }
 }

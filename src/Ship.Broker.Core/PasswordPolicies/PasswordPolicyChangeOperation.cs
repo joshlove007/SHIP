@@ -12,9 +12,10 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// saw: each value is changed by deleting the exact value read and adding the new one, which Active Directory refuses if it
 /// changed in between. Then the policy is read again and every check runs again before trying once more (up to three
 /// times); settings someone else changed that the admin didn't touch are kept. The result is checked against Active
-/// Directory's rules as a whole (for example a minimum age below a maximum age someone else just set).
+/// Directory's rules as a whole (for example a minimum age below a maximum age someone else just set), and a new maximum age
+/// or precedence that would make the admin's own password expire at once is refused (<see cref="PasswordPolicySelfGuard"/>).
 /// </summary>
-public sealed class PasswordPolicyChangeOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
+public sealed class PasswordPolicyChangeOperation(PasswordSettingsObjects policies, PasswordPolicySelfGuard selfGuard) : IDirectoryWriteOperation
 {
     private const string Action = "change";
     private const int MaxAttempts = 3;
@@ -92,6 +93,13 @@ public sealed class PasswordPolicyChangeOperation(PasswordSettingsObjects polici
             if (policies.CheckProtected(request, admin, Action, pso, reachesProtected) is { } protectedRefusal)
             {
                 return protectedRefusal;
+            }
+
+            // A new maximum age, or a precedence that changes which policy wins, can make the admin's own password expire.
+            if ((changed.Contains(PasswordSettingsText.MaximumAge) || changed.Contains(PasswordSettingsText.Precedence)) &&
+                await selfGuard.CheckChangeAsync(admin, pso, merged, cancellationToken) is { } self)
+            {
+                return policies.Refuse(request, admin, Action, pso.Label, self.Code, self.Message, self.Reason);
             }
 
             var stored = PasswordSettingsText.Stored(merged);

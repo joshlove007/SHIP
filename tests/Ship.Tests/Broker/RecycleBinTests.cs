@@ -276,6 +276,23 @@ public class RecycleBinTests
     }
 
     [Fact]
+    public async Task A_restore_whose_read_back_fails_is_still_reported_and_audited()
+    {
+        var ou = _directory.AddOu($"OU=Old projects,{Domain}");
+        Delete(ou);
+        var session = await SignInAsync();
+        // Reading the restored OU back (its protection from deletion) fails after the restore itself went through.
+        _directory.BeforeProtectionRead = () => throw new InvalidOperationException("The connection to the DC dropped.");
+
+        var result = await OkAsync<AdminRestoreResult>(RecycleBinOperations.Restore, new AdminRestoreRequest(session, Id(ou)));
+
+        Assert.Equal((ou, true), (Assert.Single(result.Objects).Id, result.Objects[0].Done));
+        Assert.Null(result.Restored);
+        Assert.False(_directory.IsDeleted(ou));
+        Assert.Contains($"to OU=Old projects,{Domain}", Assert.Single(Events(7450)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_taken_name_needs_a_new_one_and_a_taken_username_stops_the_restore()
     {
         Delete(Ann);
