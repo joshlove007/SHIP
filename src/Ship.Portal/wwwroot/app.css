@@ -3802,6 +3802,70 @@ html .ship-hours-toggle:focus-visible {
   }
 }
 
+/* Permissions tab and Delegate control */
+.ship-ace-risky {
+  background: color-mix(in srgb, var(--mud-palette-warning) 10%, transparent);
+}
+
+.ship-ace-danger {
+  display: flex;
+  align-items: flex-start;
+  gap: .25rem;
+  margin-top: .25rem;
+  color: var(--mud-palette-warning-darken);
+  font-size: .85rem;
+}
+
+.ship-delegation-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.ship-delegation-entries {
+  margin: .25rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.ship-delegate {
+  max-width: 960px;
+}
+
+.ship-delegate-task + .ship-delegate-task {
+  margin-top: .5rem;
+}
+
+.ship-delegate-help {
+  margin-left: 2.25rem;
+}
+
+.ship-delegate-custom {
+  margin-top: .75rem;
+  padding-left: .75rem;
+  border-left: 3px solid var(--mud-palette-lines-default);
+}
+
+.ship-delegate-rights {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0 1rem;
+}
+
+.ship-delegate-add {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) minmax(12rem, 1fr) auto;
+  gap: .5rem;
+  align-items: center;
+}
+
+@media (max-width: 600px) {
+  .ship-delegate-add {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Helpdesk: the search results and the facts on a user card. */
 .ship-helpdesk-list {
   list-style: none;

@@ -87,6 +87,9 @@ else
             case "history":
                 <HistoryPanel TargetId="summary.Id" />
                 break;
+            case "permissions":
+                <PermissionsPanel TargetId="summary.Id" />
+                break;
         }
     </div>
 }
@@ -137,6 +140,7 @@ else
 
             tabs.Add(("attributes", "All attributes"));
             tabs.Add(("history", "History"));
+            tabs.Add(("permissions", "Permissions"));
             return tabs;
         }
     }

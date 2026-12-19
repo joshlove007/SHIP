@@ -234,6 +234,9 @@ else
             case "history":
                 <HistoryPanel TargetId="user.Summary.Id" />
                 break;
+            case "permissions":
+                <PermissionsPanel TargetId="user.Summary.Id" />
+                break;
         }
     </div>
 }
@@ -256,11 +259,12 @@ else
         ("groups", "Groups"),
         ("organization", "Contact & organization"),
         ("history", "History"),
+        ("permissions", "Permissions"),
         ("attributes", "All attributes"),
     ];
 
-    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization, All attributes or History
-    // sections (they all need to act as the admin).
+    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization, All attributes, History or
+    // Permissions sections (they all need to act as the admin).
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
     private IReadOnlyList<(string Key, string Label)> Sections =>

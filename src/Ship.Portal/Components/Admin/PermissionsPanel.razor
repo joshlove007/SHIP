@@ -1,0 +1,367 @@
+@inherits AdminPageBase
+@implements IDisposable
+@* An object's owner and permissions, decoded the way ADUC's Advanced Security Settings shows them, with risky entries marked;
+   an estimate of what someone may do here; and on OUs, Delegate control and taking delegated permissions back. *@
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">@_error</MudAlert>
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
+}
+else if (Permissions is not { } permissions || permissions.Target.Id != TargetId)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        <MudText>Loading…</MudText>
+    </MudStack>
+}
+else
+{
+    var risky = permissions.Entries.Count(entry => entry.Danger is not null);
+    <div class="ship-panel-tools">
+        <MudTextField T="string" @bind-Value="_query" Immediate="true" Placeholder="Filter by name or right"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter permissions by name or right", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+        <MudSwitch T="bool" @bind-Value="_ownOnly" Color="Color.Primary" Label="Only set here" />
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" Disabled="Busy" OnClick="EstimateAsync">
+            @(_estimating ? "Checking…" : "Check effective access")
+        </MudButton>
+        @if (permissions.CanDelegate)
+        {
+            <MudButton Href="@($"/admin/objects/{TargetId:D}/delegate")" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AdminPanelSettings"
+                       Disabled="Busy">Delegate control</MudButton>
+        }
+    </div>
+
+    @if (permissions.DelegateBlocker is { } blocker)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@blocker</MudAlert>
+    }
+
+    <dl class="ship-details mb-3">
+        <dt>Owner</dt>
+        <dd>@Who(permissions.Owner)</dd>
+        <dt>Inheritance</dt>
+        <dd>@(permissions.InheritanceBlocked ? "Doesn't include permissions from its parent" : "Includes permissions from its parent")</dd>
+    </dl>
+
+    @if (risky > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+            @(risky == 1 ? "One entry gives" : $"{risky} entries give") risky rights to accounts that aren't admins. @(risky == 1 ? "It's" : "They're") marked below.
+        </MudAlert>
+    }
+
+    @if (!permissions.NamesComplete)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Some rights or object types couldn't be named, so they're shown by their GUID.</MudText>
+    }
+
+    @if (_estimate is { } estimate && estimate.Target.Id == TargetId)
+    {
+        <MudPaper Class="pa-4 mb-4" Outlined="true">
+            <div class="ship-panel-tools">
+                <MudText Typo="Typo.h6" HtmlTag="h3">Effective access for @estimate.Principal.Name</MudText>
+                <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="Close the effective access estimate" OnClick="CloseEstimate" />
+            </div>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                An estimate from these permissions and the @estimate.GroupCount group@(estimate.GroupCount == 1 ? null : "s") @estimate.Principal.Name is in, plus Everyone and
+                Authenticated Users. Privileges, claims, how they sign in and conditional entries aren't taken into account.
+            </MudText>
+            <MudSimpleTable Dense="true" Outlined="false" Elevation="0" Class="ship-effective-table">
+                <thead>
+                    <tr><th scope="col">Right</th><th scope="col">Result</th><th scope="col">Why</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var right in estimate.Rights)
+                    {
+                        <tr>
+                            <td>@right.Name</td>
+                            <td>
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@DecisionColor(right.Decision)">@DecisionText(right.Decision)</MudChip>
+                            </td>
+                            <td class="ship-admin-sub">@(right.Because ?? (right.Decision == AdminEffectiveDecision.NotGranted ? "No entry gives it." : null))</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        </MudPaper>
+    }
+
+    <MudTable T="AdminAccessEntry" Items="Filtered" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm" RowsPerPage="50"
+              RowClassFunc="@((entry, _) => entry.Danger is not null ? "ship-ace-risky" : string.Empty)" Class="ship-admin-table">
+        <HeaderContent>
+            <MudTh>Type</MudTh>
+            <MudTh>Who</MudTh>
+            <MudTh>Access</MudTh>
+            <MudTh>Applies to</MudTh>
+            <MudTh>Inherited</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Type">
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(context.Allow ? Color.Success : Color.Error)">@(context.Allow ? "Allow" : "Deny")</MudChip>
+            </MudTd>
+            <MudTd DataLabel="Who">@Who(context.Trustee)</MudTd>
+            <MudTd DataLabel="Access">
+                <div>@string.Join(", ", context.Rights)</div>
+                @if (context.Danger is { } danger)
+                {
+                    <div class="ship-ace-danger">
+                        <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" Color="Color.Warning" aria-hidden="true" />
+                        <span>@danger</span>
+                    </div>
+                }
+                @if (context.Task is { } task)
+                {
+                    <div class="ship-admin-sub">Delegated: @task</div>
+                }
+            </MudTd>
+            <MudTd DataLabel="Applies to">@context.AppliesTo</MudTd>
+            <MudTd DataLabel="Inherited">@(context.Inherited ? "Yes" : "No")</MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudText Class="py-4">@(permissions.Entries.Count == 0 ? "No permission entries: nobody but the owner has access." : "No entries match.")</MudText>
+        </NoRecordsContent>
+        <PagerContent>
+            @if (Filtered.Count() > 50)
+            {
+                <MudTablePager PageSizeOptions="new[] { 50, 100, 200 }" RowsPerPageString="Rows per page" />
+            }
+        </PagerContent>
+    </MudTable>
+
+    @if (Delegations is { Count: > 0 } delegations)
+    {
+        <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-6 mb-1">Delegated here</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            Permissions given on this OU to accounts that aren't admins or built in, which everything below it inherits. Taking them back needs a recent sign-in.
+        </MudText>
+        @foreach (var delegation in delegations)
+        {
+            <MudPaper Class="pa-4 mb-2" Outlined="true">
+                <div class="ship-delegation-row">
+                    <div>
+                        <MudText Typo="Typo.subtitle1">@Who(delegation.Trustee) · @delegation.Label</MudText>
+                        <ul class="ship-delegation-entries">
+                            @foreach (var entry in delegation.Entries)
+                            {
+                                <li>@string.Join(", ", entry.Rights) <span class="ship-admin-sub">(@entry.AppliesTo)</span></li>
+                            }
+                        </ul>
+                    </div>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.RemoveModerator" Disabled="Busy"
+                               OnClick="() => RemoveAsync(delegation)" aria-label="@($"Take back {delegation.Label} from {delegation.Trustee.Name}")">
+                        @(_removing == delegation.Key ? "Taking back…" : "Take back")
+                    </MudButton>
+                </div>
+            </MudPaper>
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session.
+    [PersistentState]
+    public AdminPermissions? Permissions { get; set; }
+
+    private AdminEffectiveAccess? _estimate;
+    private string? _error;
+    private string? _query;
+    private bool _ownOnly;
+    private bool _estimating;
+    private string? _removing;
+    private int _generation;
+    private Guid? _requested;
+
+    private bool Busy => _estimating || _removing is not null;
+
+    private sealed record Delegation(string Key, AdminTrustee Trustee, string Label, IReadOnlyList<AdminAccessEntry> Entries);
+
+    private IEnumerable<AdminAccessEntry> Filtered => (Permissions?.Entries ?? [])
+        .Where(entry => !_ownOnly || !entry.Inherited)
+        .Where(entry => string.IsNullOrWhiteSpace(_query) || entry.Trustee.Name.Contains(_query.Trim(), StringComparison.CurrentCultureIgnoreCase) ||
+                        entry.Rights.Any(right => right.Contains(_query.Trim(), StringComparison.CurrentCultureIgnoreCase)));
+
+    // Removable entries, by account and the common task they belong to (the rest of an account's as custom permissions).
+    private List<Delegation> Delegations => (Permissions?.Entries ?? [])
+        .Where(entry => entry.Removable)
+        .GroupBy(entry => (entry.Trustee.Sid, Label: entry.Task ?? "Custom permissions"))
+        .Select(group => new Delegation($"{group.Key.Sid}|{group.Key.Label}", group.First().Trustee, group.Key.Label, [.. group]))
+        .ToList();
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (_requested == TargetId)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_requested is null && Permissions?.Target.Id == TargetId)
+        {
+            _requested = TargetId;
+            return Task.CompletedTask;
+        }
+
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        // Each load gets a number; answers (and estimates or removals) for an older one are dropped.
+        var generation = ++_generation;
+        var id = TargetId;
+        _requested = id;
+        Permissions = null;
+        _estimate = null;
+        _error = null;
+        _estimating = false;
+        _removing = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetPermissionsAsync(user, id, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return;
+        }
+
+        if (result.Value is { } value && value.Target.Id == id)
+        {
+            Permissions = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task EstimateAsync()
+    {
+        var generation = _generation;
+        var id = TargetId;
+        if (Busy)
+        {
+            return;
+        }
+
+        var picked = await PickAsync("Check effective access", "Check", [AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer], multiple: false);
+        if (picked.Count == 0 || generation != _generation || Busy)
+        {
+            return;
+        }
+
+        _estimating = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.GetEffectiveAccessAsync(user, id, picked[0].Id, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value && value.Target.Id == id)
+            {
+                _estimate = value;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _estimating = false;
+            }
+        }
+    }
+
+    private void CloseEstimate() => _estimate = null;
+
+    private async Task RemoveAsync(Delegation delegation)
+    {
+        var generation = _generation;
+        if (Permissions is not { } permissions || Busy || !await EnsureRecentSignInAsync(required: true) || generation != _generation ||
+            await Dialogs.ShowMessageBoxAsync(
+                $"Take back {delegation.Label.ToLowerInvariant()}?",
+                $"{delegation.Trustee.Name} loses {(delegation.Entries.Count == 1 ? "this permission" : $"these {delegation.Entries.Count} permissions")} on this OU and everything in it. Permissions they have elsewhere, or through other groups, stay.",
+                yesText: "Take back", cancelText: "Cancel") != true || generation != _generation || Busy)
+        {
+            return;
+        }
+
+        var id = permissions.Target.Id;
+        _removing = delegation.Key;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.RemoveDelegationAsync(user, id, [.. delegation.Entries.Select(entry => entry.Spec)], permissions.Version, CancellationToken.None);
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (result.Value is { } value && value.Target.Id == id)
+            {
+                Permissions = value;
+                _estimate = null;
+                Snackbar.Add($"{delegation.Trustee.Name} no longer has {delegation.Label.ToLowerInvariant()} here.", Severity.Success);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                if (result.ErrorCode == AdminErrorCodes.ChangedMeanwhile)
+                {
+                    _removing = null;
+                    await LoadAsync();
+                }
+            }
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _removing = null;
+            }
+        }
+    }
+
+    private static RenderFragment Who(AdminTrustee? trustee) =>
+        @<span>
+            @if (trustee is null)
+            {
+                <span>Unknown (you can't read it)</span>
+            }
+            else if (trustee.Id is { } id && trustee.Kind is { } kind)
+            {
+                <a href="@AdminObjectUi.Href(kind, id)" title="@trustee.Sid">@trustee.Name</a>
+            }
+            else
+            {
+                <span title="@trustee.Sid">@trustee.Name</span>
+            }
+            @if (trustee?.IsBroad == true)
+            {
+                <span class="ship-admin-sub"> (everyone)</span>
+            }
+        </span>;
+
+    private static Color DecisionColor(AdminEffectiveDecision decision) => decision switch
+    {
+        AdminEffectiveDecision.Allowed => Color.Success,
+        AdminEffectiveDecision.Denied => Color.Error,
+        _ => Color.Default,
+    };
+
+    private static string DecisionText(AdminEffectiveDecision decision) => decision switch
+    {
+        AdminEffectiveDecision.Allowed => "Allowed",
+        AdminEffectiveDecision.Denied => "Denied",
+        _ => "Not given",
+    };
+
+    public void Dispose() => _generation++;
+}
