@@ -22,8 +22,9 @@
                     break;
                 case State.Failed:
                     <span>@(_unavailable ? "SHIP can't run its browser check right now." : "Your browser couldn't finish a short check.")</span>
-                    @* Not disabled while busy: the last render of a failed run comes before its task ends, and Solving() never runs twice. *@
-                    <MudLink Typo="Typo.body2" Class="ml-1" OnClick="RetryAsync">Try again</MudLink>
+                    @* A plain (non-submit) button, so the keyboard reaches it and Enter or Space retries without sending the form.
+                       Not disabled while busy: the last render of a failed run comes before its task ends, and Solving() never runs twice. *@
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-1" OnClick="RetryAsync">Try again</MudButton>
                     break;
             }
         </span>

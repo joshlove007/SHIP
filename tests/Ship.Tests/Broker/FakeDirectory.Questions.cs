@@ -26,6 +26,9 @@ internal sealed partial class FakeDirectory : IQuestionsDirectory
     /// <summary>When set, group lookups for recovery profiles fail the way an LDAP error would.</summary>
     public bool FailGroupLookups { get; set; }
 
+    /// <summary>How many of the next group lookups fail the way an LDAP error would; later ones work again.</summary>
+    public int FailNextGroupLookups { get; set; }
+
     /// <summary>When set, reading the answers attribute fails the way an LDAP error would.</summary>
     public bool FailResponseReads { get; set; }
 
@@ -48,7 +51,7 @@ internal sealed partial class FakeDirectory : IQuestionsDirectory
     public Task<string?> FindGroupSidAsync(string group, CancellationToken cancellationToken)
     {
         GroupLookups++;
-        if (FailGroupLookups)
+        if (FailGroupLookups || (FailNextGroupLookups > 0 && FailNextGroupLookups-- > 0))
         {
             throw new InvalidOperationException("The group lookup failed.");
         }

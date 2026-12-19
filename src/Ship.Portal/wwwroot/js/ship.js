@@ -427,6 +427,12 @@ const solveBotCheck = (workerUrl, nonceHex, difficulty, onProgress) => {
 };
 
 const botCheckRuns = new Map();
+// When the last enhanced navigation's request started (Blazor fires this just before it fetches the page), by this
+// browser's clock; 0 while the page shown is the document's own. The navigation timing only ever describes the document.
+let enhancedRequestStart = 0;
+window.Blazor?.addEventListener?.('enhancednavigationstart', () => {
+  enhancedRequestStart = Date.now();
+});
 window.ship.botCheck = {
   // For the Blazor forms: resolves with the counter; reports progress (0 to 100) through the component's Progress method.
   solve: async (id, workerUrl, nonceHex, difficulty, component) => {
@@ -458,12 +464,14 @@ const runFormBotCheck = (answer) => {
   const bar = status.querySelector('progress');
   const button = form.querySelector('button[type="submit"]');
   // When the challenge runs out by this browser's clock: the server says how long it has left, not when that is, since
-  // the two clocks can be minutes apart. It's counted from when the page was asked for (that's when it was made); without
-  // that time, the page's challenge counts as run out and a fresh one is fetched first.
+  // the two clocks can be minutes apart. It's counted from when the page was asked for (that's when it was made): the
+  // request of the last enhanced navigation when Blazor swapped the page in, else the document's own. Without that time,
+  // the page's challenge counts as run out and a fresh one is fetched first.
   const navigation = window.performance?.getEntriesByType?.('navigation')?.[0];
-  let deadline = navigation && window.performance.timeOrigin > 0
-    ? window.performance.timeOrigin + navigation.requestStart + Number(answer.dataset.validFor)
-    : 0;
+  const requested = enhancedRequestStart > 0
+    ? enhancedRequestStart
+    : navigation && window.performance.timeOrigin > 0 ? window.performance.timeOrigin + navigation.requestStart : 0;
+  let deadline = requested > 0 ? requested + Number(answer.dataset.validFor) : 0;
   let running = null;
   let submitting = false;
   let solved = false;

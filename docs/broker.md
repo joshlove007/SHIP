@@ -778,9 +778,11 @@ Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 has that address (at most 10 are read; with more, nobody gets one) and emails the username, and every name the account can sign in with, to it when
 exactly **one** of them may use recovery: the same rules as a forgotten password (enabled, inside `AllowedOus`, protected
 accounts only through a profile that allows them), a profile that uses email codes, and that address being the recovery
-email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing,
-and so does an address shared with an account SHIP can't decide on (its groups couldn't be read, or a profile's group couldn't be found or looked up):
-that one might be a second account that may use recovery.
+email codes go to (the first address in `otherMailbox`). Unknown and ineligible accounts get nothing. On a shared address,
+nothing is sent when more than one account on it is eligible, or when SHIP can't decide on one of them (its groups
+couldn't be read, or a profile's group couldn't be found or looked up) and a profile that uses email codes might apply to
+it: that one might be a second account that may use recovery. Accounts known to be ineligible, and undecided ones that
+no email-code profile could apply to whatever their groups turn out to be, don't stop the one eligible account's reminder.
 The answer on screen is always the same ("If that address belongs to an account, we've sent the username to it"), after
 the same minimum time as other recovery answers, and the mail goes out in the background. Limits: the portal's per-client
 budget for recovery calls, recovery's per-account attempts, and at most 3 reminders per address per hour; past them nothing

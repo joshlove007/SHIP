@@ -133,10 +133,12 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
     private async Task<RecoveryAccount> ToRecoveryAccountAsync(ILdapSession session, LdapEntry entry, CancellationToken cancellationToken)
     {
         // Every group the account is in, nested ones included. Without them the account counts as protected; a failed
-        // read is treated the same way, so it follows the normal refusal path instead of surfacing as an error.
+        // read is treated the same way, so it follows the normal refusal path instead of surfacing as an error. Unreadable
+        // groups keep the directory's own adminCount: null groups already count as protected, and recovery's callers tell
+        // "adminCount says protected" apart from "groups unknown" (a username reminder must not take one for the other).
         var groups = await GroupsOfAsync(session, entry, cancellationToken);
         var adminCount = _ad ? Ship.Broker.Core.DirectoryText.AccountAttributeText.AdminCount(entry.Text("adminCount")) : 0;
-        if (adminCount == 0 && await IsProtectedByPolicyAsync(session, groups, cancellationToken))
+        if (adminCount == 0 && groups is not null && await IsProtectedByPolicyAsync(session, groups, cancellationToken))
         {
             adminCount = 1;
         }
