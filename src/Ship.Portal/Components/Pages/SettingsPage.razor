@@ -364,7 +364,8 @@
             }
             else if (!TryHandleSessionError(result.ErrorCode))
             {
-                _fieldsFailed = true;
+                // A section load may have filled the names in meanwhile; then nothing is missing.
+                _fieldsFailed = _fields is null;
             }
         }
         finally
