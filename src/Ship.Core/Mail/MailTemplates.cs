@@ -39,6 +39,12 @@ public static class MailTemplates
     public const string PasswordLink = "PasswordLink";
     public const string ExpiresAt = "ExpiresAt";
     public const string SecureLink = "SecureLink";
+    public const string LastSignIn = "LastSignIn";
+    public const string Action = "Action";
+    public const string ActsOn = "ActsOn";
+    public const string Found = "Found";
+    public const string Summary = "Summary";
+    public const string ReviewLink = "ReviewLink";
 
     /// <summary>What the preview shows for <c>{PortalAddress}</c> until one is set.</summary>
     public const string SamplePortalAddress = "https://ship.example.com";
@@ -215,6 +221,41 @@ public static class MailTemplates
                 PortalAddressValue,
             ],
             [PasswordLink]),
+        new(
+            MailTemplateKind.StaleAccountWarning,
+            "Account about to be disabled",
+            "Sent to someone whose account nobody has signed in to for a long time, before a scheduled stale account cleanup disables or moves it. Signing in before then keeps it.",
+            "Your account {Username} will be disabled soon",
+            "Hi {DisplayName},\n\n" +
+            "Nobody has signed in to the account {Username} {LastSignIn}. Accounts nobody uses are easy to take over unnoticed, so it will be {Action} on {ActsOn}.\n\n" +
+            "If you still need it, just sign in before then and nothing changes. If you don't, there's nothing to do.\n\n" +
+            "{ContactText}",
+            [
+                DisplayNameValue, UsernameValue,
+                new(LastSignIn, "Since when nobody signed in, such as \"since 2026-08-01\" or \"since it was created\"", "since 2026-08-01"),
+                new(Action, "What will happen, such as \"disabled\"", "disabled"),
+                new(ActsOn, "The day it happens at the earliest, in UTC", "2027-01-02"),
+                new(ContactText, "The contact line from Settings, Notifications (or nothing)", "Call the help desk on 555-0100."),
+                PortalAddressValue,
+            ],
+            [ActsOn]),
+        new(
+            MailTemplateKind.CleanupReport,
+            "Stale accounts to review",
+            "Sent to the admins listed in Settings, Stale account cleanup, after each scheduled run, with a link to its report.",
+            "Stale account cleanup: {Found} found",
+            "Hello,\n\n" +
+            "The stale account cleanup that ran on {When} found {Found}. {Summary}\n\n" +
+            "{ReviewLink}\n\n" +
+            "The report opens in the directory admin console, where you see the accounts you can read and can act on them.",
+            [
+                WhenValue,
+                new(Found, "How many stale accounts it found, such as \"12 stale accounts\"", "12 stale accounts"),
+                new(Summary, "What the run did, in a sentence", "Nothing was changed: scheduled runs only report here."),
+                new(ReviewLink, "The link to the run's report (shown as a button; left out without a portal address)", SamplePortalAddress + "/admin/stale/runs/sample", Link: true, ButtonText: "Review the report"),
+                PortalAddressValue,
+            ],
+            []),
     ];
 
     public static MailTemplate Get(MailTemplateKind kind) =>

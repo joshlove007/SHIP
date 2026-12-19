@@ -47,7 +47,7 @@ internal sealed partial class FakeDirectory : IQueryDirectory
         QuerySearches.Add(search);
         AdminCalls.Add($"query by {admin.SamAccountName}");
         var filter = LdapFilterParser.Parse(search.LdapFilter);
-        var matches = _objects.Where(item => Matches(item, filter)).ToList();
+        var matches = _objects.Where(item => (search.BaseDn is not { } baseDn || Ship.Broker.Core.People.PeopleDirectoryText.IsWithin(item.DistinguishedName, baseDn)) && Matches(item, filter)).ToList();
         return Task.FromResult(new AdminEntryPage([.. matches.Take(search.MaxEntries).Select(item => ToEntry(item, search.Attributes, int.MaxValue))], matches.Count > search.MaxEntries));
     }
 
@@ -79,6 +79,11 @@ internal sealed partial class FakeDirectory : IQueryDirectory
                 AdminObjectKind.OrganizationalUnit => ["organizationalUnit"],
                 _ => ["container"],
             };
+        }
+
+        if (attribute.Equals("distinguishedName", StringComparison.OrdinalIgnoreCase))
+        {
+            return [item.DistinguishedName];
         }
 
         return attribute.Equals("memberOf", StringComparison.OrdinalIgnoreCase)
