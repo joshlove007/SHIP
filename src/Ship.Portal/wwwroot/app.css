@@ -2345,6 +2345,11 @@ img.ship-avatar {
 }
 
 /* Where you're signed in (My profile) and a user's SHIP sessions (admin console) */
+/* On a phone the sign-out button moves under the heading instead of squeezing it. */
+.ship-session-header {
+  flex-wrap: wrap;
+}
+
 .ship-session-list {
   list-style: none;
   margin: 0;

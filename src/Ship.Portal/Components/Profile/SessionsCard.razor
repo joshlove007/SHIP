@@ -7,7 +7,7 @@
 @inject ISnackbar Snackbar
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="sessions">
-    <div class="ship-card-header">
+    <div class="ship-card-header ship-session-header">
         <MudText Typo="Typo.h6" HtmlTag="h2">Where you're signed in</MudText>
         @if (_sessions.Any(session => session.Id != _currentId))
         {

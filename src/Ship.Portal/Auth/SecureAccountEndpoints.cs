@@ -37,7 +37,9 @@ internal static class SecureAccountEndpoints
             return Results.LocalRedirect(Page(Invalid, null));
         }
 
-        var result = await broker.SecureAccountAsync(token, context.RequestAborted);
+        // Not the request's token: once the broker has used the link up, the sessions must end even if the browser gave up
+        // waiting (a double click, a dropped connection).
+        var result = await broker.SecureAccountAsync(token, CancellationToken.None);
         if (result.Value is not { } account)
         {
             return result.ErrorCode is BrokerErrorCodes.Unavailable or BrokerErrorCodes.BrokerError or BrokerErrorCodes.Throttled

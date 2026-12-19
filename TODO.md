@@ -135,6 +135,23 @@ non-blockers under the beta triage rule, not filed yet:
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
 
+From the sessions and "Wasn't me" review (feature/sessions), non-blockers:
+
+- A "Wasn't me" link is used up when the broker accepts it. If the broker's answer never reaches the portal (a broker
+  timeout or a dropped channel at that moment), the sessions stay signed in and trying the link again says it can't be
+  used. The page still tells them to change their password, which (through SHIP) ends the sessions. A short grace period
+  in which the same link repeats its success would close it.
+- If saving the session list fails after sessions ended and removing the file fails too, the old file can bring those
+  sessions back after a portal restart (5218 is logged twice). Keep a revocation marker elsewhere, or start empty then.
+- A reset with Forgot password whose answer is lost (broker error or timeout after the password was written) doesn't end
+  the account's sessions; neither does an admin reset that partly applied when the user can't be read back afterwards.
+- Password changes made outside SHIP (ADUC, Windows) don't end SHIP sessions until the broker refuses their tickets.
+- The session list is written whole on every sign-in and sign-out (up to 2,000 sessions, about 1 MB); fine for a home
+  or small office, worth batching for bigger sites.
+- `SecureAccount:PortalAddress` duplicates wave 5's `Notifications:PortalAddress` (integration/wave5). When that merges,
+  read the address from one place (`CurrentOrNull`, falling back to the other) and drop the second setting, and have the
+  new notices (password changed, new sign-in, authenticator changes) end with `SecureAccountMail.WithLink`.
+
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
