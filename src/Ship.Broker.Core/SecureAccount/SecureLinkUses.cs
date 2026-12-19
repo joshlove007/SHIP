@@ -6,34 +6,57 @@ namespace Ship.Broker.Core.SecureAccount;
 /// <summary>
 /// Remembers which "Wasn't me" links were used, until they would have expired anyway, so each works once. Kept in a small
 /// file when the host gives one (<see cref="SecureLinkStorage"/>), replaced in one step on every use. A file that can't be
-/// read is never taken as "nothing used": links issued before that moment are refused instead.
+/// read is never taken as "nothing used": links issued before that moment are refused instead. For <see cref="RepeatGrace"/>
+/// after its use, the same link repeats its success, in case the first answer never reached the browser (remembered in
+/// memory only: after a restart a used link is refused).
 /// </summary>
 public sealed partial class SecureLinkUses(SecureLinkStorage storage, TimeProvider timeProvider, ILogger<SecureLinkUses> logger)
 {
     /// <summary>The most used links remembered at once. Past it new uses are refused (links are only issued with mail, which is limited).</summary>
     public const int MaxEntries = 10_000;
 
+    /// <summary>How long a used link keeps repeating its success.</summary>
+    public static readonly TimeSpan RepeatGrace = TimeSpan.FromMinutes(5);
+
     private const long MaxFileBytes = 2 * 1024 * 1024;
 
     private readonly Lock _gate = new();
+    private readonly Dictionary<string, DateTimeOffset> _usedAt = new(StringComparer.Ordinal);
     private Dictionary<string, long>? _used;
     private long _notBefore;
 
+    /// <inheritdoc cref="TryUse(string, DateTimeOffset, DateTimeOffset, out bool)"/>
+    public bool TryUse(string id, DateTimeOffset issuedAt, DateTimeOffset expiresAt) => TryUse(id, issuedAt, expiresAt, out _);
+
     /// <summary>
-    /// Marks the link <paramref name="id"/> used, atomically. False when it was used before, was issued before the list
-    /// could last be read, or the list is full.
+    /// Marks the link <paramref name="id"/> used, atomically. False when it was used before (more than <see cref="RepeatGrace"/>
+    /// ago), was issued before the list could last be read, or the list is full; <paramref name="repeated"/> when it was used
+    /// within <see cref="RepeatGrace"/>.
     /// </summary>
-    public bool TryUse(string id, DateTimeOffset issuedAt, DateTimeOffset expiresAt)
+    public bool TryUse(string id, DateTimeOffset issuedAt, DateTimeOffset expiresAt, out bool repeated)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
+        repeated = false;
         lock (_gate)
         {
             var used = Load();
-            var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+            var at = timeProvider.GetUtcNow();
+            var now = at.ToUnixTimeSeconds();
+            foreach (var key in _usedAt.Where(entry => at - entry.Value >= RepeatGrace).Select(entry => entry.Key).ToList())
+            {
+                _usedAt.Remove(key);
+            }
+
             // Whole seconds on both sides: a link issued in the same second as the cutoff may be one that was used, so it's refused too.
-            if (issuedAt.ToUnixTimeSeconds() <= _notBefore || used.ContainsKey(id))
+            if (issuedAt.ToUnixTimeSeconds() <= _notBefore)
             {
                 return false;
+            }
+
+            if (used.ContainsKey(id))
+            {
+                repeated = _usedAt.ContainsKey(id);
+                return repeated;
             }
 
             foreach (var key in used.Where(entry => entry.Value < now).Select(entry => entry.Key).ToList())
@@ -48,6 +71,7 @@ public sealed partial class SecureLinkUses(SecureLinkStorage storage, TimeProvid
             }
 
             used[id] = expiresAt.ToUnixTimeSeconds();
+            _usedAt[id] = at;
             Save(used);
             return true;
         }

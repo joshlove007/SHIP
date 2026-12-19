@@ -228,14 +228,6 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
 
 From the sessions and "Wasn't me" review (feature/sessions), non-blockers:
 
-- A "Wasn't me" link is used up when the broker accepts it. If the broker's answer never reaches the portal (a broker
-  timeout or a dropped channel at that moment), the sessions stay signed in and trying the link again says it can't be
-  used. The page still tells them to change their password, which (through SHIP) ends the sessions. A short grace period
-  in which the same link repeats its success would close it.
-- If saving the session list fails after sessions ended and removing the file fails too, the old file can bring those
-  sessions back after a portal restart (5218 is logged twice). Keep a revocation marker elsewhere, or start empty then.
-- A reset with Forgot password whose answer is lost (broker error or timeout after the password was written) doesn't end
-  the account's sessions; neither does an admin reset that partly applied when the user can't be read back afterwards.
 - Password changes made outside SHIP (ADUC, Windows) don't end SHIP sessions until the broker refuses their tickets.
 - The session list is written whole on every sign-in and sign-out (up to 2,000 sessions, about 1 MB); fine for a home
   or small office, worth batching for bigger sites.
@@ -395,7 +387,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 ## Follow-ups
 
 - [ ] architecture.md says anonymous flows run as a SHIP-SelfService gMSA; broker.md says LocalSystem. Reconcile
-- [ ] Issue #5: circuit idle test, ranged memberOf
+- [x] Issue #5: circuit idle test, ranged memberOf on My profile (still to check on a DC: an account in 1,500+ groups)
 - [ ] Issue #12: retire PWM (confidential flag on pwm* attributes, remove pwm account and container, rotate noreply)
 - [ ] Re-enter the SMTP password on the demo broker after Settings lands (new endpoint binding)
 - [ ] Tear down the live demo on WIN25VM01 when Josh is done

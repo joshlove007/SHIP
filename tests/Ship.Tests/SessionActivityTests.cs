@@ -93,6 +93,52 @@ public class SessionActivityTests
     }
 
     [Fact]
+    public void Sessions_ended_while_the_list_can_be_neither_saved_nor_removed_dont_come_back_after_a_restart()
+    {
+        using var folder = new TempDirectory();
+        var path = Path.Combine(folder.Path, SessionStore.FileName);
+        var store = new StuckStore(path);
+        var activity = new SessionActivity(_time, store, NullLogger<SessionActivity>.Instance);
+        activity.Start("laptop", Josh());
+        activity.Start("ann", Ann());
+        var started = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        store.Stuck = true;
+        new SessionRevocations(activity, NullLogger<SessionRevocations>.Instance).SecureAccount(JoshSid, "josh.lovelace");
+        var restarted = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+
+        Assert.False(restarted.IsActive("laptop"));
+        // Which accounts' sessions ended isn't known from the old file, so it starts empty and nothing under way finishes.
+        Assert.False(restarted.IsActive("ann"));
+        Assert.False(restarted.Start("ann-under-way", Ann() with { ProvedAt = started }));
+
+        // Once a save works again the list is trusted again.
+        store.Stuck = false;
+        activity.Start("phone", Josh());
+        var later = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+        Assert.True(later.IsActive("phone"));
+        Assert.True(later.IsActive("ann"));
+        Assert.False(later.IsActive("laptop"));
+    }
+
+    [Fact]
+    public void An_admin_signing_out_all_sessions_of_their_own_account_ends_the_one_they_use_too()
+    {
+        var activity = new SessionActivity(_time);
+        var revocations = new SessionRevocations(activity, NullLogger<SessionRevocations>.Instance);
+        activity.Start("admin-laptop", Josh());
+        activity.Start("admin-phone", Josh("Firefox on Android"));
+
+        // A password reset of their own keeps it (they're still the one who knows it) ...
+        Assert.Equal(1, revocations.PasswordResetByAdmin(SignedIn(JoshSid, "admin-laptop"), JoshSid, "josh.lovelace"));
+        Assert.True(activity.IsActive("admin-laptop"));
+        // ... "Sign out all sessions" means all of them.
+        Assert.Equal(1, revocations.SignOutByAdmin(SignedIn(JoshSid, "admin-laptop"), JoshSid, "josh.lovelace"));
+        Assert.False(activity.IsActive("admin-laptop"));
+    }
+
+    [Fact]
     public void Users_sign_out_their_own_other_sessions_only_and_everywhere_else_keeps_this_one()
     {
         var activity = new SessionActivity(_time);
@@ -243,6 +289,60 @@ public class SessionActivityTests
         Assert.Equal(11, handled);
     }
 
+    [Fact]
+    public async Task A_circuit_opened_before_signing_in_is_checked_for_the_first_user_it_sees()
+    {
+        var activity = new SessionActivity(_time);
+        activity.Start("phone", Josh());
+        using var provider = new ShipAuthenticationStateProvider(NullLoggerFactory.Instance, activity, _time);
+        provider.SetAuthenticationState(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()))));
+        using var handler = new SessionActivityCircuitHandler(provider, activity, _time);
+        await handler.OnCircuitOpenedAsync(null!, TestContext.Current.CancellationToken);
+        var handled = 0;
+        var input = handler.CreateInboundActivityHandler(_ => { handled++; return Task.CompletedTask; });
+
+        await input(null!);
+        provider.SetAuthenticationState(Task.FromResult(new AuthenticationState(SignedIn(JoshSid, "phone"))));
+        await input(null!);
+        new SessionRevocations(activity, NullLogger<SessionRevocations>.Instance).SecureAccount(JoshSid, "josh.lovelace");
+        await input(null!);
+
+        Assert.Equal(2, handled);
+    }
+
+    [Fact]
+    public async Task An_idle_circuit_is_signed_out_and_one_in_use_stays_signed_in()
+    {
+        var activity = new SessionActivity(_time);
+        activity.Start("busy", Josh());
+        activity.Start("idle", Josh("Firefox on Android"));
+        var busy = SignedIn(JoshSid, "busy");
+        var idle = SignedIn(JoshSid, "idle");
+        using var busyCircuit = Circuit(activity, busy);
+        using var idleCircuit = Circuit(activity, idle);
+        using var busyHandler = new SessionActivityCircuitHandler(busyCircuit, activity, _time);
+        using var idleHandler = new SessionActivityCircuitHandler(idleCircuit, activity, _time);
+        await busyHandler.OnCircuitOpenedAsync(null!, TestContext.Current.CancellationToken);
+        await idleHandler.OnCircuitOpenedAsync(null!, TestContext.Current.CancellationToken);
+        var (busyHandled, idleHandled) = (0, 0);
+        var busyInput = busyHandler.CreateInboundActivityHandler(_ => { busyHandled++; return Task.CompletedTask; });
+        var idleInput = idleHandler.CreateInboundActivityHandler(_ => { idleHandled++; return Task.CompletedTask; });
+
+        // An hour of clicks inside the busy circuit, which sends no HTTP requests, and nothing in the other.
+        for (var i = 0; i < 6; i++)
+        {
+            _time.Advance(TimeSpan.FromMinutes(10));
+            await busyInput(null!);
+        }
+
+        await idleInput(null!);
+
+        // What the circuit's revalidation decides, and whether input still reaches the page.
+        Assert.True(ShipSession.IsActive(busy, activity, _time));
+        Assert.False(ShipSession.IsActive(idle, activity, _time));
+        Assert.Equal((6, 0), (busyHandled, idleHandled));
+    }
+
     [Theory]
     [InlineData("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0", "Edge on Windows")]
     [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1", "Safari on iPhone")]
@@ -251,6 +351,32 @@ public class SessionActivityTests
     [InlineData(null, "Unknown browser")]
     public void Browsers_are_described_with_fixed_names_only(string? userAgent, string expected) =>
         Assert.Equal(expected, UserAgentText.Describe(userAgent));
+
+    /// <summary>A session list whose file, while <see cref="Stuck"/>, can be neither replaced nor removed (held open, say).</summary>
+    private sealed class StuckStore(string path) : SessionStore(path)
+    {
+        public bool Stuck { get; set; }
+
+        public override void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended)
+        {
+            if (Stuck)
+            {
+                throw new IOException("The file is in use.");
+            }
+
+            base.Save(sessions, ended);
+        }
+
+        public override void Delete()
+        {
+            if (Stuck)
+            {
+                throw new IOException("The file is in use.");
+            }
+
+            base.Delete();
+        }
+    }
 
     private ShipAuthenticationStateProvider Circuit(SessionActivity activity, ClaimsPrincipal user)
     {
