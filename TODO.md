@@ -64,7 +64,9 @@ ADUC replacement:
       computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
 - [~] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
 - [~] A34 Bulk actions with dry-run preview (M), including expiring LAPS passwords (A26's Expire now)
-- [ ] A36 AD Recycle Bin browse and restore (M)
+- [~] A36 AD Recycle Bin browse and restore (M): a Deleted page in the console that explains how to turn the Recycle Bin on
+      when it's off, lists deleted objects with where they were, and restores them (OUs deleted too first, or elsewhere,
+      with a new name), as the admin
 - [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
 - [ ] A39 Per-attribute change history from replication metadata (M)
 - [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
@@ -157,6 +159,12 @@ Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-bl
 - The DNS SRV client doesn't check that the UDP reply came from the server it asked (only the query id).
 - The admin group picker defaults to "Domain Admins", which has another name on non-English domains (the claim then
   refuses it as not found; the admin picks the group from the list).
+
+Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
+
+- The Deleted objects dialogs don't treat "only available from your network" as
+  lost access the way the wave 4 dialogs do; they show it as an error message.
+
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
@@ -243,6 +251,13 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       refused by "Protect from accidental deletion", clearing that flag (DACL-only write keeps owner and SACL; ADUC's deny
       DeleteChild on the parent stays), tree delete of a small OU and of a computer with BitLocker recovery information, the
       broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
+- [ ] AD Recycle Bin: msDS-EnabledFeature on CN=Partitions and msDS-EnabledFeatureBL read as a delegated admin, the
+      lifetimes on CN=Directory Service (set, and unset in an old forest), the Deleted Objects search through the WKGUID base
+      with Show Deleted plus Show Recycled and the server-side sort on whenChanged (newest first across pages, and what a DC does with more deleted objects than it sorts) as a Domain Admin and as a delegated admin without List Contents (event 7451), the
+      extended DN of lastKnownParent for live and deleted parents, a restore (isDeleted removed, distinguishedName replaced) of
+      a user that comes back with its groups, password and enabled state, of an OU and then a user in it, into another OU,
+      with a new name after EntryAlreadyExists, a duplicate sAMAccountName or UPN, a restore without Reanimate Tombstones
+      (event 7452), and a recycled object
 - [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
       msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
