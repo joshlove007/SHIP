@@ -49,6 +49,7 @@ public static class PushChannelServices
         services.AddSingleton<IBrokerOperation, PushConfirmOperation>();
         services.AddSingleton<IBrokerOperation, PushRemoveOperation>();
         services.AddSingleton<ISettingsCheck, PushEndpointCheck>();
+        services.AddSingleton<ISettingsCheck, PushAttributeCheck>();
         return services;
     }
 }

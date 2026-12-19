@@ -47,8 +47,9 @@ public sealed class PushChannelAccess(IOptionsMonitor<PushChannelsPolicy> policy
         var current = Policy;
         var usable = Usable(current);
         var read = usable.Count == 0 ? PushDestinationRead.None : await destinations.ReadAsync(session.Account, cancellationToken);
-        // One confirmed on a server the channel no longer points to isn't used; the user confirms it again.
-        if (read.Destination is { } destination && !PushDestinations.IsCurrent(destination, current))
+        // One confirmed on a server the channel no longer points to isn't used, nor one on a channel that was turned off (or
+        // can't send) since: recovery and notices skip it, so the user sets it up again.
+        if (read.Destination is { } destination && (!usable.Contains(destination.Kind) || !PushDestinations.IsCurrent(destination, current)))
         {
             read = PushDestinationRead.Failed;
         }

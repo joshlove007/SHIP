@@ -71,7 +71,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
         ],
         [
             new("User-Force-Change-Password", "Reset Password", ResetPasswordRight, 0x100),
-            new("User-Change-Password", "Change Password", new("ab721a53-1e2f-11d0-9819-00aa0040529f"), 0x100),
+            new("User-Change-Password", "Change Password", ChangePasswordRights.ChangePassword, 0x100),
             new("DS-Replication-Get-Changes", "Replicating Directory Changes", new("1131f6aa-9c07-11d1-f79f-00c04fc2dcd2"), 0x100),
             new("DS-Replication-Get-Changes-All", "Replicating Directory Changes All", ReplicationGetChangesAll, 0x100),
             new("User-Account-Restrictions", "Account Restrictions", new("4c164200-20c0-11d0-a768-00aa006e0529"), 0x30),

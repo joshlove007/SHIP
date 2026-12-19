@@ -1121,8 +1121,8 @@ and security notices (and the notice after a reset) also go there while `Securit
 | `SecurityNotices` | `true` | Security notices and the notice after a password reset also go to the owner's confirmed channel. A changed channel itself is only told by email |
 | `AllowPrivateNetwork` | `false` | Lets the ntfy, Gotify and Signal servers be on a private network (10.x, 172.16 to 31.x, 192.168.x, 100.64/10, fc00::/7), and only there over plain `http://` |
 | `SaveMaxSignInAge` | `00:15:00` | Adding, changing or removing a destination needs a sign-in at most this old |
-| `Storage` | `BrokerFiles` | Where confirmed destinations are kept: `BrokerFiles` (encrypted files, `push\<SID>.bin` in the broker's data folder, or `push` in the key folder in direct LDAP mode) or `DirectoryAttribute` |
-| `Attribute` | none | The attribute for `DirectoryAttribute`: a single-valued string the broker can write, for example an unused `extensionAttribute`. Attributes SHIP decides with, secret attributes and the ones other features use (`pwmOtpSecret`, `pwmResponseSet`, `otherMailbox`, `mail`, `mobile`...) are refused |
+| `Storage` | `BrokerFiles` | Where confirmed destinations are kept: `BrokerFiles` (encrypted files, `push\<SID>.bin` in the broker's data folder, or `push` in the key folder in direct LDAP mode) or `DirectoryAttribute` (not in direct LDAP mode) |
+| `Attribute` | none | The attribute for `DirectoryAttribute`: a single-valued string the broker can write, for example an unused `extensionAttribute`. Attributes SHIP decides with, secret attributes and the ones other features use (`pwmOtpSecret`, `pwmResponseSet`, `otherMailbox`, `mail`, `mobile`...) are refused, and so is the attribute `Authenticator:Attribute` or `SecurityQuestions:Attribute` names (those sections refuse this one in turn) |
 | `NtfyEnabled`, `NtfyServer` | `false`, `https://ntfy.sh` | ntfy. Users make up a topic (at least 12 letters, digits, `-` or `_`) and subscribe to it in the ntfy app |
 | `NtfyToken` | none | Write-only. An access token (`tk_...`) for a server that needs one to publish |
 | `GotifyEnabled`, `GotifyServer` | `false`, none | Gotify. Users create an application on that server and enter its token (typed hidden, never shown again) |
@@ -1134,7 +1134,7 @@ and security notices (and the notice after a reset) also go there while `Securit
 protection keys in direct LDAP mode), one file each (`push-ntfy-token.bin`, `push-pushover-token.bin`,
 `push-telegram-token.bin`), never written to policy.json, never shown in Settings and never logged. Each is tied to the
 server it was entered for: changing `NtfyServer` means entering the ntfy token again in the same save, and a token saved
-for another server isn't sent (event 6422). Pushover and Telegram can't be turned on without their token.
+for another server isn't sent (event 6422); one whose file can't be read isn't either (event 6424). Pushover and Telegram can't be turned on without their token, and their token can't be cleared while they're on.
 
 **Where requests may go.** Only the servers set here, and the fixed `api.pushover.net` and `api.telegram.org`, never an
 address a user typed: users only give a topic, key, chat id or number, each checked against the channel's format. Every
@@ -1150,7 +1150,7 @@ one in full (My profile shows `jos…` or `…a1b2`), never logs it, and stores 
 the broker's authenticator key) and tied to the account's SID: a value copied from another account, changed, or written
 under another key counts as no destination (event 6406), so a user who can write the attribute can't plant one, only put
 back one they once confirmed. A destination (and a confirmation code on its way) is also tied to the server it was confirmed on: after `NtfyServer`, `GotifyServer` or `SignalServer` changes, it isn't used and users confirm it again, so a Gotify token or an ntfy topic never goes to a server its owner didn't confirm. A destination that can't be read never counts: recovery treats the account like one without
-a channel, notices skip it, and My profile asks to set it up again. Losing the authenticator key means users confirm their
+a channel, notices skip it, and My profile asks to set it up again. So does one on a channel that was turned off (or can't send) since. Losing the authenticator key means users confirm their
 channel again.
 
 **Recovery.** On Forgot password, "Get a code on my phone instead" asks the broker to send the code to the account's
@@ -1943,9 +1943,11 @@ narrow that. None of it is offered in direct LDAP mode.
   control, read and write all properties, delete, read and change permissions and owner, creating child objects, reset
   and change password, pwdLastSet, lockoutTime, userAccountControl, group membership, LAPS passwords, replicating
   directory changes), each with the entry that decided it. It uses the principal's SID, its groups (tokenGroups, read as
-  the admin, so nested and primary groups count), Everyone, Authenticated Users and SELF on their own object; deny
-  entries before allow ones in the order Windows evaluates them; and the owner's implicit right to read and change the
-  permissions (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
+  the admin, so nested and primary groups count), Everyone, Authenticated Users and SELF on their own object or a group
+  they're in (AD puts the object's SID in place of SELF); deny entries before allow ones in the order Windows evaluates
+  them, where a right on everything (such as write all properties or full control) counts as denied when it's denied
+  for one attribute, class or extended right first; and the owner's implicit right to read and change the permissions
+  (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
   conditional entries aren't considered. Each estimate is recorded (event 7535).
 - **Delegate control** (an OU's Permissions tab): pick users, groups or computers (or Everyone or Authenticated Users),
   then the **Helpdesk** preset (exactly what SHIP's helpdesk does as the helpdesk user, following the `Helpdesk` section as it
@@ -1984,7 +1986,7 @@ narrow that. None of it is offered in direct LDAP mode.
   token).
 - **Taking it back.** The Permissions tab lists what was delegated on the OU: its own allow entries that what's below
   inherits, for accounts that aren't admins, the system or part of how Windows works (CREATOR OWNER, SELF, ENTERPRISE
-  DOMAIN CONTROLLERS and the like), grouped by account and named after the common task when every entry of one is there.
+  DOMAIN CONTROLLERS, the read-only and cloneable domain controllers' groups and the like), grouped by account and named after the common task when every entry of one is there.
   Removing them needs a recent sign-in and is refused if the permissions changed since the admin opened them; each entry
   must still match exactly. Deny entries, inherited entries and anything else are never removed here, and neither are
   entries for the admin themselves, the admin group (`Admin:Group`) or a security group in it, directly or through other
@@ -2626,6 +2628,7 @@ an object's history or activity doesn't name it as a target.
 | 6421 | Warning | A notice to a push channel wasn't sent, with the reason (the hourly limit, the service refused it) |
 | 6422 | Warning | A push channel's token wasn't sent: it was saved for a different server. Enter it again in Settings, Push channels |
 | 6423 | Warning | A push message didn't go out after its tries, with a safe reason |
+| 6424 | Error | A push channel's token file can't be read (damaged, permissions, DPAPI), with the exception's type only, so nothing was sent through it. Enter the token again in Settings, Push channels |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |
