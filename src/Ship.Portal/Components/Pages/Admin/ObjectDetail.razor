@@ -66,7 +66,7 @@ else
         </div>
     </MudPaper>
 
-    <MudTabs Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
+    <MudTabs MinimumTabWidth="0px" Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
         @foreach (var (key, label) in Tabs)
         {
             <MudTabPanel Text="@label" ID="@key">
@@ -92,6 +92,9 @@ else
                         break;
                     case "attributes":
                         <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
+                        break;
+                    case "history":
+                        <HistoryPanel TargetId="summary.Id" />
                         break;
                 }
             </MudTabPanel>
@@ -146,6 +149,7 @@ else
             }
 
             tabs.Add(("attributes", "All attributes"));
+            tabs.Add(("history", "History"));
             return tabs;
         }
     }

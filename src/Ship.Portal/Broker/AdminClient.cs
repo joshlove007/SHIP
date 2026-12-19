@@ -236,6 +236,29 @@ internal sealed class AdminClient(
             new AdminRestoreRequest(Session(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName,
                 restoreParents?.Select(Target).ToList()), cancellationToken);
 
+    public Task<BrokerResult<PasswordPolicyOverview>> GetPasswordPoliciesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordPolicyOverview>(PasswordPolicyOperations.List, Session(user), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> GetPasswordPolicyAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.Get, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsCreated>> CreatePasswordPolicyAsync(ClaimsPrincipal user, string name, PasswordSettingsValues values, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsCreated>(PasswordPolicyOperations.Create, new PasswordSettingsCreateRequest(Session(user), name, values), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> ChangePasswordPolicyAsync(
+        ClaimsPrincipal user, Guid id, PasswordSettingsValues seen, PasswordSettingsValues wanted, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.Change,
+            new PasswordSettingsChangeRequest(Session(user), Target(id), seen, wanted), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDeleted>> DeletePasswordPolicyAsync(ClaimsPrincipal user, Guid id, string confirmName, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDeleted>(PasswordPolicyOperations.Delete,
+            new PasswordSettingsDeleteRequest(Session(user), Target(id), confirmName), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> ChangePasswordPolicyAppliesToAsync(
+        ClaimsPrincipal user, Guid id, IEnumerable<Guid> principals, bool add, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo,
+            new PasswordSettingsAppliesToRequest(Session(user), Target(id), [.. principals.Select(Target)], add), cancellationToken);
+
     /// <summary>A user's sign-ins, bad passwords and lockout time on every domain controller.</summary>
     public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);

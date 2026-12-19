@@ -94,7 +94,7 @@ public class SettingsTests
 
         var overview = await GetAsync(session);
 
-        Assert.Equal(["Admin", "AdminTemplates", "AdminLifecycle", "Queries", "RecycleBin", "EntraSignIn", "AdminLockout", "Registration", "PasswordRules", "Recovery", "SecurityQuestions", "Authenticator", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
+        Assert.Equal(["Admin", "AdminTemplates", "AdminLifecycle", "Queries", "RecycleBin", "PasswordPolicies", "History", "AdminLockout", "EntraSignIn", "Registration", "PasswordRules", "Recovery", "SecurityQuestions", "Authenticator", "Profile", "People", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
         Assert.Equal(overview.Sections.Count, overview.Details.Count);
         Assert.Null(overview.Problem);
         Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);

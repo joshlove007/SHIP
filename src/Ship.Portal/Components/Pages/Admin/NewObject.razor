@@ -486,7 +486,7 @@ else
             <MudTextField T="string" @bind-Value="_password" Label="Password" Variant="Variant.Outlined" Immediate="true"
                           InputType="@(_showPassword ? InputType.Text : InputType.Password)" Class="ship-admin-password" AutoFocus="true"
                           Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
-                          AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _showPassword = !_showPassword"
+                          AdornmentAriaLabel="@(_showPassword ? "Hide the password" : "Show the password")" OnAdornmentClick="() => _showPassword = !_showPassword"
                           UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
             <MudStack Row="true" Spacing="1" Class="mt-1">
                 <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" OnClick="GeneratePassword">Generate</MudButton>

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Channel;
 
@@ -18,13 +19,7 @@ public sealed partial class AdminPasswordRulesOperation(
     AdminGate gate, AdminActions actions, AdminObjects objects, IAccountDirectory directory, AdminResetNotice notice, PasswordQualityChecker quality,
     ILogger<AdminPasswordRulesOperation> logger) : IBrokerOperation
 {
-    private const string ResultantPso = "msDS-ResultantPSO";
-
-    private static readonly string[] PsoAttributes =
-    [
-        "objectGUID", "name", "msDS-MinimumPasswordLength", "msDS-PasswordComplexityEnabled", "msDS-PasswordHistoryLength",
-        "msDS-MinimumPasswordAge", "msDS-MaximumPasswordAge",
-    ];
+    private const string ResultantPso = PasswordSettingsText.Resultant;
 
     public string Name => AdminAccountOperations.PasswordRules;
 
@@ -47,16 +42,16 @@ public sealed partial class AdminPasswordRulesOperation(
         }
 
         var domain = await directory.GetPasswordPolicyAsync(cancellationToken);
-        var (policy, name, unreadable) = objects.IsAvailable ? await FineGrainedAsync(admin, user, domain, cancellationToken) : (domain, null, false);
+        var (policy, name, id, unreadable) = objects.IsAvailable ? await FineGrainedAsync(admin, user, domain, cancellationToken) : (domain, null, null, false);
         if (quality.Rules is { HasRules: true } rules)
         {
             policy = policy with { Quality = rules.Describe() };
         }
 
-        return BrokerResponse.Ok(request.Id, new AdminPasswordRules(policy, name, unreadable, await notice.AddressAsync(user, cancellationToken)));
+        return BrokerResponse.Ok(request.Id, new AdminPasswordRules(policy, name, unreadable, await notice.AddressAsync(user, cancellationToken), id));
     }
 
-    private async Task<(PasswordPolicy Policy, string? Name, bool Unreadable)> FineGrainedAsync(
+    private async Task<(PasswordPolicy Policy, string? Name, Guid? Id, bool Unreadable)> FineGrainedAsync(
         AdminSession admin, AdminUserDetails user, PasswordPolicy domain, CancellationToken cancellationToken)
     {
         try
@@ -64,35 +59,26 @@ public sealed partial class AdminPasswordRulesOperation(
             var entry = await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(user.Summary.Id), objects.Rules.Without([ResultantPso]), 1, cancellationToken);
             if (entry?.Text(ResultantPso) is not { } value)
             {
-                return (domain, null, false);
+                return (domain, null, null, false);
             }
 
             var link = AdminObjectText.ParseLink(value);
-            var pso = link.Id is { } id ? await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(id), objects.Rules.Without(PsoAttributes), 1, cancellationToken) : null;
-            if (pso?.Number("msDS-MinimumPasswordLength") is not { } length || pso.Number("msDS-PasswordHistoryLength") is not { } history)
+            var pso = link.Id is { } id ? await objects.Directory.ReadAsync(admin.Account, AdminTarget.FromGuid(id), objects.Rules.Without(PasswordSettingsText.PasswordRuleAttributes), AdminObjects.MaxValues, cancellationToken) : null;
+            if (pso is null || !PasswordSettingsText.IsPasswordSettings(pso) || PasswordSettingsText.PasswordRules(pso) is not { } policy)
             {
-                return (domain, null, true);
+                return (domain, null, link.Id, true);
             }
 
-            var policy = new PasswordPolicy(
-                (int)Math.Clamp(length, 0, 255),
-                pso.Flag("msDS-PasswordComplexityEnabled"),
-                (int)Math.Clamp(history, 0, 1024),
-                Interval(pso.Number("msDS-MinimumPasswordAge")) ?? TimeSpan.Zero,
-                Interval(pso.Number("msDS-MaximumPasswordAge")));
-            return (policy, pso.Text("name") ?? link.Name, false);
+            return (policy, pso.Text("name") ?? link.Name, link.Id, false);
         }
 #pragma warning disable CA1031 // The checklist is advice; the domain controller checks the real rules, so the dialog still opens.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             LogUnreadable(logger, ex, admin.Account.SamAccountName, user.Summary.SamAccountName);
-            return (domain, null, true);
+            return (domain, null, null, true);
         }
     }
-
-    /// <summary>A password age as Active Directory stores it: a negative number of 100 ns ticks; 0 and the smallest value mean none.</summary>
-    private static TimeSpan? Interval(long? value) => value is < 0 and > long.MinValue ? TimeSpan.FromTicks(-value.Value) : null;
 
     [LoggerMessage(EventId = 7407, Level = LogLevel.Warning, Message = "Admin {Admin}: the fine-grained password policy of {Account} couldn't be read, so the reset dialog shows the domain's rules.")]
     private static partial void LogUnreadable(ILogger logger, Exception exception, string admin, string account);

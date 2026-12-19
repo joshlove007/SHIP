@@ -131,6 +131,8 @@ public sealed partial class AdminLifecycleActions(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
+        // However many objects the request read before, its event names this one.
+        Operations.AuditScope.AddPrimaryTarget(state.Id, state.Details.Sid);
         LogRefused(logger, admin.Account.SamAccountName, action, Label(state), reason);
         return BrokerResponse.Fail(request.Id, code, message);
     }
@@ -156,6 +158,7 @@ public sealed partial class AdminLifecycleActions(
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
+        Operations.AuditScope.AddPrimaryTarget(state.Id, state.Details.Sid);
         LogRefused(logger, admin.Account.SamAccountName, action, Label(state), reason);
         return new AdminLifecycleOutcome(state.Id, state.Details.Summary.Name, false, code, message);
     }

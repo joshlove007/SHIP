@@ -117,6 +117,8 @@ public sealed class AdminMembershipChangeOperation(
             : null;
         foreach (var group in groups)
         {
+            // Each group's events name that group and the members, not the other groups.
+            using var focus = AuditScope.Focus([(group.Id, group.Details.Sid), .. members.Select(member => ((Guid?)member.Id, member.Details.Sid))]);
             var (outcome, removed) = input.Add
                 ? (await actions.ApplyAsync(admin, action, group,
                     () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], dns)], permissive: true, cancellationToken)), [])

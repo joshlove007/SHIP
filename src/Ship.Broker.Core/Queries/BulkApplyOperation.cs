@@ -57,6 +57,7 @@ internal sealed class BulkApplyOperation(QueryAccess access, BulkActions actions
             var outcomes = new List<AdminBulkOutcome>();
             foreach (var id in input.Targets)
             {
+                using var item = AuditScope.Item();
                 var outcome = await actions.ApplyAsync(admin!, target!, plan.Id, id, plan.Pending(id)!, plan.Expected(id), cancellationToken);
                 plan.Record(id, outcome.State);
                 outcomes.Add(outcome);
