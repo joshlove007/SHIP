@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.EventLog;
 using Ship.Broker;
 using Ship.Broker.Core;
+using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 
@@ -35,6 +36,9 @@ builder.Services.AddWindowsService(options => options.ServiceName = "SHIP Broker
 // Sign-ins and refusals are an audit trail: send SHIP's information-level events to the Application log too.
 builder.Services.Configure<EventLogSettings>(settings => settings.SourceName = EventLogSource.Name);
 builder.Logging.AddFilter<EventLogLoggerProvider>("Ship", LogLevel.Information);
+// The same events can go to a syslog server too (AuditForwarding in policy.json); the provider only queues them.
+builder.Logging.Services.AddSingleton<ILoggerProvider>(ObservabilityServices.LoggerProvider);
+builder.Logging.AddFilter<AuditForwardingLoggerProvider>("Ship", LogLevel.Information);
 
 // Lock the settings folder down before reading anything from it (the service runs as LocalSystem), then load the broker
 // policy (registration OU, admin group, mail, ...) that lives there next to broker.json. A file that can't be read makes
@@ -56,6 +60,7 @@ builder.Services.AddShipBrokerCore(policy);
 builder.Services.AddSingleton<BrokerChannelClient>();
 builder.Services.AddHostedService<BrokerService>();
 builder.Services.AddHostedService<NotificationService>();
+builder.Services.AddHostedService<AuditForwardingService>();
 
 await builder.Build().RunAsync();
 return 0;

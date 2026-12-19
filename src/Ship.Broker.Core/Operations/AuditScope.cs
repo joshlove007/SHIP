@@ -34,19 +34,37 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     private List<string> _targets = [];
     private string? _actor;
     private string? _actorSid;
+    private string? _clientAddress;
 
     private AuditScope(string operation) => Operation = Clean(operation);
 
     public string Operation { get; }
 
+    /// <summary>
+    /// The browser's address, when the portal vouched for one (<see cref="Ship.Channel.BrokerRequest.ClientAddress"/>, or the
+    /// admin console's checked address). Only audit forwarding sends it on; it isn't one of the event log's lines.
+    /// </summary>
+    public string? ClientAddress
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _clientAddress;
+            }
+        }
+    }
+
     /// <summary>The scope of the request running now, if any.</summary>
     public static AuditScope? Current => CurrentScope.Value;
 
     /// <summary>Starts the scope of one request; events logged until it's disposed carry it.</summary>
-    public static IDisposable? Begin(ILogger logger, string operation)
+    /// <param name="clientAddress">The browser's address the request carries, already checked to be an IP address.</param>
+    public static IDisposable? Begin(ILogger logger, string operation, string? clientAddress = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         var scope = new AuditScope(operation);
+        scope._clientAddress = Address(clientAddress);
         CurrentScope.Value = scope;
         return logger.BeginScope(scope);
     }
@@ -96,6 +114,18 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
             lock (scope._lock)
             {
                 return (scope._actor, scope._actorSid);
+            }
+        }
+    }
+
+    /// <summary>The browser's address for the current request, once the portal vouched for it (ignored unless it's an IP address).</summary>
+    public static void SetClientAddress(string? address)
+    {
+        if (Current is { } scope && Address(address) is { } checkedAddress)
+        {
+            lock (scope._lock)
+            {
+                scope._clientAddress = checkedAddress;
             }
         }
     }
@@ -197,6 +227,11 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
             yield return Clean(sid);
         }
     }
+
+    private static string? Address(string? address) =>
+        address is { Length: > 0 and <= Ship.Channel.BrokerRequest.MaxClientAddressLength } && System.Net.IPAddress.TryParse(address, out var parsed)
+            ? parsed.ToString()
+            : null;
 
     // One line each in the event log: no line breaks or other control characters, and nothing unreasonably long.
     private static string Clean(string value)

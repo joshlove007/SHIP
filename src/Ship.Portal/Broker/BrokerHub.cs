@@ -34,7 +34,7 @@ public sealed class BrokerUnavailableException : Exception
 /// <see cref="SendAsync"/> calls into requests, matching responses by id. In direct LDAP mode it hands requests to the
 /// broker logic running in this process instead (<see cref="AttachLocal"/>), the same requests with the same checks.
 /// </summary>
-internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<BrokerHub> logger)
+internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<BrokerHub> logger, Metrics.PortalMetrics? metrics = null)
 {
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(30);
@@ -233,6 +233,22 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
     /// <param name="clientAddress">The browser's IP address, for requests that can lead to a security notice (<see cref="BrokerRequest.ClientAddress"/>).</param>
     /// <exception cref="BrokerUnavailableException">No broker is connected, or it didn't answer in time.</exception>
     public async Task<BrokerResponse> SendAsync(string operation, object? payload, CancellationToken cancellationToken, TimeSpan? timeout = null, string? clientAddress = null)
+    {
+        var started = timeProvider.GetTimestamp();
+        try
+        {
+            var response = await SendCoreAsync(operation, payload, timeout, clientAddress, cancellationToken);
+            metrics?.BrokerCall(operation, payload, response, timeProvider.GetElapsedTime(started));
+            return response;
+        }
+        catch (BrokerUnavailableException)
+        {
+            metrics?.BrokerCall(operation, payload, null, timeProvider.GetElapsedTime(started));
+            throw;
+        }
+    }
+
+    private async Task<BrokerResponse> SendCoreAsync(string operation, object? payload, TimeSpan? timeout, string? clientAddress, CancellationToken cancellationToken)
     {
         var lifetime = timeout ?? DefaultRequestTimeout;
         if (lifetime <= TimeSpan.Zero || lifetime > ReplayGuard.MaxRequestLifetime)

@@ -13,6 +13,7 @@ using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.History;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordPolicies;
@@ -92,6 +93,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddPasswordQuality(policy);
         services.AddMail(policy);
         services.AddPushChannels(policy);
+        services.AddObservability(policy);
         services.AddEntraSignIn(policy);
         services.AddRegistration(policy);
         services.AddQuestions(policy);

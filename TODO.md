@@ -93,6 +93,10 @@ PWM parity:
 - [~] B13 Password expiry reminder emails (M): daily and from Settings, per OU and group, once per threshold per password,
       fine-grained policies counted, preview in Settings, editable templates (account expiry reminders are a follow-up)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
+- [x] B22 Audit forwarding (M): the broker (and direct LDAP mode) sends its audit events to a syslog server as RFC 5424 over
+      TLS, TCP or UDP (`AuditForwarding`: CA or key pin, minimum severity, event ID list), with event ID, actor, targets,
+      outcome and client address as structured data and never a secret; a bounded queue drops the oldest (counted, 8302);
+      Send test event in Settings; events 8300 to 8306 (CEF/GELF, email alerts and hash chaining are follow-ups)
 - [~] B4 Forgotten username (S): "Forgot your username?" on sign-in emails the username to the recovery email when exactly
       one account that may use email-code recovery has it; always the same answer and timing, recovery's limits
 - [~] B17 Email templates with preview (M): Settings, Emails changes the subject and text of every email SHIP sends
@@ -114,6 +118,10 @@ Beyond:
 - [ ] C20 Joiner/mover/leaver wizards (M)
 - [ ] C24 Reports pack with scheduled email (M)
 - [ ] C41 Health dashboard: broker, clock skew, certificate expiry, mail, policy errors (M)
+- [x] C30 Prometheus metrics (S): `/metrics`, off by default and only with a bearer token (Docker secret or
+      `Ship__Metrics__TokenFile`) or direct requests from `Ship__Metrics__AllowedNetworks`; sign-ins, recoveries,
+      registrations, bot check, broker connected and round trip, sessions, mail and push sends, audit forwarding; fixed
+      labels only; a Grafana dashboard in docs (OpenTelemetry tracing is a follow-up)
 
 ## First beta
 
@@ -247,7 +255,7 @@ A51 authentication policies and silos.
 PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
 details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 SMS codes (push channels are done) · B20 helpdesk-only
-questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) ·
+questions · B21 enrollment and usage reports ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 
 Beyond: C4 fuzzy banned terms · C5 existing-hash audit (admin CLI only, never in the broker) · C7 step-up rules · C8
@@ -255,7 +263,7 @@ risk signals · C9 security info page · C11 canary accounts · C13 break-glass 
 helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
 recovery · C21 stale account cleanup · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
 object timeline ([~] with A39) · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29
-dashboard widgets · C30 Prometheus metrics · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
+dashboard widgets · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
 command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
 C39 built-in help · C40 multiple brokers and HA · C42 configuration bundle · C43 signed broker update pull · C44
 two-person rule for risky settings · C45 Samba AD in CI · C46 household setup wizard · C47 kid accounts · C48
