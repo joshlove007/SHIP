@@ -497,6 +497,20 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task A_link_whose_password_rules_cant_be_read_says_so_rather_than_sending_others()
+    {
+        _policy["PasswordRules:MaxCharacterRun"] = "1";
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+
+        var info = (await SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token))).PayloadAs<HelpdeskLinkInfo>()!;
+
+        Assert.Equal((null, true), (info.Policy, info.RulesUnavailable));
+    }
+
+    [Fact]
     public async Task A_link_stops_working_when_its_sender_leaves_the_helpdesk()
     {
         var kim = await SignInAsync();

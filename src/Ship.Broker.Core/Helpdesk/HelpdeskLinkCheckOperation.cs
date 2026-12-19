@@ -39,7 +39,8 @@ public sealed partial class HelpdeskLinkCheckOperation(
         var started = timeProvider.GetTimestamp();
         if (policy.CurrentOrNull() is { Enabled: true, AllowPasswordReset: true, LinkAddress: not null } && links.Find(input.Token) is { } link)
         {
-            return BrokerResponse.Ok(request.Id, new HelpdeskLinkInfo(link.SamAccountName, link.DisplayName, link.ExpiresAt, await RulesAsync(link, cancellationToken)));
+            var rules = await RulesAsync(link, cancellationToken);
+            return BrokerResponse.Ok(request.Id, new HelpdeskLinkInfo(link.SamAccountName, link.DisplayName, link.ExpiresAt, rules, rules is null));
         }
 
         LogRefused(logger);

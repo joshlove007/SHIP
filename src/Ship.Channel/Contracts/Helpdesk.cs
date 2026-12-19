@@ -266,9 +266,10 @@ public sealed record HelpdeskLinkRequest(string Token)
 /// <summary>Who a working link is for, so the page can greet them and check the new password against their names.</summary>
 /// <param name="Policy">
 /// The rules their new password must meet: their fine-grained password policy's (never named) or the domain's, and SHIP's.
-/// Null when they couldn't be read (or from an older broker); the page then asks again.
+/// Null when they couldn't be read (<paramref name="RulesUnavailable"/>) or from an older broker that doesn't send them.
 /// </param>
-public sealed record HelpdeskLinkInfo(string SamAccountName, string DisplayName, DateTimeOffset ExpiresAt, PasswordPolicy? Policy = null);
+/// <param name="RulesUnavailable">The rules couldn't be read just now; checking the link again asks for them again.</param>
+public sealed record HelpdeskLinkInfo(string SamAccountName, string DisplayName, DateTimeOffset ExpiresAt, PasswordPolicy? Policy = null, bool RulesUnavailable = false);
 
 /// <summary>Payload of <see cref="HelpdeskOperations.LinkReset"/>.</summary>
 public sealed record HelpdeskLinkResetRequest(string Token, string NewPassword)
