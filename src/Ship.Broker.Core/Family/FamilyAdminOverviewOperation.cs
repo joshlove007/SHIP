@@ -48,7 +48,8 @@ public sealed class FamilyAdminOverviewOperation(FamilyActions actions) : IBroke
             var page = await actions.Kids.Directory.SearchAsync([ou], $"(&(objectCategory=organizationalUnit)(distinguishedName={LdapFilter.Escape(ou)}))", ["objectGUID", "name"], 2, cancellationToken);
             if (page.Entries is [var found] && AdminObjects.Id(found) is { } id && AdminDirectoryText.SameDn(found.DistinguishedName, ou))
             {
-                ous.Add(new AdminObjectSummary(id, AdminObjectKind.OrganizationalUnit, found.Text("name") ?? ou, found.DistinguishedName, AdminDirectoryText.ContainerPath(found.DistinguishedName)));
+                var name = found.Text("name") ?? ou;
+                ous.Add(new AdminObjectSummary(id, AdminObjectKind.OrganizationalUnit, name, found.DistinguishedName, $"{AdminDirectoryText.ContainerPath(found.DistinguishedName)}/{name}"));
             }
             else
             {
@@ -57,9 +58,9 @@ public sealed class FamilyAdminOverviewOperation(FamilyActions actions) : IBroke
         }
 
         var now = gate.Time.GetUtcNow();
-        var (found2, more) = await actions.Kids.SearchAsync(policy, parent: null, cancellationToken);
+        var (users, more) = await actions.Kids.SearchAsync(policy, parent: null, cancellationToken);
         var kids = new List<FamilyKid>();
-        foreach (var kid in found2)
+        foreach (var kid in users)
         {
             using var item = AuditScope.Item();
             var view = FamilyActions.View(kid, state?.Kids.GetValueOrDefault(kid.Id), policy, zone ?? TimeZoneInfo.Utc, now, admin: true);

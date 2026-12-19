@@ -75,7 +75,13 @@
                     <dt>Last sign-in</dt>
                     <dd>@(kid.LastSignIn is { } last ? ShipText.Relative(last, Time.GetUtcNow()) : "Never")<span class="mud-text-secondary">@(kid.LastSignIn is null ? null : " (can be up to two weeks behind)")</span></dd>
                     <dt>Sign-in hours</dt>
-                    <dd>@HoursText(kid, view)</dd>
+                    <dd>
+                        @HoursText(kid)
+                        @if (HoursDetail(kid, view) is { } detail)
+                        {
+                            <div class="mud-text-secondary">@detail</div>
+                        }
+                    </dd>
                     @if (kid.ExtensionUntilText is { } extra)
                     {
                         <dt>More time</dt>
@@ -242,14 +248,21 @@
         }
     }
 
-    private static string HoursText(FamilyKid kid, FamilyView view) => (kid.Mode, kid.AllowedNow, kid.NextChangeText) switch
+    private static string HoursText(FamilyKid kid) => (kid.Mode, kid.AllowedNow, kid.NextChangeText) switch
     {
         (FamilyHoursMode.NotManaged, _, _) => "Any time",
         (_, true, { } next) => $"Can sign in now, until {next}",
         (_, true, null) => "Can sign in now",
-        (_, false, { } next) => $"Can't sign in now; from {next}",
+        (_, false, { } next) => $"Can't sign in now, from {next}",
         _ => "Can't sign in now",
-    } + (kid.Schedules.Count > 0 ? $" ({string.Join(", ", kid.Schedules)}, {view.TimeZone})" : string.Empty);
+    };
+
+    private static string? HoursDetail(FamilyKid kid, FamilyView view) => kid.Mode switch
+    {
+        FamilyHoursMode.Schedule => $"{string.Join(", ", kid.Schedules)}. Times are in {view.TimeZone}.",
+        FamilyHoursMode.Custom => $"Hours an administrator chose. Times are in {view.TimeZone}.",
+        _ => null,
+    };
 
     private static IEnumerable<(string Key, string Label)> TimeChoices(FamilyView view)
     {
