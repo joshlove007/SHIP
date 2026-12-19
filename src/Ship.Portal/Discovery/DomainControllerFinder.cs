@@ -166,7 +166,8 @@ internal sealed partial class DomainControllerFinder(
             return;
         }
 
-        await Task.WhenAll(targets.Take(8).Select(async target =>
+        // A target that isn't a host name (too long, odd characters) is never a candidate, whatever resolving it would do.
+        await Task.WhenAll(targets.Select(CleanDomain).OfType<string>().Distinct(StringComparer.Ordinal).Take(8).Select(async target =>
         {
             // A malformed answer (a name too long to resolve, a garbled reply) skips that one candidate, never the search.
             try

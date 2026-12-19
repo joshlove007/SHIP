@@ -4,6 +4,7 @@ using MudBlazor.Services;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
+using Ship.Portal.Components.Layout;
 using Ship.Portal.DirectLdap;
 using Ship.Portal.Hosting;
 using Ship.Portal.People;
@@ -97,6 +98,7 @@ app.MapShipBranding();
 app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapShipQueries();
+app.MapShipTheme();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

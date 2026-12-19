@@ -53,9 +53,9 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
         {
             return [.. (await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, cancellationToken)).Take(4)];
         }
-        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        catch (SocketException)
         {
-            // Not found, or a name DNS sent that can't be one (longer than 255 characters, say).
+            // Not found. A name that can't be one (longer than 255 characters, say) throws, and the finder skips it.
             return [];
         }
     }

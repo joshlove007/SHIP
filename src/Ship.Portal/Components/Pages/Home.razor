@@ -40,7 +40,10 @@
         <MudStack Row="true" AlignItems="AlignItems.Start" Spacing="3">
             <MudAvatar Color="Color.Info" Variant="Variant.Outlined" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" /></MudAvatar>
             <div>
-                <MudText Typo="Typo.h6" HtmlTag="h2">Finish setting up SHIP</MudText>
+                <div class="ship-wizard-summary-title">
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Finish setting up SHIP</MudText>
+                    <StatusBadge Text="@($"{setup.Remaining.Count} left")" Tone="StatusTone.Info" />
+                </div>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">
                     A few choices are still open. Each takes a minute, and everything can be changed later in Settings.
                 </MudText>
@@ -104,7 +107,7 @@
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
     private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
     private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
-    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Info, "/settings");
+    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Tertiary, "/settings");
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 
     [CascadingParameter]

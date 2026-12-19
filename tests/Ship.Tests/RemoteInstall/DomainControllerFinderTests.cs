@@ -107,7 +107,10 @@ public sealed class DomainControllerFinderTests : IDisposable
     [Fact]
     public async Task A_malformed_DNS_answer_skips_that_candidate_and_keeps_the_rest()
     {
-        _probe.Srv["_ldap._tcp.dc._msdcs.example.local"] = [new string('a', 300) + ".example.local", "dc1.example.local"];
+        // A name too long to be one (which simply doesn't resolve here, so only the name check keeps it out), a name with a
+        // character no host name has, and one whose lookup throws.
+        _probe.Srv["_ldap._tcp.dc._msdcs.example.local"] = [new string('a', 300) + ".example.local", "dc_1 <x>.example.local", "dc2.example.local", "dc1.example.local"];
+        _probe.ResolveThrows.Add("dc2.example.local");
         _probe.Hosts["dc1.example.local"] = IPAddress.Parse("10.0.0.5");
 
         var search = await _finder.FindAsync(Unlocked, "203.0.113.5", null, "example.local", TestContext.Current.CancellationToken);
@@ -163,9 +166,11 @@ public sealed class DomainControllerFinderTests : IDisposable
             return Task.FromResult(Srv.GetValueOrDefault(name) ?? []);
         }
 
-        // As Dns.GetHostAddressesAsync does for a name longer than 255 characters.
+        /// <summary>When set, resolving these names throws, as Dns.GetHostAddressesAsync does for a name longer than 255 characters.</summary>
+        public HashSet<string> ResolveThrows { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public Task<IReadOnlyList<IPAddress>> ResolveAsync(string host, CancellationToken cancellationToken) =>
-            host.Length > 255
+            ResolveThrows.Contains(host)
                 ? throw new ArgumentOutOfRangeException(nameof(host))
                 : Task.FromResult<IReadOnlyList<IPAddress>>(Hosts.TryGetValue(host, out var address) ? [address] : []);
 
@@ -178,7 +183,7 @@ public sealed class DomainControllerFinderTests : IDisposable
             {
             }
 
-            await Task.Delay(1, cancellationToken);
+            await Task.Yield();
             Interlocked.Decrement(ref _parallel);
             return port == 389 && Directories.ContainsKey(address);
         }

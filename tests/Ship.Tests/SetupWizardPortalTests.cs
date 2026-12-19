@@ -176,8 +176,8 @@ public class SetupWizardPortalTests
         Assert.Contains("Let people create accounts", registration, StringComparison.Ordinal);
         Assert.Contains("Server", mail, StringComparison.Ordinal);
         Assert.Contains("Do this later", mail, StringComparison.Ordinal);
-        Assert.Contains("<b>Admin group</b> · set up", summary, StringComparison.Ordinal);
-        Assert.Contains("<b>Mail</b> · not yet", summary, StringComparison.Ordinal);
+        Assert.Matches("<b>Admin group</b> <span class=\"ship-badge ship-badge-success\">Set up</span>", summary);
+        Assert.Matches("<b>Mail</b> <span class=\"ship-badge ship-badge-neutral\">Not yet</span>", summary);
         Assert.Contains("Never (authenticator apps are off)", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("Ask for a code", summary, StringComparison.Ordinal);
     }

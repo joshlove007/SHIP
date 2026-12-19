@@ -25,6 +25,9 @@
     <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
 }
 
+@* Screen readers hear how many matched as the results change. *@
+<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Results is { } found ? ShipText.Found(found.Users.Count, found.HasMore, "user") : null))</div>
+
 <MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
           Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
