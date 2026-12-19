@@ -43,7 +43,7 @@ else
     <div class="ship-chips mb-4">
         @foreach (var chip in Chips(card))
         {
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="chip.Color" Icon="@chip.Icon" Class="ma-0">@chip.Text</MudChip>
+            <StatusBadge Text="@chip.Text" Tone="chip.Tone" Icon="@chip.Icon" />
         }
     </div>
 
@@ -58,69 +58,44 @@ else
     }
     else
     {
+        var usable = UsableMethods(card);
+        var offered = OfferedActions(card).ToList();
+        var needsCheck = offered.Any(NeedsCheck);
+        var sharedHint = SharedHint(offered);
+        @* On a phone the two steps come first; on a wide screen the account facts sit on the left as before. *@
         <MudGrid Spacing="3">
-            <MudItem xs="12" md="5">
-                <MudPaper Outlined="true" Class="pa-4">
-                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Account</MudText>
-                    <dl class="ship-helpdesk-facts">
-                        @foreach (var field in card.Fields)
-                        {
-                            <dt>@field.Label</dt>
-                            <dd>@field.Value</dd>
-                        }
-                        <dt>Password set</dt>
-                        <dd>@ShipText.Date(card.PasswordLastSet)</dd>
-                        <dt>Password expires</dt>
-                        <dd>@(card.PasswordNeverExpires ? "Never" : card.PasswordMustChange ? "At next sign-in" : ShipText.Date(card.PasswordExpires, "Not known"))</dd>
-                        @if (card.Summary.LockedOut && card.LockedOutSince is { } since)
-                        {
-                            <dt>Locked out since</dt>
-                            <dd>@ShipText.DateTime(since)</dd>
-                        }
-                        <dt>Recovery email</dt>
-                        <dd>@(card.RecoveryEmailSet ? "On file" : "None")</dd>
-                        @if (card.SecurityQuestionsSet is { } questionsSet)
-                        {
-                            <dt>Security questions</dt>
-                            <dd>@(questionsSet ? "Set up" : "Not set up")</dd>
-                        }
-                        @if (card.AuthenticatorSet is { } authenticatorSet)
-                        {
-                            <dt>Authenticator app</dt>
-                            <dd>@(authenticatorSet ? "Set up" : "Not set up")</dd>
-                        }
-                    </dl>
-                </MudPaper>
-            </MudItem>
-
-            <MudItem xs="12" md="7">
+            <MudItem xs="12" md="7" Class="order-md-last">
                 <MudPaper Outlined="true" Class="pa-4 mb-4">
-                    <MudText Typo="Typo.h6" HtmlTag="h2">Check it's them</MudText>
-                    @if (card.Verified.Count > 0)
+                    <MudText Typo="Typo.h6" HtmlTag="h2"><span class="ship-step-number" aria-hidden="true">1</span><span class="ship-sr-only">Step 1: </span>Check it's them</MudText>
+                    @foreach (var passed in card.Verified)
                     {
-                        @foreach (var passed in card.Verified)
-                        {
-                            <MudAlert Severity="Severity.Success" Dense="true" Variant="Variant.Outlined" Class="mt-2">
-                                Checked with @MethodName(passed.Method).ToLowerInvariant(). It counts until @ShipText.DateTime(passed.ExpiresAt).
-                            </MudAlert>
-                        }
+                        <MudAlert Severity="Severity.Success" Dense="true" Variant="Variant.Outlined" Class="mt-2">
+                            Checked with @MethodName(passed.Method).ToLowerInvariant(). It counts until @ShipText.DateTime(passed.ExpiresAt).
+                        </MudAlert>
                     }
-                    else
+
+                    @if (needsCheck && usable.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2" Icon="@Icons.Material.Outlined.SupportAgent">
+                            Can't check it's them here: none of the ways that count can be used for @card.Summary.DisplayName. Escalate to a directory administrator.
+                        </MudAlert>
+                    }
+                    else if (needsCheck && card.Verified.Count == 0)
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
                             Before you change anything, make sure the caller really is @card.Summary.DisplayName. They read the code or answers to you, never the other way round.
                         </MudText>
                     }
+                    else if (!needsCheck && card.Verified.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">Nothing you can do for them here needs a check first.</MudText>
+                    }
 
-                    @foreach (var method in card.Methods)
+                    @foreach (var method in card.Methods.Where(method => needsCheck && usable.Contains(method.Method)))
                     {
                         <MudDivider Class="my-3" />
                         <MudText Typo="Typo.subtitle2" HtmlTag="h3">@MethodName(method.Method)</MudText>
-                        @if (!method.Available)
-                        {
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary">@method.Detail</MudText>
-                        }
-                        else if (method.Method == HelpdeskVerificationMethod.EmailCode)
+                        @if (method.Method == HelpdeskVerificationMethod.EmailCode)
                         {
                             @if (_codeSentTo is null)
                             {
@@ -132,7 +107,7 @@ else
                                 <form @onsubmit="CheckCodeAsync">
                                     <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">A code is on its way to @_codeSentTo. Ask the caller to read it to you.</MudText>
                                     <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
-                                        <MudTextField @bind-Value="_emailCode" Label="Code they read out" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
+                                        <MudTextField @ref="_codeField" @bind-Value="_emailCode" Label="Code they read out" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Disabled="_busy"
                                                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
                                         <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_emailCode))">Check code</MudButton>
                                         <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_busy" OnClick="SendCodeAsync">Send another</MudButton>
@@ -175,11 +150,29 @@ else
                                 </form>
                             }
                         }
+                        else
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">@method.Detail</MudText>
+                        }
+                    }
+
+                    @if (OtherMethods(card, needsCheck ? usable : []) is { Count: > 0 } others)
+                    {
+                        @* What can't be used for them stays out of the way, with why, for when the caller asks. *@
+                        <details class="ship-helpdesk-other mt-3">
+                            <summary>@(needsCheck && usable.Count == 0 ? "Why none of the ways work" : "Other ways, not usable for them")</summary>
+                            <ul>
+                                @foreach (var other in others)
+                                {
+                                    <li><strong>@MethodName(other.Method)</strong>: @(other.Available ? "doesn't count for what they need here." : other.Detail ?? "can't be used for them.")</li>
+                                }
+                            </ul>
+                        </details>
                     }
                 </MudPaper>
 
                 <MudPaper Outlined="true" Class="pa-4">
-                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">What they need</MudText>
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2"><span class="ship-step-number" aria-hidden="true">2</span><span class="ship-sr-only">Step 2: </span>Help with sign-in</MudText>
                     @if (!card.Actions.Any(action => action.Allowed))
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">The helpdesk can't change anything for this account here.</MudText>
@@ -204,22 +197,24 @@ else
                             <MudRadioGroup T="HelpdeskResetMode" Value="_mode" ValueChanged="OnModeChanged" Disabled="_busy">
                                 @if (reset.Link)
                                 {
-                                    <MudRadio Value="HelpdeskResetMode.Link" Color="Color.Primary" Dense="true">Email them a link to choose their own (recommended: only they will know it)</MudRadio>
+                                    <MudRadio Value="HelpdeskResetMode.Link" Color="Color.Primary" Dense="true">Send a reset link: they choose their own later (recommended, only they will know it)</MudRadio>
                                 }
                                 @if (reset.Generated)
                                 {
-                                    <MudRadio Value="HelpdeskResetMode.Generated" Color="Color.Primary" Dense="true">Generate a password to read to them</MudRadio>
+                                    <MudRadio Value="HelpdeskResetMode.Generated" Color="Color.Primary" Dense="true">@(WantsUnlock(card) ? "Reset now and unlock: generate a password to read to them" : "Reset now: generate a password to read to them")</MudRadio>
                                 }
                                 @if (reset.Typed)
                                 {
-                                    <MudRadio Value="HelpdeskResetMode.Typed" Color="Color.Primary" Dense="true">Type a password</MudRadio>
+                                    <MudRadio Value="HelpdeskResetMode.Typed" Color="Color.Primary" Dense="true">@(WantsUnlock(card) ? "Reset now and unlock: type a password" : "Reset now: type a password")</MudRadio>
                                 }
                             </MudRadioGroup>
 
                             @if (_mode == HelpdeskResetMode.Link)
                             {
                                 <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
-                                    SHIP emails @reset.LinkAddress a link that works once, for @ShipText.Duration(reset.LinkLifetime). Their password doesn't change until they use it.
+                                    SHIP emails @reset.LinkAddress a link that works once, for @ShipText.Duration(reset.LinkLifetime).
+                                    Their password doesn't change until they use it.
+                                    @(card.Summary.LockedOut ? "Sending it doesn't unlock the account; whether using it does depends on your organization's helpdesk settings." : null)
                                 </MudText>
                             }
                             else
@@ -246,10 +241,10 @@ else
                                 }
                             }
 
-                            <VerificationHint State="resetState" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
+                            <VerificationHint State="resetState" Usable="usable" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
                             <MudStack Row="true" Spacing="2" Class="mt-3">
                                 <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
-                                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
+                                <MudButton @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
                                     @if (_busy)
                                     {
                                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -257,7 +252,7 @@ else
                                     }
                                     else
                                     {
-                                        <span>@(_mode == HelpdeskResetMode.Link ? "Send the link" : "Reset password")</span>
+                                        <span>@(_mode == HelpdeskResetMode.Link ? "Send the link" : _unlock && WantsUnlock(card) ? "Reset and unlock" : "Reset password")</span>
                                     }
                                 </MudButton>
                             </MudStack>
@@ -270,17 +265,60 @@ else
                             <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-3" ShowCloseIcon="true" CloseIconClicked="() => _linkSent = null">@linkSent</MudAlert>
                         }
 
+                        @if (sharedHint is { } shared)
+                        {
+                            @* The same check for every action: said once, not under each. *@
+                            <div class="mb-2"><VerificationHint State="shared" Usable="usable" /></div>
+                        }
+
                         <MudStack Spacing="3">
-                            @foreach (var state in card.Actions.Where(state => state.Allowed && Offered(card, state.Action)))
+                            @foreach (var state in offered)
                             {
                                 <div>
-                                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
+                                    <MudButton @ref="_actionButtons[state.Action]" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@ActionIcon(state.Action)" Disabled="@(_busy || !state.Verified)"
                                                OnClick="() => StartAsync(state)">@ActionName(state.Action)</MudButton>
-                                    <VerificationHint State="state" />
+                                    @if (sharedHint is null)
+                                    {
+                                        <VerificationHint State="state" Usable="usable" />
+                                    }
                                 </div>
                             }
                         </MudStack>
                     }
+                </MudPaper>
+            </MudItem>
+
+            <MudItem xs="12" md="5" Class="order-md-first">
+                <MudPaper Outlined="true" Class="pa-4">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Account</MudText>
+                    <dl class="ship-helpdesk-facts">
+                        @foreach (var field in card.Fields)
+                        {
+                            <dt>@field.Label</dt>
+                            <dd>@field.Value</dd>
+                        }
+                        <dt>Password set</dt>
+                        <dd>@ShipText.Date(card.PasswordLastSet)</dd>
+                        <dt>Password expires</dt>
+                        <dd>@(card.PasswordNeverExpires ? "Never" : card.PasswordMustChange ? "At next sign-in" : ShipText.Date(card.PasswordExpires, "Not known"))</dd>
+                        @if (card.Summary.LockedOut && card.LockedOutSince is { } since)
+                        {
+                            <dt>Locked out since</dt>
+                            <dd>@ShipText.DateTime(since)</dd>
+                        }
+                        <dt>Recovery email</dt>
+                        <dd>@(card.RecoveryEmailSet ? "On file" : "None")</dd>
+                        @if (card.SecurityQuestionsSet is { } questionsSet)
+                        {
+                            <dt>Security questions</dt>
+                            <dd>@(questionsSet ? "Set up" : "Not set up")</dd>
+                        }
+                        @if (card.AuthenticatorSet is { } authenticatorSet)
+                        {
+                            <dt>Authenticator app</dt>
+                            <dd>@(authenticatorSet ? "Set up" : "Not set up")</dd>
+                        }
+                    </dl>
                 </MudPaper>
             </MudItem>
         </MudGrid>
@@ -322,6 +360,12 @@ else
     private string? _shownPassword;
     private bool _partly;
     private string? _linkSent;
+
+    private MudTextField<string>? _codeField;
+    private readonly Dictionary<HelpdeskAction, MudButton?> _actionButtons = [];
+    private MudButton? _resetButton;
+    private bool _focusCode;
+    private bool _focusAction;
 
     private bool AnswersComplete => _questions is { Count: > 0 } questions && questions.All(question => !string.IsNullOrWhiteSpace(_answers.GetValueOrDefault(question)));
 
@@ -368,12 +412,54 @@ else
         _questions = null;
         _answers.Clear();
         _resetting = false;
+        _focusCode = _focusAction = false;
+        _actionButtons.Clear();
         _refusal = null;
         _policy = null;
         _fineGrained = false;
     }
 
     private async Task<ClaimsPrincipal> GetUserAsync() => (await AuthenticationState).User;
+
+    // After sending a code, the field for it; after a check passes, the first action it made possible, or the reset form's
+    // button when the form is open. Focus is a help, never a reason to fail, so a control that's gone is left alone.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusCode)
+        {
+            _focusCode = false;
+            if (_codeField is { } field)
+            {
+                await FocusAsync(() => field.FocusAsync());
+            }
+        }
+
+        if (_focusAction)
+        {
+            _focusAction = false;
+            if (_resetting && _shownPassword is null && _resetButton is { } submit)
+            {
+                await FocusAsync(() => submit.FocusAsync());
+            }
+            else if (!_resetting && _shownPassword is null && Card is { } card &&
+                     OfferedActions(card).FirstOrDefault(state => state.Verified) is { } ready && _actionButtons.GetValueOrDefault(ready.Action) is { } button)
+            {
+                await FocusAsync(() => button.FocusAsync());
+            }
+        }
+    }
+
+    internal static async Task FocusAsync(Func<ValueTask> focus)
+    {
+        try
+        {
+            await focus();
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException)
+        {
+            // The control went away before it could be focused.
+        }
+    }
 
     /// <summary>
     /// Runs one call for the user on the page with everything locked, and applies a card it returns only if the page still
@@ -410,6 +496,16 @@ else
             else if (!HandleSessionError(user, result.ErrorCode))
             {
                 _error = HelpdeskClient.Explain(result);
+                if (result.ErrorCode == HelpdeskErrorCodes.VerificationRequired)
+                {
+                    // The check expired while the page was open: read the card again, so the ways to check them come back.
+                    var again = await Helpdesk.GetAsync(user, id, CancellationToken.None);
+                    if (version == _loadVersion && id == Id && again.Value is { } fresh && fresh.Summary.Id == id)
+                    {
+                        Card = fresh;
+                        _resetting = false;
+                    }
+                }
             }
 
             return result;
@@ -449,6 +545,7 @@ else
         {
             _codeSentTo = sent.Address;
             _emailCode = null;
+            _focusCode = true;
         }
     }
 
@@ -458,6 +555,7 @@ else
         if (await RunAsync((user, id) => Helpdesk.CheckCodeAsync(user, id, code, CancellationToken.None), card => card) is { Value: not null })
         {
             _codeSentTo = _emailCode = null;
+            _focusAction = true;
             Snackbar.Add("The code matched.", Severity.Success);
         }
     }
@@ -471,6 +569,7 @@ else
             _appCode = null;
             if (result.Value is not null)
             {
+                _focusAction = true;
                 Snackbar.Add("The code matched.", Severity.Success);
             }
         }
@@ -500,6 +599,7 @@ else
             if (result.Value is not null)
             {
                 _questions = null;
+                _focusAction = true;
                 Snackbar.Add("The answers matched.", Severity.Success);
             }
         }
@@ -741,23 +841,67 @@ else
         _ => Icons.Material.Outlined.PhonelinkLock,
     };
 
-    private sealed record Chip(string Text, Color Color, string Icon);
+    private sealed record Chip(string Text, StatusTone Tone, string Icon);
 
+    // Only what's out of the ordinary, lockout first: it's usually why they called.
     private IEnumerable<Chip> Chips(HelpdeskUserCard card)
     {
-        yield return card.Summary.Enabled ? new("Enabled", Color.Success, Icons.Material.Outlined.CheckCircle) : new("Disabled", Color.Default, Icons.Material.Outlined.Block);
         if (card.Summary.LockedOut)
         {
-            yield return new("Locked out", Color.Error, Icons.Material.Outlined.Lock);
+            yield return new(card.LockedOutSince is { } since ? $"Locked out since {ShipText.DateTime(since)}" : "Locked out", StatusTone.Error, Icons.Material.Outlined.Lock);
+        }
+
+        if (!card.Summary.Enabled)
+        {
+            yield return new("Disabled", StatusTone.Neutral, Icons.Material.Outlined.Block);
         }
 
         if (card.PasswordMustChange)
         {
-            yield return new("Must change password", Color.Warning, Icons.Material.Outlined.Password);
+            yield return new("Must change password", StatusTone.Warning, Icons.Material.Outlined.Password);
         }
         else if (!card.PasswordNeverExpires && card.PasswordExpires is { } expires && expires <= Time.GetUtcNow())
         {
-            yield return new("Password expired", Color.Error, Icons.Material.Outlined.ErrorOutline);
+            yield return new("Password expired", StatusTone.Error, Icons.Material.Outlined.ErrorOutline);
         }
+    }
+
+    /// <summary>The actions on the card that are allowed and have something to do (unlock only when locked out, and so on).</summary>
+    private static IEnumerable<HelpdeskActionState> OfferedActions(HelpdeskUserCard card) =>
+        card.Actions.Where(state => state.Allowed && Offered(card, state.Action));
+
+    /// <summary>The action still needs the caller checked before it can be done.</summary>
+    private static bool NeedsCheck(HelpdeskActionState state) => !state.Verified && state.AcceptedMethods.Count > 0;
+
+    /// <summary>
+    /// The ways of checking the caller that can actually help: available for this user and accepted by an offered action that
+    /// still needs a check. The broker decides again when the check is made.
+    /// </summary>
+    internal static IReadOnlyList<HelpdeskVerificationMethod> UsableMethods(HelpdeskUserCard card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        var accepted = OfferedActions(card).Where(NeedsCheck).SelectMany(state => state.AcceptedMethods).ToHashSet();
+        return [.. card.Methods.Where(method => method.Available && accepted.Contains(method.Method)).Select(method => method.Method).Distinct()];
+    }
+
+    /// <summary>The ways that aren't usable for them, kept for a collapsed "why not" list.</summary>
+    private static IReadOnlyList<HelpdeskMethodState> OtherMethods(HelpdeskUserCard card, IReadOnlyList<HelpdeskVerificationMethod> usable) =>
+        [.. card.Methods.Where(method => !usable.Contains(method.Method))];
+
+    /// <summary>
+    /// When every offered action that still needs a check accepts the same ways (and there's more than one), one of them, so
+    /// the requirement is said once above the actions; otherwise null.
+    /// </summary>
+    internal static HelpdeskActionState? SharedHint(IReadOnlyList<HelpdeskActionState> offered)
+    {
+        ArgumentNullException.ThrowIfNull(offered);
+        var waiting = offered.Where(NeedsCheck).ToList();
+        if (waiting.Count < 2 || waiting.Count != offered.Count)
+        {
+            return null;
+        }
+
+        var first = waiting[0].AcceptedMethods.ToHashSet();
+        return waiting.All(state => first.SetEquals(state.AcceptedMethods)) ? waiting[0] : null;
     }
 }

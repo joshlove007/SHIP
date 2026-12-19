@@ -27,19 +27,20 @@
                 <MudSelectItem T="AdminActivityOutcome?" Value="@outcome">@ActivityCsv.Outcome(outcome)</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField T="string" @bind-Value="_actor" Label="Who" Placeholder="Part of a username" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+        <MudTextField T="string" @bind-Value="_actor" Label="Performed by" Placeholder="Part of the username who did it" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-        <MudTextField T="string" @bind-Value="_text" Label="Words" Placeholder="In what happened" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+        <MudTextField T="string" @bind-Value="_text" Label="Event text" Placeholder="Words in the event" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
         <div class="ship-activity-object">
+            @* The object the events are about, as a peer of who performed them. *@
             @if (_target is { } target)
             {
                 <MudChip T="string" Icon="@Icons.Material.Outlined.Link" OnClose="_ => ClearTarget()" CloseIcon="@Icons.Material.Outlined.Close" Variant="Variant.Outlined"
-                         Color="Color.Primary">@(_targetName ?? target.ToString("D"))</MudChip>
+                         Color="Color.Primary">Affected object: @(_targetName ?? target.ToString("D"))</MudChip>
             }
             else
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync">About an object…</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync">Affected object…</MudButton>
             }
         </div>
         <div class="ship-activity-actions">
@@ -153,7 +154,7 @@ else
     {
         null when _loading => "Searching…",
         null => string.Empty,
-        { Events.Count: 0 } => string.Empty,
+        { Events.Count: 0 } empty => $"Searched {ShipText.Date(empty.From)} to {ShipText.Date(empty.To)}.",
         { } page => $"{ShipText.Date(page.From)} to {ShipText.Date(page.To)}" +
                     (page.Total is { } total ? $": {total:N0} event{(total == 1 ? "" : "s")}." : "."),
     };
@@ -281,7 +282,7 @@ else
 
     private async Task PickTargetAsync()
     {
-        var picked = await PickAsync("Activity about an object", "Choose", [AdminObjectFilter.Any, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer], multiple: false);
+        var picked = await PickAsync("Activity affecting an object", "Choose", [AdminObjectFilter.Any, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer], multiple: false);
         if (picked is [var item, ..])
         {
             _target = item.Id;

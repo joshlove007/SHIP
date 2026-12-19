@@ -1,0 +1,75 @@
+using System.Security.Claims;
+using MudBlazor;
+using Ship.Channel;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.Components.Admin;
+
+/// <summary>The quick actions on a user, from their page or a row of the Users list.</summary>
+public enum AdminUserCommand
+{
+    Unlock,
+    Enable,
+    Disable,
+}
+
+/// <summary>The user actions a user's page and the Users list share, with the same checks and confirmations.</summary>
+public abstract partial class AdminPageBase
+{
+    /// <summary>Asks for a recent sign-in when the account needs one, then confirms. True when the admin went ahead.</summary>
+    private protected async Task<bool> ConfirmUserCommandAsync(AdminUserSummary user, AdminUserCommand command)
+    {
+        if (!await EnsureRecentSignInAsync(required: user.IsProtected))
+        {
+            return false;
+        }
+
+        var (title, message, yes) = UserCommandPrompt(user.DisplayName, command);
+        return await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true;
+    }
+
+    private protected Task<BrokerResult<AdminUserDetails>> RunUserCommandAsync(ClaimsPrincipal principal, Guid id, AdminUserCommand command) => command switch
+    {
+        AdminUserCommand.Unlock => Admin.UnlockAsync(principal, id, CancellationToken.None),
+        AdminUserCommand.Enable => Admin.SetEnabledAsync(principal, id, true, CancellationToken.None),
+        _ => Admin.SetEnabledAsync(principal, id, false, CancellationToken.None),
+    };
+
+    private static (string Title, string Message, string Yes) UserCommandPrompt(string name, AdminUserCommand command) => command switch
+    {
+        AdminUserCommand.Unlock => ("Unlock account?", $"{name} will be able to sign in again right away.", "Unlock"),
+        AdminUserCommand.Enable => ("Enable account?", $"{name} will be able to sign in again.", "Enable"),
+        _ => ("Disable account?", $"{name} won't be able to sign in until the account is enabled again. Anything already signed in keeps working until its session ends.", "Disable"),
+    };
+
+    private protected static string UserCommandDone(string name, AdminUserCommand command) => command switch
+    {
+        AdminUserCommand.Unlock => $"{name} is unlocked.",
+        AdminUserCommand.Enable => $"{name} is enabled.",
+        _ => $"{name} is disabled.",
+    };
+
+    /// <summary>
+    /// Opens the reset password dialog for <paramref name="user"/> after making sure the sign-in is recent. Null when it was
+    /// cancelled or couldn't open.
+    /// </summary>
+    private protected async Task<ResetPasswordDialog.Outcome?> ShowResetPasswordAsync(AdminUserDetails user, PasswordPolicy? policy = null)
+    {
+        if (!await EnsureRecentSignInAsync(required: true))
+        {
+            return null;
+        }
+
+        var principal = await GetUserAsync();
+        var dialog = await Dialogs.ShowAsync<ResetPasswordDialog>(
+            "Reset password",
+            new DialogParameters<ResetPasswordDialog>
+            {
+                { x => x.User, user },
+                { x => x.Policy, policy },
+                { x => x.Principal, principal },
+            },
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        return await dialog.Result is { Canceled: false, Data: ResetPasswordDialog.Outcome outcome } ? outcome : null;
+    }
+}

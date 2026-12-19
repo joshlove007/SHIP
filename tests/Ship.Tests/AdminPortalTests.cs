@@ -6,6 +6,7 @@ using Ship.Broker.Core.Authenticator;
 using Ship.Channel;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
+using Ship.Portal.Components.Common;
 using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -202,6 +203,86 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public void A_reset_receipt_claims_only_what_the_account_shows_now()
+    {
+        var bob = FakeDirectory.LockedBob;
+        var unlocked = bob with { Summary = bob.Summary with { LockedOut = false }, PasswordMustChange = true };
+
+        var full = Ship.Portal.Components.Admin.ResetPasswordDialog.Receipt(mustChange: true, unlock: true, notified: "b***@example.test", generated: true, unlocked);
+        // Partly applied: the password changed, but the account read afterwards is still locked and needn't change it.
+        var partial = Ship.Portal.Components.Admin.ResetPasswordDialog.Receipt(mustChange: true, unlock: true, notified: null, generated: false, bob);
+        var unread = Ship.Portal.Components.Admin.ResetPasswordDialog.Receipt(mustChange: false, unlock: true, notified: null, generated: false, now: null);
+        var notAsked = Ship.Portal.Components.Admin.ResetPasswordDialog.Receipt(mustChange: false, unlock: false, notified: null, generated: false, bob);
+
+        Assert.All(full.Take(3), line => Assert.Equal(StatusTone.Success, line.Tone));
+        Assert.Contains("doesn't confirm it was sent or arrived", full[^1].Text, StringComparison.Ordinal);
+        Assert.Equal(StatusTone.Success, partial[0].Tone);
+        Assert.Equal([StatusTone.Warning, StatusTone.Warning], partial.Skip(1).Select(line => line.Tone));
+        Assert.Contains("unlock isn't confirmed", unread[1].Text, StringComparison.Ordinal);
+        Assert.Contains("still locked out", notAsked[1].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_admin_resets_checklist_marks_only_ships_warning_rules_as_recommended_whatever_is_typed()
+    {
+        var policy = new PasswordPolicy(10, true, 24, TimeSpan.Zero, null)
+        {
+            Quality = new PasswordQualityRules(12, 3, 3, true, true, ChecksBannedWords: false, ChecksBreaches: false, PasswordRuleMode.Warn),
+        };
+
+        foreach (var typed in new[] { "", "Short1!", "A-much-longer-Passw0rd" })
+        {
+            var check = new PasswordCheck(policy, typed, "ann", "Ann Example", ForSomeoneElse: true) { AsksTwice = false };
+            var levels = check.Rules.ToDictionary(rule => rule.Description, rule => PasswordChecklist.Recommended(check, rule));
+
+            // The longer minimum is advice above the domain's (its line says so); complexity and names stay required.
+            Assert.True(levels["At least 12 characters (10 required)"], typed);
+            Assert.False(levels["At least 3 of: uppercase, lowercase, digit, symbol"], typed);
+            Assert.False(levels.Single(level => level.Key.StartsWith("Doesn't contain their username", StringComparison.Ordinal)).Value, typed);
+        }
+    }
+    [Fact]
+    public void A_bulk_action_from_the_users_list_only_takes_users_in_the_results_shown()
+    {
+        var (ann, bob) = (FakeDirectory.Ann.Summary, FakeDirectory.LockedBob.Summary);
+        var stale = bob with { Id = Guid.NewGuid(), DisplayName = "Someone from an older search" };
+
+        // Ticked while an older answer's rows were still on screen: only who the current results list counts.
+        var targets = Ship.Portal.Components.Pages.Admin.Users.BulkTargets([stale, bob, ann], [ann, bob]);
+
+        Assert.Equal([ann.Id, bob.Id], targets.Select(target => target.Id));
+        Assert.All(targets, target => Assert.Equal(AdminObjectKind.User, target.Kind));
+        Assert.Empty(Ship.Portal.Components.Pages.Admin.Users.BulkTargets([stale], [ann, bob]));
+    }
+    [Theory]
+    [InlineData(false, false, "Reset password")]
+    [InlineData(true, false, "Reset and unlock")]
+    [InlineData(true, true, "Reset and unlock anyway")]
+    public void The_reset_button_says_what_it_does(bool unlocks, bool warned, string text) =>
+        Assert.Equal(text, Ship.Portal.Components.Admin.ResetPasswordDialog.SubmitText(unlocks, warned));
+
+    [Fact]
+    public async Task Users_have_row_actions_and_links_to_the_state_queries_and_a_locked_account_says_what_to_do_next()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+        Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
+
+        var users = WebUtility.HtmlDecode(await GetAsync("/admin/users"));
+        var bob = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{FakeDirectory.LockedBob.Summary.Id:D}"));
+        var ann = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{FakeDirectory.Ann.Summary.Id:D}"));
+
+        Assert.Contains("aria-label=\"Actions for Bob Locked\"", users, StringComparison.Ordinal);
+        Assert.Contains("Sort by name or location", users, StringComparison.Ordinal);
+        Assert.Matches("Locked out( since [^<]+)? · Account enabled", bob);
+        Assert.Contains("That's the evidence, not the cause.", bob, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/users/{FakeDirectory.LockedBob.Summary.Id:D}#sign-ins\"", bob, StringComparison.Ordinal);
+        Assert.Contains($"object={FakeDirectory.LockedBob.Summary.Id:D}", bob, StringComparison.Ordinal);
+        Assert.Contains("Reset and unlock…", bob, StringComparison.Ordinal);
+        Assert.DoesNotContain("evidence, not the cause", ann, StringComparison.Ordinal);
+    }
+    [Fact]
     public async Task The_console_needs_a_signed_in_user()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
@@ -353,6 +434,7 @@ public class AdminPortalTests
         var users = await GetAsync("/admin/users");
         var ou = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}"));
         var wizard = WebUtility.HtmlDecode(await GetAsync($"/admin/new/user?in={FakeDirectory.StaffOuId:D}"));
+        var nowhere = WebUtility.HtmlDecode(await GetAsync("/admin/new/user"));
         var system = WebUtility.HtmlDecode(await GetAsync($"/admin/new/contact?in={FakeDirectory.SystemContainerId:D}"));
         var unknown = WebUtility.HtmlDecode(await GetAsync("/admin/new/printer"));
 
@@ -361,8 +443,13 @@ public class AdminPortalTests
         Assert.Contains("New user", wizard, StringComparison.Ordinal);
         Assert.Contains("example.test/Staff", wizard, StringComparison.Ordinal);
         Assert.Contains("Sign-in name", wizard, StringComparison.Ordinal);
-        Assert.Contains("Name (pre-Windows 2000)", wizard, StringComparison.Ordinal);
+        Assert.Contains("Legacy username (pre-Windows 2000)", wizard, StringComparison.Ordinal);
         Assert.Contains("Template", wizard, StringComparison.Ordinal);
+        // Where it goes comes before the details: without a destination there's nothing to type yet, and Next says why.
+        Assert.True(wizard.IndexOf("Template", StringComparison.Ordinal) < wizard.IndexOf("Where to create it", StringComparison.Ordinal));
+        Assert.Contains("Choose where to create this user first.", nowhere, StringComparison.Ordinal);
+        Assert.DoesNotContain("First name", nowhere, StringComparison.Ordinal);
+        Assert.Contains("First name", wizard, StringComparison.Ordinal);
         Assert.Contains("system containers", system, StringComparison.Ordinal);
         Assert.Contains("SHIP can't create that", unknown, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.CreateCalls);
