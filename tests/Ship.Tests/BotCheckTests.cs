@@ -353,7 +353,7 @@ public partial class BotCheckTests : IDisposable
     {
         var html = WebUtility.HtmlDecode(page);
         var challenge = new BotChallenge(
-            ChallengeToken().Match(html).Groups[1].Value, Nonce().Match(html).Groups[1].Value, int.Parse(Difficulty().Match(html).Groups[1].Value, CultureInfo.InvariantCulture), default);
+            ChallengeToken().Match(html).Groups[1].Value, Nonce().Match(html).Groups[1].Value, int.Parse(Difficulty().Match(html).Groups[1].Value, CultureInfo.InvariantCulture), default, default);
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = PortalWithBroker.AntiforgeryToken(formPage),

@@ -71,10 +71,9 @@ public static class RecoveryEligibility
             }
         }
 
-        // Unreadable groups make an account count as protected; with them it might not have been.
-        return !isProtected ? new RecoveryMatch(policy.DefaultProfile, null)
-            : candidate.GroupSids is null && candidate.AdminCount == 0 ? RecoveryMatch.Unknown("its groups couldn't be read, so it counts as protected")
-            : RecoveryMatch.Refused("protected (administrative) account, and no recovery profile allows it");
+        return isProtected
+            ? RecoveryMatch.Refused("protected (administrative) account, and no recovery profile allows it")
+            : new RecoveryMatch(policy.DefaultProfile, null);
     }
 
     /// <summary>

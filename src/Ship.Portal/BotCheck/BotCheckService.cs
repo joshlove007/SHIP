@@ -173,8 +173,8 @@ internal sealed partial class BotCheckService(IBotCheckSettings settings, BotChe
         BinaryPrimitives.WriteInt64BigEndian(token[3..11], expires.ToUnixTimeSeconds());
         RandomNumberGenerator.Fill(token.Slice(11, NonceLength));
         Mac(key, token[..PayloadLength], client, token[PayloadLength..]);
-        return new BotChallenge(Base64Url.EncodeToString(token), Convert.ToHexStringLower(token.Slice(11, NonceLength)), difficulty,
-            DateTimeOffset.FromUnixTimeSeconds(expires.ToUnixTimeSeconds()));
+        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(expires.ToUnixTimeSeconds());
+        return new BotChallenge(Base64Url.EncodeToString(token), Convert.ToHexStringLower(token.Slice(11, NonceLength)), difficulty, expiresAt, expiresAt - now);
     }
 
     internal BotCheckOutcome Check(BotCheckPurpose purpose, string? client, BotCheckProof? proof, ProofOfWorkSettings current, byte[] secret, DateTimeOffset now)

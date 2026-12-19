@@ -441,11 +441,23 @@ public class RecoveryTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("more than one account", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task An_account_on_the_address_whose_groups_cant_be_read_stops_the_reminder()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task An_account_on_the_address_whose_groups_cant_be_read_stops_the_reminder(int adminCount, bool protectedProfile)
     {
+        if (protectedProfile)
+        {
+            // With its groups, this admin might have been in the profile that allows it.
+            _policy["Recovery:Profiles:0:Name"] = "Administrators";
+            _policy["Recovery:Profiles:0:Groups:0"] = "Domain Admins";
+            _policy["Recovery:Profiles:0:AllowProtectedAccounts"] = "true";
+            _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+            _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        }
+
         var twin = _directory.Add("1212", "josh.unread", FakeDirectory.JoshRecoveryEmail);
-        _directory.Recovery[twin.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, null);
+        _directory.Recovery[twin.Sid] = (FakeDirectory.JoshRecoveryEmail, adminCount, null);
 
         var response = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
 

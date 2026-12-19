@@ -157,10 +157,10 @@ public sealed partial class RecoveryUsernameOperation(
             }
 
             var match = await profiles.MatchAsync(candidate, cancellationToken);
-            if (match.Undecided)
+            if (match.Undecided || GroupsCouldChangeTheAnswer(candidate, profiles.Policy))
             {
                 // Maybe a second account that may use recovery: "exactly one" can't be known, so nobody gets a reminder.
-                return (null, $"{candidate.Account.SamAccountName} has that recovery email too and whether it may use recovery couldn't be decided ({match.Refusal})");
+                return (null, $"{candidate.Account.SamAccountName} has that recovery email too and whether it may use recovery couldn't be decided ({match.Refusal ?? "its groups couldn't be read"})");
             }
 
             var why = match.Refusal
@@ -183,6 +183,17 @@ public sealed partial class RecoveryUsernameOperation(
             _ => (null, $"more than one account has that recovery email ({string.Join(", ", eligible.Select(account => account.Account.SamAccountName))})"),
         };
     }
+
+    /// <summary>
+    /// Unreadable groups make an account count as protected, and leave group-based profiles unmatched; with them, it might
+    /// have been allowed (or matched another profile). Only refusals that don't depend on groups settle it: it can't use
+    /// SHIP, it's outside the allowed OUs, or it's protected by adminCount and no profile allows protected accounts.
+    /// </summary>
+    private static bool GroupsCouldChangeTheAnswer(RecoveryAccount candidate, RecoveryPolicy policy) =>
+        candidate.GroupSids is null &&
+        AccountPolicy.CanSignIn(candidate.Account) &&
+        RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, policy.AllowedOus) &&
+        (candidate.AdminCount == 0 || policy.Profiles.Any(profile => profile is { AllowProtectedAccounts: true, IsExplicit: true }));
 
     private Task SendInBackground(BrokerMail mail, string account) =>
         Task.Run(async () =>

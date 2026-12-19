@@ -448,7 +448,9 @@ const runFormBotCheck = (answer) => {
   const text = status.querySelector('[data-ship-bot-check-text]');
   const bar = status.querySelector('progress');
   const button = form.querySelector('button[type="submit"]');
-  let expires = Number(answer.dataset.expires);
+  // When the challenge runs out by this browser's clock: the server says how long it has left, not when that is, since
+  // the two clocks can be minutes apart.
+  let deadline = Date.now() + Number(answer.dataset.validFor);
   let running = null;
   let submitting = false;
   let solved = false;
@@ -467,7 +469,8 @@ const runFormBotCheck = (answer) => {
       // A held submit only goes once the answer's challenge still has time left: a tab suspended while solving can wake
       // up after it ran out, and the server would refuse it, so that one gets a fresh challenge and is solved again.
       for (let tries = 0; ; tries++) {
-        if (Date.now() > expires - 30000) {
+        if (Date.now() > deadline - 30000) {
+          const asked = Date.now();
           const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
           if (!response.ok) {
             throw new Error('No new challenge.');
@@ -477,13 +480,13 @@ const runFormBotCheck = (answer) => {
           challenge.value = fresh.token;
           answer.dataset.shipBotCheck = fresh.nonce;
           answer.dataset.difficulty = String(fresh.difficulty);
-          expires = fresh.expires;
+          deadline = asked + Number(fresh.validFor);
         }
 
         const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
           bar.value = percent;
         }).done;
-        if (!submitting || Date.now() < expires - 5000) {
+        if (!submitting || Date.now() < deadline - 5000) {
           answer.value = counter;
           break;
         }
@@ -516,7 +519,7 @@ const runFormBotCheck = (answer) => {
   };
 
   form.addEventListener('submit', (event) => {
-    if (solved && Date.now() < expires - 5000) {
+    if (solved && Date.now() < deadline - 5000) {
       return;
     }
 
