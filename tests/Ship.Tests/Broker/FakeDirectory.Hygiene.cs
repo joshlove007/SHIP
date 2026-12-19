@@ -67,7 +67,9 @@ internal sealed partial class FakeDirectory : ICleanupDirectory
         CleanupSearches.Add((baseDns, ldapFilter));
         var filter = LdapFilterParser.Parse(ldapFilter);
         // Bases compared the way the directory does, so one written with hex escapes finds the same objects.
-        var matches = _objects.Where(item => (baseDns.Count == 0 || baseDns.Any(dn => Ship.Core.Directory.LdapDn.IsWithin(item.DistinguishedName, dn))) && Matches(item, filter)).ToList();
+        var matches = (SearchesEachBase && baseDns.Count > 0
+            ? baseDns.SelectMany(dn => _objects.Where(item => Ship.Core.Directory.LdapDn.IsWithin(item.DistinguishedName, dn) && Matches(item, filter)))
+            : _objects.Where(item => (baseDns.Count == 0 || baseDns.Any(dn => Ship.Core.Directory.LdapDn.IsWithin(item.DistinguishedName, dn))) && Matches(item, filter))).ToList();
         return Task.FromResult(new AdminEntryPage([.. matches.Take(maxEntries).Select(item => ToEntry(item, attributes, int.MaxValue))], matches.Count > maxEntries));
     }
 

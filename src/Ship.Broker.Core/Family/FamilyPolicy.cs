@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Ship.Broker.Core.Settings;
+using Ship.Channel;
 
 namespace Ship.Broker.Core.Family;
 
@@ -98,7 +99,7 @@ public sealed class FamilyPolicy : IValidatableObject
 
     /// <summary>The named schedules admins apply to kids' sign-in hours. Default: School nights and Weekends.</summary>
     [Display(Name = "Schedules", Description = "Named windows of sign-in hours, in the time zone below. A kid can have several (for example School nights and Weekends); the hours they allow add up.", GroupName = "Schedules", Order = 100)]
-    [MaxLength(20)]
+    [MaxLength(FamilyScheduleRequest.MaxSchedules)]
     public IReadOnlyList<FamilyScheduleSetting> Schedules { get; set; } =
     [
         new() { Name = "School nights", Days = "Sun-Thu", From = "07:00", To = "21:00" },

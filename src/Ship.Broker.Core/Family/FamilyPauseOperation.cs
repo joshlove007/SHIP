@@ -80,8 +80,7 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
                 }
             }
 
-            return await actions.SaveThenAsync(change, () => actions.SetDisabledAsync(change.Actor.Account, kid, disable, ct),
-                disable && !input.Paused ? " (kept disabled until bedtime ends)" : string.Empty);
+            return await actions.SaveDisabledAsync(change, disable, disable && !input.Paused ? " (kept disabled until bedtime ends)" : string.Empty, ct);
         }, cancellationToken);
     }
 }

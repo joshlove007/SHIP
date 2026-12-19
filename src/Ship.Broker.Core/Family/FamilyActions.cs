@@ -13,7 +13,8 @@ namespace Ship.Broker.Core.Family;
 /// sign-in where needed, the state SHIP remembers (read strictly: unreadable refuses), the change itself as the parent or
 /// admin (S4U), and one audit event (7660, refusals 7661). Writes to logonHours and userAccountControl remove exactly the
 /// value read and add the new one in one modify, so a change made meanwhile is never undone. State is saved before the
-/// directory changes (and put back if the change fails), so SHIP never forgets an extension it has to take back.
+/// directory changes (and put back if the change fails), so SHIP never forgets an extension it has to take back; a change
+/// only the state records is saved once Active Directory says the parent or admin may make it.
 /// </summary>
 public sealed partial class FamilyActions(
     FamilyGate gate, FamilyKids kids, IAdminObjectDirectory objects, IFamilyStore store, FamilySignal signal, ILogger<FamilyActions> logger)
@@ -123,7 +124,7 @@ public sealed partial class FamilyActions(
     /// <summary>
     /// Saves <paramref name="change"/>'s state, makes the directory change, and puts the state back as it was read
     /// (<see cref="FamilyChange.Before"/>) when the change fails. The state goes first, so SHIP never changes the directory
-    /// without remembering what to put back.
+    /// without remembering what to put back. For a change only the state records, use <see cref="CheckThenSaveAsync"/>.
     /// </summary>
     public async Task<(BrokerResponse? Refusal, string Detail)> SaveThenAsync(FamilyChange change, Func<Task<AdminChangeOutcome>> write, string detail)
     {
@@ -161,6 +162,58 @@ public sealed partial class FamilyActions(
         return (null, detail);
     }
 
+    /// <summary>
+    /// For a change only SHIP's state records (the account is already as wanted, so Active Directory is never asked and never
+    /// checks the parent's delegation): <paramref name="check"/> first, usually <see cref="MayWriteAsync"/>, and the state is
+    /// saved only once it says <see cref="AdminChangeOutcome.Done"/>. So nothing the actor may not do is ever remembered, even
+    /// for a moment.
+    /// </summary>
+    public async Task<(BrokerResponse? Refusal, string Detail)> CheckThenSaveAsync(FamilyChange change, Func<Task<AdminChangeOutcome>> check, string detail)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(check);
+        var outcome = await check();
+        if (outcome != AdminChangeOutcome.Done)
+        {
+            return Failed(change.Request, outcome, change.Actor.IsAdmin);
+        }
+
+        return TrySave(change.State)
+            ? (null, detail)
+            : (BrokerResponse.Fail(change.Request.Id, BrokerErrorCodes.BrokerError, StateNotSavedMessage), "family.json couldn't be saved");
+    }
+
+    /// <summary>
+    /// <paramref name="change"/>'s state with the kid's logonHours set to <paramref name="desired"/> as the actor: saved
+    /// first and then written (<see cref="SaveThenAsync"/>), or, when the hours are that already, saved only once Active
+    /// Directory says the actor may write logonHours there (<see cref="CheckThenSaveAsync"/>).
+    /// </summary>
+    public Task<(BrokerResponse? Refusal, string Detail)> SaveHoursAsync(FamilyChange change, string? desired, string detail, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        var (actor, kid) = (change.Actor.Account, change.Kid);
+        return HoursAre(kid, desired)
+            ? CheckThenSaveAsync(change, () => MayWriteAsync(actor, kid, "logonHours", cancellationToken), detail)
+            : SaveThenAsync(change, () => WriteHoursAsync(actor, kid, desired, cancellationToken), detail);
+    }
+
+    /// <summary>
+    /// <paramref name="change"/>'s state with the kid's account disabled or enabled as the actor, the same way as
+    /// <see cref="SaveHoursAsync"/>: when it's that already, saved only once the actor may write userAccountControl there.
+    /// </summary>
+    public Task<(BrokerResponse? Refusal, string Detail)> SaveDisabledAsync(FamilyChange change, bool disabled, string detail, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        var (actor, kid) = (change.Actor.Account, change.Kid);
+        return kid.UserAccountControl is { } flags && ((flags & 0x2) != 0) == disabled
+            ? CheckThenSaveAsync(change, () => MayWriteAsync(actor, kid, "userAccountControl", cancellationToken), detail)
+            : SaveThenAsync(change, () => SetDisabledAsync(actor, kid, disabled, cancellationToken), detail);
+    }
+
+    // logonHours is readable and already allows exactly the desired hours.
+    private static bool HoursAre(FamilyKidEntry kid, string? desired) =>
+        !kid.LogonHoursUnreadable && kid.LogonHours == AccountRestrictions.NormalizeLogonHours(desired);
+
     /// <summary>Saves the state; false (logged) when it couldn't be written, or would hold more kids than it can be read with.</summary>
     public bool TrySave(FamilyState state)
     {
@@ -193,7 +246,7 @@ public sealed partial class FamilyActions(
     {
         ArgumentNullException.ThrowIfNull(actor);
         ArgumentNullException.ThrowIfNull(kid);
-        if (!kid.LogonHoursUnreadable && kid.LogonHours == AccountRestrictions.NormalizeLogonHours(desired))
+        if (HoursAre(kid, desired))
         {
             return MayWriteAsync(actor, kid, "logonHours", cancellationToken);
         }
@@ -278,7 +331,7 @@ public sealed partial class FamilyActions(
             kid.DisplayName,
             kid.SamAccountName,
             !kid.Disabled,
-            AccountAttributeText.LockoutTimeSaysLocked(kid.Entry.Text("lockoutTime")),
+            kid.LockedOut,
             lastSignIn,
             known.Paused,
             known.AtBedtime,
@@ -292,7 +345,8 @@ public sealed partial class FamilyActions(
             admin ? kid.LogonHours : null,
             admin ? known.Problem : null,
             NextChangeText: LocalText(next, zone, now),
-            ExtensionUntilText: LocalText(extension, zone, now));
+            ExtensionUntilText: LocalText(extension, zone, now),
+            HoursSetElsewhere: known.Mode == FamilyHoursMode.NotManaged && (kid.LogonHours is not null || kid.LogonHoursUnreadable));
     }
 
     /// <summary>A moment in the schedules' time zone: "21:00" when it's today there, "Mon 07:00" otherwise.</summary>

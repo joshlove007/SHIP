@@ -26,7 +26,7 @@ public sealed class FamilyResetPasswordOperation(FamilyActions actions, IAdminDi
         return actions.RunAsync(request, input.Session, input.Kid, input.AsAdmin, "set password", needsRecentSignIn: true, async (change, ct) =>
         {
             var kid = change.Kid;
-            var owner = new PasswordOwner(kid.SamAccountName, kid.SamAccountName, kid.DisplayName, null, null);
+            var owner = new PasswordOwner(kid.SamAccountName, kid.SamAccountName, kid.DisplayName, kid.Entry.Text("givenName"), kid.Entry.Text("sn"));
             var verdict = await quality.CheckAsync(input.NewPassword, owner, "family password by " + change.Actor.Account.SamAccountName, ct);
             if (!verdict.IsAllowed)
             {

@@ -250,6 +250,7 @@
 
     private static string HoursText(FamilyKid kid) => (kid.Mode, kid.AllowedNow, kid.NextChangeText) switch
     {
+        (FamilyHoursMode.NotManaged, _, _) when kid.HoursSetElsewhere => "Limited by hours an administrator set outside SHIP",
         (FamilyHoursMode.NotManaged, _, _) => "Any time",
         (_, true, { } next) => $"Can sign in now, until {next}",
         (_, true, null) => "Can sign in now",

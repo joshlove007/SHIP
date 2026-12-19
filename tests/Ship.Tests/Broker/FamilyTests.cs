@@ -420,8 +420,11 @@ public class FamilyTests
         var hours = LogonHours(_emma);
         _directory.Object(_emma).DenyWrite.Add("logonHours");
         var session = await SignInAsync();
+        var writes = _store.Writes;
         var extend = await SendAsync(FamilyOperations.Extend, new FamilyExtendRequest(session, _emma.ToString("D"), Minutes: 30));
         Assert.Equal(AdminErrorCodes.AccessDenied, extend.ErrorCode);
+        // Checked before anything is saved, so the extension was never remembered, not even for a moment.
+        Assert.Equal(writes, _store.Writes);
         Assert.Null(FamilyState.Parse(_store.Read()).Kids[_emma].ExtensionUntil);
         Assert.Equal(hours, LogonHours(_emma));
 
@@ -430,8 +433,10 @@ public class FamilyTests
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
         Assert.True(Disabled(_emma));
         _directory.Object(_emma).DenyWrite.Add("userAccountControl");
+        writes = _store.Writes;
         var pause = await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true));
         Assert.Equal(AdminErrorCodes.AccessDenied, pause.ErrorCode);
+        Assert.Equal(writes, _store.Writes);
         var known = FamilyState.Parse(_store.Read()).Kids[_emma];
         Assert.False(known.Paused);
         Assert.True(known.AtBedtime);
@@ -602,14 +607,99 @@ public class FamilyTests
     }
 
     /// <summary>The state in memory, with writes that can be made to fail like a full disk.</summary>
+    [Fact]
+    public async Task Kids_OUs_match_however_they_are_escaped_and_overlapping_ones_list_each_kid_once()
+    {
+        const string Home = @"OU=Kids\, Home," + FakeDirectory.DomainDn;
+        _directory.AddOu(Home);
+        _directory.AddOu("OU=Little," + Home);
+        _directory.SearchesEachBase = true;
+        _policy["Family:KidOus:0"] = @"OU=Kids\2C Home," + FakeDirectory.DomainDn;
+        _policy["Family:KidOus:1"] = @"OU=Little,OU=Kids\2C Home," + FakeDirectory.DomainDn;
+        var ann = _directory.AddKid(7, "Ann Parent", "ann", _pam.DistinguishedName, container: Home).Id;
+        _directory.AddKid(8, "Bo Parent", "bo", _pam.DistinguishedName, container: "OU=Little," + Home);
+        var session = await SignInAsync();
+
+        var mine = await SendAsync(FamilyOperations.Mine, session);
+        Assert.True(mine.Success, mine.ErrorMessage);
+        Assert.Equal(["ann", "bo"], mine.PayloadAs<FamilyView>()!.Kids.Select(kid => kid.SamAccountName).Order());
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, ann.ToString("D"), true))).Success);
+        Assert.True(Disabled(ann));
+
+        var admin = await SignInAsync("josh.lovelace");
+        var overview = (await SendAsync(FamilyOperations.AdminOverview, admin)).PayloadAs<FamilyAdminOverview>()!;
+        Assert.Equal(["ann", "bo"], overview.Kids.Select(kid => kid.SamAccountName).Order());
+        Assert.All(overview.Kids, kid => Assert.Null(kid.Problem));
+    }
+
+    [Fact]
+    public async Task The_pages_show_lockouts_and_hours_as_Active_Directory_has_them_now()
+    {
+        // An automatic lockout that ran out: lockoutTime stays set until the next sign-in, the computed flag doesn't.
+        var emma = _directory.Object(_emma);
+        emma.Values["lockoutTime"] = ["134100000000000000"];
+        emma.Values["msDS-User-Account-Control-Computed"] = ["0"];
+        emma.Values["logonHours"] = [new string('F', 40) + "00"];
+        var session = await SignInAsync();
+        var kid = (await SendAsync(FamilyOperations.Mine, session)).PayloadAs<FamilyView>()!.Kids.Single();
+        Assert.False(kid.LockedOut);
+        Assert.Equal(FamilyHoursMode.NotManaged, kid.Mode);
+        Assert.True(kid.HoursSetElsewhere);
+
+        emma.Values["msDS-User-Account-Control-Computed"] = ["16"];
+        emma.Values.Remove("logonHours");
+        kid = (await SendAsync(FamilyOperations.Mine, session)).PayloadAs<FamilyView>()!.Kids.Single();
+        Assert.True(kid.LockedOut);
+        Assert.False(kid.HoursSetElsewhere);
+    }
+
+    [Fact]
+    public async Task A_kids_new_password_keeps_out_their_first_name_and_surname()
+    {
+        _policy["PasswordRules:RejectAccountNames"] = "true";
+        _directory.Object(_emma).Values["givenName"] = ["Emmaline"];
+        _directory.Object(_emma).Values["sn"] = ["Lovelace"];
+        var session = await SignInAsync();
+
+        var refused = await SendAsync(FamilyOperations.ResetPassword, new FamilyPasswordRequest(session, _emma.ToString("D"), "Lovelace-Otter-Lamp-47"));
+        Assert.Equal(PasswordQualityErrorCodes.NotAllowed, refused.ErrorCode);
+        Assert.Empty(_directory.ResetPasswords);
+    }
+
+    [Fact]
+    public async Task Every_schedule_the_settings_hold_can_be_applied_at_once()
+    {
+        // The Family settings hold up to 20 schedules, and New kid applies them all.
+        for (var i = 0; i < 20; i++)
+        {
+            _policy[$"Family:Schedules:{i}:Name"] = $"Hour {i}";
+            _policy[$"Family:Schedules:{i}:Days"] = "Mon";
+            _policy[$"Family:Schedules:{i}:From"] = $"{i:00}:00";
+            _policy[$"Family:Schedules:{i}:To"] = $"{i + 1:00}:00";
+        }
+
+        var admin = await SignInAsync("josh.lovelace");
+        var response = await SendAsync(FamilyOperations.SetSchedule,
+            new FamilyScheduleRequest(admin, _emma.ToString("D"), FamilyHoursMode.Schedule, [.. Enumerable.Range(0, 20).Select(i => $"Hour {i}")]));
+        Assert.True(response.Success, $"{response.ErrorCode}: {response.ErrorMessage}");
+        Assert.Equal(20, response.PayloadAs<FamilyKid>()!.Schedules.Count);
+    }
+
     private sealed class TestStore : IFamilyStore
     {
         private string? _text;
 
         public bool FailWrites { get; set; }
 
+        /// <summary>How many times it was written (or tried).</summary>
+        public int Writes { get; private set; }
+
         public string? Read() => _text;
 
-        public void Write(string text) => _text = FailWrites ? throw new IOException("The disk is full.") : text;
+        public void Write(string text)
+        {
+            Writes++;
+            _text = FailWrites ? throw new IOException("The disk is full.") : text;
+        }
     }
 }

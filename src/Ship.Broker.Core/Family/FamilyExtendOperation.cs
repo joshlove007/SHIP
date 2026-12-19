@@ -68,7 +68,7 @@ public sealed class FamilyExtendOperation(FamilyActions actions) : IDirectoryWri
             (known.ExtensionFrom, known.ExtensionUntil, known.ExtendedBy, known.RetryAfter, known.Problem) = (now, until, change.Actor.Actor, null, null);
             var desired = FamilyHours.Desired(known, change.Policy, change.Zone, now, out _);
             (known.Written, known.HasWritten) = (desired, true);
-            return await actions.SaveThenAsync(change, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), $" until {until:u}");
+            return await actions.SaveHoursAsync(change, desired, $" until {until:u}", ct);
         }, cancellationToken);
     }
 

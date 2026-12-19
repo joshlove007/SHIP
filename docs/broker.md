@@ -2320,12 +2320,12 @@ own kids. None of it is offered in direct LDAP mode (parents' changes run as the
 | Setting | Default | Meaning |
 |---|---|---|
 | `Enabled` | `false` | Turns family accounts on: the Family page, My family (with `ParentsCanManage`) and the scheduler |
-| `KidOus` | `[]` | The OUs (sub-OUs included) kids' accounts live in; at least one while it's on. Nothing outside them is ever treated as a kid, by parents or by bedtime. Keep parents' and admins' accounts out of them: an account inside them is never anyone's parent |
+| `KidOus` | `[]` | The OUs (sub-OUs included) kids' accounts live in; at least one while it's on. Compared the way LDAP does (`OU=Kids\2C Home` is `OU=Kids\, Home`), and an OU inside another listed one lists its kids once. Nothing outside them is ever treated as a kid, by parents or by bedtime. Keep parents' and admins' accounts out of them: an account inside them is never anyone's parent |
 | `ParentAttribute` | `Manager` | What links a kid to their parents: `Manager` (`manager`, one parent) or `Secretary` (`secretary`, a list, so more than one) |
 | `ParentsCanManage` | `false` | Parents see My family for the kids that name them: the last sign-in, setting a new password, pausing the account and more time |
 | `MaxSignInAge` | `00:15:00` | A parent setting a kid's password must have signed in at most this long ago (1 minute to 8 hours) |
 | `MaxExtension` | `03:00:00` | The most time a parent (or admin) may add at once (15 minutes to 12 hours) |
-| `Template` | none | A user template from `AdminTemplates` the New kid form uses (its OU, groups and values) |
+| `Template` | none | A user template from `AdminTemplates` the New kid form uses (its OU, groups and values). Its OU is only offered when it's inside `KidOus`; otherwise the form says so and offers the kids' OUs |
 | `UsernameScheme` | `FirstDotLast` | How the New kid form suggests a username: `FirstDotLast` (emma.lovelace), `FirstLast` or `First` |
 | `PasswordPolicy` | `Kids` | The kids' fine-grained password policy, by name. With one applied to the kids (for example a minimum length of 8 and no complexity), simple passphrases work; the Family page offers to create it |
 | `Schedules` | School nights (`Sun-Thu`, `07:00` to `21:00`) and Weekends (`Fri,Sat`, `08:00` to `22:00`) | Named windows of whole hours: `Name`, `Days` (three-letter names, single days or ranges, such as `Sun-Thu` or `Fri,Sat`), `From` and `To` (`HH:00`, `To` up to `24:00`). A kid can have several; the hours add up. A window can't run past midnight: use a second one for the next day |
@@ -2348,10 +2348,16 @@ How it works:
   `lockoutTime`. Writing `userAccountControl` also covers other account options, which the wizard warns about; SHIP only
   ever switches the disabled flag, swapping the exact value it read. A change with nothing to write (more time the hours
   already allow, pausing a kid bedtime already disabled) still needs that right: SHIP reads `allowedAttributesEffective` as
-  the parent first.
+  the parent first, and only then saves what it remembers.
 - **Passwords.** A parent sets a kid's password (no "must change": kids get one they can remember), with a recent sign-in.
-  It follows SHIP's password rules strictly, and the checklist shows the kid's own rules (their fine-grained policy's, read
-  with the broker's rights and never named, or the domain's). "Suggest a passphrase" makes three short words and a number.
+  It follows SHIP's password rules strictly (with `PasswordRules:RejectAccountNames`, the kid's username, display name,
+  first name and surname are kept out), and the checklist shows the kid's own rules (their fine-grained policy's, read
+  with the broker's rights and never named, or the domain's). "Suggest a passphrase" makes four short words and a number,
+  such as `Otter-Lamp-Brick-Kite-47`: about 47 bits, from the EFF's short word list (without months, seasons, names and
+  words that don't suit kids).
+- **The pages** show Locked out from `msDS-User-Account-Control-Computed`, so a lockout that ran out doesn't show (only
+  when that can't be read, from `lockoutTime`). A kid whose hours SHIP doesn't manage shows Any time only when `logonHours`
+  doesn't limit them; hours set elsewhere show as set outside SHIP. Admins remove a kid's last parent with Remove parents.
 - **Pausing** disables the account now and remembers who paused it; unpausing enables it again. Only an account paused here
   can be unpaused here: one an administrator disabled stays disabled, and a pause ends when someone else enables the account.
 - **Schedules** (admins, from the Family page): named schedules, custom hours (the Account tab's grid, in the admin's time

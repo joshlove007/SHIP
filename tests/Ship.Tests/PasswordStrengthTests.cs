@@ -114,4 +114,23 @@ public class PasswordStrengthTests
 
         Assert.Equal(["jo.lo", "jom.lovelace-smith", "lovelace", "smith"], parts.Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public void Suggested_passphrases_hold_enough_for_offline_attacks_and_pass_the_password_rules()
+    {
+        // At least 45 bits: the words picked (none twice) and a number from 10 to 99.
+        var words = Passphrase.Vocabulary.Count;
+        var bits = Enumerable.Range(0, Passphrase.Words).Sum(i => Math.Log2(words - i)) + Math.Log2(90);
+        Assert.True(bits >= 45, $"{bits:0.0} bits");
+        Assert.Equal(words, Passphrase.Vocabulary.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(Passphrase.Vocabulary, word =>
+        {
+            Assert.Matches("^[a-z]{3,5}$", word);
+            Assert.False(PasswordWords.ContainsSeasonAndYear(word + "-47"), word);
+        });
+
+        var parts = Passphrase.Generate().Split('-');
+        Assert.Equal(Passphrase.Words + 1, parts.Length);
+        Assert.Matches("^[1-9][0-9]$", parts[^1]);
+    }
 }

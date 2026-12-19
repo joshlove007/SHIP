@@ -59,9 +59,9 @@ else
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.First" @bind-Value:after="SuggestUsername" Label="First name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" Error="@(_tried && string.IsNullOrWhiteSpace(draft.First))" ErrorText="Enter their first name." /></MudItem>
                     <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.Last" @bind-Value:after="SuggestUsername" Label="Last name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" /></MudItem>
-                    <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.Username" Label="Username" Variant="Variant.Outlined" Disabled="_busy" Error="@(_tried && string.IsNullOrWhiteSpace(draft.Username))" ErrorText="Enter a username." HelperText="@($"Sign-in name: {draft.Username}@{draft.UpnSuffix}")" /></MudItem>
+                    <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.Username" @bind-Value:after="() => UsernameEdited(draft)" Label="Username" Variant="Variant.Outlined" Disabled="_busy" Error="@(_tried && string.IsNullOrWhiteSpace(draft.Username))" ErrorText="Enter a username." HelperText="@($"Sign-in name: {draft.Username}@{draft.UpnSuffix}")" /></MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudSelect T="Guid?" @bind-Value="draft.Ou" Label="Where" Variant="Variant.Outlined" Disabled="_busy" Error="@(_tried && draft.Ou is null)" ErrorText="Choose where the account goes.">
+                        <MudSelect T="Guid?" @bind-Value="draft.Ou" Label="Where" Variant="Variant.Outlined" Disabled="_busy" Error="@(_tried && draft.Ou is null)" ErrorText="Choose where the account goes." HelperText="@draft.PlaceNote">
                             @foreach (var ou in draft.Places)
                             {
                                 <MudSelectItem T="Guid?" Value="@ou.Id">@ou.Location</MudSelectItem>
@@ -266,6 +266,10 @@ else
                 <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
                     <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EditHours(context)" aria-label="@($"Sign-in hours for {context.DisplayName}")">Hours</MudButton>
                     <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => SetParentsAsync(context)" aria-label="@($"Parents of {context.DisplayName}")">Parents</MudButton>
+                    @if (context.Parents.Count > 0)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => RemoveParentsAsync(context)" aria-label="@($"Remove the parents of {context.DisplayName}")">Remove parents</MudButton>
+                    }
                     @if (context.Paused)
                     {
                         <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, false)" aria-label="@($"Unpause {context.DisplayName}")">Unpause</MudButton>
@@ -314,6 +318,7 @@ else
         public string UpnSuffix { get; set; } = string.Empty;
         public Guid? Ou { get; set; }
         public List<AdminObjectSummary> Places { get; set; } = [];
+        public string? PlaceNote { get; set; }
         public string? Template { get; set; }
         public string? TemplateProblem { get; set; }
         public List<AdminObjectSummary> Parents { get; set; } = [];
@@ -368,6 +373,7 @@ else
     {
         FamilyHoursMode.Schedule => string.Join(", ", kid.Schedules),
         FamilyHoursMode.Custom => "Custom hours",
+        _ when kid.HoursSetElsewhere => "Set outside SHIP",
         _ => "Any time",
     } + (kid.Bedtime ? ", with bedtime" : string.Empty);
 
@@ -406,14 +412,24 @@ else
                 draft.Template = template.Problem is null ? template.Name : null;
                 draft.TemplateProblem = template.Problem;
                 draft.UpnSuffix = template.UpnSuffix ?? draft.UpnSuffix;
-                if (template.DefaultContainer is { } place && template.Problem is null)
+                // Only somewhere inside the kids' OUs: anywhere else, linking parents and setting hours would be refused.
+                if (template.DefaultContainer is { } container && template.Problem is null)
                 {
-                    if (!draft.Places.Any(item => item.Id == place.Id))
+                    // Shown like the kids' OUs: the path of the OU itself, not of what it's in.
+                    var place = container with { Location = $"{container.Location}/{container.Name}" };
+                    if (overview.KidOus.Any(ou => LdapDn.IsWithin(place.DistinguishedName, ou.DistinguishedName)))
                     {
-                        draft.Places.Insert(0, place);
-                    }
+                        if (!draft.Places.Any(item => item.Id == place.Id))
+                        {
+                            draft.Places.Insert(0, place);
+                        }
 
-                    draft.Ou = place.Id;
+                        draft.Ou = place.Id;
+                    }
+                    else
+                    {
+                        draft.PlaceNote = $"The template puts accounts in {place.Location}, which isn't inside the kids' OUs, so choose one of these instead.";
+                    }
                 }
             }
             else if (overview.Template is not null)
@@ -433,7 +449,7 @@ else
 
     private void SuggestUsername()
     {
-        if (_newKid is not { } draft || Overview is not { } overview)
+        if (_newKid is not { } draft || Overview is not { } overview || draft.UsernameTyped)
         {
             return;
         }
@@ -447,6 +463,13 @@ else
             _ => last.Length == 0 ? first : $"{first}.{last}",
         };
         draft.Username = name[..Math.Min(name.Length, AccountNameGenerator.SamAccountNameMaxLength)].TrimEnd('.');
+        draft.Refusal = null;
+    }
+
+    // A username the admin typed is theirs: names edited afterwards no longer replace it (clearing it lets them again).
+    private static void UsernameEdited(NewKidDraft draft)
+    {
+        draft.UsernameTyped = !string.IsNullOrWhiteSpace(draft.Username);
         draft.Refusal = null;
     }
 
@@ -641,6 +664,19 @@ else
         {
             await ChangeAsync(kid, (user, ct) => Family.SetParentsAsync(user, kid.Id, [.. picked.Select(parent => parent.Id)], ct), $"{kid.DisplayName}'s parents are saved.");
         }
+    }
+
+    // The picker can't save an empty selection, so unlinking every parent is its own action.
+    private async Task RemoveParentsAsync(FamilyKid kid)
+    {
+        if (_busy || await Dialogs.ShowMessageBoxAsync($"Remove {kid.DisplayName}'s parents?",
+                $"{string.Join(", ", kid.Parents)} won't be linked to {kid.DisplayName} anymore, so they can't manage this account from My family. The account isn't changed otherwise.",
+                yesText: "Remove", cancelText: "Cancel") != true || _busy)
+        {
+            return;
+        }
+
+        await ChangeAsync(kid, (user, ct) => Family.SetParentsAsync(user, kid.Id, [], ct), $"{kid.DisplayName} has no parents linked now.");
     }
 
     private Task PauseAsync(FamilyKid kid, bool paused) =>

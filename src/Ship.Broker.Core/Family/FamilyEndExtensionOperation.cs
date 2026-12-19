@@ -31,7 +31,7 @@ public sealed class FamilyEndExtensionOperation(FamilyActions actions) : IDirect
             if (!managed)
             {
                 // Nothing SHIP can put back on its own: the hours stay as they are, and the scheduler stops tracking them.
-                return await actions.SaveThenAsync(change, () => actions.MayWriteAsync(change.Actor.Account, kid, "logonHours", ct),
+                return await actions.CheckThenSaveAsync(change, () => actions.MayWriteAsync(change.Actor.Account, kid, "logonHours", ct),
                     " (its schedule is gone, so the hours were left as they are)");
             }
 
@@ -42,7 +42,7 @@ public sealed class FamilyEndExtensionOperation(FamilyActions actions) : IDirect
             }
 
             (known.Written, known.HasWritten) = (desired, true);
-            return await actions.SaveThenAsync(change, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), string.Empty);
+            return await actions.SaveHoursAsync(change, desired, string.Empty, ct);
         }, cancellationToken);
     }
 }

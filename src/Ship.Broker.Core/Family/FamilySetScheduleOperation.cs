@@ -66,7 +66,7 @@ public sealed class FamilySetScheduleOperation(FamilyActions actions) : IDirecto
                 FamilyHoursMode.Custom => ": custom hours",
                 _ => ": any time",
             } + (input.Bedtime ? ", with bedtime" : string.Empty);
-            return await actions.SaveThenAsync(change, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), detail);
+            return await actions.SaveHoursAsync(change, desired, detail, ct);
         }, cancellationToken);
     }
 }
