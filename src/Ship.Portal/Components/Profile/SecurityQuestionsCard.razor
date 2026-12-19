@@ -36,7 +36,7 @@
                     var questionError = _attempted ? QuestionError(draft) : null;
                     var answerError = _attempted ? AnswerError(draft, rules) : null;
                     <MudStack Spacing="2">
-                        <MudSelect T="string" Value="draft.Choice" ValueChanged="@(value => draft.Choice = value)" Label="@($"Question {number}")"
+                        <MudSelect T="string" @ref="draft.QuestionField" Value="draft.Choice" ValueChanged="@(value => draft.Choice = value)" Label="@($"Question {number}")"
                                    Variant="Variant.Outlined" Disabled="_saving" AnchorOrigin="Origin.BottomCenter"
                                    Error="@(questionError is not null && draft.Choice != CustomChoice)" ErrorText="@questionError">
                             @foreach (var question in Choices(draft))
@@ -50,10 +50,10 @@
                         </MudSelect>
                         @if (draft.Choice == CustomChoice)
                         {
-                            <MudTextField @bind-Value="draft.CustomQuestion" Label="Your question" Variant="Variant.Outlined" Immediate="true"
+                            <MudTextField @ref="draft.CustomField" @bind-Value="draft.CustomQuestion" Label="Your question" Variant="Variant.Outlined" Immediate="true"
                                           MaxLength="rules.MaximumQuestionLength" Disabled="_saving" Error="@(questionError is not null)" ErrorText="@questionError" />
                         }
-                        <MudTextField @bind-Value="draft.Answer" Label="Answer" Variant="Variant.Outlined" Immediate="true" Disabled="_saving"
+                        <MudTextField @ref="draft.AnswerField" @bind-Value="draft.Answer" Label="@($"Answer {number}")" Variant="Variant.Outlined" Immediate="true" Disabled="_saving"
                                       Error="@(answerError is not null)" ErrorText="@answerError"
                                       InputType="@(draft.Show ? InputType.Text : InputType.Password)" MaxLength="rules.MaximumAnswerLength"
                                       HelperText="@($"At least {rules.MinimumAnswerLength} characters")"
@@ -63,6 +63,10 @@
                     </MudStack>
                 }
             </MudStack>
+            @if (_attempted && FieldsToFix(rules) is { Count: > 0 } fix)
+            {
+                <p class="ship-form-summary" role="alert">@FormProblems.Summary([.. fix.Select(field => field.Label)])</p>
+            }
             <div class="ship-form-actions">
                 <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
                 <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
@@ -140,6 +144,12 @@
 
         public bool Show { get; set; }
 
+        public MudSelect<string>? QuestionField { get; set; }
+
+        public MudTextField<string>? CustomField { get; set; }
+
+        public MudTextField<string>? AnswerField { get; set; }
+
         public string? Question => Choice == CustomChoice ? CustomQuestion?.Trim() : Choice;
     }
 
@@ -161,6 +171,27 @@
         return _drafts.Any(other => other != draft && string.Equals(other.Question, draft.Question, StringComparison.OrdinalIgnoreCase))
             ? "Choose a different question from the others."
             : null;
+    }
+
+    /// <summary>The questions and answers that still need something, in page order, with a way to focus each.</summary>
+    private List<(string Label, Func<ValueTask>? Focus)> FieldsToFix(SecurityQuestionsRules rules)
+    {
+        var fields = new List<(string, Func<ValueTask>?)>();
+        for (var index = 0; index < _drafts.Count; index++)
+        {
+            var draft = _drafts[index];
+            if (QuestionError(draft) is not null)
+            {
+                fields.Add(($"Question {index + 1}", draft.Choice == CustomChoice ? (draft.CustomField is { } custom ? custom.FocusAsync : null) : (draft.QuestionField is { } select ? select.FocusAsync : null)));
+            }
+
+            if (AnswerError(draft, rules) is not null)
+            {
+                fields.Add(($"Answer {index + 1}", draft.AnswerField is { } answer ? answer.FocusAsync : null));
+            }
+        }
+
+        return fields;
     }
 
     private static string? AnswerError(Draft draft, SecurityQuestionsRules rules) =>
@@ -206,6 +237,11 @@
         {
             _attempted = true;
             _error = null;
+            if (FieldsToFix(rules).FirstOrDefault().Focus is { } focus)
+            {
+                await focus();
+            }
+
             return;
         }
 

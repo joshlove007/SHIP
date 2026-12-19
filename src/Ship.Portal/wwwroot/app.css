@@ -2981,8 +2981,8 @@ html .ship-person-link:focus-visible {
     visibility: hidden;
   }
 
-  .ship-print-area,
-  .ship-print-area * {
+  body:has(.ship-print-area) .ship-print-area,
+  body:has(.ship-print-area) .ship-print-area * {
     visibility: visible;
     color: #000;
   }

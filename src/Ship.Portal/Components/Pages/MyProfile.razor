@@ -79,7 +79,7 @@ else
                             <MudIcon Icon="@(way.Ready ? Icons.Material.Filled.CheckCircle : way.Required ? Icons.Material.Outlined.ErrorOutline : Icons.Material.Outlined.Circle)"
                                      Color="@(way.Ready ? Color.Success : way.Required ? Color.Warning : Color.Default)" Size="Size.Small" aria-hidden="true" />
                             <div class="ship-recovery-way-text">
-                                <span class="ship-recovery-way-name">@way.Name<span class="ship-sr-only">: @(way.Ready ? "set up" : "not set up")</span></span>
+                                <span class="ship-recovery-way-name">@way.Name<span class="ship-sr-only">: @(way.Ready ? "set up" : way.Required ? "not set up, your organization asks for it" : "not set up")</span></span>
                                 <span class="ship-recovery-way-detail">@way.Detail</span>
                             </div>
                             @if (way.Action is { } action)
@@ -121,7 +121,7 @@ else
                         <MudStack Spacing="3">
                             @foreach (var field in EditableFields)
                             {
-                                <MudTextField T="string" @bind-Value="_drafts[field.Attribute]" Label="@field.Label" Variant="Variant.Outlined" Immediate="true"
+                                <MudTextField T="string" @ref="_fields[field.Attribute]" @bind-Value="_drafts[field.Attribute]" Label="@field.Label" Variant="Variant.Outlined" Immediate="true"
                                               InputType="@(field.Kind == ProfileFieldKind.Email ? InputType.Email : InputType.Telephone)"
                                               HelperText="@HelpFor(field)" MaxLength="field.MaxLength" Clearable="true" Disabled="_saving"
                                               Validation="@(new Func<string?, string?>(value => ProfileFields.Check(field, value, OwnDomains).Error))"
@@ -130,6 +130,10 @@ else
                         </MudStack>
                     </MudForm>
                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Leave a field empty to remove it.</MudText>
+                    @if (_editAttempted && ContactFieldsToFix() is { Count: > 0 } fix)
+                    {
+                        <p class="ship-form-summary" role="alert">@FormProblems.Summary([.. fix.Select(field => field.Label)])</p>
+                    }
                     <div class="ship-form-actions">
                         <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_saving">
@@ -266,6 +270,13 @@ else
     private bool _formValid = true;
     private string? _editError;
     private MudForm? _form;
+    private readonly Dictionary<string, MudTextField<string>> _fields = new(StringComparer.Ordinal);
+
+    // Set when Save was pressed with a field that needs fixing; the line by the button then names them.
+    private bool _editAttempted;
+
+    private List<ProfileField> ContactFieldsToFix() =>
+        [.. EditableFields.Where(field => ProfileFields.Check(field, _drafts.GetValueOrDefault(field.Attribute), OwnDomains).Error is not null)];
     private readonly Dictionary<string, string?> _drafts = new(StringComparer.Ordinal);
 
     // A new recovery email waiting for its code (only when the broker wants new addresses confirmed).
@@ -463,6 +474,7 @@ else
         }
 
         _editError = null;
+        _editAttempted = false;
         _formValid = true;
         _editing = true;
     }
@@ -489,6 +501,13 @@ else
             await _form.ValidateAsync();
             if (!_form.IsValid)
             {
+                // Nothing is sent: the fields say what they need, the line by the button names them, focus goes to the first.
+                _editAttempted = true;
+                if (ContactFieldsToFix().FirstOrDefault() is { } first && _fields.GetValueOrDefault(first.Attribute) is { } input)
+                {
+                    await input.FocusAsync();
+                }
+
                 return false;
             }
         }
