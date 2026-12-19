@@ -481,6 +481,24 @@ public class ImportExportTests
     }
 
     [Fact]
+    public async Task A_templates_groups_get_the_same_checks_as_the_rows_own()
+    {
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        _policy["AdminTemplates:Templates:0:Name"] = "Admins";
+        _policy["AdminTemplates:Templates:0:Kind"] = "User";
+        _policy["AdminTemplates:Templates:0:DefaultOu"] = StaffDn;
+        _policy["AdminTemplates:Templates:0:Groups:0"] = "Domain Admins";
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.CreateUsers,
+            [new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Nora", ["sn"] = "Quinn" })], template: "Admins");
+
+        Assert.Equal(AdminImportRowAction.Skip, Line(plan, 2).Action);
+        Assert.Contains("Domain Admins", Line(plan, 2).Problem, StringComparison.Ordinal);
+        Assert.Null(plan.PlanId);
+    }
+
+    [Fact]
     public void What_a_template_writes_is_part_of_what_the_preview_approved()
     {
         var work = new ImportWork(2, AdminImportRowAction.Create, "Pia Lund", null, []) { Template = "department=Sales" };

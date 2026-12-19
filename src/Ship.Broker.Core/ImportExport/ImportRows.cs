@@ -267,6 +267,13 @@ internal sealed class ImportRows(
             return ImportWork.Skip(row.Line, display, null, problemText.Message, problemText.Code);
         }
 
+        // The template's groups are joined too, so they get the same checks as the row's own (critical, protected, may change members).
+        if (setup.Template is { } chosen &&
+            (await GroupsAsync(admin, setup, [.. chosen.Groups.Select(group => AdminObjects.Id(group)?.ToString("D") ?? string.Empty)], cancellationToken)).Problem is { } templateProblem)
+        {
+            return ImportWork.Skip(row.Line, display, null, $"The template's groups can't be used: {templateProblem.Message}", templateProblem.Code);
+        }
+
         var user = new AdminNewUser(given, initials, surname, display, prefix, suffix!, sam, Value("mail"), string.Empty,
             setup.MustChangePassword, setup.PasswordNeverExpires, setup.Disabled);
         var create = new AdminCreateRequest(session, AdminNewObjectKind.User, setup.Options.Parent!.Value.ToString("D"), name, setup.Template?.Template.Name, Value("description"),

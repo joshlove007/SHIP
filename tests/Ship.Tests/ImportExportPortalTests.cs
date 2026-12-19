@@ -207,5 +207,34 @@ public class ImportExportPortalTests
         Assert.False(ImportMapping.FitsOneRequest(big));
     }
 
+    [Fact]
+    public async Task Leaving_the_page_while_applying_lets_only_the_part_already_sent_finish_and_closes_the_plan()
+    {
+        var sent = new List<int>();
+        var finished = 0;
+        ImportRun? run = null;
+        run = new ImportRun(
+            part =>
+            {
+                sent.AddRange(part.Select(row => row.Line));
+                // The admin leaves while the first part is being applied.
+                run!.Stop();
+                return Task.FromResult(new BrokerResult<AdminImportApplyResult>(
+                    new AdminImportApplyResult([.. part.Select(row => new AdminImportOutcome(row.Line, AdminImportOutcomeState.Done, "x", null, "Created.", NewPassword: "Pw-1-xyzzy"))], 3, null), null, null));
+            },
+            () =>
+            {
+                finished++;
+                return Task.FromResult(new BrokerResult<AdminImportSummary>(new AdminImportSummary(2, 0, 0, 0, 3), null, null));
+            });
+
+        await run.RunAsync([.. Enumerable.Range(2, 5).Select(line => new AdminImportApplyRow(line))], 2, () => { });
+
+        Assert.Equal([2, 3], sent);
+        Assert.Equal(1, finished);
+        Assert.Equal(new AdminImportSummary(2, 0, 0, 0, 3), run.Summary);
+        Assert.Equal(2, run.Outcomes.Count);
+    }
+
     private static ClaimsPrincipal Principal(string sid) => new(new ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, sid)], "test"));
 }

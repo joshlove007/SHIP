@@ -232,8 +232,8 @@ else
                         <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="BackAsync">Change the file or columns</MudButton>
                         break;
                     case Step.Applying:
-                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="_stopRequested" OnClick="() => _stopRequested = true">
-                            @(_stopRequested ? "Stopping…" : "Stop")
+                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="@(_run?.StopRequested != false)" OnClick="() => _run?.Stop()">
+                            @(_run?.StopRequested == true ? "Stopping…" : "Stop")
                         </MudButton>
                         break;
                     case Step.Done:
@@ -291,7 +291,7 @@ else
     private Dictionary<int, AdminImportRow> _rows = [];
     private readonly Dictionary<int, AdminImportOutcome> _outcomes = [];
     private AdminImportSummary? _summary;
-    private bool _stopRequested;
+    private ImportRun? _run;
     private bool _reportPasswords;
 
     /// <summary>The file, its columns and the options can't change while a preview is being made, shown or applied.</summary>
@@ -521,7 +521,7 @@ else
             _rows = rows.ToDictionary(row => row.Line);
             _outcomes.Clear();
             _summary = null;
-            _stopRequested = false;
+            _run = null;
             _step = Step.Preview;
         }
         finally
@@ -549,38 +549,34 @@ else
         {
             var pending = _plan.Rows.Where(row => row.Action is AdminImportRowAction.Create or AdminImportRowAction.Update)
                 .Select(row => new AdminImportApplyRow(row.Line, _rows.GetValueOrDefault(row.Line)?.Password)).ToList();
-            foreach (var chunk in pending.Chunk(_plan.Mode == AdminImportMode.CreateUsers ? CreateChunk : UpdateChunk))
+            var run = _run = new ImportRun(
+                chunk => ImportExport.ApplyAsync(user, planId, chunk, CancellationToken.None),
+                () => ImportExport.FinishAsync(user, planId, CancellationToken.None));
+            await run.RunAsync(pending, _plan.Mode == AdminImportMode.CreateUsers ? CreateChunk : UpdateChunk, () =>
             {
-                if (_stopRequested)
+                foreach (var (line, outcome) in run.Outcomes)
                 {
-                    break;
+                    _outcomes[line] = outcome;
                 }
 
-                var result = await ImportExport.ApplyAsync(user, planId, chunk, CancellationToken.None);
-                if (result.Value is not { } applied)
-                {
-                    _error = result.ErrorCode switch
-                    {
-                        AdminErrorCodes.ReauthenticationRequired => "Your sign-in is no longer recent enough to go on. What was applied is listed below; sign in again and import the rest.",
-                        BrokerErrorCodes.InvalidSession => "Your session ended. What was applied is listed below.",
-                        _ => ShipText.Describe(result.ErrorCode, result.ErrorMessage),
-                    };
-                    break;
-                }
-
-                foreach (var outcome in applied.Rows)
-                {
-                    _outcomes[outcome.Line] = outcome;
-                }
-
-                _summary = applied.Summary;
+                _summary = run.Summary;
                 StateHasChanged();
+            });
+
+            foreach (var (line, outcome) in run.Outcomes)
+            {
+                _outcomes[line] = outcome;
             }
 
-            if (_summary is null)
+            _summary = run.Summary;
+            if (run.Refused is { } refused)
             {
-                // Stopped, or a part was refused: close the plan so the rest isn't applied later, and show where it got to.
-                _summary = (await ImportExport.FinishAsync(user, planId, CancellationToken.None)).Value;
+                _error = refused.ErrorCode switch
+                {
+                    AdminErrorCodes.ReauthenticationRequired => "Your sign-in is no longer recent enough to go on. What was applied is listed below; sign in again and import the rest.",
+                    BrokerErrorCodes.InvalidSession => "Your session ended. What was applied is listed below.",
+                    _ => ShipText.Describe(refused.ErrorCode, refused.ErrorMessage),
+                };
             }
         }
         finally
@@ -605,6 +601,7 @@ else
     private void StartOver()
     {
         _plan = null;
+        _run = null;
         _outcomes.Clear();
         _summary = null;
         _rows = [];
@@ -686,6 +683,8 @@ else
 
     public async ValueTask DisposeAsync()
     {
+        // Leaving while rows are being applied lets only the part already sent finish; the run then closes the plan.
+        _run?.Stop();
         // Leaving the page with a preview open closes it; the new passwords go with the page.
         if (_plan?.PlanId is { } planId && _summary is null && _step != Step.Applying)
         {
