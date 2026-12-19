@@ -201,7 +201,7 @@ else
         _state.Disabled = Locked;
         _conflict = false;
         _panels = ShowActions && Details.Actions.Count > 0
-            ? SettingsActionPanels.Build(Details.Actions, (action, input, cancellationToken) => RunActionAsync(Details.Key, action, input, cancellationToken))
+            ? SettingsActionPanels.Build(Details.Key, Details.Actions, (action, input, cancellationToken) => RunActionAsync(Details.Key, action, input, cancellationToken))
             : [];
     }
 

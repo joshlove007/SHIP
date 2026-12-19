@@ -4,7 +4,9 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 
-<MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" @bind-IsDarkMode="_isDarkMode" />
+@* The device's setting is followed only while nobody has chosen light or dark with the button. *@
+<MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChangedAsync"
+                  ObserveSystemDarkModeChange="!_themeChosen" />
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
@@ -42,8 +44,12 @@
                         <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
                     </MudTooltip>
                 </form>
-                <span class="ship-appbar-wide">@ThemeToggle</span>
-                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync" ReturnUrl="@CurrentPath" />
+                @if (!KeepsPage)
+                {
+                    <span class="ship-appbar-wide">@ThemeToggle</span>
+                }
+                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync"
+                             ShowDarkMode="!KeepsPage" ReturnUrl="@CurrentPath" />
             </Authorized>
             <NotAuthorized>
                 @if (!OnAuthPage)
@@ -78,14 +84,22 @@
     // The sign-in, recovery, registration and password pages have their own way in, so the app bar doesn't offer another.
     private static readonly string[] AuthPaths = ["signin", "forgot", "register", "password"];
 
+    // Plain-HTML pages that show something only once (the new recovery codes): the theme button there would reload the
+    // page and lose it, so it isn't offered.
+    private static readonly string[] ShownOncePaths = ["signin/recovery-codes"];
+
+    private string BarePath => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+
     private bool OnAuthPage
     {
         get
         {
-            var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+            var path = BarePath;
             return AuthPaths.Any(auth => path.Equals(auth, StringComparison.OrdinalIgnoreCase) || path.StartsWith(auth + "/", StringComparison.OrdinalIgnoreCase));
         }
     }
+
+    private bool KeepsPage => !RendererInfo.IsInteractive && ShownOncePaths.Contains(BarePath, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The theme the browser remembered when the page was requested (see <see cref="ThemePreference"/>).</summary>
     [CascadingParameter]
@@ -138,6 +152,18 @@
                 await ShowThemeAsync();
             }
         }
+    }
+
+    // MudBlazor following the device. A choice made with the button since then wins.
+    private async Task OnSystemDarkModeChangedAsync(bool dark)
+    {
+        if (_themeChosen || dark == _isDarkMode)
+        {
+            return;
+        }
+
+        _isDarkMode = dark;
+        await ShowThemeAsync();
     }
 
     private async Task ToggleDarkModeAsync()

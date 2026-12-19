@@ -352,6 +352,12 @@ const timeSecret = (element) => {
   }
 
   element.dataset.shipSecretTimed = 'true';
+  // A secret that arrives while the page is hidden (the tab was switched while it loaded) is masked at once.
+  if (document.visibilityState === 'hidden') {
+    hideSecret(element);
+    return;
+  }
+
   setTimeout(() => hideSecret(element), Number(element.dataset.shipSecretFor) || 30000);
 };
 const timeSecretsIn = (root) => {

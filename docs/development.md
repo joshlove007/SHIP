@@ -192,7 +192,9 @@ classes, so a feature never builds its own settings page:
 - Rules between settings ("CreateIn is needed when Enabled") go in `IValidatableObject.Validate` on the policy class.
   Checks that need the directory or the admin (for example "don't lock yourself out") are an `ISettingsCheck`; buttons
   such as "Send test email" are an `ISettingsAction` for the section; the host stores secrets through an `ISettingSecret`.
-  Register them in the feature's `Add<Feature>`.
+  Register them in the feature's `Add<Feature>`. The portal shows an action as a test only when its section and key are
+  listed in `SettingsActionPanels`; anything else counts as real work, set apart under "Run now" and confirmed first, so add
+  a new test action there too.
 - Settings sends back field errors by path (`Profiles[0].Name`) and refuses a save made from an older copy. Hand edits to
   policy.json are validated the same way; one that fails keeps the last good settings, and Settings saves nothing
   (`settings_file_pending`) until the file reads again, so it never writes over the edit. A section that can't be read at all
@@ -254,9 +256,14 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
   search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).
   Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
-  visible replacement.
+  visible replacement. A file upload is a real button that calls `ship.openFilePicker` on a `ship-sr-only` file input with
+  `tabindex="-1"`, never a label over the input (keyboard focus would land on something nobody can see).
 - **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
   rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
+  Once someone picks one with the button, the device's setting no longer changes it. Plain-HTML pages that show something
+  only once (the new recovery codes) don't offer the theme button, since its post reloads the page. An admin's accent
+  must reach 3:1 against the light page (`ShipTheme.IsVisibleAccent`); the theme shades an older saved one until it does,
+  and picks white, navy or black for text on it, whichever reaches 4.5:1.
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone",
   "authenticator app"; friendly, plain sentences; no em dashes. One name per idea: "sign in" (never "log on" or "logon"),
   "username". On the pages everyone uses (sign in and its steps, forgot password, create an account, change password,
