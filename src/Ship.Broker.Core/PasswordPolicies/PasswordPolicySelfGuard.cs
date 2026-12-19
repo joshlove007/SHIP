@@ -148,33 +148,30 @@ public sealed class PasswordPolicySelfGuard(
         }
 
         var views = new List<View>();
-        PasswordSettingsObject? fresh = null;
         var container = await policies.ContainerAsync(admin.Account, cancellationToken);
         var complete = container is not null;
         if (container is { } found)
         {
             var (listed, truncated, skipped) = await policies.ListAsync(admin.Account, found, cancellationToken);
             complete = !truncated && !skipped;
-            fresh = listed.FirstOrDefault(item => item.Id == pso.Id);
             await ResolveAsync(listed.SelectMany(item => item.AppliesTo.Select(link => link.Id)));
-            foreach (var item in listed)
+            foreach (var item in listed.Where(item => item.Id != pso.Id))
             {
                 views.Add(await ViewAsync(item, ReachAsync));
             }
+
+            complete = complete && listed.Any(item => item.Id == pso.Id);
         }
 
         // The change is worked out from what the operation read; if the policy changed since, that's no longer what's there.
-        if (fresh is not null && !Same(fresh, pso))
+        // It's read again the same way (a list reads only the first range of a long msDS-PSOAppliesTo).
+        if (await policies.ReadAsync(admin.Account, pso.Id, cancellationToken) is not { } fresh || !Same(fresh, pso))
         {
             return new AdminSelfChanges.Refusal(AdminErrorCodes.ChangedMeanwhile, "This policy changed while SHIP was checking it. Reload it and try again.",
                 "the policy changed between the change's read and the self-change check");
         }
 
-        if (views.All(view => view.Id != pso.Id))
-        {
-            complete = false;
-            views.Add(await ViewAsync(pso, ReachAsync));
-        }
+        views.Add(await ViewAsync(pso, ReachAsync));
 
         // What SHIP works out has to agree with what wins for them now (msDS-ResultantPSO, read with the broker's rights so
         // it can't be hidden from the admin). When it doesn't, or that can't be read, nothing SHIP read about who policies
