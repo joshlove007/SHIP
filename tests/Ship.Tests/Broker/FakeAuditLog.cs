@@ -58,7 +58,11 @@ internal sealed class FakeAuditLog(TimeProvider time) : IAuditLogReader, ILogger
     public Task<AuditLogRead> ReadAsync(AuditLogQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-        Queries.Add(query);
+        lock (_lock)
+        {
+            Queries.Add(query);
+        }
+
         if (Broken)
         {
             throw new AuditLogException("The Application log can't be read.");
@@ -67,7 +71,7 @@ internal sealed class FakeAuditLog(TimeProvider time) : IAuditLogReader, ILogger
         var matching = Records
             .Where(record => record.Time >= query.From && record.Time < query.To &&
                 query.Ranges.Any(range => record.EventId >= range.First && record.EventId <= range.Last) &&
-                (query.Levels is null || query.Levels.Contains(record.Level)))
+                (query.Levels is null || query.Levels.Contains(record.Level)) && (query.MaxRecordId is not { } newest || record.RecordId <= newest))
             .OrderByDescending(record => record.Time).ThenByDescending(record => record.RecordId)
             .ToList();
         return Task.FromResult(new AuditLogRead([.. matching.Take(query.MaxRecords)], matching.Count > query.MaxRecords));

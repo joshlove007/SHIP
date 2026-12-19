@@ -163,6 +163,12 @@ public static class AdminActivityFeatures
 /// <param name="Actor">Part of the username (or the SID) of who did it.</param>
 /// <param name="Target">An object's objectGUID or SID: events about it, or done by it.</param>
 /// <param name="Text">Words the event's text contains.</param>
+/// <param name="Through">
+/// The newest event record to include: <see cref="AdminActivityPage.Through"/> from the first page, so the following pages
+/// hold the same events however many were logged since (each search logs one itself). Those pages also repeat the first
+/// page's <see cref="AdminActivityPage.From"/> and <see cref="AdminActivityPage.To"/>; a start that has since slipped past
+/// what the broker looks back at is moved up rather than refused.
+/// </param>
 public sealed record AdminActivityRequest(
     SessionRequest Session,
     DateTimeOffset? From = null,
@@ -175,7 +181,8 @@ public sealed record AdminActivityRequest(
     string? Target = null,
     string? Text = null,
     int Page = 0,
-    int PageSize = AdminActivityRequest.DefaultPageSize)
+    int PageSize = AdminActivityRequest.DefaultPageSize,
+    long? Through = null)
 {
     public const int DefaultPageSize = 50;
     public const int MaxPageSize = 100;
@@ -211,6 +218,7 @@ public sealed record AdminActivityEvent(
 /// <param name="From">The time range the broker used.</param>
 /// <param name="MaxDays">How far back the broker looks at most.</param>
 /// <param name="Target">The object filtered on, as the admin can see it.</param>
+/// <param name="Through">The newest event record the search read; pass it as <see cref="AdminActivityRequest.Through"/> for the next pages.</param>
 public sealed record AdminActivityPage(
     IReadOnlyList<AdminActivityEvent> Events,
     int Page,
@@ -221,4 +229,5 @@ public sealed record AdminActivityPage(
     DateTimeOffset From,
     DateTimeOffset To,
     int MaxDays,
-    AdminObjectSummary? Target = null);
+    AdminObjectSummary? Target = null,
+    long? Through = null);
