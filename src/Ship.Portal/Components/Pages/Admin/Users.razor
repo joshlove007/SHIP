@@ -1,9 +1,11 @@
 @page "/admin/users"
+@using Ship.Portal.Queries
+@inject QueriesClient QueryCalls
 
 <ShipPageTitle Text="Users · Directory admin" />
 
 <ShipPageHeader Title="Users">
-    <ChildContent>Find someone by name, username, sign-in name or email, then open them to manage the account.</ChildContent>
+    <ChildContent>Find someone by name, username, sign-in name or email, then open them or act on them from their row.</ChildContent>
     <Actions>
         @if (Capabilities?.DirectoryObjects != false)
         {
@@ -13,39 +15,97 @@
 </ShipPageHeader>
 
 <SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Search users" Autofocus="true" />
+
+@if (Current is { Users.Count: > 0 } || Shortcuts.Count > 0)
+{
+    <div class="ship-users-toolbar mb-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+            @if (Current is { Users.Count: > 0 } shown)
+            {
+                @* Phones show cards without column headings, so the sorting note is for wider screens. *@
+                <span>@(shown.Page > 0 || shown.HasMore ? $"Page {shown.Page + 1}: {shown.Users.Count} users." : $"{shown.Users.Count} {(shown.Users.Count == 1 ? "user" : "users")}.")</span>
+                <span class="d-none d-sm-inline">@(shown.Page > 0 || shown.HasMore ? " Sorting a column orders this page only." : " Sort by name or location with the column headings.")</span>
+            }
+        </MudText>
+        @if (Shortcuts.Count > 0)
+        {
+            @* The built-in queries look across the whole directory, which a filter on this page couldn't. *@
+            <nav class="ship-users-shortcuts" aria-label="Users by state, across the directory">
+                <span class="mud-text-secondary">Across the directory:</span>
+                @foreach (var (id, label) in Shortcuts)
+                {
+                    <MudLink Href="@($"/admin/queries/run/{id}")" Typo="Typo.body2">@label</MudLink>
+                }
+            </nav>
+        }
+    </div>
+}
+
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
+    <MudAlert Severity="Severity.Error" Class="mb-4">
+        @_error
+        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" Disabled="_loading" OnClick="RetryAsync">Try again</MudButton>
+    </MudAlert>
 }
 
 @* Screen readers hear how many matched as the results change. *@
-<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Results is { } found ? ShipText.Found(found.Users.Count, found.HasMore, "user") : null))</div>
+<div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Current is { } found ? ShipText.Found(found.Users.Count, found.HasMore, "user") : null))</div>
 
 <MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
-          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table ship-card-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowClassFunc="StaleClass" Class="ship-admin-table ship-card-table ship-users-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize"
+          LoadingProgressColor="Color.Primary" MultiSelection="@Selectable" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
+          ToolBarContent="@(Selectable && _selection.Selected.Count > 0 ? SelectionBar : null)">
     <HeaderContent>
-        <MudTh>Name</MudTh>
+        <MudTh><MudTableSortLabel T="AdminUserSummary" SortBy="@(user => user.DisplayName)">Name</MudTableSortLabel></MudTh>
         <MudTh>Username</MudTh>
-        <MudTh Class="ship-col-wide">Email</MudTh>
-        <MudTh Class="ship-col-wide">Location</MudTh>
         <MudTh>Status</MudTh>
+        <MudTh Class="ship-col-wide"><MudTableSortLabel T="AdminUserSummary" SortBy="@(user => user.OrganizationalUnit)">Location</MudTableSortLabel></MudTh>
+        <MudTh Class="ship-col-wide">Email</MudTh>
+        <MudTh><span class="ship-sr-only">Actions</span></MudTh>
     </HeaderContent>
     <RowTemplate>
-        @* On a phone each user is a card: avatar, name, "username · location" and the status chips. *@
+        @* On a phone each user is a card: avatar, name, "username · location", the status badges and the row's menu. *@
         <MudTd DataLabel="Name" Class="ship-card-main">
             <div class="ship-admin-name">
                 <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@ShipText.Initials(context.DisplayName)</div>
                 <div>
-                    <a href="/admin/users/@context.Id.ToString("D")" data-ship-row="@context.Id.ToString("D")">@context.DisplayName</a>
+                    <a href="@UserHref(context)" data-ship-row="@context.Id.ToString("D")">@context.DisplayName</a>
                     <div class="ship-admin-sub ship-card-hide">@context.UserPrincipalName</div>
                     <div class="ship-admin-sub ship-card-only">@context.SamAccountName · @context.OrganizationalUnit</div>
                 </div>
             </div>
         </MudTd>
         <MudTd DataLabel="Username" Class="ship-card-hide">@context.SamAccountName</MudTd>
-        <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide ship-admin-sub-cell"><DetailValue Value="@context.Mail" /></MudTd>
-        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.OrganizationalUnit</MudTd>
         <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
+        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.OrganizationalUnit</MudTd>
+        <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">
+            @* The same address as the sign-in name isn't repeated. *@
+            <DetailValue Value="@(MailDiffers(context) ? context.Mail : null)" Empty="@(string.IsNullOrWhiteSpace(context.Mail) ? "Not set" : "Same as the sign-in name")" />
+        </MudTd>
+        <MudTd DataLabel="Actions" Class="ship-row-actions">
+            @{ var row = context; }
+            <div @onclick:stopPropagation="true">
+                <MudMenu Icon="@Icons.Material.Outlined.MoreVert" AriaLabel="@($"Actions for {row.DisplayName}")" Dense="true" Size="Size.Small" Disabled="@(!CanActOnRows)"
+                         AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                    <MudMenuItem Href="@UserHref(row)" Icon="@Icons.Material.Outlined.OpenInNew">Open</MudMenuItem>
+                    <MudMenuItem OnClick="() => ResetAsync(row)" Icon="@Icons.Material.Outlined.LockReset" Disabled="@(!CanChange(row))">Reset password…</MudMenuItem>
+                    @if (row.LockedOut)
+                    {
+                        <MudMenuItem OnClick="() => CommandAsync(row, AdminUserCommand.Unlock)" Icon="@Icons.Material.Outlined.LockOpen" Disabled="@(!CanChange(row))">Unlock…</MudMenuItem>
+                    }
+                    @if (row.Enabled)
+                    {
+                        <MudMenuItem OnClick="() => CommandAsync(row, AdminUserCommand.Disable)" Icon="@Icons.Material.Outlined.Block" Disabled="@(!CanChange(row))">Disable…</MudMenuItem>
+                    }
+                    else
+                    {
+                        <MudMenuItem OnClick="() => CommandAsync(row, AdminUserCommand.Enable)" Icon="@Icons.Material.Outlined.CheckCircle" Disabled="@(!CanChange(row))">Enable…</MudMenuItem>
+                    }
+                    <MudMenuItem Href="@($"{UserHref(row)}?tab=groups")" Icon="@Icons.Material.Outlined.Groups">Groups</MudMenuItem>
+                </MudMenu>
+            </div>
+        </MudTd>
     </RowTemplate>
     <NoRecordsContent>
         @if (_loading)
@@ -74,6 +134,14 @@
 </MudTable>
 
 @code {
+    // The built-in queries the list links to, by the state they find.
+    private static readonly (string Id, string Label)[] StateQueries =
+    [
+        ("locked-out-users", "Locked out"),
+        ("disabled-users", "Disabled"),
+        ("stale-users", "Inactive"),
+    ];
+
     [SupplyParameterFromQuery(Name = "q")]
     public string? Query { get; set; }
 
@@ -87,12 +155,38 @@
     [PersistentState]
     public string? ResultsKey { get; set; }
 
+    private readonly ListSelection<AdminUserSummary> _selection = new(user => user.Id);
+    private AdminQueryCatalog? _catalog;
     private string? _query;
     private bool _loading;
+    private bool _acting;
+    private bool _bulkOpen;
     private string? _error;
     private int _searchVersion;
 
     private string Key => $"{Query?.Trim()}\n{PageQuery ?? 0}";
+
+    /// <summary>The results of the search in the address, or null while another search's rows are still on screen.</summary>
+    private AdminUserSearchResult? Current => ResultsKey == Key ? Results : null;
+
+    // Rows of an older search stay visible (dimmed) while the new one loads, but nothing can be done with them.
+    private bool CanActOnRows => !_loading && !_acting && !_bulkOpen && Current is not null;
+
+    private string StaleClass(AdminUserSummary user, int index) => _loading && ResultsKey != Key ? "ship-row-stale" : string.Empty;
+
+    private bool Selectable => _catalog?.Bulk is { Enabled: true };
+
+    private IReadOnlyList<(string Id, string Label)> Shortcuts =>
+        _catalog is { } catalog ? [.. StateQueries.Where(state => catalog.BuiltIn.Any(query => query.Id == state.Id && query.Unavailable is null))] : [];
+
+
+    private static string UserHref(AdminUserSummary user) => $"/admin/users/{user.Id:D}";
+
+    /// <summary>Whether the email is worth its own column: it's set and isn't the sign-in name again.</summary>
+    internal static bool MailDiffers(AdminUserSummary user) =>
+        !string.IsNullOrWhiteSpace(user.Mail) && !string.Equals(user.Mail.Trim(), user.UserPrincipalName, StringComparison.OrdinalIgnoreCase);
+
+    private bool CanChange(AdminUserSummary user) => !user.IsProtected || Capabilities?.AllowProtectedAccounts != false;
 
     protected override void OnInitialized() => _query = Query;
 
@@ -104,6 +198,18 @@
         {
             _revealed = true;
             await RevealReturnedRowAsync();
+        }
+
+        if (firstRender && Capabilities?.DirectoryObjects != false)
+        {
+            // Bulk actions and the links to the state queries come with the query catalog; the list works without it.
+            var user = await GetUserAsync();
+            var catalog = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
+            if (catalog.Value is { } value)
+            {
+                _catalog = value;
+                StateHasChanged();
+            }
         }
     }
 
@@ -120,11 +226,15 @@
             // Back on the results already shown: a search still running for another query must not replace them.
             _searchVersion++;
             _loading = false;
+            _error = null;
+            _selection.Loaded(Key, Results.Users);
             return;
         }
 
         await SearchAsync();
     }
+
+    private Task RetryAsync() => SearchAsync();
 
     private async Task SearchAsync()
     {
@@ -132,6 +242,7 @@
         var key = Key;
         _loading = true;
         _error = null;
+        _selection.Loading(key);
         try
         {
             var user = await GetUserAsync();
@@ -145,9 +256,14 @@
             {
                 Results = value;
                 ResultsKey = key;
+                _selection.Loaded(key, value.Users);
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
+                // An older answer must never pass for this search's.
+                Results = null;
+                ResultsKey = null;
+                _selection.LoadFailed();
                 _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
             }
         }
@@ -159,6 +275,183 @@
             }
         }
     }
+
+    /// <summary>Reads the same search again, keeping what's selected that's still there.</summary>
+    private Task RefreshAsync()
+    {
+        ResultsKey = null;
+        return SearchAsync();
+    }
+
+    /// <summary>Shows a user as an action left them, if the list still shows that search.</summary>
+    private void Replace(AdminUserSummary updated, string key)
+    {
+        if (Results is not { } results || ResultsKey != key || key != Key || results.Users.All(user => user.Id != updated.Id))
+        {
+            return;
+        }
+
+        Results = results with { Users = [.. results.Users.Select(user => user.Id == updated.Id ? updated : user)] };
+        _selection.Loaded(key, Results.Users);
+    }
+
+    private async Task CommandAsync(AdminUserSummary row, AdminUserCommand command)
+    {
+        if (!CanActOnRows || !await ConfirmUserCommandAsync(row, command))
+        {
+            return;
+        }
+
+        var key = Key;
+        _acting = true;
+        try
+        {
+            var principal = await GetUserAsync();
+            var result = await RunUserCommandAsync(principal, row.Id, command);
+            if (result.Value is { } updated && updated.Summary.Id == row.Id)
+            {
+                Snackbar.Add(UserCommandDone(row.DisplayName, command), Severity.Success);
+                Replace(updated.Summary, key);
+                return;
+            }
+
+            if (!TryHandleSessionError(principal, result.ErrorCode))
+            {
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                if (key == Key)
+                {
+                    await RefreshAsync();
+                }
+            }
+        }
+        finally
+        {
+            _acting = false;
+        }
+    }
+
+    private async Task ResetAsync(AdminUserSummary row)
+    {
+        if (!CanActOnRows)
+        {
+            return;
+        }
+
+        var key = Key;
+        _acting = true;
+        try
+        {
+            // The dialog needs the whole account (its lockout time, whether SHIP may change it at all).
+            var principal = await GetUserAsync();
+            var read = await Admin.GetUserAsync(principal, row.Id, CancellationToken.None);
+            if (read.Value is not { } user || user.Summary.Id != row.Id)
+            {
+                if (!TryHandleSessionError(principal, read.ErrorCode))
+                {
+                    Snackbar.Add(ShipText.Describe(read.ErrorCode, read.ErrorMessage), Severity.Error);
+                }
+
+                return;
+            }
+
+            if (user.IsCritical)
+            {
+                Snackbar.Add($"{user.Summary.DisplayName} is a system account. SHIP never changes it.", Severity.Info);
+                return;
+            }
+
+            if (await ShowResetPasswordAsync(user) is not { } outcome)
+            {
+                return;
+            }
+
+            if (!outcome.Receipt)
+            {
+                if (TryHandleSessionError(principal, outcome.Result.ErrorCode))
+                {
+                    return;
+                }
+
+                Snackbar.Add(ShipText.Describe(outcome.Result.ErrorCode, outcome.Result.ErrorMessage), Severity.Error);
+            }
+
+            if (outcome.Now is { } now && now.Summary.Id == row.Id)
+            {
+                Replace(now.Summary, key);
+            }
+            else if (key == Key)
+            {
+                await RefreshAsync();
+            }
+        }
+        finally
+        {
+            _acting = false;
+        }
+    }
+
+    // Only while something is selected: no empty band above the list.
+    private RenderFragment SelectionBar => __builder =>
+    {
+        var count = _selection.Selected.Count;
+        var max = _catalog?.Bulk.MaxObjects ?? 0;
+        <MudText Typo="Typo.body2" Class="mr-3" aria-live="polite">@count selected on this page</MudText>
+        <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlaylistAddCheck"
+                   Disabled="@(!_selection.CanAct || !CanActOnRows || count > max)" OnClick="BulkAsync">@($"Change {count} selected…")</MudButton>
+        <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-1" Disabled="_bulkOpen" OnClick="() => _selection.Selected = []">Clear selection</MudButton>
+        @if (count > max)
+        {
+            <MudText Typo="Typo.body2" Class="ml-3 mud-warning-text">A bulk action changes at most @max at once.</MudText>
+        }
+    };
+
+    private async Task BulkAsync()
+    {
+        if (_catalog?.Bulk is not { Enabled: true } options || !_selection.CanAct || !CanActOnRows || _selection.Selected.Count is 0 || _selection.Selected.Count > options.MaxObjects ||
+            !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        // What's selected now, as objects for the same preview and apply the query results use; the broker checks each one again.
+        var key = Key;
+        var targets = BulkTargets(_selection.Selected);
+        _bulkOpen = true;
+        try
+        {
+            var user = await GetUserAsync();
+            var dialog = await Dialogs.ShowAsync<BulkActionDialog>("Change selected users", new DialogParameters<BulkActionDialog>
+            {
+                { x => x.Principal, user },
+                { x => x.Targets, targets },
+                { x => x.Options, options },
+            }, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = false, BackdropClick = false });
+            if (await dialog.Result is not { Canceled: false, Data: BulkActionDialog.Outcome outcome })
+            {
+                return;
+            }
+
+            if (outcome.ErrorCode is { } code && TryHandleSessionError(user, code))
+            {
+                return;
+            }
+
+            if (outcome.Changed && key == Key)
+            {
+                _selection.Selected = [];
+                await RefreshAsync();
+            }
+        }
+        finally
+        {
+            _bulkOpen = false;
+        }
+    }
+
+    /// <summary>The selected users as the objects a bulk action takes.</summary>
+    internal static List<AdminObjectSummary> BulkTargets(IEnumerable<AdminUserSummary> selected) =>
+        [.. selected.Select(user => new AdminObjectSummary(user.Id, AdminObjectKind.User, user.DisplayName, string.Empty, user.OrganizationalUnit,
+            user.SamAccountName, Detail: user.UserPrincipalName, Enabled: user.Enabled, IsProtected: user.IsProtected))];
 
     private void OnQueryChanged(string? value)
     {
@@ -177,7 +470,7 @@
     {
         if (args.Item is { } user)
         {
-            Navigation.NavigateTo($"/admin/users/{user.Id:D}");
+            Navigation.NavigateTo(UserHref(user));
         }
     }
 }

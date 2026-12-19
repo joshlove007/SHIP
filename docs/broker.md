@@ -1128,7 +1128,7 @@ rights by the account's SID. Each account and each address gets at most 10 secur
 can't flood a mailbox. A notice the mail server refuses is tried again after 1 and 5 minutes, then dropped (event 6202).
 Anonymous flows tell nothing to whoever asked: the only notice they lead to is the one after a password reset through
 recovery (`Recovery:NotifyOnReset`), which goes to the account's own recovery email and now also says which IP address the
-reset came from. A reset by an admin is announced when the admin ticks "Notify the user" in the reset dialog; a reset by
+reset came from. A reset by an admin is announced when the admin ticks "Send a notice" in the reset dialog (its receipt says the notice was handed to mail, never that it arrived); a reset by
 the helpdesk follows `PasswordReset`, and a set-password link from the helpdesk tells the account's owner once it was
 used, never whoever used it. While the
 `Notifications` section can't be used, no security notices go out (event 6204); the changes themselves still work.
@@ -1613,7 +1613,10 @@ expire the LAPS password) always start with a dry run that lists, for each objec
 that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes. The
 selection belongs to one run of one query: running another query, changing a parameter or running it again empties it
 (another page of the same results keeps it), and while results load nothing can be selected or changed, so rows still on
-screen from before never end up in a bulk action. Setting an attribute skips objects where it has several values (or
+screen from before never end up in a bulk action. A parameter changed in the form but not run yet pauses selecting,
+changing and exporting until Run (or Revert), and the page says which value the rows are for. The Users list offers the
+same bulk actions for users selected on the page shown (a new search or page empties the selection), next to links to the
+built-in locked-out, disabled and inactive users queries, which look across the whole directory. Setting an attribute skips objects where it has several values (or
 more than SHIP reads), and leaves any whose value changed after the preview, so only what the admin saw is replaced:
 
 - Every bulk request needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`) and runs as the admin, so Active
@@ -1670,7 +1673,7 @@ admin through the broker.
 **The Activity page** lists SHIP's own events: the broker's entries in the DC's Application log (source *SHIP Broker*, IDs
 1000 to 9999), which the broker reads itself when an admin asks; the portal never reads the log. Admins filter by time
 (days in the portal's time zone; a week unless they choose), part of SHIP (the ranges in [Event IDs](#7-event-ids)), outcome
-(information, warning or error), who (part of a username or a SID), an object, and words in the message, and can download
+(information, warning or error), performed by (part of a username or a SID), an affected object, and event text (words in the message), and can download
 the result as CSV (at most 5,000 events, quoted and formula-safe like query results). Each object's History tab lists the
 newest 20 events about that object or done by it, as far back as `ActivityDays`.
 

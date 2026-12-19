@@ -50,7 +50,7 @@ public class PasswordPolicyPortalTests
         var ann = await GetAsync(browser, $"/admin/users/{FakeDirectory.Ann.Summary.Id:D}");
 
         Assert.Contains($"<a href=\"/admin/password-policies/{FakeDirectory.AdminsPasswordPolicyId:D}\">Admins</a>", dana, StringComparison.Ordinal);
-        Assert.Contains("The domain's", ann, StringComparison.Ordinal);
+        Assert.Contains("Default domain policy", ann, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -112,6 +112,11 @@ else
                         {
                             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="Back">Back</MudButton>
                         }
+                        else if (CurrentStep == Step.Names && options.Parent is null)
+                        {
+                            @* Says what Next is waiting for, rather than only greying it out. *@
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">Choose where to create this @Noun first.</MudText>
+                        }
                         else
                         {
                             <span></span>
@@ -286,21 +291,22 @@ else
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    // Where it goes comes first and is required: the details only show once it's chosen.
     private RenderFragment Location(AdminCreateOptions options) =>
-        @<div class="ship-create-where mb-4">
+        @<div class="@($"ship-create-where mb-4{(options.Parent is null ? " ship-create-where-needed" : null)}")">
             <div>
-                <MudText Typo="Typo.subtitle2">Create in</MudText>
+                <MudText Typo="Typo.subtitle2" HtmlTag="h2">Where to create it <span class="ship-required-note">(required)</span></MudText>
                 @if (options.Parent is { } parent)
                 {
-                    <MudText Class="ship-create-path"><MudIcon Icon="@AdminObjectUi.Icon(parent.Kind)" Size="Size.Small" /> @parent.Location@(parent.Kind == AdminObjectKind.Domain ? null : $"/{parent.Name}")</MudText>
+                    <MudText Class="ship-create-path"><MudIcon Icon="@AdminObjectUi.Icon(parent.Kind)" Size="Size.Small" aria-hidden="true" /> @parent.Location@(parent.Kind == AdminObjectKind.Domain ? null : $"/{parent.Name}")</MudText>
                 }
                 else
                 {
-                    <MudText Class="mud-text-secondary">@(options.ParentProblem ?? "Choose an OU or container.")</MudText>
+                    <MudText Class="mud-text-secondary">@(options.ParentProblem ?? $"Choose the OU or container for the new {Noun} first. Its details come next.")</MudText>
                 }
             </div>
-            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove" OnClick="ChooseContainerAsync"
-                       Disabled="_busy">@(options.Parent is null ? "Choose" : "Change")</MudButton>
+            <MudButton Variant="@(options.Parent is null ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove"
+                       OnClick="ChooseContainerAsync" Disabled="_busy">@(options.Parent is null ? "Choose where…" : "Change…")</MudButton>
         </div>;
 
     private RenderFragment TemplatePicker(AdminCreateOptions options) =>
@@ -330,8 +336,10 @@ else
 
     private RenderFragment NamesStep(AdminNewObjectKind kind, AdminCreateOptions options) =>
         @<div>
-            @Location(options)
             @TemplatePicker(options)
+            @Location(options)
+            @if (options.Parent is not null)
+            {
             <MudGrid Spacing="2">
                 @switch (kind)
                 {
@@ -381,7 +389,7 @@ else
                 @if (kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Computer)
                 {
                     <MudItem xs="12">
-                        <MudTextField T="string" Value="_sam" ValueChanged="OnSamEdited" Label="Name (pre-Windows 2000)" Variant="Variant.Outlined" Immediate="true"
+                        <MudTextField T="string" Value="_sam" ValueChanged="OnSamEdited" Label="@(kind == AdminNewObjectKind.User ? "Legacy username (pre-Windows 2000)" : "Name (pre-Windows 2000)")" Variant="Variant.Outlined" Immediate="true"
                                       MaxLength="@(kind == AdminNewObjectKind.User ? 20 : kind == AdminNewObjectKind.Computer ? 15 : 64)"
                                       HelperText="@(kind == AdminNewObjectKind.User ? "The old-style username, up to 20 characters." : kind == AdminNewObjectKind.Computer ? "Up to 15 letters, digits and hyphens. The account gets a $ at the end." : null)"
                                       Error="@(Problem("samAccountName") is not null)" ErrorText="@Problem("samAccountName")" UserAttributes="Off" />
@@ -457,6 +465,7 @@ else
                     </MudItem>
                 }
             </MudGrid>
+            }
         </div>;
 
     private RenderFragment ManagedByPicker() =>
@@ -560,7 +569,7 @@ else
                 }
                 @if (kind is AdminNewObjectKind.User or AdminNewObjectKind.Group or AdminNewObjectKind.Computer)
                 {
-                    <dt>Name (pre-Windows 2000)</dt>
+                    <dt>@(kind == AdminNewObjectKind.User ? "Legacy username (pre-Windows 2000)" : "Name (pre-Windows 2000)")</dt>
                     <dd>@(kind == AdminNewObjectKind.Computer ? $"{Clean(_sam)?.ToUpperInvariant()}$" : Clean(_sam))</dd>
                 }
                 @if (kind == AdminNewObjectKind.Contact && Clean(_displayName) is { } display)
@@ -869,8 +878,16 @@ else
             return;
         }
 
-        var picked = await PickAsync("Choose where to create it", "Choose", [AdminObjectFilter.Container], multiple: false);
-        if (picked is [var container, ..])
+        // The tree, with finding by name: the same picker as moving objects.
+        var principal = await GetUserAsync();
+        var dialog = await Dialogs.ShowAsync<ContainerPickerDialog>($"Where the new {Noun} goes", new DialogParameters<ContainerPickerDialog>
+        {
+            { x => x.Principal, principal },
+            { x => x.Title, $"Where the new {Noun} goes" },
+            { x => x.ActionText, "Create it here" },
+            { x => x.Explanation, "Choose an OU or container in the tree, or find one by name. Active Directory's permissions decide where you can create objects." },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: AdminObjectSummary container })
         {
             Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("in", container.Id.ToString("D")), replace: true);
         }

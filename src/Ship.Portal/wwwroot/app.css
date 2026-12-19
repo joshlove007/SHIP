@@ -4115,3 +4115,205 @@ html .ship-hours-toggle:focus-visible {
 .ship-session-action {
   flex: 0 0 auto;
 }
+
+/* Admin workflows (UI P5). */
+
+/* A list's rows from an older search, still on screen while the new one loads: dimmed, and their actions are off. */
+.ship-row-stale {
+  opacity: .55;
+}
+
+/* Users: what the list covers and how it sorts, and links to the directory-wide state queries. */
+.ship-users-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+}
+
+.ship-users-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem .9rem;
+  font-size: .875rem;
+}
+
+.ship-users-table .ship-row-actions {
+  width: 1%;
+  white-space: nowrap;
+  text-align: end;
+}
+
+@media (max-width: 600px) {
+  /* On a card the row's menu sits at the end of the name line; the other lines follow under it. */
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell.ship-row-actions {
+    flex: 0 0 auto;
+    padding: 0 !important;
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell:not(.ship-card-main):not(.ship-row-actions):not(:has(.mud-checkbox)) {
+    order: 1;
+  }
+}
+
+/* A locked account on its page: the state, what SHIP can show against what caused it, and the ways on. */
+.ship-lockout-panel {
+  padding: .9rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--mud-palette-error) 45%, transparent);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--mud-palette-error) 6%, transparent);
+}
+
+.ship-lockout-panel-head {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.ship-lockout-panel-head h2 {
+  font-weight: 600;
+}
+
+.ship-lockout-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: .3rem 1rem;
+  margin: 0;
+  font-size: .875rem;
+}
+
+.ship-lockout-facts dt {
+  font-weight: 600;
+}
+
+.ship-lockout-facts dd {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .ship-lockout-facts {
+    grid-template-columns: 1fr;
+  }
+
+  .ship-lockout-facts dd {
+    margin-bottom: .4rem;
+  }
+}
+
+.ship-lockout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+/* The reset dialog: Generate beside the field; afterwards, a receipt of what applied. */
+.ship-reset-entry .mud-input-control {
+  flex: 1 1 auto;
+  margin-top: 0;
+}
+
+.ship-reset-entry .ship-reset-generate {
+  margin-top: 6px;
+  flex: 0 0 auto;
+}
+
+.ship-receipt {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ship-receipt li {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  padding: .3rem 0;
+}
+
+.ship-receipt li .mud-icon-root {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+
+.ship-receipt-success .mud-icon-root {
+  color: var(--mud-palette-success);
+}
+
+.ship-receipt-warning .mud-icon-root,
+.ship-receipt-error .mud-icon-root {
+  color: var(--mud-palette-warning-darken);
+}
+
+.ship-receipt-info .mud-icon-root,
+.ship-receipt-neutral .mud-icon-root {
+  color: var(--mud-palette-info-darken);
+}
+
+/* A rule's level in an admin reset's checklist, where SHIP's rules may only be recommended. */
+.ship-rule-level {
+  display: inline-block;
+  margin-left: .4rem;
+  padding: 0 .4rem;
+  border-radius: 999px;
+  font-size: .7rem;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+
+.ship-rule-level.required {
+  background: color-mix(in srgb, var(--mud-palette-text-secondary) 14%, transparent);
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-rule-level.recommended {
+  background: color-mix(in srgb, var(--mud-palette-info) 14%, transparent);
+  color: var(--mud-palette-info-darken);
+}
+
+/* Helpdesk: the two steps, numbered. */
+.ship-step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-right: .5rem;
+  border-radius: 50%;
+  background: var(--mud-palette-primary);
+  color: var(--mud-palette-primary-text);
+  font-size: .85rem;
+  font-weight: 700;
+  vertical-align: 2px;
+}
+
+.ship-helpdesk-other summary {
+  cursor: pointer;
+  font-size: .875rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-helpdesk-other ul {
+  margin: .4rem 0 0;
+  padding-left: 1.2rem;
+  font-size: .875rem;
+}
+
+/* New object: where it goes is the first decision until it's made. */
+.ship-create-where-needed {
+  border-color: var(--mud-palette-primary);
+  border-width: 2px;
+}
+
+.ship-required-note {
+  font-weight: 400;
+  color: var(--mud-palette-text-secondary);
+}
+
+/* Cards on a phone have no column headings to sort by; MudTable's own sort picker would sit there unlabelled. */
+.ship-users-table .mud-table-smalldevices-sortselect {
+  display: none;
+}
