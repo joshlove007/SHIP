@@ -305,7 +305,7 @@
 
     private RenderFragment? Paths => _step switch
     {
-        Step.Account => @<span class="ship-auth-footer-links"><span>Know your password? <a href="/password">Change it instead</a></span><a href="/signin">Back to sign in</a></span>,
+        Step.Account => @<span class="ship-auth-footer-links"><span>Know your password? <a href="/password">Change it instead</a></span><a href="/forgot-username">Forgot your username?</a><a href="/signin">Back to sign in</a></span>,
         Step.Done => null,
         _ => @<a href="/signin">Back to sign in</a>,
     };

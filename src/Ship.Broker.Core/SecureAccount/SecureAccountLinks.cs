@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.Mail;
 
 namespace Ship.Broker.Core.SecureAccount;
 
@@ -17,7 +17,7 @@ public sealed partial class SecureAccountLinks(
     ISecureLinkKey key,
     SecureLinkUses uses,
     IOptionsMonitor<SecureAccountPolicy> policy,
-    IOptionsMonitor<NotificationsPolicy> notifications,
+    PortalAddress portalAddress,
     TimeProvider timeProvider,
     ILogger<SecureAccountLinks> logger)
 {
@@ -42,7 +42,7 @@ public sealed partial class SecureAccountLinks(
     public Uri? LinkFor(DirectoryAccount account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        if (policy.CurrentOrNull() is not { Enabled: true } current || notifications.CurrentOrNull()?.Portal is not { } portal)
+        if (policy.CurrentOrNull() is not { Enabled: true } current || portalAddress.Current is not { } portal)
         {
             return null;
         }

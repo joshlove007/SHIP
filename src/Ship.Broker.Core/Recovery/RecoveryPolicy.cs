@@ -37,6 +37,13 @@ public sealed class RecoveryPolicy : IValidatableObject
     public bool Enabled { get; set; }
 
     /// <summary>
+    /// "Forgot your username?" on the sign-in page: emails the username to the recovery email, when exactly one account that
+    /// may reset its password with an emailed code has it. Needs <see cref="Enabled"/> and mail. Default: on.
+    /// </summary>
+    [Display(Name = "Email forgotten usernames", Description = "\"Forgot your username?\" sends the username to the recovery email, for accounts that may reset their password with an emailed code. Needs mail.", GroupName = "General", Order = 3)]
+    public bool UsernameReminders { get; set; } = true;
+
+    /// <summary>
     /// Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Applies to every
     /// profile. Default: empty, which means the whole domain.
     /// </summary>

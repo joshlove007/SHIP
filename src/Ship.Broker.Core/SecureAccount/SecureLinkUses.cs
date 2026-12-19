@@ -30,7 +30,8 @@ public sealed partial class SecureLinkUses(SecureLinkStorage storage, TimeProvid
         {
             var used = Load();
             var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
-            if (issuedAt.ToUnixTimeSeconds() < _notBefore || used.ContainsKey(id))
+            // Whole seconds on both sides: a link issued in the same second as the cutoff may be one that was used, so it's refused too.
+            if (issuedAt.ToUnixTimeSeconds() <= _notBefore || used.ContainsKey(id))
             {
                 return false;
             }

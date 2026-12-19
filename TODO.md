@@ -93,6 +93,11 @@ PWM parity:
 - [~] B13 Password expiry reminder emails (M): daily and from Settings, per OU and group, once per threshold per password,
       fine-grained policies counted, preview in Settings, editable templates (account expiry reminders are a follow-up)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
+- [~] B4 Forgotten username (S): "Forgot your username?" on sign-in emails the username to the recovery email when exactly
+      one account that may use email-code recovery has it; always the same answer and timing, recovery's limits
+- [~] B17 Email templates with preview (M): Settings, Emails changes the subject and text of every email SHIP sends
+      (placeholders from a fixed list per email, required ones such as {Code}), live preview, send a test to yourself,
+      reset to default; SHIP keeps its layout and encodes the values (SMS has no channel yet)
 
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
@@ -235,10 +240,9 @@ permissions (beyond the estimate: privileges, claims) · A43 replication status 
 links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50 multi-domain ·
 A51 authentication policies and silos.
 
-PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
+PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
-details · B14 active on all DCs check · B15 intruder dashboard · B17 email and
-SMS templates with preview · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
+details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
 questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 
@@ -259,6 +263,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 
 - [ ] Registration create/password/enable/delete, name collisions with other UPN suffixes
 - [ ] Recovery reset with password history, unlock, notice mail; questions from pwmResponseSet; ship1 write
+- [ ] Forgotten username: the otherMailbox search (case, several values, a shared address, more than 10 matches), the
+      reminder mail in Outlook/Gmail; a custom email wording (Settings, Emails) and Send me a test through the real SMTP server
 - [ ] Profile writes as the user (S4U) with broker fallback; photo upload
 - [ ] Admin console: reset rejections (0000052D), must-change on a never-expires account, atomic enable/disable
 - [ ] Settings: policy.json write keeps its ACL, file watcher, pickers, SMTP password file with endpoint binding

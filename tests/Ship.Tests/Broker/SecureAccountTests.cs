@@ -122,8 +122,12 @@ public class SecureAccountTests
 
         File.WriteAllText(path, "{ not json");
         _time.Advance(TimeSpan.FromMinutes(1));
+        var cutoff = _time.GetUtcNow();
         var damaged = Open();
         Assert.False(damaged.TryUse("cc", issued, expires));
+        // Issued in the very second the list turned out unreadable: it may have been used already, so it's refused too.
+        Assert.False(damaged.TryUse("same-second", cutoff, expires));
+        _time.Advance(TimeSpan.FromSeconds(1));
         Assert.True(damaged.TryUse("dd", _time.GetUtcNow(), expires));
         Assert.False(Open().TryUse("ee", issued, expires));
     }

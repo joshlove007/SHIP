@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Mail;
 
 namespace Ship.Broker.Core.Notifications;
 
@@ -15,7 +16,7 @@ public sealed partial class SecurityNoticeSender(
     IBrokerMailer mailer,
     ContactCodeThrottle throttle,
     IOptionsMonitor<NotificationsPolicy> policy,
-    SecureAccount.SecureAccountLinks links,
+    MailComposer composer,
     TimeProvider timeProvider,
     ILogger<SecurityNoticeSender> logger)
 {
@@ -82,8 +83,7 @@ public sealed partial class SecurityNoticeSender(
                 continue;
             }
 
-            // Every notice ends with a "Wasn't me" link of its own (when links are on), so the owner can act on it at once.
-            var mail = SecureAccount.SecureAccountMail.WithLink(NotificationMail.Security(notice, contact, address, current), links.LinkFor(contact.Account));
+            var mail = NotificationMail.Security(composer, notice, contact, address, current);
             if (await TrySendAsync(mailer, mail, RetryDelays, timeProvider, cancellationToken) is { } failure)
             {
                 LogSendFailed(logger, failure, notice.Kind, notice.SamAccountName, RetryDelays.Count + 1);

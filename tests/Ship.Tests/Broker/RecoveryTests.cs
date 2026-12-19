@@ -376,4 +376,196 @@ public class RecoveryTests
         Assert.Contains("administrator", start.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
     }
+
+    public static TheoryData<string> AddressesWithoutAReminder =>
+    [
+        "nobody@personal.example", "admin@personal.example", "nested@personal.example", "backup@personal.example", "unknown@personal.example",
+        "elsewhere@personal.example", "tricky@personal.example", "off@personal.example", "administrator@personal.example",
+    ];
+
+    private Task<BrokerResponse> UsernameAsync(string email) => SendAsync(RecoveryOperations.Username, new RecoveryUsernameRequest(email));
+
+    private int Reminders => _mailer.Sent.Count(mail => mail.Subject == "Your username");
+
+    [Fact]
+    public async Task A_forgotten_username_goes_to_the_recovery_email_of_the_one_account_that_may_use_recovery()
+    {
+        var response = await UsernameAsync("  JOSH@Personal.Example ");
+
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(RecoveryUsernameOperation.SentMessage, response.PayloadAs<RecoveryUsernameResult>()!.Message);
+        var mail = await _mailer.NextAsync();
+        Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To);
+        Assert.Equal("Your username", mail.Subject);
+        Assert.Contains("\n\n    josh.lovelace\n\n", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains("You can sign in with josh.lovelace or josh.lovelace@example.test.", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains(">josh.lovelace</p>", mail.HtmlBody, StringComparison.Ordinal);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6300 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(AddressesWithoutAReminder))]
+    public async Task Unknown_and_ineligible_addresses_get_the_same_answer_as_an_eligible_one_and_no_mail(string address)
+    {
+        var eligible = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+
+        var response = await UsernameAsync(address);
+
+        Assert.True(response.Success);
+        Assert.Equal(eligible.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301);
+    }
+
+    [Fact]
+    public async Task Only_one_eligible_account_on_the_address_and_only_where_codes_go_gets_a_reminder()
+    {
+        // A protected account sharing the address doesn't stop the eligible one.
+        _directory.Add("1210", "josh.admin", FakeDirectory.JoshRecoveryEmail, adminCount: 1);
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+
+        // Another value of the attribute isn't the recovery email.
+        _directory.OtherMailboxes[FakeDirectory.Josh.Sid] = ["old@personal.example"];
+        Assert.True((await UsernameAsync("old@personal.example")).Success);
+
+        // Two accounts that may both use recovery: neither gets one.
+        _directory.Add("1211", "josh.twin", FakeDirectory.JoshRecoveryEmail);
+        _time.Advance(TimeSpan.FromHours(1));
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("not the recovery email codes go to", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("more than one account", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_address_on_more_accounts_than_the_limit_gets_no_reminder_and_the_lookup_is_bounded()
+    {
+        for (var i = 0; i < RecoveryUsernameOperation.MaxMatches; i++)
+        {
+            _directory.Add($"13{i:00}", $"retired.{i}", FakeDirectory.JoshRecoveryEmail, enabled: false);
+        }
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(RecoveryUsernameOperation.MaxMatches, _directory.LastEmailLookupLimit);
+    }
+
+    [Fact]
+    public async Task A_directory_error_gets_the_same_answer_as_an_unknown_address()
+    {
+        var unknown = await UsernameAsync("nobody@personal.example");
+        _directory.FailRecoveryLookups = true;
+
+        var response = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+
+        Assert.True(response.Success);
+        Assert.Equal(unknown.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6303);
+    }
+
+    [Theory]
+    [InlineData(FakeDirectory.JoshRecoveryEmail, false)]
+    [InlineData("nobody@personal.example", false)]
+    [InlineData("admin@personal.example", false)]
+    [InlineData(FakeDirectory.JoshRecoveryEmail, true)]
+    public async Task Every_username_reminder_takes_the_same_minimum_time(string address, bool lookupFails)
+    {
+        _floor = TimeSpan.FromSeconds(3.5);
+        _directory.FailRecoveryLookups = lookupFails;
+
+        var response = UsernameAsync(address);
+
+        var took = (await TestBroker.AdvanceUntilDoneAsync(_time, _floor * 2, response))[0];
+        Assert.InRange(took, _floor, _floor + TimeSpan.FromMilliseconds(100));
+        Assert.True((await response).Success);
+    }
+
+    [Fact]
+    public async Task One_address_gets_three_reminders_an_hour_and_the_answer_never_changes()
+    {
+        var answers = new List<string>();
+        for (var i = 0; i < RecoveryUsernameOperation.PerAddressPerHour + 2; i++)
+        {
+            answers.Add((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Payload!.Value.GetRawText());
+        }
+
+        Assert.Single(answers.Distinct());
+        Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("reminders in the last hour", StringComparison.Ordinal));
+
+        _time.Advance(TimeSpan.FromHours(1));
+        await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour + 1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
+    public async Task Reminders_past_the_address_limit_dont_use_up_the_accounts_recovery_attempts()
+    {
+        for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
+        {
+            await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        }
+
+        Assert.True((await StartAsync("josh.lovelace")).Success);
+
+        await _mailer.CountAfterSettlingAsync();
+        Assert.Contains(_mailer.Sent, mail => mail.Subject == "Your password reset code");
+    }
+
+    [Fact]
+    public async Task Reminders_share_the_accounts_recovery_attempts()
+    {
+        for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
+        {
+            await StartAsync("josh.lovelace");
+        }
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        await _mailer.CountAfterSettlingAsync();
+        Assert.Equal(0, Reminders);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("throttled", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-an-address")]
+    [InlineData("josh@personal")]
+    [InlineData("josh@personal.example\r\nBcc: someone@example.test")]
+    [InlineData("Josh <josh@personal.example>")]
+    public async Task Anything_but_an_email_address_is_an_invalid_request_without_a_lookup(string email)
+    {
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await UsernameAsync(email)).ErrorCode);
+        Assert.Equal(0, _directory.EmailLookups);
+    }
+
+    [Theory]
+    [InlineData("Recovery:UsernameReminders", "false")]
+    [InlineData("Recovery:Enabled", "false")]
+    [InlineData(null, null)]
+    public async Task Reminders_that_are_off_or_without_mail_are_unavailable_for_every_address(string? setting, string? value)
+    {
+        if (setting is null)
+        {
+            _mailer.IsConfigured = false;
+        }
+        else
+        {
+            _policy[setting] = value;
+        }
+
+        foreach (var address in new[] { FakeDirectory.JoshRecoveryEmail, "nobody@personal.example" })
+        {
+            Assert.Equal(RecoveryErrorCodes.Unavailable, (await UsernameAsync(address)).ErrorCode);
+        }
+
+        Assert.Equal(0, _directory.EmailLookups);
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+    }
 }

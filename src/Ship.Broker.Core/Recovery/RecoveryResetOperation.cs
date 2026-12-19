@@ -138,7 +138,7 @@ public sealed partial class RecoveryResetOperation(
             LogPasswordReset(logger, name, how, profile.Name, unlocked ? " Any lockout was cleared." : string.Empty);
             if (profile.NotifyOnReset && !string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
             {
-                _ = recovery.SendInBackground(recovery.WithSecureLink(RecoveryMail.ResetNotice(candidate, recovery.UtcNow(), how, request.ClientAddress), candidate.Account), name, isCode: false);
+                _ = recovery.SendInBackground(RecoveryMail.ResetNotice(recovery.Mail, candidate, recovery.UtcNow(), how, request.ClientAddress), name, isCode: false);
             }
 
             return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers, account.Sid));

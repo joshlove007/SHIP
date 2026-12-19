@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
@@ -34,6 +35,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskThrottle throttle,
     IBrokerMailer mailer,
     SecurityNotices notices,
+    MailComposer composer,
     ILogger<HelpdeskResetPasswordOperation> logger) : IDirectoryWriteOperation
 {
     /// <summary>The page of the portal a link opens; the token follows after #, so it never reaches a server log.</summary>
@@ -175,7 +177,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
             return AdminChangeOutcome.Failed;
         }
 
-        var mail = HelpdeskMail.Link(target.Account, address, site + LinkPath + sent.Token, sent.Link.ExpiresAt, helpdesk.Account.DisplayName);
+        var mail = HelpdeskMail.Link(composer, target.Account, address, site + LinkPath + sent.Token, sent.Link.ExpiresAt, helpdesk.Account.DisplayName);
         var name = helpdesk.Account.SamAccountName;
         var label = target.Label;
         _ = Task.Run(async () =>

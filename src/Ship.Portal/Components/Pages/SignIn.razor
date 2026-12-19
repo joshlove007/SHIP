@@ -53,7 +53,10 @@
             <AntiforgeryToken />
             <input type="hidden" name="returnUrl" value="@ReturnUrl" />
 
-            <label for="username">Username</label>
+            <div class="ship-auth-label-row">
+                <label for="username">Username</label>
+                <a href="/forgot-username">Forgot your username?</a>
+            </div>
             <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
 
             <div class="ship-auth-label-row">

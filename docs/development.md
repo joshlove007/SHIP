@@ -49,7 +49,7 @@ Ship.Broker.Core/
   History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
   AdminDelegation/ the Permissions tab, effective access estimates and the Delegate control wizard (security descriptors read and written by SHIP itself)
   AdminLockout/    a user's sign-ins on every DC and the lockout source finder (the Security log)
-  Mail/            the mail settings (the host supplies the mailer and stores the password)
+  Mail/            the mail settings and the wording of emails (MailComposer); the host supplies the mailer and stores the password
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
@@ -81,7 +81,10 @@ A feature folder holds everything that belongs to the feature and nothing else:
   Tests pass policy values as a dictionary, like `["Registration:Enabled"] = "true"`, with `BrokerPolicy.EmptyList` for an
   empty list (a null value leaves the setting out).
 - **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
-  user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
+  user the feature isn't available. Build the message with `MailComposer` from a `MailTemplateKind` in Ship.Core's
+  `MailTemplates` catalog (default subject and text, the placeholders it may use and the ones it must), so admins can
+  change its wording in Settings (Emails) and preview it; a new email adds its kind and default wording there. Tests
+  register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
 - **Security notices:** after a change an account's owner should hear about has succeeded, call `SecurityNotices.ByOwner`
   (with the request, so the notice can say which IP address it came from) or `ByAdmin` with a `SecurityEvent`, and add a
   switch for it to `NotificationsPolicy`. It only queues the notice; `NotificationWorker` (run by the host in the
@@ -92,9 +95,10 @@ A feature folder holds everything that belongs to the feature and nothing else:
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
 - **Security emails:** a message that tells an account's owner about a change to their account (a password reset, a new
-  recovery email, a new sign-in) ends with the "Wasn't me" link: `SecureAccountMail.WithLink(mail, links.LinkFor(account))`
-  with the `SecureAccountLinks` service. It returns the mail unchanged when links are off or have no portal address, and
-  never fails the mail. Only put it in mail to the account's owner. The portal ends sessions through `SessionRevocations`
+  recovery email, a new sign-in) ends with the "Wasn't me" link: give its template a `{SecureLink}` paragraph (with
+  `SecureLinkValue` in `MailTemplates`) and fill it with `composer.SecureLinkFor(account)`. That's null when links are off
+  or there's no portal address, which leaves the paragraph out, and never fails the mail. Links in emails use
+  `PortalAddress` (`Notifications:PortalAddress`), never a setting of their own. Only put it in mail to the account's owner. The portal ends sessions through `SessionRevocations`
   (password changes and resets already do), never by editing `SessionActivity` directly.
 - **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
   `PasswordRules`) after its proof is checked and before the directory call, and answers a refusal with
@@ -154,7 +158,7 @@ it's about.
 | 3000s | Service |
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
-| 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
+| 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
@@ -195,9 +199,10 @@ classes, so a feature never builds its own settings page:
 - When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
   the section's settings. Don't build a separate settings page.
-- Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
-  portal's `/config` folder; everything that decides who may do what stays in broker policy, even when the portal enforces
-  it (the bot check's `ProofOfWork` section: the portal asks the broker for it and uses the defaults when it can't).
+- Settings that only affect how the portal looks (site name, logo, colors) are portal settings, kept in the portal's
+  `/config` folder; everything that decides who may do what stays in broker policy, even when the portal enforces it
+  (the bot check's `ProofOfWork` section: the portal asks the broker for it and uses the defaults when it can't). The
+  wording of emails is broker policy too (`MailTemplates`), since the broker sends them.
 
 ## Portal UI
 
