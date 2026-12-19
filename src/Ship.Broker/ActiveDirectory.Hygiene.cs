@@ -54,9 +54,11 @@ internal sealed partial class ActiveDirectory : ICleanupDirectory
             // Removing the exact value read and adding the new one in one modify: if anything changed it meanwhile, AD refuses.
             var old = expectedUserAccountControl.ToString(CultureInfo.InvariantCulture);
             var updated = (expectedUserAccountControl | 0x2).ToString(CultureInfo.InvariantCulture);
-            var request = new ModifyRequest(GuidDn(id),
-                new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Delete, [0] = old },
-                new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Add, [0] = updated });
+            var request = new ModifyRequest(GuidDn(id));
+            request.Modifications.Add(new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Delete });
+            request.Modifications[0].Add(old);
+            request.Modifications.Add(new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Add });
+            request.Modifications[1].Add(updated);
             return CleanupChange(connection, request);
         }), cancellationToken);
 
