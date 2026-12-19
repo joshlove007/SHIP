@@ -4,7 +4,7 @@
 
 @if (_error is not null)
 {
-    <ObjectHeader Id="Id" />
+    <ObjectHeader Id="Id" Failed="true" />
     <MudAlert Severity="Severity.Error">@_error</MudAlert>
 }
 else if (Details is not { } details)

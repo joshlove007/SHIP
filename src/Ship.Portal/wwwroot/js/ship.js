@@ -298,6 +298,19 @@ document.addEventListener('click', async (event) => {
   }
 });
 
+// Links marked data-ship-replace (a page's sections, as ?tab= addresses) replace the history entry on a plain click, so Back
+// still leaves the page; a click with Ctrl, Cmd, Shift or Alt, or another button, keeps the browser's own behavior. This
+// runs while the click travels down, before Blazor's own link handling, which leaves prevented clicks alone.
+document.addEventListener('click', (event) => {
+  const link = event.target instanceof Element ? event.target.closest('a[data-ship-replace][href]') : null;
+  if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !window.Blazor) {
+    return;
+  }
+
+  event.preventDefault();
+  window.Blazor.navigateTo(link.getAttribute('href'), { replaceHistoryEntry: true });
+}, true);
+
 // People photos sit on top of the person's initials. When someone has no photo (or it can't be read), the image is hidden
 // so the initials show. Error events don't bubble, so this listens while they travel down instead.
 document.addEventListener('error', (event) => {

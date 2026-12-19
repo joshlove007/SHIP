@@ -5,8 +5,13 @@
    While the object loads, the same shape in placeholders. *@
 
 <header class="ship-object-header">
-    <ShipBreadcrumbs Items="@(Crumbs ?? Trail)" Current="@(Title ?? "Loading")" />
-    @if (Title is null)
+    <ShipBreadcrumbs Items="@(Crumbs ?? Trail)" Current="@(Title ?? (Failed ? "Not found" : "Loading"))" />
+    @if (Title is null && Failed)
+    {
+        @* The page shows why under the heading. *@
+        <MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-3">@($"Can't show this {(Kind is { } kind ? AdminObjectUi.Label(kind).ToLowerInvariant() : "object")}")</MudText>
+    }
+    else if (Title is null)
     {
         <div class="ship-object-header-row" aria-hidden="true">
             <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="56px" Height="56px" Class="ship-object-header-avatar-skeleton" />
@@ -51,6 +56,10 @@
 @code {
     [Parameter, EditorRequired]
     public Guid Id { get; set; }
+
+    /// <summary>It couldn't be read (the page says why): a plain heading instead of the loading placeholders.</summary>
+    [Parameter]
+    public bool Failed { get; set; }
 
     /// <summary>The object's name; null while it loads.</summary>
     [Parameter]

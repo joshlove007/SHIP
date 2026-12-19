@@ -6,7 +6,7 @@
 
 @if (_error is not null)
 {
-    <ObjectHeader Id="Id" Kind="AdminObjectKind.User" />
+    <ObjectHeader Id="Id" Kind="AdminObjectKind.User" Failed="true" />
     <MudAlert Severity="Severity.Error">@_error</MudAlert>
 }
 else if (User is not { } user)

@@ -2,15 +2,14 @@
 
 @* An object page's sections (Overview, Account, Groups...): a row of links that fits its labels on wide screens and a
    list to pick from on a phone. The section is the page's ?tab= value, so every section has its own address; switching
-   replaces the address rather than adding to the browser's history. Only the page under it changes, nothing slides. *@
+   replaces the address rather than adding to the browser's history (data-ship-replace in ship.js). Only the page under it changes, nothing slides. *@
 
 <div class="ship-object-sections">
     <nav class="ship-object-tabs" aria-label="@Label">
         @foreach (var (key, label) in Items)
         {
             var active = key == Current;
-            <a href="@Href(key)" class="ship-object-tab @(active ? "active" : null)" aria-current="@(active ? "page" : null)"
-               @onclick="() => Go(key)" @onclick:preventDefault="true">@label</a>
+            <a href="@Href(key)" class="ship-object-tab @(active ? "active" : null)" aria-current="@(active ? "page" : null)" data-ship-replace>@label</a>
         }
     </nav>
     <SectionPicker Label="Section" Class="ship-object-section-picker" Replace="true" Items="@(Items.Select(item => (Href(item.Key), item.Label)).ToList())" Current="@Href(Current)" />
@@ -35,11 +34,4 @@
         return "/" + Navigation.ToBaseRelativePath(uri);
     }
 
-    private void Go(string key)
-    {
-        if (key != Current)
-        {
-            Navigation.NavigateTo(Href(key), replace: true);
-        }
-    }
 }
