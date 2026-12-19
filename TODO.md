@@ -105,7 +105,7 @@ Beyond:
 - [~] Admins may change their own account in the Account, Organization and All attributes tabs (`Admin:AllowSelfChanges`,
       off by default), with a recent sign-in, event 7602 and lockout guards that are always on (never disable yourself,
       leave the admin group or take "must change" with "cannot change"; confirm expiry, logon hours, "Log on to", smart card)
-- [~] The console and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
+- [~] The console, the helpdesk and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
       (trusted proxies only) and shows "only available from your network"; the broker refuses outside (7600) and Settings
       won't save a list that leaves out the saving admin (7601)
 - [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
@@ -146,8 +146,6 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
 
 - Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
   (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
-- The helpdesk doesn't follow `Admin:AllowedNetworks` (it has its own groups and scope, and admins, helpdesk members and
-  protected accounts are out of its reach).
 - A helpdesk reset with "must change at next sign-in" doesn't check that the user may change their password (the admin
   reset's `PasswordChangeAllowed` rule), so a user with "cannot change password" can be left unable to sign in until the
   helpdesk resets again without it.

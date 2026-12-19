@@ -16,7 +16,7 @@ public sealed class HelpdeskCapabilitiesOperation(HelpdeskGate gate) : IBrokerOp
             return BrokerRequests.InvalidRequest(request);
         }
 
-        var (access, session) = await gate.CheckAsync(input, cancellationToken);
+        var (access, session) = await gate.CheckAsync(input, Name, cancellationToken);
         if (access == HelpdeskAccess.InvalidSession)
         {
             return SessionResolver.InvalidSession(request);
@@ -26,6 +26,7 @@ public sealed class HelpdeskCapabilitiesOperation(HelpdeskGate gate) : IBrokerOp
         return BrokerResponse.Ok(request.Id, new HelpdeskCapabilities(
             isHelpdesk,
             access is not (HelpdeskAccess.Disabled or HelpdeskAccess.DirectLdapRefused),
-            isHelpdesk ? gate.RecentSignInUntil(session!.Ticket) : null));
+            isHelpdesk ? gate.RecentSignInUntil(session!.Ticket) : null,
+            access == HelpdeskAccess.OutsideNetwork));
     }
 }

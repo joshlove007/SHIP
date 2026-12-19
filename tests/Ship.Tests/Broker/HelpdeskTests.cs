@@ -251,6 +251,48 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task With_allowed_networks_the_helpdesk_only_works_from_inside_them_and_its_links_work_anywhere()
+    {
+        _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";
+        var kim = await SignInAsync() with { ClientAddress = "192.168.1.20" };
+        var away = kim with { ClientAddress = "203.0.113.5" };
+
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        var sent = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
+        var outside = await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(away, "ann"));
+        var unknown = await UnlockAsync(kim with { ClientAddress = null }, FakeDirectory.LockedBob);
+        var unvouched = await GetAsync(kim with { NoTrustedProxies = true }, FakeDirectory.Ann);
+        var capabilities = (await SendAsync(HelpdeskOperations.Capabilities, away)).PayloadAs<HelpdeskCapabilities>()!;
+        // The user opens the link wherever they are; it isn't the helpdesk's session.
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        var reset = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
+
+        Assert.True(sent.Success, sent.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, outside.ErrorCode);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, unknown.ErrorCode);
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, unvouched.ErrorCode);
+        Assert.False(capabilities.IsHelpdesk);
+        Assert.True(capabilities.OutsideAllowedNetworks);
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Empty(_directory.HelpdeskSearches);
+        Assert.DoesNotContain(Changes(), call => call.Contains("unlock", StringComparison.OrdinalIgnoreCase));
+        var refusals = _logs.GetSnapshot().Where(record => record.Id.Id == 7600).Select(record => record.Message).ToList();
+        Assert.Equal(4, refusals.Count);
+        Assert.Contains(refusals, message => message.Contains("Helpdesk refused kim.helpdesk from 203.0.113.5", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_helpdesk_refuses_every_network_while_the_Admin_section_cant_be_used()
+    {
+        _policy["Admin:AllowedNetworks:0"] = "not a network";
+        var kim = await SignInAsync() with { ClientAddress = "192.168.1.20" };
+
+        var search = await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(kim, "ann"));
+
+        Assert.Equal(AdminErrorCodes.OutsideAllowedNetworks, search.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7600 && record.Message.Contains("Admin section can't be used", StringComparison.Ordinal));
+    }
+    [Fact]
     public async Task A_link_lets_the_user_choose_a_password_which_is_set_as_the_helpdesk_user_once()
     {
         var kim = await SignInAsync();

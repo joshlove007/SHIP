@@ -1002,7 +1002,7 @@ The console is off until you name the AD group whose members may use it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
-| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
+| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console, the helpdesk and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
@@ -1189,9 +1189,9 @@ directory. Try again in a moment." Reading (browsing, searching, previews) never
 account (password, profile, security questions, authenticator) don't wait either. Changes made outside SHIP (ADUC,
 scripts) aren't ordered with SHIP's, but they're seen by every check that runs after them.
 
-**Only from your network.** With `AllowedNetworks` set, the directory admin console, Settings (and the portal's own settings
+**Only from your network.** With `AllowedNetworks` set, the directory admin console, the helpdesk, Settings (and the portal's own settings
 pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
-forgotten passwords, registration, My profile and People keep working from anywhere. It needs the portal's
+forgotten passwords, registration, My profile, People and the helpdesk's set-password links keep working from anywhere. It needs the portal's
 `Ship__Hosting__TrustedProxyNetworks` set explicitly to your reverse proxy's exact address, and it's checked twice:
 
 - The portal only vouches for a browser's address when it can be sure of it. Without an explicit
@@ -1201,10 +1201,10 @@ forgotten passwords, registration, My profile and People keep working from anywh
   listed proxy that forwarded exactly one address. The connection's own address is recorded before the forwarded headers
   are read, so a header from anywhere else never counts. In a Blazor connection the address is the one seen when it
   connected, and again on every reconnect. Pages of the console and Settings show "The admin console is only available
-  from your network" and nothing else.
-- The broker checks what the portal sends with every admin and Settings request (`SessionRequest.ClientAddress`, and
+  from your network" and nothing else, and helpdesk pages "The helpdesk is only available from your network".
+- The broker checks what the portal sends with every admin, helpdesk and Settings request (`SessionRequest.ClientAddress`, and
   `NoTrustedProxies` when the portal has no explicit list) and refuses with `admin_outside_allowed_networks` when the
-  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin (so other
+  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin or on the helpdesk (so other
   people's errors don't change). It can only check what the portal reports: a portal someone took over could claim any
   address, so this narrows who can reach the console through a working portal rather than replacing the admin group and a
   recent sign-in. Refusals are event 7600, with the reason.
@@ -1597,7 +1597,9 @@ reset their password, unlock their account, or clear their security questions or
 Helpdesk, with the caller check built in. Every change runs as the helpdesk user (S4U), so what Active Directory
 delegated to them decides; these settings only narrow it, never widen it. Delegate "Reset password" and "Read and write
 lockoutTime" on the helpdesk's OUs to the helpdesk group (and write access to the answers or authenticator attribute when
-SHIP keeps them in an attribute), and nothing more.
+SHIP keeps them in an attribute), and nothing more. Like the admin console, the helpdesk only works from
+`Admin:AllowedNetworks` when that's set (see "Only from your network"); while the `Admin` section can't be used, it
+refuses every network. The set-password links it sends work from anywhere.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -2141,7 +2143,7 @@ an object's history or activity doesn't name it as a target.
 | 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
 | 7580 | Warning | The fine-grained password policy of a user the helpdesk is resetting couldn't be read, so the generated password and the checklist followed the domain's rules |
 | **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
-| 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
+| 7600 | Warning | An admin's request to the console or Settings, or a helpdesk user's request to the helpdesk, was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | 7603 | Warning | (Portal log) Requests with X-Forwarded-For arrive from an address that isn't in an explicit `Ship__Hosting__TrustedProxyNetworks`, so the admin console can't use what they forward; written once per address, to find the proxy's address |

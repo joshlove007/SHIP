@@ -7,16 +7,17 @@ namespace Ship.Portal.Broker;
 
 /// <summary>
 /// Calls for the helpdesk. The broker checks the helpdesk group, the scope and the caller checks on every call; the cached
-/// capabilities here only decide what the portal shows (the Home tile, the app bar link, the pages).
+/// capabilities here only decide what the portal shows (the Home tile, the app bar link, the pages). Requests carry the browser's
+/// address (<see cref="ClientAddress"/>), since <c>Admin:AllowedNetworks</c> limits the helpdesk like the admin console.
 /// </summary>
-internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvider)
+internal sealed class HelpdeskClient(BrokerClient broker, HelpdeskCapabilitiesCache cache, ClientAddress address, TimeProvider timeProvider)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
 
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Fetched, HelpdeskCapabilities Value)> _capabilities = new(StringComparer.Ordinal);
+    private ConcurrentDictionary<string, (DateTimeOffset Fetched, string? Address, HelpdeskCapabilities Value)> _capabilities => cache.Items;
 
-    /// <summary>What this session may do in the helpdesk, cached briefly per portal session.</summary>
+    /// <summary>What this session may do in the helpdesk, cached briefly per portal session and address.</summary>
     public async Task<BrokerResult<HelpdeskCapabilities>> GetCapabilitiesAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
     {
         var key = user.FindFirstValue(ShipClaims.PortalSession);
@@ -26,16 +27,18 @@ internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvi
         }
 
         var now = timeProvider.GetUtcNow();
-        if (_capabilities.TryGetValue(key, out var cached) && now - cached.Fetched < CapabilitiesCacheTime)
+        if (_capabilities.TryGetValue(key, out var cached) && now - cached.Fetched < CapabilitiesCacheTime &&
+            string.Equals(cached.Address, address.Verified, StringComparison.Ordinal))
         {
             return new BrokerResult<HelpdeskCapabilities>(cached.Value, null, null);
         }
 
-        var result = await broker.CallAsync<HelpdeskCapabilities>(HelpdeskOperations.Capabilities, ShipClaims.ToSessionRequest(user), cancellationToken);
+        var session = Session(user);
+        var result = await broker.CallAsync<HelpdeskCapabilities>(HelpdeskOperations.Capabilities, session, cancellationToken);
         if (result.Value is { } value)
         {
             Prune(now);
-            _capabilities[key] = (now, value);
+            _capabilities[key] = (now, session.ClientAddress, value);
         }
 
         return result;
@@ -51,7 +54,7 @@ internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvi
     }
 
     public Task<BrokerResult<HelpdeskSearchResult>> SearchAsync(ClaimsPrincipal user, string? query, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskSearchResult>(HelpdeskOperations.Search, new HelpdeskSearchRequest(ShipClaims.ToSessionRequest(user), query), cancellationToken);
+        broker.CallAsync<HelpdeskSearchResult>(HelpdeskOperations.Search, new HelpdeskSearchRequest(Session(user), query), cancellationToken);
 
     public Task<BrokerResult<HelpdeskUserCard>> GetAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.Get, Request(user, id), cancellationToken);
@@ -60,22 +63,22 @@ internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvi
         broker.CallAsync<HelpdeskCodeSent>(HelpdeskOperations.SendCode, Request(user, id), cancellationToken, timeout: TimeSpan.FromSeconds(30));
 
     public Task<BrokerResult<HelpdeskUserCard>> CheckCodeAsync(ClaimsPrincipal user, Guid id, string code, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckCode, new HelpdeskCodeRequest(ShipClaims.ToSessionRequest(user), Target(id), code), cancellationToken);
+        broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckCode, new HelpdeskCodeRequest(Session(user), Target(id), code), cancellationToken);
 
     public Task<BrokerResult<HelpdeskUserCard>> CheckAuthenticatorAsync(ClaimsPrincipal user, Guid id, string code, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckAuthenticator, new HelpdeskCodeRequest(ShipClaims.ToSessionRequest(user), Target(id), code), cancellationToken);
+        broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckAuthenticator, new HelpdeskCodeRequest(Session(user), Target(id), code), cancellationToken);
 
     public Task<BrokerResult<HelpdeskQuestions>> GetQuestionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskQuestions>(HelpdeskOperations.Questions, Request(user, id), cancellationToken);
 
     public Task<BrokerResult<HelpdeskUserCard>> CheckAnswersAsync(ClaimsPrincipal user, Guid id, IReadOnlyList<HelpdeskAnswer> answers, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckAnswers, new HelpdeskAnswersRequest(ShipClaims.ToSessionRequest(user), Target(id), answers), cancellationToken,
+        broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckAnswers, new HelpdeskAnswersRequest(Session(user), Target(id), answers), cancellationToken,
             timeout: TimeSpan.FromSeconds(30));
 
     public Task<BrokerResult<HelpdeskResetResult>> ResetPasswordAsync(
         ClaimsPrincipal user, Guid id, HelpdeskResetMode mode, string? password, bool mustChange, bool unlock, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskResetResult>(HelpdeskOperations.ResetPassword,
-            new HelpdeskResetRequest(ShipClaims.ToSessionRequest(user), Target(id), mode, password, mustChange, unlock), cancellationToken);
+            new HelpdeskResetRequest(Session(user), Target(id), mode, password, mustChange, unlock), cancellationToken);
 
     /// <summary>The rules a typed password for this user must meet: their fine-grained password policy's or the domain's, and SHIP's.</summary>
     public Task<BrokerResult<HelpdeskPasswordRules>> GetPasswordRulesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
@@ -106,12 +109,15 @@ internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvi
         {
             BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before the helpdesk can be used.",
             BrokerErrorCodes.Unavailable or BrokerErrorCodes.Busy or BrokerErrorCodes.InvalidRequest => Components.Common.ShipText.Describe(result.ErrorCode),
+            AdminErrorCodes.OutsideAllowedNetworks => Components.Common.ShipText.HelpdeskOutsideAllowedNetworks,
             _ when !string.IsNullOrWhiteSpace(result.ErrorMessage) => result.ErrorMessage,
             _ => Components.Common.ShipText.SomethingWentWrong,
         };
     }
 
-    private static HelpdeskUserRequest Request(ClaimsPrincipal user, Guid id) => new(ShipClaims.ToSessionRequest(user), Target(id));
+    private HelpdeskUserRequest Request(ClaimsPrincipal user, Guid id) => new(Session(user), Target(id));
+
+    private SessionRequest Session(ClaimsPrincipal user) => ShipClaims.ToSessionRequest(user, address);
 
     private static string Target(Guid id) => id.ToString("D");
 
@@ -130,4 +136,10 @@ internal sealed class HelpdeskClient(BrokerClient broker, TimeProvider timeProvi
             }
         }
     }
+}
+
+/// <summary>The capabilities <see cref="HelpdeskClient"/> remembers for a minute, by portal session, shared by every request and circuit.</summary>
+internal sealed class HelpdeskCapabilitiesCache
+{
+    public ConcurrentDictionary<string, (DateTimeOffset Fetched, string? Address, HelpdeskCapabilities Value)> Items { get; } = new(StringComparer.Ordinal);
 }

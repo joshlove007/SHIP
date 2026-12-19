@@ -1,6 +1,8 @@
 @inherits LayoutComponentBase
 @layout MainLayout
+@implements IDisposable
 @inject HelpdeskClient Helpdesk
+@inject ClientAddress Address
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 
@@ -38,6 +40,7 @@
         Allowed,
         NotHelpdesk,
         Disabled,
+        OutsideNetworks,
         Unavailable,
     }
 
@@ -50,11 +53,17 @@
     private State _state;
     private HelpdeskCapabilities? _capabilities;
 
-    private string GateIcon => _state == State.Unavailable ? Icons.Material.Outlined.CloudOff : Icons.Material.Outlined.Lock;
+    private string GateIcon => _state switch
+    {
+        State.Unavailable => Icons.Material.Outlined.CloudOff,
+        State.OutsideNetworks => Icons.Material.Outlined.WifiOff,
+        _ => Icons.Material.Outlined.Lock,
+    };
 
     private string GateTitle => _state switch
     {
         State.Disabled => "The helpdesk is turned off",
+        State.OutsideNetworks => ShipText.HelpdeskOutsideAllowedNetworks,
         State.Unavailable => "Can't reach the domain controller",
         _ => "Helpdesk only",
     };
@@ -62,14 +71,30 @@
     private string GateText => _state switch
     {
         State.Disabled => "An administrator can turn it on in Settings.",
+        State.OutsideNetworks => ShipText.OutsideAllowedNetworksDetail,
         State.Unavailable => "SHIP can't reach the domain controller right now, so it can't check your access. Try again shortly.",
         _ => "Your account isn't in a group that may use the helpdesk. Ask your administrator if you need access.",
     };
 
+    private int _checks;
+
     protected override async Task OnInitializedAsync()
     {
+        Address.Reconnected += OnReconnected;
+        await CheckAsync();
+    }
+
+    /// <summary>Asks whether this user may use the helpdesk here; the newest check wins.</summary>
+    private async Task CheckAsync()
+    {
+        var check = ++_checks;
         var user = (await AuthenticationState).User;
         var result = await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
+        if (check != _checks)
+        {
+            return;
+        }
+
         if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
         {
             ShipAuthentication.EndRejectedSession(user, Activity, Navigation);
@@ -80,6 +105,7 @@
         _state = result.Value switch
         {
             { IsHelpdesk: true } => State.Allowed,
+            { OutsideAllowedNetworks: true } => State.OutsideNetworks,
             { Enabled: false } => State.Disabled,
             not null => State.NotHelpdesk,
             null => State.Unavailable,
@@ -91,4 +117,15 @@
             http.Response.StatusCode = _state == State.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
         }
     }
+
+    // The connection may now come from another network: ask the broker again, not the cache, and swap the helpdesk for the
+    // reason when it says no. (Every helpdesk page gets its data from the broker, which checks each request itself.)
+    private void OnReconnected() => _ = InvokeAsync(async () =>
+    {
+        Helpdesk.Forget((await AuthenticationState).User);
+        await CheckAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Address.Reconnected -= OnReconnected;
 }
