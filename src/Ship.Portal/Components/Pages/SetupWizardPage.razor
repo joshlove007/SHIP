@@ -244,11 +244,8 @@
             await LoadAsync();
         }
 
-        // The domain's own name for Domain Admins, unless the admin already picked a group.
-        if (View is { Gate: Gate.Claim } && !_groupChosen)
-        {
-            _group = View.AdminGroup ?? DefaultGroup;
-        }
+        // A view handed over from prerendering wasn't loaded here.
+        SuggestGroup();
 
         if (View is { Gate: not (Gate.Allowed or Gate.Claim) } && HttpContext is { Response.HasStarted: false } http)
         {
@@ -302,6 +299,7 @@
                     }
 
                     View = new WizardView(Gate.Claim, key, [SetupWizard.SignIn.Key], AdminGroup: status.Value.SuggestedGroup, RecentSignInUntil: status.Value.RecentSignInUntil);
+                    SuggestGroup();
                     return;
                 case SetupAdminState.NotDomainAdministrator:
                     View = new WizardView(Gate.NotDomainAdministrator, key, []);
@@ -382,6 +380,15 @@
             {
                 _loading = false;
             }
+        }
+    }
+
+    // The domain's own name for Domain Admins, unless the admin already picked a group.
+    private void SuggestGroup()
+    {
+        if (View is { Gate: Gate.Claim } && !_groupChosen)
+        {
+            _group = View.AdminGroup ?? DefaultGroup;
         }
     }
 
