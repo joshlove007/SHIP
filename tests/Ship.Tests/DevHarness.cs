@@ -165,6 +165,39 @@ public class DevHarness
     }
 
     /// <summary>
+    /// Not a test: serves a portal whose broker was just paired, with no policy.json yet, on http://127.0.0.1:5400 (or
+    /// $SHIP_DEV_PORT), to click through the setup wizard (/setup, then /setup/wizard). Sign in as josh.lovelace (a domain
+    /// administrator, in Domain Admins) with <see cref="FakeDirectory.Password"/>; jane.doe isn't one. Saved settings stay in
+    /// memory; mail "sends" to %TEMP%\ship-dev-mail.txt, and Import from PWM takes tests/Ship.Tests/Broker/PwmConfiguration.sample.xml.
+    /// The portal trusts an explicit (unused) proxy, so Admin access shows the address SHIP sees. Run it with
+    /// <c>dotnet test --project tests/Ship.Tests -- --filter-method "*setup_wizard_for_manual_testing*" --xunit-info --explicit only</c>.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task Serve_a_freshly_paired_portal_for_the_setup_wizard_for_manual_testing()
+    {
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
+        var factory = new PortalFactory(
+            ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Hosting:ListenAddress", "127.0.0.1"),
+            ("Ship:Hosting:TrustedProxyNetworks:0", "10.99.99.1/32"));
+        factory.UseKestrel();
+        await using var portal = await PortalWithBroker.StartAsync(
+            policyFile: new Ship.Broker.Core.Settings.InMemoryPolicyFile(),
+            brokerServices: services =>
+            {
+                services.AddSingleton<IBrokerMailer>(new FileMailer());
+                services.AddMailPasswordStore(new FakeMailPasswordStore());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+            },
+            factory: factory);
+        portal.Directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        // Paired, as after the install command: /setup moves on to signing in.
+        portal.Factory.Services.GetRequiredService<Ship.Portal.Broker.BrokerTrustStore>().Trust(new string('a', 64), DateTimeOffset.UtcNow);
+        await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
     /// Not a test: serves the portal in direct LDAP mode against an in-memory directory server on http://127.0.0.1:5400 (or
     /// $SHIP_DEV_PORT). $SHIP_DEV_LDAP_FLAVOR picks ActiveDirectory (the default), Samba or OpenLdap. Sign in as josh.lovelace
     /// (an admin; the console may change accounts in OU=Staff) or jane.doe with <see cref="LdapBroker.Password"/>. With
