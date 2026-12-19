@@ -72,7 +72,11 @@ public partial class PushDestinationFileStore(string directory, Func<string, byt
 /// rights through the same directory calls authenticators use. The value is sealed to the account, so a user who can write
 /// the attribute themselves can't put a destination there SHIP would accept: only one they once confirmed, or none.
 /// </summary>
-public sealed class DirectoryPushDestinationStore(IAuthenticatorDirectory directory, IOptionsMonitor<PushChannelsPolicy> policy) : IPushDestinationStore
+public sealed class DirectoryPushDestinationStore(
+    IAuthenticatorDirectory directory,
+    IOptionsMonitor<PushChannelsPolicy> policy,
+    IOptionsMonitor<AuthenticatorPolicy> authenticator,
+    IOptionsMonitor<Questions.SecurityQuestionsPolicy> questions) : IPushDestinationStore
 {
     public PushDestinationStorage Storage => PushDestinationStorage.DirectoryAttribute;
 
@@ -95,6 +99,21 @@ public sealed class DirectoryPushDestinationStore(IAuthenticatorDirectory direct
         return await directory.WriteAuthenticatorAsync(account, Attribute(), value, account, WriteAs.Broker, cancellationToken) == DirectoryWriteOutcome.Written;
     }
 
-    private string Attribute() =>
-        policy.CurrentValue.ValidAttribute ?? throw new InvalidOperationException($"{PushChannelsPolicy.SectionName}:Attribute in {BrokerPolicy.FileName} isn't a valid attribute name.");
+    // Settings refuses an attribute authenticators or answers are kept in (PushAttributeCheck); this also covers a hand edit
+    // of policy.json, and settings it can't read, so a destination never overwrites (or reads) theirs.
+    private string Attribute()
+    {
+        var name = policy.CurrentValue.ValidAttribute ??
+            throw new InvalidOperationException($"{PushChannelsPolicy.SectionName}:Attribute in {BrokerPolicy.FileName} isn't a valid attribute name.");
+        var authenticatorNow = authenticator.CurrentOrNull();
+        var questionsNow = questions.CurrentOrNull();
+        if (authenticatorNow is null || questionsNow is null)
+        {
+            throw new InvalidOperationException("the Authenticator or SecurityQuestions settings can't be read, so the attribute can't be checked against theirs");
+        }
+
+        return PushAttributeCheck.Same(name, authenticatorNow.Attribute) || PushAttributeCheck.Same(name, questionsNow.Attribute)
+            ? throw new InvalidOperationException($"{PushChannelsPolicy.SectionName}:Attribute is the attribute authenticators or security answers are kept in")
+            : name;
+    }
 }
