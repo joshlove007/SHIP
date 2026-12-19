@@ -158,6 +158,17 @@ public class EntraSignInTests
     }
 
     [Fact]
+    public async Task A_token_signed_with_the_apps_own_key_signs_in()
+    {
+        // Entra lists an app's own signing key (SAML single sign-on, claims mapping) only with ?appid=.
+        _entra.UseAppSigningKey("app-key-1");
+
+        var response = await SignInAsync(Claims());
+
+        Assert.True(response.Success, response.ErrorMessage);
+    }
+
+    [Fact]
     public async Task A_new_signing_key_is_fetched_once_and_then_cached()
     {
         Assert.True((await SignInAsync(Claims())).Success);

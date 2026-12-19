@@ -18,8 +18,10 @@ ID or in Microsoft Graph: the app registration only lets SHIP ask Microsoft who 
    and receives an ID token.
 4. The portal hands the raw ID token to the broker. **The broker checks it itself** and trusts nothing the portal says about
    it:
-   - the signature, against the tenant's published signing keys, which the broker fetches over HTTPS from
-     `login.microsoftonline.com`, caches for 12 hours, and fetches again (at most every 5 minutes) when a token names a key
+   - the signature, against the signing keys Entra publishes for the app (the tenant's keys, or the app's own key when it
+     has one, for example after SAML single sign-on or a claims-mapping policy was set up on it), which the broker fetches
+     over HTTPS from `login.microsoftonline.com` (the metadata with `?appid=<client id>`), caches for 12 hours, and fetches
+     again (at most every 5 minutes) when a token names a key
      it doesn't have yet;
    - the issuer (`https://login.microsoftonline.com/<tenant id>/v2.0`) and `tid` match the configured tenant, and the
      audience matches the configured client ID;
