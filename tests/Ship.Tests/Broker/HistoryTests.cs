@@ -231,6 +231,21 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Delegations_name_who_acted_and_on_what()
+    {
+        var josh = await Broker.SignInAsync(_time);
+        var delegation = new AdminDelegationRequest(josh, FakeDirectory.GroupsOuId.ToString("D"), [FakeDirectory.StaffGroupId.ToString("D")], ["reset-passwords"], null);
+
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, delegation);
+        await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, delegation with { Plan = preview.Plan, ConfirmWarnings = preview.Warnings.Count > 0 });
+
+        var delegated = ActivityLog.ToEvent(_log.Records.Single(record => record.EventId == 7530));
+        Assert.Equal("josh.lovelace", delegated.Actor);
+        Assert.Contains(FakeDirectory.GroupsOuId.ToString("D"), delegated.Objects);
+        Assert.Contains(FakeDirectory.StaffGroupId.ToString("D"), delegated.Objects);
+    }
+
+    [Fact]
     public async Task Activity_is_counted_after_filtering_and_says_when_only_the_newest_were_read()
     {
         _policy["History:MaxEventsScanned"] = "500";

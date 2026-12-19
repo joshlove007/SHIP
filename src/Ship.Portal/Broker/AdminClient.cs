@@ -259,6 +259,28 @@ internal sealed class AdminClient(
         broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo,
             new PasswordSettingsAppliesToRequest(Session(user), Target(id), [.. principals.Select(Target)], add), cancellationToken);
 
+    public Task<BrokerResult<AdminPermissions>> GetPermissionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<AdminEffectiveAccess>> GetEffectiveAccessAsync(ClaimsPrincipal user, Guid id, Guid principal, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess,
+            new AdminEffectiveAccessRequest(Session(user), Target(id), Target(principal)), cancellationToken);
+
+    public Task<BrokerResult<AdminDelegationOptions>> GetDelegationOptionsAsync(ClaimsPrincipal user, Guid ou, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDelegationOptions>(AdminDelegationOperations.Options, new AdminObjectRequest(Session(user), Target(ou)), cancellationToken);
+
+    /// <summary>What a delegation would add; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminDelegationPreview>> PreviewDelegationAsync(ClaimsPrincipal user, AdminDelegationRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request with { Session = Session(user) }, cancellationToken);
+
+    /// <summary>Applies a reviewed delegation; the request's session is replaced with this user's.</summary>
+    public Task<BrokerResult<AdminPermissions>> ApplyDelegationAsync(ClaimsPrincipal user, AdminDelegationRequest request, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Session = Session(user) }, cancellationToken);
+
+    public Task<BrokerResult<AdminPermissions>> RemoveDelegationAsync(ClaimsPrincipal user, Guid ou, IReadOnlyList<AdminAccessEntrySpec> entries, string version, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Remove,
+            new AdminDelegationRemoveRequest(Session(user), Target(ou), entries, version), cancellationToken);
+
     /// <summary>A user's sign-ins, bad passwords and lockout time on every domain controller.</summary>
     public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);

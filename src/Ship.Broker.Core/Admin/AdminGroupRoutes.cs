@@ -24,7 +24,7 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
     /// <summary>The most memberOf values read of one object; an object in more counts as cut short, so unknown.</summary>
     private const int MaxLinks = 1000;
 
-    private static readonly string[] Attributes = ["objectGUID", "sAMAccountName", "memberOf", "primaryGroupID", "groupType"];
+    private static readonly string[] Attributes = ["objectGUID", "objectClass", "sAMAccountName", "memberOf", "primaryGroupID", "groupType"];
 
     /// <summary>groupType's security-enabled bit: only security groups go in a token, so only they make a route.</summary>
     private const long SecurityEnabled = 0x80000000;
@@ -59,6 +59,24 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
         return await graph.ReachesAsync(group, removedEdges, removedGroups, cancellationToken);
     }
 
+    /// <summary>
+    /// True when the account with <paramref name="sid"/> is the admin group or a security group in it, directly or through
+    /// other security groups (so it can be an admin's route into the console); false when it's something else (a user, a
+    /// computer, a distribution group, or a group that doesn't lead there); null when that can't be told.
+    /// </summary>
+    public async Task<bool?> IsRouteAsync(AdminSession admin, string sid, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentException.ThrowIfNullOrEmpty(sid);
+        var group = policy.CurrentValue.Group?.Trim();
+        if (string.IsNullOrEmpty(group) || objects.Rules.NeverRead.Contains("memberOf"))
+        {
+            return null;
+        }
+
+        return await new Graph(objects, admin).FromGroupAsync(sid, group, cancellationToken);
+    }
+
     /// <summary>The admin's groups as read during one check, each read once.</summary>
     private sealed class Graph(AdminObjects objects, AdminSession admin)
     {
@@ -66,9 +84,31 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
         private int _lookups;
         private bool _exhausted;
 
-        public async Task<bool?> ReachesAsync(string adminGroup, IReadOnlyCollection<Edge> removedEdges, IReadOnlySet<Guid>? removedGroups, CancellationToken cancellationToken)
+        public async Task<bool?> FromGroupAsync(string sid, string adminGroup, CancellationToken cancellationToken)
         {
-            if (_exhausted || await ReadAsync(admin.Account.Sid, cancellationToken) is not { } start || AdminObjects.Id(start) is not { } startId)
+            if (await ReadAsync(sid, cancellationToken) is not { } start || AdminObjects.Id(start) is null)
+            {
+                return null;
+            }
+
+            // Only a group can be a route; users and computers have no groupType.
+            if (start.Number("groupType") is not { } groupType)
+            {
+                return start.Texts("objectClass").Contains("group", StringComparer.OrdinalIgnoreCase) ? null : false;
+            }
+
+            if ((groupType & SecurityEnabled) == 0)
+            {
+                return false;
+            }
+
+            return IsAdminGroup(start, adminGroup) ? true : await ReachesAsync(adminGroup, [], null, cancellationToken, sid);
+        }
+
+        public async Task<bool?> ReachesAsync(
+            string adminGroup, IReadOnlyCollection<Edge> removedEdges, IReadOnlySet<Guid>? removedGroups, CancellationToken cancellationToken, string? from = null)
+        {
+            if (_exhausted || await ReadAsync(from ?? admin.Account.Sid, cancellationToken) is not { } start || AdminObjects.Id(start) is not { } startId)
             {
                 return null;
             }
