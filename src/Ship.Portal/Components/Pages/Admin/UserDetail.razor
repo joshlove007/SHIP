@@ -232,7 +232,7 @@ else
                     @if (ObjectsOffered)
                     {
                         <MudItem xs="12">
-                            <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" />
+                            <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" OnRefresh="ReloadAsync" />
                         </MudItem>
                     }
 

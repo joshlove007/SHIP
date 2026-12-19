@@ -681,10 +681,24 @@ public class AdminPortalTests
 
         Assert.Equal(SignInActivityCard.HiddenByPolicy, SignInActivityCard.NoLastSignIn(hidden, unanswered: 0));
         Assert.Equal("Never, on any domain controller", SignInActivityCard.NoLastSignIn(shown, unanswered: 0));
+        Assert.Equal("None on the domain controllers that answered", SignInActivityCard.NoLastSignIn(shown with { MoreDomainControllers = true }, unanswered: 0));
         Assert.True(SignInActivityCard.IsHidden(hidden, "LockoutTime"));
         Assert.Equal(SignInActivityCard.HiddenByPolicy, SignInActivityCard.TimeCell(null, hidden: true, "Never", now));
         Assert.Equal("Never", SignInActivityCard.TimeCell(null, hidden: false, "Never", now));
         Assert.Equal(StatusTone.Neutral, SignInActivityCard.LockoutTone(lockedOut: false));
         Assert.Equal(StatusTone.Error, SignInActivityCard.LockoutTone(lockedOut: true));
+    }
+
+    [Fact]
+    public void A_lockout_search_that_skipped_dcs_only_speaks_for_the_logs_it_read()
+    {
+        var report = new AdminLockoutReport(Guid.NewGuid(), 24, DateTimeOffset.UtcNow.AddHours(-24), DateTimeOffset.UtcNow, [], 0,
+            [new AdminLockoutLogRead("dc1.example.test", true, 0, false, null)], 0, false, 5000);
+
+        Assert.Equal("No lockouts or failed sign-ins for this account in the last 24 hours.", SignInActivityCard.NoSources(report));
+        Assert.Contains("on the domain controllers SHIP read", SignInActivityCard.NoSources(report with { MoreDomainControllers = true }), StringComparison.Ordinal);
+        Assert.Contains("on the domain controllers SHIP read",
+            SignInActivityCard.NoSources(report with { Logs = [.. report.Logs, new AdminLockoutLogRead("dc2.example.test", false, 0, false, "It couldn't be reached.")] }),
+            StringComparison.Ordinal);
     }
 }

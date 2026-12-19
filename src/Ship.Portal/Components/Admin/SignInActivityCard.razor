@@ -7,7 +7,7 @@
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="sign-ins">
     <div class="ship-signins-head">
         <MudText Typo="Typo.h6" HtmlTag="h2">Sign-ins and lockouts</MudText>
-        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="@_loading" OnClick="LoadAsync">Ask again</MudButton>
+        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="@_loading" OnClick="AskAgainAsync">Ask again</MudButton>
     </div>
 
     @if (_loading)
@@ -175,7 +175,7 @@
 
             @if (report.Sources.Count == 0)
             {
-                <MudText Class="mt-3">No lockouts or failed sign-ins for this account in the last @HoursText(report.Hours).</MudText>
+                <MudText Class="mt-3">@NoSources(report)</MudText>
             }
             else
             {
@@ -237,6 +237,10 @@
     /// <summary>Whether the account is locked out now, which offers the search even when no DC says why.</summary>
     [Parameter]
     public bool LockedOut { get; set; }
+
+    /// <summary>Reads the user again, so <see cref="LockedOut"/> is as current as what the DCs say when the admin asks again.</summary>
+    [Parameter]
+    public EventCallback OnRefresh { get; set; }
 
     private AdminSignInActivity? _activity;
     private AdminLockoutReport? _report;
@@ -323,6 +327,18 @@
         }
     }
 
+    private async Task AskAgainAsync()
+    {
+        _loading = true;
+        await OnRefresh.InvokeAsync();
+
+        // When the user's lock state changed, the new parameters start a fresh load of their own.
+        if (_shownFor == TargetId && _shownLockedOut == LockedOut)
+        {
+            await LoadAsync();
+        }
+    }
+
     private async Task SearchAsync()
     {
         if (_searching || _activity is null)
@@ -380,12 +396,18 @@
     /// <summary>What the last sign-in says when no DC gave one: hidden, none among those that answered, or never.</summary>
     internal static string NoLastSignIn(AdminSignInActivity activity, int unanswered) =>
         IsHidden(activity, "lastLogon") ? HiddenByPolicy
-        : unanswered > 0 ? "None on the domain controllers that answered"
+        : unanswered > 0 || activity.MoreDomainControllers ? "None on the domain controllers that answered"
         : "Never, on any domain controller";
 
     /// <summary>A DC's time as shown: hidden by the policy (it's null then too, but not "never"), the time, or <paramref name="none"/>.</summary>
     internal static string TimeCell(DateTimeOffset? time, bool hidden, string none, DateTimeOffset now) =>
         hidden ? HiddenByPolicy : time is { } value ? $"{ShipText.Relative(value, now)} ({ShipText.DateTime(value)})" : none;
+
+    /// <summary>What a search that found nothing says: only about the logs read when some DCs weren't (or couldn't be).</summary>
+    internal static string NoSources(AdminLockoutReport report) =>
+        report.MoreDomainControllers || report.Logs.Any(log => log.Problem is not null)
+            ? $"No lockouts or failed sign-ins for this account on the domain controllers SHIP read in the last {HoursText(report.Hours)}."
+            : $"No lockouts or failed sign-ins for this account in the last {HoursText(report.Hours)}.";
 
     /// <summary>A DC's last lockout is red only while the account is locked now; an old one is just history.</summary>
     internal static StatusTone LockoutTone(bool lockedOut) => lockedOut ? StatusTone.Error : StatusTone.Neutral;
