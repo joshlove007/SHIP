@@ -38,17 +38,8 @@ public sealed class SyslogTransportFactory : ISyslogTransportFactory
 
             if (target.Protocol == SyslogProtocol.Udp)
             {
-                var udp = new Socket(usable[0].AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-                try
-                {
-                    await udp.ConnectAsync(usable[0], target.Port, timeout.Token);
-                    return new DatagramTransport(udp);
-                }
-                catch
-                {
-                    udp.Dispose();
-                    throw;
-                }
+                // Like TCP and TLS, an address with no route here (an AAAA record on an IPv4-only DC) moves on to the next.
+                return new DatagramTransport(await FirstThatConnectsAsync(usable, address => ConnectDatagramAsync(address, target.Port, timeout.Token)));
             }
 
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -106,6 +97,42 @@ public sealed class SyslogTransportFactory : ISyslogTransportFactory
         catch (IOException ex)
         {
             throw new SyslogSendException("the connection failed while it was being set up", ex);
+        }
+    }
+
+    /// <summary>The first of <paramref name="addresses"/> that <paramref name="connect"/> gets through to; the last socket failure when none does.</summary>
+    internal static async Task<T> FirstThatConnectsAsync<T>(IReadOnlyList<IPAddress> addresses, Func<IPAddress, Task<T>> connect)
+    {
+        ArgumentNullException.ThrowIfNull(addresses);
+        ArgumentNullException.ThrowIfNull(connect);
+        SocketException? last = null;
+        foreach (var address in addresses)
+        {
+            try
+            {
+                return await connect(address);
+            }
+            catch (SocketException ex)
+            {
+                last = ex;
+            }
+        }
+
+        throw last ?? new SocketException((int)SocketError.HostNotFound);
+    }
+
+    private static async Task<Socket> ConnectDatagramAsync(IPAddress address, int port, CancellationToken cancellationToken)
+    {
+        var udp = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        try
+        {
+            await udp.ConnectAsync(address, port, cancellationToken);
+            return udp;
+        }
+        catch
+        {
+            udp.Dispose();
+            throw;
         }
     }
 
