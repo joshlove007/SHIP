@@ -1,4 +1,9 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -185,6 +190,78 @@ public partial class AuditForwardingTests
         Assert.EndsWith("event 149", _syslog.Sent.Last().Message, StringComparison.Ordinal);
         Assert.Equal(100, Forwarder.Forwarded);
         Assert.Equal(0, Forwarder.Queued);
+    }
+
+    [Fact]
+    public async Task The_event_being_retried_counts_toward_the_queue_size_and_can_be_dropped()
+    {
+        _syslog.Refuse = "couldn't connect (ConnectionRefused)";
+        for (var i = 0; i < 100; i++)
+        {
+            Forwarder.Enqueue(Event(1001, $"event {i:000}"));
+        }
+
+        using var stop = new CancellationTokenSource();
+        var running = Forwarder.RunAsync(stop.Token);
+        await WaitForAsync(() => _logs.GetSnapshot().Any(log => log.Id.Id == 8301));
+        Forwarder.Enqueue(Event(1001, "event 100"));
+
+        Assert.Equal(100, Forwarder.Queued);
+        Assert.Equal(1, Forwarder.Dropped);
+
+        _syslog.Refuse = null;
+        await WaitForAsync(() => _syslog.Sent.Count == 100, advance: true);
+        await stop.CancelAsync();
+        await running;
+
+        Assert.EndsWith("event 001", _syslog.Sent.First().Message, StringComparison.Ordinal);
+        Assert.EndsWith("event 100", _syslog.Sent.Last().Message, StringComparison.Ordinal);
+        Assert.Equal(0, Forwarder.Queued);
+    }
+
+    [Fact]
+    public async Task Udp_tries_the_next_address_when_one_has_no_route()
+    {
+        IPAddress[] addresses = [IPAddress.Parse("2001:db8::1"), IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")];
+        var tried = new List<IPAddress>();
+
+        var connected = await SyslogTransportFactory.FirstThatConnectsAsync(addresses, address =>
+        {
+            tried.Add(address);
+            return address.AddressFamily == AddressFamily.InterNetworkV6
+                ? Task.FromException<IPAddress>(new SocketException((int)SocketError.NetworkUnreachable))
+                : Task.FromResult(address);
+        });
+        var none = await Assert.ThrowsAsync<SocketException>(() => SyslogTransportFactory.FirstThatConnectsAsync(addresses,
+            address => Task.FromException<IPAddress>(new SocketException((int)(address.AddressFamily == AddressFamily.InterNetworkV6 ? SocketError.NetworkUnreachable : SocketError.HostUnreachable)))));
+
+        Assert.Equal(addresses[1], connected);
+        Assert.Equal(addresses[..2], tried);
+        Assert.Equal(SocketError.HostUnreachable, none.SocketErrorCode);
+    }
+
+    [Fact]
+    public void A_ca_pinned_server_certificate_must_be_issued_for_server_authentication()
+    {
+        using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var caRequest = new CertificateRequest("CN=Home CA", caKey, HashAlgorithmName.SHA256);
+        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        using var ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(30));
+        var target = new SyslogTarget("siem.example.test", 6514, SyslogProtocol.Tls, ca.ExportCertificatePem(), null);
+
+        bool Accepts(string usage)
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest("CN=siem.example.test", key, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], false));
+            using var leaf = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), [1, 2, 3, 4]);
+            return SyslogCertificates.Accepts(target, leaf, null, SslPolicyErrors.RemoteCertificateChainErrors);
+        }
+
+        Assert.True(Accepts("1.3.6.1.5.5.7.3.1"));
+        Assert.False(Accepts("1.3.6.1.5.5.7.3.2"));
+        Assert.False(Accepts("1.3.6.1.5.5.7.3.3"));
     }
 
     [Fact]
