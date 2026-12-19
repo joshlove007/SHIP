@@ -851,7 +851,9 @@ needs JavaScript for it, and says so when it's off.
 
 - The portal does the checking, so the settings live here with the other limits. It issues each challenge signed with a key
   kept in its data folder (`/config/bot-check/signing.key`, made on first use), bound to the form and the browser's
-  address (as seen through the trusted reverse proxy), valid for 10 minutes and accepted once.
+  address (as seen through the trusted reverse proxy), valid for 10 minutes and accepted once. Challenges handed out before
+  the portal restarts stop working after it (the list of used answers is kept in memory only), so a page left open across a
+  restart just runs the check again.
 - The difficulty adapts: one address asking for more than 6 challenges in 10 minutes gets a bit more work for each doubling,
   so do all visitors together past 60 challenges a minute, and so does sign-in for every two failures past
   `SignInAfterFailures` from that address, never above `MaxDifficulty`.

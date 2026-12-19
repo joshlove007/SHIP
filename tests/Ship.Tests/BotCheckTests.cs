@@ -71,7 +71,7 @@ public partial class BotCheckTests : IDisposable
     public async Task A_challenge_easier_than_the_normal_difficulty_is_refused()
     {
         var checks = Create(Quick with { BaseDifficulty = 12 });
-        var easy = BotCheckService.Create(BotCheckPurpose.Registration, 10, Client, Key(), _time.GetUtcNow());
+        var easy = checks.Create(BotCheckPurpose.Registration, 10, Client, Key(), _time.GetUtcNow());
 
         Assert.Equal(BotCheckOutcome.WrongDifficulty, await checks.VerifyAsync(BotCheckPurpose.Registration, Client, BotCheckSolver.Solve(easy), CancellationToken.None));
     }
@@ -85,7 +85,7 @@ public partial class BotCheckTests : IDisposable
         var bytes = Base64Url.DecodeFromChars(challenge.Token);
         bytes[2] = 1;
         var easier = proof with { Challenge = Base64Url.EncodeToString(bytes) };
-        var signedElsewhere = BotCheckService.Create(BotCheckPurpose.Registration, 10, Client, new byte[BotCheckKey.Length], _time.GetUtcNow());
+        var signedElsewhere = checks.Create(BotCheckPurpose.Registration, 10, Client, new byte[BotCheckKey.Length], _time.GetUtcNow());
 
         Assert.Equal(BotCheckOutcome.BadSignature, await checks.VerifyAsync(BotCheckPurpose.Registration, Client, easier, CancellationToken.None));
         Assert.Equal(BotCheckOutcome.BadSignature, await checks.VerifyAsync(BotCheckPurpose.Registration, Client, BotCheckSolver.Solve(signedElsewhere), CancellationToken.None));
@@ -95,11 +95,19 @@ public partial class BotCheckTests : IDisposable
     }
 
     [Fact]
-    public async Task The_key_is_kept_so_challenges_survive_a_restart()
+    public async Task An_answer_accepted_before_a_restart_is_never_accepted_after_it()
     {
-        var proof = BotCheckSolver.Solve((await Create().IssueAsync(BotCheckPurpose.Recovery, Client, CancellationToken.None))!);
+        var before = Create();
+        var proof = BotCheckSolver.Solve((await before.IssueAsync(BotCheckPurpose.Recovery, Client, CancellationToken.None))!);
+        var accepted = await before.VerifyAsync(BotCheckPurpose.Recovery, Client, proof, CancellationToken.None);
 
-        Assert.Equal(BotCheckOutcome.Passed, await Create().VerifyAsync(BotCheckPurpose.Recovery, Client, proof, CancellationToken.None));
+        var after = Create();
+        var replayed = await after.VerifyAsync(BotCheckPurpose.Recovery, Client, proof, CancellationToken.None);
+        var fresh = BotCheckSolver.Solve((await after.IssueAsync(BotCheckPurpose.Recovery, Client, CancellationToken.None))!);
+
+        Assert.Equal(BotCheckOutcome.Passed, accepted);
+        Assert.Equal(BotCheckOutcome.BadSignature, replayed);
+        Assert.Equal(BotCheckOutcome.Passed, await after.VerifyAsync(BotCheckPurpose.Recovery, Client, fresh, CancellationToken.None));
     }
 
     [Fact]

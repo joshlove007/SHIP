@@ -20,6 +20,9 @@ namespace Ship.Portal.BotCheck;
 /// for more challenges, as everyone together does, and (sign-in) as failures pile up, never above <c>MaxDifficulty</c>.
 /// A solution only needs the difficulty its signed challenge says and at least <c>BaseDifficulty</c>: the difficulty was
 /// decided for that address when the challenge was handed out.
+/// Used answers are only remembered in memory, so every challenge is also signed with random bytes made when the portal
+/// starts: after a restart, challenges handed out before it no longer check out, and an answer accepted before it can't be
+/// used again.
 /// </remarks>
 internal sealed partial class BotCheckService(IBotCheckSettings settings, BotCheckKey key, BotCheckTracker tracker, TimeProvider time, ILogger<BotCheckService> logger)
 {
@@ -45,6 +48,8 @@ internal sealed partial class BotCheckService(IBotCheckSettings settings, BotChe
     private const int TokenBytes = PayloadLength + MacLength;
     private static readonly int TokenLength = Base64Url.GetEncodedLength(TokenBytes);
 
+    // Ties challenges to this run of the portal, since the list of used answers doesn't survive a restart.
+    private readonly byte[] _run = RandomNumberGenerator.GetBytes(16);
     private readonly Lock _usedGate = new();
     private readonly Dictionary<Guid, DateTimeOffset> _used = [];
     private bool _usedFull;
@@ -157,7 +162,7 @@ internal sealed partial class BotCheckService(IBotCheckSettings settings, BotChe
 
     private static int Doublings(int count, int free) => count <= free ? 0 : 1 + BitOperations.Log2((uint)((count - 1) / free));
 
-    internal static BotChallenge Create(BotCheckPurpose purpose, int difficulty, string? client, byte[] key, DateTimeOffset now)
+    internal BotChallenge Create(BotCheckPurpose purpose, int difficulty, string? client, byte[] key, DateTimeOffset now)
     {
         var expires = now + Lifetime;
         Span<byte> token = stackalloc byte[TokenBytes];
@@ -250,13 +255,14 @@ internal sealed partial class BotCheckService(IBotCheckSettings settings, BotChe
             ? value
             : null;
 
-    private static void Mac(byte[] secret, ReadOnlySpan<byte> payload, string? client, Span<byte> destination)
+    private void Mac(byte[] secret, ReadOnlySpan<byte> payload, string? client, Span<byte> destination)
     {
         var address = Encoding.UTF8.GetBytes(BotCheckTracker.ClientKey(client));
-        var input = new byte[payload.Length + 1 + address.Length];
+        var input = new byte[payload.Length + _run.Length + 1 + address.Length];
         payload.CopyTo(input);
-        input[payload.Length] = (byte)'|';
-        address.CopyTo(input.AsSpan(payload.Length + 1));
+        _run.CopyTo(input.AsSpan(payload.Length));
+        input[payload.Length + _run.Length] = (byte)'|';
+        address.CopyTo(input.AsSpan(payload.Length + _run.Length + 1));
         HMACSHA256.HashData(secret, input, destination);
     }
 
