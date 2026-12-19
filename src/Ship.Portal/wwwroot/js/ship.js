@@ -1,5 +1,21 @@
+// The theme cookies the server reads to render the right theme from the first paint (see ThemePreference.cs).
+const themeCookie = (name, value) => {
+  const secure = window.location && window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `${name}=${value}; path=/; max-age=31536000; samesite=lax${secure}`;
+};
+
 window.ship = {
   copyText: (text) => navigator.clipboard.writeText(text),
+
+  // Remembers light or dark chosen with the app bar button, and marks the page so its background matches at once.
+  setTheme: (mode) => {
+    if (mode !== 'dark' && mode !== 'light') {
+      return;
+    }
+
+    themeCookie('ship-theme', mode);
+    document.documentElement.dataset.theme = mode;
+  },
 
   // Posts the file chosen in a file input as a form upload, so images never travel over the Blazor connection.
   // Returns { ok, status, message, id } for the page to act on (id: what the server stored, when it says).
@@ -138,3 +154,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('pagehide', hideAllSecrets);
+
+// Without a choice of their own people get what their device asks for: note it for the next page the server renders.
+if (typeof window.matchMedia === 'function') {
+  const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const noteDeviceTheme = () => {
+    const mode = darkQuery.matches ? 'dark' : 'light';
+    if (!document.cookie.split('; ').includes(`ship-theme-system=${mode}`)) {
+      themeCookie('ship-theme-system', mode);
+    }
+  };
+  noteDeviceTheme();
+  if (typeof darkQuery.addEventListener === 'function') {
+    darkQuery.addEventListener('change', noteDeviceTheme);
+  }
+}
+
+// "Skip to main content" moves keyboard focus to the page's main area (following the link alone only scrolls there).
+// It runs before Blazor's own link handling, which would otherwise treat the link as a navigation.
+window.addEventListener('click', (event) => {
+  const link = event.target && event.target.closest ? event.target.closest('a.ship-skip') : null;
+  const main = link ? document.getElementById('main') : null;
+  if (main) {
+    event.preventDefault();
+    event.stopPropagation();
+    main.focus();
+    main.scrollIntoView();
+  }
+}, true);

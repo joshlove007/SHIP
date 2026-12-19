@@ -173,6 +173,17 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
+- **Status:** `<StatusBadge Text=... Tone=... Icon=... Hint=...>` (soft tint, readable in both themes) for an object's state,
+  and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
+  from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);
+  don't hard-code hex colors in pages.
+- **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
+  that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
+  search or action whose result only shows visually gets a `role="status"` line (snackbars are read out by `LiveAnnouncer`
+  in the layout). Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
+  visible replacement.
+- **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
+  rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
   friendly, plain sentences; no em dashes.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy

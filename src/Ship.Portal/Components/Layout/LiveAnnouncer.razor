@@ -1,0 +1,31 @@
+@implements IDisposable
+@inject ISnackbar Snackbars
+@* Reads out what a snackbar says ("Saved", "Copied"...), which screen readers otherwise miss: MudBlazor's snackbars
+   aren't a live region. A repeat of the same message gets a trailing space so it's read again. *@
+
+<div class="ship-sr-only" role="status" aria-live="polite" aria-atomic="true">@_message</div>
+
+@code {
+    private readonly HashSet<Snackbar> _seen = new(ReferenceEqualityComparer.Instance);
+    private string? _message;
+    private bool _alternate;
+
+    protected override void OnInitialized() => Snackbars.OnSnackbarsUpdated += OnSnackbarsUpdated;
+
+    private void OnSnackbarsUpdated() => _ = InvokeAsync(() =>
+    {
+        var shown = Snackbars.ShownSnackbars.ToList();
+        _seen.IntersectWith(shown);
+        var added = shown.Where(_seen.Add).Select(snackbar => snackbar.Message).Where(message => !string.IsNullOrWhiteSpace(message)).ToList();
+        if (added.Count == 0)
+        {
+            return;
+        }
+
+        _alternate = !_alternate;
+        _message = string.Join(" ", added) + (_alternate ? "\u00a0" : string.Empty);
+        StateHasChanged();
+    });
+
+    public void Dispose() => Snackbars.OnSnackbarsUpdated -= OnSnackbarsUpdated;
+}
