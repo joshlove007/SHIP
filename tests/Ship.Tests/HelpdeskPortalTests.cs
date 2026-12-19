@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
+using Ship.Channel;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -94,6 +95,38 @@ public class HelpdeskPortalTests
         Assert.DoesNotContain("Send a code", josh, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Only_ways_of_checking_the_caller_that_can_be_used_for_them_are_offered()
+    {
+        HelpdeskVerificationMethod[] email = [HelpdeskVerificationMethod.EmailCode];
+        HelpdeskVerificationMethod[] questions = [HelpdeskVerificationMethod.SecurityQuestions];
+        var reset = new HelpdeskActionState(HelpdeskAction.ResetPassword, true, [.. email, .. questions], false, false);
+        var unlock = new HelpdeskActionState(HelpdeskAction.Unlock, true, questions, false, false);
+        var card = FakeCard(
+            [new(HelpdeskVerificationMethod.EmailCode, true, "a***@personal.example"), new(HelpdeskVerificationMethod.SecurityQuestions, false, "Hasn't set them up."),
+             new(HelpdeskVerificationMethod.Authenticator, true, null)],
+            [reset, unlock]);
+
+        // The authenticator is there, but nothing offered accepts it; the questions are accepted, but not set up.
+        Assert.Equal(email, Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.UsableMethods(card));
+        Assert.Equal("Check it's them first with a code by email.", Ship.Portal.Components.Helpdesk.VerificationHint.Describe(reset, null, email));
+        Assert.Contains("Escalate to a directory administrator", Ship.Portal.Components.Helpdesk.VerificationHint.Describe(reset, unlock, email), StringComparison.Ordinal);
+        Assert.Equal("Check it's them first with a code by email or their security questions; unlocking too needs their security questions.",
+            Ship.Portal.Components.Helpdesk.VerificationHint.Describe(reset, unlock, null));
+        Assert.Null(Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.SharedHint([reset, unlock]));
+        Assert.Same(reset, Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.SharedHint([reset, reset with { Action = HelpdeskAction.ClearQuestions }]));
+    }
+
+    [Fact]
+    public async Task Moving_focus_to_a_control_that_went_away_never_breaks_the_page()
+    {
+        // After a check passes the page focuses the next control; if the form it was in has closed, nothing happens.
+        await Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.FocusAsync(() => ValueTask.FromException(new Microsoft.JSInterop.JSException("The element is gone.")));
+        await Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.FocusAsync(() => ValueTask.FromException(new InvalidOperationException("Not rendered.")));
+    }
+    private static HelpdeskUserCard FakeCard(IReadOnlyList<HelpdeskMethodState> methods, IReadOnlyList<HelpdeskActionState> actions) =>
+        new(new HelpdeskUserSummary(Guid.NewGuid(), "Ann Example", "ann.example", null, "example.test/Staff", true, LockedOut: true), [], null, null, false, false, null,
+            SecurityQuestionsSet: true, AuthenticatorSet: true, RecoveryEmailSet: true, null, methods, [], actions, new HelpdeskResetOptions(true, "a***@personal.example", TimeSpan.FromHours(1), true, true, false));
     [Fact]
     public async Task The_set_password_page_opens_without_signing_in_and_keeps_the_link_out_of_the_request()
     {

@@ -11,7 +11,7 @@ using Ship.Portal.Components.Common;
 namespace Ship.Portal.Components.Admin;
 
 /// <summary>What every directory admin page needs: the admin client, the user, and the same handling of session errors.</summary>
-public abstract class AdminPageBase : ComponentBase
+public abstract partial class AdminPageBase : ComponentBase
 {
     [Inject]
     private protected AdminClient Admin { get; set; } = default!;

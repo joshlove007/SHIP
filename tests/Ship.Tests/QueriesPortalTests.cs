@@ -52,6 +52,21 @@ public class QueriesPortalTests
     }
 
     [Fact]
+    public void Parameters_edited_but_not_run_are_told_apart_from_the_results_shown()
+    {
+        AdminQueryParameter[] parameters = [new("days", "Days without a sign-in", AdminQueryParameterType.Days, "90", 1, 3650)];
+        var ran90 = QuerySpec.BuiltIn("stale-users", new Dictionary<string, string> { ["days"] = "90" });
+
+        var edited = Ship.Portal.Components.Pages.Admin.QueryRun.PendingChanges(parameters, new Dictionary<string, string> { ["days"] = "180" }, ran90);
+        var same = Ship.Portal.Components.Pages.Admin.QueryRun.PendingChanges(parameters, new Dictionary<string, string> { ["days"] = " 90 " }, ran90);
+        // An empty field runs with the default, which is what's shown.
+        var cleared = Ship.Portal.Components.Pages.Admin.QueryRun.PendingChanges(parameters, new Dictionary<string, string> { ["days"] = "" }, ran90);
+
+        Assert.Equal([("Days without a sign-in", "90", "180")], edited);
+        Assert.Empty(same);
+        Assert.Empty(cleared);
+    }
+    [Fact]
     public async Task Admins_get_the_query_pack_and_results_with_a_download_link()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
