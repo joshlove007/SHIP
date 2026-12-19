@@ -173,7 +173,7 @@ public abstract partial class AdminPageBase : ComponentBase
             Snackbar.Add($"{group.Name}: {ShipText.Describe(group.ErrorCode, group.ErrorMessage)}", Severity.Error);
         }
 
-        return failed.Count < value.Groups.Count;
+        return failed.Count < value.Groups.Count || failed.Any(group => group.PartlyDone);
     }
 
     /// <summary>
