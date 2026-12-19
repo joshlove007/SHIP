@@ -7,7 +7,9 @@ namespace Ship.Broker.Core.Family;
 /// <see cref="FamilyOperations.Pause"/>: pausing disables the kid's account now, as the parent or admin (S4U), and SHIP
 /// remembers who paused it; unpausing enables it again. Only an account paused here can be unpaused here: one disabled by
 /// someone else (an administrator in ADUC, say) stays disabled, so a parent can never undo that. When bedtime is on for the
-/// kid and their hours haven't started, unpausing leaves the account disabled until they do.
+/// kid and their hours haven't started, unpausing leaves the account disabled until they do (not while the hours were changed
+/// outside SHIP: bedtime doesn't follow the schedule then). A pause or unpause with nothing to write still needs the parent's
+/// own right to write userAccountControl.
 /// </summary>
 public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWriteOperation
 {
@@ -61,24 +63,24 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
                     "it's disabled already, and not by bedtime");
             }
 
-            var before = change.State.ToJson();
             var disable = input.Paused;
             if (input.Paused)
             {
-                (known.PausedAt, known.PausedBy, known.AtBedtime) = (change.Now, change.Actor.Actor, false);
+                (known.PausedAt, known.PausedBy, known.AtBedtime, known.BedtimePending) = (change.Now, change.Actor.Actor, false, false);
             }
             else
             {
                 (known.PausedAt, known.PausedBy) = (null, null);
                 // Bedtime takes over again: the account stays off until the kid's hours start.
-                if (change.Policy.Bedtime && known.Bedtime && FamilyHours.AllowedAt(known, change.Policy, change.Zone, change.Now) == false)
+                if (change.Policy.Bedtime && known.Bedtime && !FamilyHours.ChangedOutside(known, kid) && FamilyHours.SchedulesKnown(known, change.Policy) &&
+                    FamilyHours.AllowedAt(known, change.Policy, change.Zone, change.Now) == false)
                 {
                     known.AtBedtime = true;
                     disable = true;
                 }
             }
 
-            return await actions.SaveThenAsync(change, before, () => actions.SetDisabledAsync(change.Actor.Account, kid, disable, ct),
+            return await actions.SaveThenAsync(change, () => actions.SetDisabledAsync(change.Actor.Account, kid, disable, ct),
                 disable && !input.Paused ? " (kept disabled until bedtime ends)" : string.Empty);
         }, cancellationToken);
     }

@@ -55,10 +55,11 @@ public sealed partial class RecoveryUsernameOperation(
             return unavailable;
         }
 
-        if (!profiles.Policy.UsernameReminders || !mailer.IsConfigured)
+        var policy = profiles.Policy;
+        if (!policy.UsernameReminders || !mailer.IsConfigured)
         {
             // About the broker's settings, never the address: the same for everyone who asks.
-            LogUnavailable(logger, profiles.Policy.UsernameReminders ? "mail isn't configured on the broker" : "they're turned off in the broker policy");
+            LogUnavailable(logger, policy.UsernameReminders ? "mail isn't configured on the broker" : "they're turned off in the broker policy");
             return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.Unavailable, UnavailableMessage);
         }
 
@@ -74,7 +75,7 @@ public sealed partial class RecoveryUsernameOperation(
         {
             try
             {
-                (chosen, reason) = await ChooseAsync(address, cancellationToken);
+                (chosen, reason) = await ChooseAsync(address, policy, cancellationToken);
             }
             finally
             {
@@ -122,7 +123,7 @@ public sealed partial class RecoveryUsernameOperation(
     }
 
     /// <summary>The one account to remind, or why there's none (for the event log only).</summary>
-    private async Task<(RecoveryAccount? Chosen, string Reason)> ChooseAsync(string address, CancellationToken cancellationToken)
+    private async Task<(RecoveryAccount? Chosen, string Reason)> ChooseAsync(string address, RecoveryPolicy policy, CancellationToken cancellationToken)
     {
         RecoveryEmailMatches found;
         try
@@ -156,11 +157,20 @@ public sealed partial class RecoveryUsernameOperation(
                 continue;
             }
 
-            var match = await profiles.MatchAsync(candidate, cancellationToken);
-            if (match.Undecided || MightGetReminderWithItsGroups(candidate, profiles.Policy))
+            var (match, groupSids) = await profiles.MatchWithGroupsAsync(candidate, policy, cancellationToken);
+            if (match.Undecided || candidate.GroupSids is null)
             {
-                // Maybe a second account that may use recovery: "exactly one" can't be known, so nobody gets a reminder.
-                return (null, $"{candidate.Account.SamAccountName} has that recovery email too and whether it may use recovery couldn't be decided ({match.Refusal ?? "its groups couldn't be read"})");
+                // Unreadable groups make it count as protected and leave group-based profiles unmatched, and an undecided
+                // match names no profile, so what it got says nothing either way. If a profile that sends email codes might
+                // apply once they're known, it may be a second account that can use recovery: "exactly one" can't be known,
+                // so nobody gets a reminder. Otherwise it could never get one, whatever they turn out to be.
+                if (MightGetReminder(candidate, policy, groupSids))
+                {
+                    return (null, $"{candidate.Account.SamAccountName} has that recovery email too and whether it may use recovery couldn't be decided ({match.Refusal ?? "its groups couldn't be read"})");
+                }
+
+                refused.Add($"{candidate.Account.SamAccountName} (whether it may use recovery couldn't be decided, but no recovery profile that might apply to it uses email codes)");
+                continue;
             }
 
             var why = match.Refusal
@@ -185,28 +195,12 @@ public sealed partial class RecoveryUsernameOperation(
     }
 
     /// <summary>
-    /// Whether an account whose groups couldn't be read might, with them, be one that may get a reminder. Unreadable groups
-    /// make it count as protected and leave group-based profiles unmatched, so the profile it got says nothing either way.
-    /// It might when it can use SHIP, is inside the allowed OUs, and some profile it could fall under covers its OU and
-    /// sends email codes: any profile while adminCount doesn't mark it protected (or the default one), otherwise only
-    /// profiles that name accounts and allow protected ones. Erring towards "might" only ever means no reminder.
+    /// Whether some recovery profile that sends email codes might apply to an account whose match couldn't be decided, once
+    /// what couldn't be read is known (<see cref="RecoveryEligibility.PossibleProfiles"/>). Erring towards "might" only ever
+    /// means no reminder.
     /// </summary>
-    private bool MightGetReminderWithItsGroups(RecoveryAccount candidate, RecoveryPolicy policy)
-    {
-        var dn = candidate.Account.DistinguishedName;
-        if (candidate.GroupSids is not null || !AccountPolicy.CanSignIn(candidate.Account) || !RecoveryEligibility.IsInAllowedOus(dn, policy.AllowedOus))
-        {
-            return false;
-        }
-
-        var maybeUnprotected = candidate.AdminCount == 0;
-        return policy.Profiles.Any(profile =>
-                   profile is not null &&
-                   (maybeUnprotected || profile is { AllowProtectedAccounts: true, IsExplicit: true }) &&
-                   RecoveryEligibility.IsInAllowedOus(dn, profile.Ous) &&
-                   flow.CanUseEmail(candidate, profile)) ||
-               (maybeUnprotected && flow.CanUseEmail(candidate, policy.DefaultProfile));
-    }
+    private bool MightGetReminder(RecoveryAccount candidate, RecoveryPolicy policy, IReadOnlyDictionary<string, string?>? groupSids) =>
+        RecoveryEligibility.PossibleProfiles(candidate, policy, groupSids).Any(profile => flow.CanUseEmail(candidate, profile));
 
     private Task SendInBackground(BrokerMail mail, string account) =>
         Task.Run(async () =>

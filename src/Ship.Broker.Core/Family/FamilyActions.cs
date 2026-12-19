@@ -76,7 +76,8 @@ public sealed partial class FamilyActions(
         }
 
         var now = gate.Time.GetUtcNow();
-        var change = new FamilyChange(request, actor, policy, zone, kid, state, state.For(kid.Id, kid.Sid), now);
+        var before = state.ToJson();
+        var change = new FamilyChange(request, actor, policy, zone, kid, state, state.For(kid.Id, kid.Sid), now, before);
         var (response, detail) = await act(change, cancellationToken);
         if (response is not null)
         {
@@ -120,10 +121,11 @@ public sealed partial class FamilyActions(
     }
 
     /// <summary>
-    /// Saves <paramref name="change"/>'s state, makes the directory change, and puts the state back when the change fails.
-    /// The state goes first, so SHIP never changes the directory without remembering what to put back.
+    /// Saves <paramref name="change"/>'s state, makes the directory change, and puts the state back as it was read
+    /// (<see cref="FamilyChange.Before"/>) when the change fails. The state goes first, so SHIP never changes the directory
+    /// without remembering what to put back.
     /// </summary>
-    public async Task<(BrokerResponse? Refusal, string Detail)> SaveThenAsync(FamilyChange change, string before, Func<Task<AdminChangeOutcome>> write, string detail)
+    public async Task<(BrokerResponse? Refusal, string Detail)> SaveThenAsync(FamilyChange change, Func<Task<AdminChangeOutcome>> write, string detail)
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(write);
@@ -137,29 +139,41 @@ public sealed partial class FamilyActions(
         {
             outcome = await write();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
         {
-            Restore(before);
+            // Cancelled before the directory was asked (the directory calls don't stop once they've started), so nothing changed.
+            Restore(change.Before);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Restore(change.Before);
             LogWriteFailed(logger, ex, change.Actor.Account.SamAccountName, change.Kid.Label);
             throw;
         }
 
         if (outcome != AdminChangeOutcome.Done)
         {
-            Restore(before);
+            Restore(change.Before);
             return Failed(change.Request, outcome, change.Actor.IsAdmin);
         }
 
         return (null, detail);
     }
 
-    /// <summary>Saves the state; false (logged) when it couldn't be written.</summary>
+    /// <summary>Saves the state; false (logged) when it couldn't be written, or would hold more kids than it can be read with.</summary>
     public bool TrySave(FamilyState state)
     {
         ArgumentNullException.ThrowIfNull(state);
+        state.Prune();
+        if (state.Kids.Count > FamilyState.MaxKids)
+        {
+            LogTooManyKids(logger, FamilyState.MaxKids);
+            return false;
+        }
+
         try
         {
-            state.Prune();
             store.Write(state.ToJson());
             return true;
         }
@@ -172,7 +186,8 @@ public sealed partial class FamilyActions(
 
     /// <summary>
     /// Sets the kid's logonHours to <paramref name="desired"/> (hex, null for any time) as <paramref name="actor"/>: the value
-    /// read is removed and the new one added in one modify. Nothing is written when it's already that.
+    /// read is removed and the new one added in one modify. When it's already that, nothing is written, but only once Active
+    /// Directory says <paramref name="actor"/> may write logonHours there (see <see cref="MayWriteAsync"/>).
     /// </summary>
     public Task<AdminChangeOutcome> WriteHoursAsync(DirectoryAccount actor, FamilyKidEntry kid, string? desired, CancellationToken cancellationToken)
     {
@@ -180,7 +195,7 @@ public sealed partial class FamilyActions(
         ArgumentNullException.ThrowIfNull(kid);
         if (!kid.LogonHoursUnreadable && kid.LogonHours == AccountRestrictions.NormalizeLogonHours(desired))
         {
-            return Task.FromResult(AdminChangeOutcome.Done);
+            return MayWriteAsync(actor, kid, "logonHours", cancellationToken);
         }
 
         IReadOnlyList<byte[]> remove = kid.Entry.Bytes("logonHours") is { } current ? [current] : [];
@@ -188,7 +203,11 @@ public sealed partial class FamilyActions(
         return objects.ModifyAsync(actor, kid.Id, [new AdminModification("logonHours", remove, add)], permissive: false, cancellationToken);
     }
 
-    /// <summary>Sets or clears the disabled flag as <paramref name="actor"/>, swapping exactly the userAccountControl value read.</summary>
+    /// <summary>
+    /// Sets or clears the disabled flag as <paramref name="actor"/>, swapping exactly the userAccountControl value read. When
+    /// it's already that, nothing is written, but only once Active Directory says <paramref name="actor"/> may write
+    /// userAccountControl there (see <see cref="MayWriteAsync"/>).
+    /// </summary>
     public Task<AdminChangeOutcome> SetDisabledAsync(DirectoryAccount actor, FamilyKidEntry kid, bool disabled, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -201,13 +220,29 @@ public sealed partial class FamilyActions(
         var wanted = disabled ? flags | 0x2 : flags & ~0x2;
         if (wanted == flags)
         {
-            return Task.FromResult(AdminChangeOutcome.Done);
+            return MayWriteAsync(actor, kid, "userAccountControl", cancellationToken);
         }
 
         return objects.ModifyAsync(actor, kid.Id,
             [new AdminModification("userAccountControl", [Text(flags)], [Text(wanted)])], permissive: false, cancellationToken);
 
         static byte[] Text(long value) => System.Text.Encoding.UTF8.GetBytes(value.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// For a change that only SHIP's state records (the account is already as wanted, so Active Directory is never asked and
+    /// never checks the parent's delegation): <see cref="AdminChangeOutcome.Done"/> when <paramref name="actor"/> may write
+    /// <paramref name="attribute"/> on the kid (allowedAttributesEffective, read as them), otherwise access denied.
+    /// </summary>
+    public async Task<AdminChangeOutcome> MayWriteAsync(DirectoryAccount actor, FamilyKidEntry kid, string attribute, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentNullException.ThrowIfNull(kid);
+        const string Effective = "allowedAttributesEffective";
+        var rights = await objects.ReadAsync(actor, AdminTarget.FromGuid(kid.Id), ["objectGUID", Effective], AdminObjects.MaxValues, cancellationToken);
+        return rights is not null && rights.Texts(Effective).Contains(attribute, StringComparer.OrdinalIgnoreCase)
+            ? AdminChangeOutcome.Done
+            : AdminChangeOutcome.AccessDenied;
     }
 
     /// <summary>The answer for a directory change that didn't go through, with the reason for the event log.</summary>
@@ -285,6 +320,9 @@ public sealed partial class FamilyActions(
 
     [LoggerMessage(EventId = 7663, Level = LogLevel.Error, Message = "Family accounts: family.json couldn't be saved.")]
     private static partial void LogStateNotSaved(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7674, Level = LogLevel.Error, Message = "Family accounts: family.json would remember more than {Most} kids, so the change wasn't made. Set more kids' hours to any time (without bedtime) so SHIP can forget them.")]
+    private static partial void LogTooManyKids(ILogger logger, int most);
 
     [LoggerMessage(EventId = 7664, Level = LogLevel.Error, Message = "Family accounts: {Account}'s change to {Target} failed in the directory call, so what SHIP remembers was put back.")]
     private static partial void LogWriteFailed(ILogger logger, Exception exception, string account, string target);

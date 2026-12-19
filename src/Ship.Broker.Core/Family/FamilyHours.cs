@@ -25,6 +25,24 @@ public static class FamilyHours
         return windows;
     }
 
+    /// <summary>Whether the kid's schedules are all in the settings (always, for hours that aren't named schedules).</summary>
+    public static bool SchedulesKnown(FamilyKidState kid, FamilyPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(kid);
+        return kid.Mode != FamilyHoursMode.Schedule || Windows(kid.Schedules, policy) is not null;
+    }
+
+    /// <summary>
+    /// Whether the kid's logonHours, as just read, were changed outside SHIP: marked so by the scheduler, unreadable, or no
+    /// longer what SHIP wrote last.
+    /// </summary>
+    public static bool ChangedOutside(FamilyKidState known, FamilyKidEntry kid)
+    {
+        ArgumentNullException.ThrowIfNull(known);
+        ArgumentNullException.ThrowIfNull(kid);
+        return known.HoursStopped || kid.LogonHoursUnreadable || (known.HasWritten && kid.LogonHours != known.Written);
+    }
+
     /// <summary>
     /// What logonHours should hold for the kid at <paramref name="now"/> (normalized hex, null for any time), with an
     /// extension that's still going added. <paramref name="known"/> is false when SHIP doesn't manage the kid's hours, or a
