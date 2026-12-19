@@ -66,6 +66,20 @@ window.ship = {
     link.remove();
   },
 
+  // Saves text the page already has (an import's results) as a file, without sending it anywhere: a blob URL, clicked
+  // and revoked at once.
+  saveText: (name, type, text) => {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  },
+
   // Remembers a choice in this browser (a cookie the server reads when it renders the page), such as hiding a card.
   rememberChoice: (name, days) => {
     if (!/^[a-z_]+$/.test(name)) {

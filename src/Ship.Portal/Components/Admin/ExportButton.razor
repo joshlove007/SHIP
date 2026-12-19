@@ -1,0 +1,97 @@
+@inherits AdminPageBase
+@using Ship.Portal.ImportExport
+@inject ImportExportClient ImportExport
+@inject ExportLinks Links
+@inject IJSRuntime Browser
+@* Export… on a list or a query's results: asks for the format and attributes, then downloads the file without leaving the
+   page. Shown only when the broker offers export. A list's search is read from the address when the button is pressed, so
+   the file holds what the list shows. *@
+
+@if (_offered)
+{
+    <MudButton Variant="Variant.Outlined" Size="@Size" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Disabled="@(Disabled || _busy)" OnClick="ExportAsync">
+        Export…
+    </MudButton>
+}
+
+@code {
+    /// <summary>A list's kind of object (Users, Groups, Computers); its search is the page's <c>q</c>.</summary>
+    [Parameter]
+    public AdminObjectFilter? List { get; set; }
+
+    /// <summary>A query's results instead of a list.</summary>
+    [Parameter]
+    public QuerySpec? Query { get; set; }
+
+    /// <summary>What's exported, for the dialog's heading.</summary>
+    [Parameter, EditorRequired]
+    public string What { get; set; } = default!;
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public Size Size { get; set; } = Size.Medium;
+
+    private bool _offered;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var options = await ImportExport.GetOptionsAsync(await GetUserAsync(), CancellationToken.None);
+        _offered = options.Value is { Enabled: true } offered && (List is not { } list || offered.ObjectKinds.Contains(KindOf(list)));
+    }
+
+    private async Task ExportAsync()
+    {
+        var list = List;
+        var query = Query;
+        var dialog = await Dialogs.ShowAsync<ExportDialog>($"Export {What}", new DialogParameters<ExportDialog>
+        {
+            { x => x.What, What },
+            { x => x.Defaults, ExportChoices.Defaults(list) },
+            { x => x.Offered, ExportChoices.Offered },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is not { Canceled: false, Data: ExportChoice choice })
+        {
+            return;
+        }
+
+        // The page may have moved on while the dialog was open: export what it shows now, or nothing.
+        if (list != List || query?.Key != Query?.Key)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var search = list is null ? null : SearchText();
+            var url = Links.UrlFor(await GetUserAsync(), new ExportSpec(list, search, query, choice.Attributes, choice.Format));
+            // Downloaded without leaving the page: an error answer must not replace the list and end the session's connection.
+            await Browser.InvokeVoidAsync("ship.download", url);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The download couldn't be started. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string? SearchText()
+    {
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(Navigation.ToAbsoluteUri(Navigation.Uri).Query);
+        return query.TryGetValue("q", out var value) && value.ToString().Trim() is { Length: > 0 } text ? text[..Math.Min(text.Length, AdminExportRequest.MaxSearchLength)] : null;
+    }
+
+    private static AdminObjectKind KindOf(AdminObjectFilter filter) => filter switch
+    {
+        AdminObjectFilter.User => AdminObjectKind.User,
+        AdminObjectFilter.Group => AdminObjectKind.Group,
+        AdminObjectFilter.Computer => AdminObjectKind.Computer,
+        _ => AdminObjectKind.Contact,
+    };
+}

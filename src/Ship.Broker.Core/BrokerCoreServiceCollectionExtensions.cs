@@ -14,6 +14,7 @@ using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.History;
 using Ship.Broker.Core.Hygiene;
+using Ship.Broker.Core.ImportExport;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Observability;
@@ -111,6 +112,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdmin(policy);
         services.AddAdminCreate(policy);
         services.AddQueries(policy);
+        services.AddImportExport(policy);
         services.AddAdminLifecycle(policy);
         services.AddRecycleBin(policy);
         services.AddPasswordPolicies(policy);

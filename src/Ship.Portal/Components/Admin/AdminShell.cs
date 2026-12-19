@@ -25,6 +25,7 @@ public sealed class AdminShell : IDisposable
         new("/admin/activity", "Activity", Icons.Material.Outlined.History, "Investigate"),
         new("/admin/reports", "Reports", Icons.Material.Outlined.Assessment, "Investigate"),
         new("/admin/family", "Family", Icons.Material.Outlined.FamilyRestroom, "Manage"),
+        new("/admin/import", "Import", Icons.Material.Outlined.UploadFile, "Manage"),
         new("/admin/stale", "Stale accounts", Icons.Material.Outlined.PersonOff, "Manage"),
         new("/admin/deleted", "Deleted", Icons.Material.Outlined.SettingsBackupRestore, "Manage"),
         new("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, "Manage"),

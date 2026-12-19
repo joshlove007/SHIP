@@ -528,6 +528,14 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxBulkObjects": 500,
     "BulkAttributes": [ "description", "title", "department", "company", "physicalDeliveryOfficeName" ]
   },
+  "ImportExport": {
+    "Enabled": true,
+    "MaxRows": 500,
+    "AllowPasswordColumn": false,
+    "Attributes": [ "givenName", "sn", "displayName", "description", "title", "department", "company", "telephoneNumber", "mail" ],
+    "MaxExportRows": 5000,
+    "AllowedObjectTypes": [ "User", "Group", "Computer", "Contact" ]
+  },
   "History": {
     "AttributeHistory": true,
     "Activity": true,
@@ -1574,7 +1582,7 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
 deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
-password policies, delegating control and taking it back), the helpdesk's changes (password resets, including one made with
+password policies, delegating control and taking it back, and applying an import), the helpdesk's changes (password resets, including one made with
 a set-password link, unlocks, clearing security answers and authenticator resets), bulk actions, the disables and moves
 of a scheduled stale account cleanup (when the broker stays busy, the rest wait for the next run), registration, saving
 or resetting any Settings section, and the changes users make to their own account (My profile, including a confirmed
@@ -1789,6 +1797,89 @@ more than SHIP reads), and leaves any whose value changed after the preview, so 
 
 If the `Queries` section can't be used, every query and bulk request is refused (event 2006); the rest of the console keeps
 working.
+
+### ImportExport: import and export
+
+The Users, Groups and Computers lists and every query's results have an **Export…** button, and the console has an
+**Import** page that creates users or changes existing users, groups, computers and contacts from a CSV file. Both need
+the broker (direct LDAP mode doesn't offer them) and run as the signed-in admin, so Active Directory decides what each admin
+can read and change.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Shows Import and the Export buttons. When `false`, every import and export request is refused |
+| `MaxRows` | `500` | The most rows one import may have (1 to 2,000). Every row is read and checked in the preview |
+| `AllowPasswordColumn` | `false` | Lets an import take new users' passwords from a column of the file. Off, every new user gets a generated password |
+| `Attributes` | `givenName`, `sn`, `initials`, `displayName`, `description`, `title`, `department`, `company`, `division`, `physicalDeliveryOfficeName`, `telephoneNumber`, `mobile`, `mail`, `streetAddress`, `l`, `st`, `postalCode`, `employeeID`, `employeeNumber`, `info`, `wWWHomePage` | Attributes an import may set, besides a new user's names. What bulk actions may never set can't be listed either (sign-in names, account flags, delegation, SPNs, links such as `manager`, the recovery email, the attributes that need a recent sign-in), nor `cn` or `name` |
+| `MaxExportRows` | `5000` | The most objects one export holds (100 to 20,000). When more match, the file stops there and its name ends in `-incomplete` |
+| `AllowedObjectTypes` | `User`, `Group`, `Computer`, `Contact` | The kinds of object export and import cover. Other objects are left out of exports (counted, so the file says it's incomplete) and never changed by an import |
+
+**Export.** The admin picks CSV or LDIF and the attributes, in order (each list suggests some). The objects are the list's
+(with the search typed) or the query's, read again as the admin when the file is downloaded:
+
+- Secrets are never exported: anything the console never reads (`unicodePwd` and the other password and key attributes,
+  LAPS and BitLocker values, security answers and authenticator secrets, `HiddenAttributes`), any attribute whose name says
+  it's LAPS, BitLocker, KDS, TPM or PWM (`msLAPS-*`, `ms-Mcs-AdmPwd*`, `msFVE-*`, `msKds-*`, `msTPM-*`, `pwm*`), and
+  permissions. An export naming one is refused as a whole, before anything is read. Constructed attributes the console
+  doesn't read are refused too.
+- CSV starts with the distinguished name, then one column per attribute, UTF-8 with a byte order mark for Excel. Every
+  cell is quoted, several values share a cell separated by "; ", GUIDs and SIDs are written out and other binary values as
+  base64, and a cell that starts with `=`, `+`, `-`, `@`, a tab or a line break gets an apostrophe first, so a spreadsheet
+  never runs a value as a formula.
+- LDIF (RFC 2849) has one record per object. A value is written as it is only when it's plain ASCII that doesn't start with a
+  space, colon or less-than and doesn't end with a space; anything else, binary values included, is base64 after `::`.
+  Long lines are folded at 76 characters.
+- Like query downloads, an export is read once and sent in parts of about a million characters, the rest kept for 5 minutes
+  for the admin who started it, and the download link is a random token the portal keeps for 30 minutes for that admin.
+  The file's name ends in `-incomplete` when more objects matched than `MaxExportRows`, some were left out, or an attribute
+  had more values than SHIP reads. Each export is event 7680, naming the attributes, never a value.
+
+**Import** works in four steps: upload, match the columns, preview, apply.
+
+- The file is CSV as spreadsheets write it: a byte order mark is dropped, the delimiter is a comma, semicolon or tab
+  (whichever the first line has most of), values may be quoted with quotes doubled inside and may hold line breaks, and
+  empty lines are skipped. It must be UTF-8. A quote that never closes, a row with more values than headings, or an empty
+  or repeated heading stops it with the line number; nothing is guessed.
+- SHIP guesses where each column goes from its heading (attribute names, and "First name", "Email", "Username", "Groups"
+  and the like). Groups in a cell are separated by semicolons or vertical bars, named by sAMAccountName or objectGUID.
+- **Changing existing objects:** each row finds its object by sAMAccountName, userPrincipalName or objectGUID (the admin
+  chooses), as the admin, among the allowed kinds; a value that finds none or several is skipped. Empty cells leave an
+  attribute alone unless the admin chooses that they clear it. Columns can set the allowed attributes, join groups and
+  leave them.
+- **Creating users:** each row is a new user, made the way the New user wizard makes it: the full name, display name,
+  sign-in name (`first.last`) and pre-Windows 2000 name are filled in from the first and last name unless the file has them,
+  in the container the admin picks or the template's default OU, with a template's values, groups and options when one is
+  chosen. Other columns are set once the user exists, after the template's values (a column replaces the template's value).
+  Every new user gets a password generated from the domain's rules and SHIP's own, sent back once in the results; with
+  `AllowPasswordColumn` on and a column mapped to it, the file's passwords are used instead, checked against SHIP's password
+  rules in the preview and never shown, logged or kept: the plan keeps only a keyed hash of each, and applying sends them
+  again and must match. (A set-password link can't be used for a new account: it needs a recovery email and a password set
+  before.) The results page offers "Copy password" for each new user and a results CSV that includes the passwords only
+  when the admin ticks it; nothing keeps them once the page is left.
+- **The preview** reads and checks every row as the admin and changes nothing: what it would create or change (old and new
+  values), what's already that way, and what's skipped and why. Every guard of the console applies: never the admin's own
+  account, critical objects (krbtgt, domain controllers, the domain), or protected accounts and groups while
+  `Admin:AllowProtectedAccounts` is off; only the `Attributes` listed (at most 50 columns), never hidden or
+  `ReadOnlyAttributes` ones, a new user's names included (a column naming one refuses the whole preview), and for new users
+  only attributes users have; values checked against their syntax and range as the All attributes tab checks
+  them, and only where the attribute holds at most one value; names checked the way the New user wizard checks them
+  (format, then free across the domain), and two rows changing the same object or creating the same name skip the later
+  one; groups that resolve to exactly one group the admin may change, and a group never leaves a group when that could
+  take the admin out of the admin group (or SHIP can't tell), as the Members tab refuses it. Previews need a recent
+  sign-in, like bulk actions. What a template writes (its values, groups, default OU and options, as it resolves) is part
+  of what the preview approved.
+- **Applying** needs that preview, from the same admin, within 30 minutes, and goes a few rows at a time, each under the
+  directory write lock. Each row is read and checked again first and applied only when it would still do exactly what the
+  preview showed; otherwise it's left alone ("it changed since the preview"). The changes go through the console's own
+  operations, so their rules hold too: the New user wizard's for new users (the account added disabled, then its password
+  and flags, removed again if a step fails), the All attributes tab's for values (values to remove must still be there, the
+  self-lockout and admin group guards, a recent sign-in), and the Members tab's for groups (the admin's routes into the admin
+  group, protected groups, users who must change their password). A user created whose group or value was then refused is
+  reported as partly done. One row failing doesn't stop the rest, Stop ends the plan, and the results can be downloaded as
+  CSV. Events 7682 to 7685 and 7687 record previews, rows and plans, besides the console's own events for each change.
+
+If the `ImportExport` section can't be used, every import and export request is refused (event 2006); the rest of the
+console keeps working.
 
 ### History: attribute history and SHIP's activity
 
@@ -3127,6 +3218,13 @@ an object's history or activity doesn't name it as a target.
 | 7672 | Error | The family scheduler's check failed with an error, including the exception |
 | 7673 | Information | A kid SHIP remembered doesn't exist anymore (or the objectGUID is another account now), so SHIP forgot it |
 | 7674 | Error | A family change was refused because `family.json` would remember more than 500 kids |
+| 7680 | Information | An admin exported objects as CSV or LDIF: how many, from which list or query, the format and the attribute names (never a value), and whether it stopped at `ImportExport:MaxExportRows` |
+| 7681 | Warning | An import or export request was refused as a whole, with the reason (turned off, no recent sign-in, an attribute that's a secret, hidden, read-only or not allowed, a kind of object that isn't allowed, too many rows, a template or container that can't be used, the plan expired) |
+| 7682 | Information | An admin previewed an import: what it does, its plan, and how many rows would be applied, are already that way and would be skipped |
+| 7683 | Information | An import row was applied (done, partly done, or already that way), with its line, the object and the plan. The console's own events (7101, 7102, 7250) record each change it made |
+| 7684 | Warning | An import row was skipped or failed when applying it, with why (it changed since the preview, a password that isn't the one the preview checked, Active Directory refused it) |
+| 7685 | Information | An import plan ended (applied, stopped, replaced by a newer preview, expired, or still open when the broker stopped), with how many rows were done, already that way, skipped, failed and not applied |
+| 7687 | Error | An import step failed with an error, including the exception; the other rows went on |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

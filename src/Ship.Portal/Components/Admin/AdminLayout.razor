@@ -90,7 +90,7 @@
 
     // The pages that need the broker; in direct LDAP mode they say why instead.
     private static readonly string[] NeedObjects =
-        ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted"];
+        ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted", "admin/import"];
 
     private IReadOnlyList<AdminSection> VisibleSections =>
         ObjectsOffered ? AdminShell.Sections : AdminShell.Sections.Where(section => AdminShell.OfferedWithoutObjects.Contains(section.Href)).ToList();
