@@ -499,6 +499,28 @@ public class FamilyTests
     }
 
     [Fact]
+    public async Task Bedtime_never_claims_an_account_whose_disable_it_never_saved()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+
+        // The broker stopped after saving that bedtime was about to disable it, and an administrator disabled it meanwhile.
+        var state = FamilyState.Parse(_store.Read());
+        state.Kids[_emma].BedtimePending = true;
+        _store.Write(state.ToJson());
+        _directory.Object(_emma).Values["userAccountControl"] = ["514"];
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 5, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 18, 8, 0, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+        Assert.True(Disabled(_emma));
+        var known = FamilyState.Parse(_store.Read()).Kids[_emma];
+        Assert.False(known.AtBedtime || known.BedtimePending);
+        Assert.NotNull(known.Problem);
+    }
+
+    [Fact]
     public async Task Bedtime_leaves_a_kid_disabled_while_its_hours_cant_be_worked_out()
     {
         await ApplyScheduleAsync(_emma, bedtime: true);

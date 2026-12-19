@@ -20,8 +20,8 @@ namespace Ship.Broker.Core.Family;
 /// from the settings) the account is left as it is. Like scheduled cleanup, nobody is signed in to act as, so
 /// these use the broker's rights, narrowed by SHIP to exactly this: accounts inside <see cref="FamilyPolicy.KidOus"/> that
 /// pass every family check (not protected, an admin or on the helpdesk, read again right before), and only the disabled
-/// flag, swapped on the exact value read. Bedtime saves that it disabled an account before disabling it, so SHIP never
-/// forgets to enable it again.</item>
+/// flag, swapped on the exact value read. Bedtime saves that it's about to disable an account before it does, so SHIP never
+/// forgets an account it disabled; if the broker stops in between, it leaves the account disabled rather than guess.</item>
 /// </list>
 /// Everything happens under the directory write lock, so it never runs at the same time as a change from the portal. What
 /// changed for each kid is saved before the next kid, so one failing never loses what was done for another.
@@ -187,6 +187,24 @@ public sealed partial class FamilyScheduler(
     private async Task<bool> BedtimeAsync(
         FamilyPolicy policy, TimeZoneInfo zone, FamilyState state, FamilyKidEntry entry, FamilyKidState kid, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        if (kid.BedtimePending)
+        {
+            // A disable bedtime started never saved its outcome (the broker stopped, or the save after it failed). An enabled
+            // account wasn't disabled; a disabled one may have been by someone else, so it's left disabled and never claimed.
+            kid.BedtimePending = false;
+            if (entry.UserAccountControl is null || entry.Disabled)
+            {
+                const string Unsure = "it may have been disabled while the broker stopped, so it's left disabled";
+                LogBedtimeSkipped(logger, entry.Label, Unsure);
+                if (!kid.HoursStopped)
+                {
+                    kid.Problem = "Bedtime may have disabled the account just as the broker stopped, so SHIP left it disabled. Enable it by hand if it should be able to sign in.";
+                }
+            }
+
+            return true;
+        }
+
         if (kid.Paused)
         {
             // Someone enabled it while it was paused: the pause is over, so a later disable of theirs can't be unpaused here.
@@ -244,20 +262,32 @@ public sealed partial class FamilyScheduler(
 
         if (off)
         {
-            // Saved first, so SHIP never disables an account without remembering that bedtime did (and enabling it again).
-            kid.AtBedtime = true;
+            // Saved first, so SHIP never disables an account without having remembered that it was about to.
+            kid.BedtimePending = true;
             if (!actions.TrySave(state))
             {
-                kid.AtBedtime = false;
+                kid.BedtimePending = false;
                 return Postpone(kid, now, entry.Label, "start bedtime", "family.json couldn't be saved",
                     "Bedtime couldn't save that it was about to disable the account, so it left it alone. It tries again every 15 minutes.");
             }
         }
 
-        var outcome = await actions.Kids.Directory.SetDisabledAsync(entry.Id, entry.UserAccountControl.Value, off, cancellationToken);
+        AdminChangeOutcome outcome;
+        try
+        {
+            outcome = await actions.Kids.Directory.SetDisabledAsync(entry.Id, entry.UserAccountControl.Value, off, cancellationToken);
+        }
+        catch (OperationCanceledException) when (off)
+        {
+            // Cancelled before the directory was asked (the call doesn't stop once it started), so nothing was disabled.
+            kid.BedtimePending = false;
+            actions.TrySave(state);
+            throw;
+        }
+
+        kid.BedtimePending = false;
         if (outcome != AdminChangeOutcome.Done)
         {
-            kid.AtBedtime = !off;
             return Postpone(kid, now, entry.Label, off ? "start bedtime" : "end bedtime", $"Active Directory answered {outcome}",
                 "Bedtime couldn't change the account (Active Directory refused). It tries again every 15 minutes.");
         }

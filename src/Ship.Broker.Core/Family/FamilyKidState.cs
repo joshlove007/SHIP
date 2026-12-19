@@ -42,6 +42,12 @@ public sealed class FamilyKidState
     /// <summary>The account is disabled because the bedtime switch disabled it (and only then).</summary>
     public bool AtBedtime { get; set; }
 
+    /// <summary>
+    /// Bedtime was about to disable the account (saved first) and hasn't saved that it did. Found on a later check, it means
+    /// the broker stopped in between: SHIP can't tell its disable from someone else's, so it never enables the account.
+    /// </summary>
+    public bool BedtimePending { get; set; }
+
     /// <summary>The hours were changed outside SHIP: the scheduler leaves them alone until an admin applies them again.</summary>
     public bool HoursStopped { get; set; }
 
@@ -56,5 +62,5 @@ public sealed class FamilyKidState
 
     /// <summary>Whether SHIP has anything left to do or show for this kid.</summary>
     [JsonIgnore]
-    public bool IsEmpty => Mode == FamilyHoursMode.NotManaged && !Bedtime && ExtensionUntil is null && !Paused && !AtBedtime && Problem is null;
+    public bool IsEmpty => Mode == FamilyHoursMode.NotManaged && !Bedtime && ExtensionUntil is null && !Paused && !AtBedtime && !BedtimePending && Problem is null;
 }

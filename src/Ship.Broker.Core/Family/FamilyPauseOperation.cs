@@ -66,7 +66,7 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
             var disable = input.Paused;
             if (input.Paused)
             {
-                (known.PausedAt, known.PausedBy, known.AtBedtime) = (change.Now, change.Actor.Actor, false);
+                (known.PausedAt, known.PausedBy, known.AtBedtime, known.BedtimePending) = (change.Now, change.Actor.Actor, false, false);
             }
             else
             {

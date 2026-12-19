@@ -2358,8 +2358,9 @@ How it works:
   can't be narrowed in Active Directory, so these use the broker's rights and SHIP narrows them itself to exactly this:
   accounts inside `KidOus` that pass every check above (read again right before each change), only the disabled flag
   (swapped on the exact value read), and enabling only an account bedtime disabled itself and that isn't paused (one someone
-  else disabled before bedtime is never touched). It saves that it disabled an account before disabling it, so it never
-  forgets to enable it again. While one of the kid's schedules is gone from the settings, bedtime leaves the account as it
+  else disabled before bedtime is never touched). It saves that it's about to disable an account before it does, so it
+  never forgets one it disabled; if the broker stops in between, it leaves the account disabled (the Family page says so)
+  rather than risk enabling one someone else disabled. While one of the kid's schedules is gone from the settings, bedtime leaves the account as it
   is and the Family page says so. Turning bedtime off for a kid enables what it disabled. Turning family accounts off stops
   the scheduler, so enable any kid still at bedtime by hand.
 - The scheduler checks every minute (and right after a change), under the same lock as every directory change from the
