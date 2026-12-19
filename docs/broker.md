@@ -1140,7 +1140,7 @@ retried. The service's answer is never read beyond its status.
 one in full (My profile shows `jos…` or `…a1b2`), never logs it, and stores it encrypted (AES-GCM with a key derived from
 the broker's authenticator key) and tied to the account's SID: a value copied from another account, changed, or written
 under another key counts as no destination (event 6406), so a user who can write the attribute can't plant one, only put
-back one they once confirmed. A destination that can't be read never counts: recovery treats the account like one without
+back one they once confirmed. A destination (and a confirmation code on its way) is also tied to the server it was confirmed on: after `NtfyServer`, `GotifyServer` or `SignalServer` changes, it isn't used and users confirm it again, so a Gotify token or an ntfy topic never goes to a server its owner didn't confirm. A destination that can't be read never counts: recovery treats the account like one without
 a channel, notices skip it, and My profile asks to set it up again. Losing the authenticator key means users confirm their
 channel again.
 
