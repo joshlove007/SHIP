@@ -4902,3 +4902,18 @@ html .ship-query-run:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.ship-admin-nav-pin-row {
+  display: flex;
+  align-items: center;
+}
+
+.ship-admin-nav-pin-row > .ship-admin-nav-pin {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ship-admin-nav-unpin {
+  flex: none;
+  color: var(--mud-palette-text-secondary);
+}

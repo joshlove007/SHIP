@@ -39,6 +39,7 @@
                         <span class="ship-user-name">@ShipClaims.DisplayNameOf(context.User)</span>
                     </MudButton>
                 </nav>
+                <InstallButton Class="ship-appbar-wide" />
                 <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
                     <AntiforgeryToken />
                     <MudTooltip Text="Sign out" Placement="Placement.Bottom">

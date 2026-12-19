@@ -153,10 +153,12 @@ Beyond:
       user's own dialogs. Admins only for console targets; everyone else gets My profile, Change password, People
       (and the helpdesk for its members). A combobox with a listbox, arrow keys, Enter, Escape and focus kept inside
 - [x] C35 Pinned objects (S): pin users, groups, computers, OUs and queries from their page; they show under "Pinned" in the
-      console's menu and in the palette. Per admin in `/config/pins` by a hash of the SID, at most 30 each (9100, 9101)
+      console's menu (each with its own Unpin button, so a pin whose target is gone can still go) and in the palette. Per
+      admin in `/config/pins` by a hash of the SID, at most 30 each (9100, 9101)
 - [x] C36 Installable app (M): web app manifest with the ship logo (192, 512 and maskable), theme colors from the theme
       cookie, a service worker that only caches the static shell (never pages, `/_blazor`, `/api`), an offline page, a
-      new version taking over on the next load, and "Install SHIP" in the account menu where the browser offers it
+      new version taking over on the next load, and "Install SHIP" in the account menu and the wide app bar where the
+      browser offers it
       (`worker-src 'self'`, `manifest-src 'self'`). Still to come for C36: mobile admin cards and Web Push for approvals
 ## First beta
 
