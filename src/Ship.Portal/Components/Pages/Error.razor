@@ -6,7 +6,7 @@
 
 <MudStack AlignItems="AlignItems.Center" Class="mt-16" Spacing="2">
     <MudIcon Icon="@Icons.Material.Outlined.ErrorOutline" Size="Size.Large" Color="Color.Error" />
-    <MudText Typo="Typo.h5">Something went wrong</MudText>
+    <MudText Typo="Typo.h5" HtmlTag="h1">Something went wrong</MudText>
     <MudText Class="mud-text-secondary">The error was logged. Try again in a moment.</MudText>
     @if (!string.IsNullOrEmpty(RequestId))
     {

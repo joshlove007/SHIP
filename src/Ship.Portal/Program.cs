@@ -4,7 +4,9 @@ using MudBlazor.Services;
 using Ship.Portal.Auth;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
+using Ship.Portal.Components.Layout;
 using Ship.Portal.DirectLdap;
+using Ship.Portal.History;
 using Ship.Portal.Hosting;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
@@ -61,6 +63,7 @@ builder.Services.AddScoped<Ship.Portal.Components.Admin.DirectoryChanges>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipPeople();
 builder.AddShipQueries();
+builder.AddShipHistory();
 builder.AddShipRemoteInstall();
 
 var app = builder.Build();
@@ -95,6 +98,8 @@ app.MapShipBranding();
 app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapShipQueries();
+app.MapShipHistory();
+app.MapShipTheme();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

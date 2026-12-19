@@ -176,6 +176,7 @@ public sealed partial class AdminActions(
             return null;
         }
 
+        AuditScope.AddTarget(user.Summary.Id, user.Summary.Sid);
         user = user with { IsCritical = AdminDirectoryText.IsCriticalAccount(user.Summary.Sid, user.Summary.SamAccountName) };
         // Extras on the details page: an Authenticator or SecurityQuestions section that can't be used mustn't stop it loading.
         if (authenticators.PolicyOrNull is { Enabled: true })

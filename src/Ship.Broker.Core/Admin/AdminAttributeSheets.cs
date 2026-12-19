@@ -47,6 +47,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             return null;
         }
 
+        Operations.AuditScope.AddTarget(summary.Id, AdminObjectText.SidText(head.Bytes("objectSid")));
         var schema = await schemaCache.GetAsync(admin, cancellationToken);
         if (schema.ClassCount == 0)
         {

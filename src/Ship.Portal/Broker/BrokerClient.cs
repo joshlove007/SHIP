@@ -48,6 +48,10 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     public Task<BrokerResult<PasswordPolicy>> GetPasswordPolicyAsync(CancellationToken cancellationToken) =>
         CallAsync<PasswordPolicy>(BrokerOperations.GetPasswordPolicy, null, cancellationToken);
 
+    /// <summary>The rules for the signed-in user's own new password: their fine-grained password policy's, or the domain's.</summary>
+    public Task<BrokerResult<OwnPasswordPolicy>> GetOwnPasswordPolicyAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        CallAsync<OwnPasswordPolicy>(PasswordPolicyOperations.Own, ShipClaims.ToSessionRequest(user), cancellationToken);
+
     /// <summary>
     /// Changes a password with the current one as proof. Once changed, every other SHIP session of the account ends; the one
     /// <paramref name="user"/> is signed in with stays when it's the same account.
