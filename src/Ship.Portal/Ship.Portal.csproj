@@ -28,6 +28,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The service worker is served by PwaEndpoints (with the release's version filled in), not as a static file. -->
+    <EmbeddedResource Include="Pwa\sw.js" LogicalName="Ship.Portal.Pwa.sw.js" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Ship.Tests" />
   </ItemGroup>
 

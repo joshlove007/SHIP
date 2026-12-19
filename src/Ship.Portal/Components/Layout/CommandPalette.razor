@@ -1,0 +1,411 @@
+@using Ship.Portal.People
+@implements IAsyncDisposable
+@inject AdminClient Admin
+@inject HelpdeskClient Helpdesk
+@inject PeopleClient People
+@inject AdminPins Pins
+@inject NavigationManager Navigation
+@inject IJSRuntime Browser
+
+@* The command palette (C34): Ctrl+K (Cmd+K on a Mac) or the search button opens a box that jumps to pages, finds users,
+   groups and computers through the admin search, and offers quick actions that open a user's own dialogs. Everyone gets
+   the pages they can use; only admins get the console, Settings, the directory and their pins. Keyboard: the box is a
+   combobox, the arrow keys move through the results, Enter opens one, Escape closes, and Tab stays inside. *@
+
+@if (RendererInfo.IsInteractive)
+{
+    <MudTooltip Text="Search and go to (Ctrl+K)" Placement="Placement.Bottom">
+        <MudIconButton Icon="@Icons.Material.Outlined.Search" Color="Color.Inherit" OnClick="OpenAsync" id="@OpenerId"
+                       aria-label="Search and go to" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" />
+    </MudTooltip>
+
+    @if (_open)
+    {
+        <div class="ship-palette-backdrop" @onclick="Close" aria-hidden="true" data-ship-modal-keep></div>
+        <div class="ship-palette" role="dialog" aria-modal="true" aria-label="Search and go to" @ref="_pane">
+            <div class="ship-palette-field">
+                <MudIcon Icon="@Icons.Material.Outlined.Search" Size="Size.Small" aria-hidden="true" />
+                @* Not bound back to _query: a render landing while someone types fast would put an older text back. It starts empty on each opening. *@
+                <input @ref="_input" type="text" class="ship-palette-input" @oninput="OnInputAsync" @onkeydown="OnKeyDownAsync"
+                       role="combobox" aria-expanded="true" aria-controls="@ListId" aria-autocomplete="list"
+                       aria-activedescendant="@(ActiveItem is null ? null : OptionId(_active))"
+                       aria-label="Search and go to" placeholder="@Placeholder" autocomplete="off" spellcheck="false" />
+                <kbd class="ship-palette-key" aria-hidden="true">Esc</kbd>
+            </div>
+            <div id="@ListId" role="listbox" aria-label="Results" class="ship-palette-list" aria-busy="@(_searching ? "true" : null)">
+                @foreach (var group in _items.Select((item, i) => (item, i)).GroupBy(entry => entry.item.Group))
+                {
+                    var groupId = $"ship-palette-group-{group.First().i}";
+                    <div role="group" aria-labelledby="@groupId">
+                        <div class="ship-palette-group" id="@groupId" role="presentation">@group.Key</div>
+                        @foreach (var (item, i) in group)
+                        {
+                            var at = i;
+                            <div id="@OptionId(at)" role="option" aria-selected="@(at == _active ? "true" : "false")"
+                                 class="ship-palette-option @(at == _active ? "active" : null)" @onclick="() => Go(item)">
+                                <MudIcon Icon="@item.Icon" Size="Size.Small" aria-hidden="true" />
+                                <span class="ship-palette-text">
+                                    <span class="ship-palette-label">@item.Label</span>
+                                    @if (item.Detail is { Length: > 0 } detail)
+                                    {
+                                        <span class="ship-palette-detail">@detail</span>
+                                    }
+                                </span>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+            <div class="ship-palette-status" role="status">@StatusText</div>
+        </div>
+    }
+}
+
+@code {
+    private const string OpenerId = "ship-palette-open";
+    private const string ListId = "ship-palette-list";
+    private static readonly TimeSpan SearchPause = TimeSpan.FromMilliseconds(250);
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private bool _open;
+    private bool _modal;
+    private bool _returnFocus;
+    private bool _keysBound;
+    private string _query = string.Empty;
+    private int _active;
+    private IReadOnlyList<PaletteItem> _items = [];
+    private PaletteAccess _access = PaletteAccess.None;
+    private string? _pinsKey;
+    private PaletteDirectory? _directory;
+    private bool _searching;
+    private bool _searchFailed;
+
+    // Bumped whenever the palette opens or closes and whenever the text changes: a search for anything older is dropped.
+    private int _generation;
+
+    // Bumped whenever the palette opens or closes, for who-may-see-what read on opening.
+    private int _openings;
+    private CancellationTokenSource? _pause;
+
+    private ElementReference _pane;
+    private ElementReference _input;
+    private DotNetObjectReference<CommandPalette>? _self;
+    private IJSObjectReference? _shortcut;
+
+    private PaletteItem? ActiveItem => _active >= 0 && _active < _items.Count ? _items[_active] : null;
+
+    private string Placeholder => _access.IsAdmin ? "Go to a page, find a user or group, or type \u201cunlock\u201d or \u201creset\u201d and a name" : "Go to a page";
+
+    private string StatusText
+    {
+        get
+        {
+            if (_searching)
+            {
+                return "Searching the directory\u2026";
+            }
+
+            var failed = _searchFailed ? " The directory couldn't be searched." : string.Empty;
+            return _items.Count == 0
+                ? (string.IsNullOrWhiteSpace(_query) ? "Nothing to show." : $"Nothing matches \u201c{_query.Trim()}\u201d.") + failed
+                : $"{_items.Count} result{(_items.Count == 1 ? "" : "s")}." + failed;
+        }
+    }
+
+    private static string OptionId(int index) => $"ship-palette-option-{index}";
+
+    protected override void OnInitialized()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        Pins.Changed += OnPinsChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender && RendererInfo.IsInteractive)
+            {
+                _self ??= DotNetObjectReference.Create(this);
+                _shortcut = await Browser.InvokeAsync<IJSObjectReference>("ship.palette.listen", _self);
+            }
+
+            if (_open && !_modal)
+            {
+                _modal = true;
+                _self ??= DotNetObjectReference.Create(this);
+                await Browser.InvokeVoidAsync("ship.modal.open", _pane, _self, OpenerId, null);
+                if (!_keysBound)
+                {
+                    _keysBound = true;
+                    await Browser.InvokeVoidAsync("ship.palette.keys", _input);
+                }
+
+                await _input.FocusAsync();
+            }
+            else if (!_open && _modal)
+            {
+                _modal = false;
+                await Browser.InvokeVoidAsync("ship.modal.close", _returnFocus);
+            }
+        }
+        catch (JSException)
+        {
+            // The palette still works with the mouse and keyboard; only the shortcut or the focus handling is missing.
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    [JSInvokable]
+    public Task OpenFromShortcut() => InvokeAsync(OpenAsync);
+
+    /// <summary>Escape, or the backdrop.</summary>
+    [JSInvokable]
+    public Task CloseFromScript() => InvokeAsync(() =>
+    {
+        if (_open)
+        {
+            Close();
+            StateHasChanged();
+        }
+    });
+
+    private async Task OpenAsync()
+    {
+        if (_open)
+        {
+            try
+            {
+                await _input.FocusAsync();
+            }
+            catch (Exception e) when (e is JSException or JSDisconnectedException)
+            {
+                // Already open; focus stays where it is.
+            }
+
+            return;
+        }
+
+        var opening = ++_openings;
+        _generation++;
+        _open = true;
+        _keysBound = false;
+        _access = PaletteAccess.None;
+        _pinsKey = null;
+        _query = string.Empty;
+        _directory = null;
+        _searching = false;
+        _searchFailed = false;
+        _active = 0;
+        Rebuild();
+        StateHasChanged();
+
+        var access = await LoadAccessAsync();
+        if (opening != _openings || !_open)
+        {
+            return;
+        }
+
+        _access = access.Access;
+        _pinsKey = access.PinsKey;
+        Rebuild();
+        StateHasChanged();
+
+        // Typed before it was known this is an admin: search now.
+        await SearchAfterPauseAsync(_generation);
+    }
+
+    private void Close()
+    {
+        _open = false;
+        _returnFocus = true;
+        _openings++;
+        _generation++;
+        _pause?.Cancel();
+        _searching = false;
+    }
+
+    // Who this is may change between openings (a session refused, the admin group changed), so it's read every time; the
+    // clients keep their own short caches.
+    private async Task<(PaletteAccess Access, string? PinsKey)> LoadAccessAsync()
+    {
+        var user = (await AuthenticationState).User;
+        if (user.Identity?.IsAuthenticated != true)
+        {
+            return (PaletteAccess.None, null);
+        }
+
+        var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
+        var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
+        var people = People.GetOptionsAsync(user, CancellationToken.None);
+        var capabilities = (await admin).Value;
+        var isAdmin = capabilities?.IsAdmin == true;
+        var access = new PaletteAccess(
+            isAdmin,
+            isAdmin && capabilities!.DirectoryObjects,
+            isAdmin && capabilities!.AllowProtectedAccounts,
+            (await helpdesk).Value?.IsHelpdesk == true,
+            (await people).Value?.Enabled == true);
+        return (access, isAdmin ? AdminPins.KeyFor(user) : null);
+    }
+
+    private void Rebuild()
+    {
+        var pins = _access.IsAdmin && _pinsKey is { } key ? Pins.List(key) : [];
+        var shown = ActiveItem;
+        _items = PaletteCatalog.Build(_access, _query, pins, _directory);
+
+        // The highlighted result stays highlighted when more results arrive; otherwise the first one.
+        var again = shown is null ? -1 : _items.ToList().FindIndex(item => item == shown);
+        _active = again >= 0 ? again : 0;
+    }
+
+    private async Task OnInputAsync(ChangeEventArgs e)
+    {
+        _query = e.Value as string ?? string.Empty;
+        var generation = ++_generation;
+        _searchFailed = false;
+        _active = 0;
+        Rebuild();
+        await SearchAfterPauseAsync(generation);
+    }
+
+    // The directory is searched once typing pauses, and only for a name it hasn't just been searched for.
+    private async Task SearchAfterPauseAsync(int generation)
+    {
+        _pause?.Cancel();
+        if (PaletteCatalog.DirectoryQuery(_access, _query) is not { } name || _directory?.Query == name)
+        {
+            _searching = false;
+            return;
+        }
+
+        _searching = true;
+        var pause = _pause = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(SearchPause, pause.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await SearchAsync(name, generation);
+    }
+    private async Task SearchAsync(string name, int generation)
+    {
+        var user = (await AuthenticationState).User;
+        var objects = _access.DirectoryObjects;
+        var users = Admin.SearchUsersAsync(user, name, 0, CancellationToken.None);
+        var groups = objects ? Admin.SearchObjectsAsync(user, name, AdminObjectFilter.Group, 0, CancellationToken.None, PaletteCatalog.MaxPerKind) : null;
+        var computers = objects ? Admin.SearchObjectsAsync(user, name, AdminObjectFilter.Computer, 0, CancellationToken.None, PaletteCatalog.MaxPerKind) : null;
+        var found = await users;
+        var foundGroups = groups is null ? null : await groups;
+        var foundComputers = computers is null ? null : await computers;
+
+        // Typing on, closing or reopening meanwhile: this answer is for a search nobody's looking at.
+        if (generation != _generation || !_open)
+        {
+            return;
+        }
+
+        _searching = false;
+        _searchFailed = found.Value is null || foundGroups is { Value: null } || foundComputers is { Value: null };
+        _directory = new PaletteDirectory(
+            name,
+            found.Value?.Users ?? [],
+            foundGroups?.Value?.Items ?? [],
+            foundComputers?.Value?.Items ?? []);
+        Rebuild();
+        StateHasChanged();
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowDown" when _items.Count > 0:
+                _active = (_active + 1) % _items.Count;
+                await RevealAsync();
+                break;
+            case "ArrowUp" when _items.Count > 0:
+                _active = (_active - 1 + _items.Count) % _items.Count;
+                await RevealAsync();
+                break;
+            case "Enter" when ActiveItem is { } item:
+                Go(item);
+                break;
+        }
+    }
+
+    private async Task RevealAsync()
+    {
+        try
+        {
+            await Browser.InvokeVoidAsync("ship.palette.reveal", OptionId(_active));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            // The highlighted result may be out of view; it's still the one Enter opens.
+        }
+    }
+
+    private void Go(PaletteItem item)
+    {
+        Close();
+        _returnFocus = false;
+        Navigation.NavigateTo(item.Href);
+    }
+
+    // Following a link (from the palette or anywhere else) closes it.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(() =>
+    {
+        if (_open)
+        {
+            Close();
+            _returnFocus = false;
+            StateHasChanged();
+        }
+    });
+
+    private void OnPinsChanged(string key) => _ = InvokeAsync(() =>
+    {
+        if (_open && key == _pinsKey)
+        {
+            Rebuild();
+            StateHasChanged();
+        }
+    });
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        Pins.Changed -= OnPinsChanged;
+        _pause?.Cancel();
+        try
+        {
+            if (_shortcut is not null)
+            {
+                await _shortcut.InvokeVoidAsync("stop");
+                await _shortcut.DisposeAsync();
+            }
+
+            if (_modal)
+            {
+                _modal = false;
+                await Browser.InvokeVoidAsync("ship.modal.close", false);
+            }
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException)
+        {
+            // The page is gone anyway.
+        }
+
+        _self?.Dispose();
+    }
+}

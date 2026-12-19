@@ -148,7 +148,16 @@ Beyond:
       `Ship__Metrics__TokenFile`) or direct requests from `Ship__Metrics__AllowedNetworks`; sign-ins, recoveries,
       registrations, bot check, broker connected and round trip, sessions, mail and push sends, audit forwarding; fixed
       labels only; a Grafana dashboard in docs (OpenTelemetry tracing is a follow-up)
-
+- [x] C34 Command palette (M): Ctrl+K (Cmd+K) or the app bar's search button; pages, Settings sections, users, groups and
+      computers through the admin search (as the admin), and quick actions (reset password for X, unlock X) that open the
+      user's own dialogs. Admins only for console targets; everyone else gets My profile, Change password, People
+      (and the helpdesk for its members). A combobox with a listbox, arrow keys, Enter, Escape and focus kept inside
+- [x] C35 Pinned objects (S): pin users, groups, computers, OUs and queries from their page; they show under "Pinned" in the
+      console's menu and in the palette. Per admin in `/config/pins` by a hash of the SID, at most 30 each (9100, 9101)
+- [x] C36 Installable app (M): web app manifest with the ship logo (192, 512 and maskable), theme colors from the theme
+      cookie, a service worker that only caches the static shell (never pages, `/_blazor`, `/api`), an offline page, a
+      new version taking over on the next load, and "Install SHIP" in the account menu where the browser offers it
+      (`worker-src 'self'`, `manifest-src 'self'`). Still to come for C36: mobile admin cards and Web Push for approvals
 ## First beta
 
 - [~] Admins may change their own account in the Account, Organization and All attributes tabs (`Admin:AllowSelfChanges`,
@@ -251,8 +260,7 @@ risk signals · C9 security info page · C11 canary accounts · C13 break-glass 
 helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
 recovery · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
 object timeline ([~] with A39) · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29
-dashboard widgets · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
-command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
+dashboard widgets · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
 C39 built-in help · C40 multiple brokers and HA · C42 configuration bundle · C43 signed broker update pull · C44
 two-person rule for risky settings · C45 Samba AD in CI · C46 household setup wizard · C49 Wi-Fi/NPS helper.
 

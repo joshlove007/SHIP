@@ -167,7 +167,7 @@ it's about.
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails; 6400 to 6429: push channels) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from; 7640 to 7659: stale accounts, scheduled cleanup and reports; 7660 to 7679: family accounts; 7680 to 7699: import and export) |
 | 8000s | Settings (policy changes; 8100 to 8199: the PWM import; 8200 to 8219: app tiles on Home, 8210 and up written by the portal) |
-| 9000s | People search |
+| 9000s | People search (9100 to 9109: admins' pins, written by the portal) |
 
 Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
 3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399, finishing setup (the setup wizard's admin group, the
@@ -256,6 +256,17 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   `ListSkeleton` while loading (in `NoRecordsContent`, passing `MudTable` `Loading` only while rows are already shown, or
   it shows a bare progress bar instead) and `EmptyState` when there's nothing; details lists (`dl.ship-details`) show a missing
   value with `<DetailValue>`. Alerts use MudBlazor's default (tinted) variant.
+- **Command palette and pins:** Ctrl+K (Cmd+K on a Mac) or the app bar's search button opens `CommandPalette`; what it
+  offers is built by `PaletteCatalog`, and only admins (the broker's clear yes) get console pages, Settings, the directory
+  search (`AdminClient` as the admin) and pins. A new console section in `AdminShell.Sections` shows up there by itself; a new
+  Settings section needs a line in `PaletteCatalog.SettingsSections`. Quick actions only open a page's own dialog
+  (`/admin/users/{id}?do=reset|unlock`, which the page drops from the address), never act by themselves. Pins (`AdminPins`)
+  hold a kind and a GUID or query id, never an address; `PinButton` sits in `ObjectHeader` and on a query's page.
+- **Installable app:** the manifest (`/manifest.webmanifest`) and service worker (`/sw.js`, from `Pwa/sw.js`) come from
+  `PwaEndpoints`. The worker only caches the static shell under `/_content/`, `/_framework/`, `/js/`, `/icons/` and single
+  files at the root, and only files served as immutable (fingerprinted, so reference them with `@Assets`), never pages,
+  `/_blazor`, `/api` or anything with a query string; keep it that way, and extend
+  `ShipScriptTests` when the rules change. A new release's worker waits and takes over on the next page load.
 - **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
   that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
   search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).

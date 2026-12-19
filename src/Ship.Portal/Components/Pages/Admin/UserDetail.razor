@@ -306,6 +306,13 @@ else
     [SupplyParameterFromQuery(Name = "tab")]
     public string? Tab { get; set; }
 
+    /// <summary>A quick action from the command palette: <c>reset</c> or <c>unlock</c> opens that dialog once the user is shown.</summary>
+    [SupplyParameterFromQuery(Name = PaletteCatalog.ActionParameter)]
+    public string? Do { get; set; }
+
+    // The action already started for this user, so a render or a stay on the page doesn't open its dialog again.
+    private string? _intentStarted;
+
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
@@ -458,6 +465,55 @@ else
         {
             _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
         }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (PaletteCatalog.ActionOf(Do) is not { } intent)
+        {
+            _intentStarted = null;
+            return;
+        }
+
+        if (!RendererInfo.IsInteractive || User is not { } user || user.Summary.Id != Id || _busy)
+        {
+            return;
+        }
+
+        var key = $"{Id:D}\n{intent}";
+        if (_intentStarted == key)
+        {
+            return;
+        }
+
+        _intentStarted = key;
+
+        // The address drops the action, so Back or a reload doesn't open the dialog again.
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter(PaletteCatalog.ActionParameter, (string?)null), replace: true);
+        if (!CanAct)
+        {
+            Snackbar.Add(user.IsCritical
+                ? $"{user.Summary.DisplayName} is a system account. SHIP never changes it."
+                : $"SHIP isn't allowed to change {user.Summary.DisplayName}: it's a protected account.", Severity.Info);
+            return;
+        }
+
+        // Run like the page's own buttons (an event callback), so the page redraws as the action goes and when it's done.
+        if (intent == PaletteUserAction.Unlock)
+        {
+            if (user.Summary.LockedOut)
+            {
+                await EventCallback.Factory.Create(this, UnlockAsync).InvokeAsync();
+            }
+            else
+            {
+                Snackbar.Add($"{user.Summary.DisplayName} isn't locked out.", Severity.Info);
+            }
+
+            return;
+        }
+
+        await EventCallback.Factory.Create(this, ResetPasswordAsync).InvokeAsync();
     }
 
     private async Task ResetPasswordAsync()

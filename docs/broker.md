@@ -3263,6 +3263,8 @@ an object's history or activity doesn't name it as a target.
 | 9004 | Warning | A group in `ExcludeGroups` wasn't found (or the user can't read it), so the search was refused |
 | 9005 | Warning | A `SearchBases` entry wasn't found or the user can't read it; it was skipped |
 | 9006 | Warning | People search was refused because it couldn't work out which primary groups put accounts in an `ExcludeGroups` group (a group's SID can't be read, or more than 200 groups are nested in it) |
+| 9100 | Warning | Portal: an admin's pins file (`pins/<hash>.json`) can't be read or is larger than 64 KB, so that admin's menu shows no pins |
+| 9101 | Warning | Portal: an admin's pins couldn't be saved; the pin or unpin wasn't made |
 
 Event 1003 (sign-in throttled) is no longer written; throttling shows up as 1002.
 

@@ -15,6 +15,7 @@ using Ship.Portal.Hygiene;
 using Ship.Portal.ImportExport;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
+using Ship.Portal.Pwa;
 using Ship.Portal.Queries;
 using Ship.Portal.RemoteInstall;
 using Ship.Portal.Settings;
@@ -66,6 +67,8 @@ builder.AddShipProfileEditing();
 builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<PushChannelClient>();
 builder.Services.AddSingleton<AdminCapabilitiesCache>();
+builder.Services.AddSingleton(services => new Ship.Portal.Favorites.AdminPins(
+    hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<Ship.Portal.Favorites.AdminPins>>()));
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddSingleton<HelpdeskCapabilitiesCache>();
 builder.Services.AddScoped<HelpdeskClient>();
@@ -122,6 +125,7 @@ app.MapShipImportExport();
 app.MapShipHistory();
 app.MapShipHygiene();
 app.MapShipTheme();
+app.MapShipPwa();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

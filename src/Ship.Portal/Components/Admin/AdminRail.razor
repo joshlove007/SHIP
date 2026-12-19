@@ -2,6 +2,7 @@
 @inject AdminShell Shell
 @inject NavigationManager Navigation
 @inject IJSRuntime Browser
+@inject AdminPins Pins
 
 @* The console's menu: a column beside the page on wide screens, and on narrower ones a drawer opened by the "Admin menu"
    button above the page. When the admin is browsing by location, the OU tree comes with it (beside the menu when there's
@@ -47,6 +48,17 @@
                     </a>
                 }
             }
+            @if (_pins.Count > 0)
+            {
+                @* The admin's pins (C35), in the order pinned. *@
+                <div class="ship-admin-nav-group" aria-hidden="true">Pinned</div>
+                @foreach (var pin in _pins)
+                {
+                    <a href="@pin.Href" class="ship-admin-nav-link ship-admin-nav-pin" title="@(pin.Detail is null ? pin.Label : $"{pin.Label} ({pin.Detail})")">
+                        <MudIcon Icon="@pin.Icon" Size="Size.Small" aria-hidden="true" /> <span class="ship-admin-nav-text">@pin.Label</span>
+                    </a>
+                }
+            }
             @if (More is not null)
             {
                 <div class="ship-admin-nav-group" aria-hidden="true">More</div>
@@ -84,6 +96,11 @@
     private bool _returnFocus;
     private ElementReference _pane;
     private DotNetObjectReference<AdminRail>? _self;
+    private IReadOnlyList<AdminPin> _pins = [];
+    private string? _pinsKey;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     private bool ShowTree => ObjectsOffered && Shell.Browsing;
 
@@ -91,12 +108,24 @@
 
     private string? CurrentLabel => Sections.FirstOrDefault(section => section.Href == Shell.Section) is { } section ? section.Label : null;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         _path = PathOf(Navigation.Uri);
         Shell.Changed += OnShellChanged;
         Navigation.LocationChanged += OnLocationChanged;
+        Pins.Changed += OnPinsChanged;
+        _pinsKey = AdminPins.KeyFor((await AuthenticationState).User);
+        _pins = _pinsKey is { } key ? Pins.List(key) : [];
     }
+
+    private void OnPinsChanged(string key) => _ = InvokeAsync(() =>
+    {
+        if (key == _pinsKey)
+        {
+            _pins = Pins.List(key);
+            StateHasChanged();
+        }
+    });
 
     private void OnShellChanged() => _ = InvokeAsync(StateHasChanged);
 
@@ -163,6 +192,7 @@
     {
         Shell.Changed -= OnShellChanged;
         Navigation.LocationChanged -= OnLocationChanged;
+        Pins.Changed -= OnPinsChanged;
         if (_modal)
         {
             // Leaving the console with the menu open: the app bar must not stay inert.

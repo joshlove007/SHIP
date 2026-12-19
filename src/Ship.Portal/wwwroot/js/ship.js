@@ -257,6 +257,86 @@ window.ship = {
   },
 };
 
+// The command palette (CommandPalette.razor). Ctrl+K, or Cmd+K on a Mac, opens it from anywhere on the page, except while
+// a dialog or another modal pane is open; inside it the arrow keys and Enter move through and pick the results instead of
+// moving the text cursor, and the highlighted result stays in view.
+window.ship.palette = {
+  listen: (owner) => {
+    const onKey = (event) => {
+      if ((event.key === 'k' || event.key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+        if (window.ship.modal.current || document.querySelector('.mud-dialog-container')) {
+          return;
+        }
+
+        event.preventDefault();
+        owner.invokeMethodAsync('OpenFromShortcut');
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return { stop: () => document.removeEventListener('keydown', onKey) };
+  },
+
+  keys: (input) => {
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter') {
+        event.preventDefault();
+      }
+    });
+  },
+
+  reveal: (id) => {
+    const option = document.getElementById(id);
+    if (option) {
+      option.scrollIntoView({ block: 'nearest' });
+    }
+  },
+};
+
+// SHIP as an installable app. The service worker (/sw.js) only keeps the static shell; a newer one installed during an
+// earlier visit is told to take over on this page load. Browsers that can install SHIP say so with beforeinstallprompt,
+// which is kept for the account menu's "Install" item.
+let installPrompt = null;
+window.ship.pwa = {
+  canInstall: () => installPrompt !== null,
+
+  install: async () => {
+    const prompt = installPrompt;
+    if (!prompt) {
+      return false;
+    }
+
+    installPrompt = null;
+    await prompt.prompt();
+    const choice = await prompt.userChoice;
+    return !!choice && choice.outcome === 'accepted';
+  },
+
+  register: (worker) => worker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .then((registration) => {
+      if (registration.waiting) {
+        registration.waiting.postMessage('ship-activate');
+      }
+    })
+    .catch(() => {
+      // Pages work the same without it.
+    }),
+};
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  installPrompt = event;
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+});
+if (typeof navigator !== 'undefined' && navigator.serviceWorker && window.isSecureContext) {
+  const registerWorker = () => window.ship.pwa.register(navigator.serviceWorker);
+  if (document.readyState === 'complete') {
+    registerWorker();
+  } else {
+    window.addEventListener('load', registerWorker);
+  }
+}
+
 // Copy and print buttons that work on every page, the static sign-in pages included (no live connection there):
 // <button data-ship-copy="id"> copies that element's text (a list one item a line; data-ship-copy-compact on the element
 // drops the spaces), and <button data-ship-print> prints the page (print CSS keeps only .ship-print-area when there is one).
