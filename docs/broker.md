@@ -551,6 +551,28 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxEvents": 5000,
     "AllDomainControllers": false
   },
+  "Cleanup": {
+    "InactiveDays": 90,
+    "NeverSignedInDays": 30,
+    "IncludeExpired": true,
+    "IncludeComputers": true,
+    "ExcludeGroups": [ "Service Accounts" ],
+    "ExcludeOus": [],
+    "MaxScanned": 5000,
+    "ScheduleEnabled": true,
+    "ScheduledAction": "ReportOnly",
+    "RunTime": "03:00",
+    "EveryDays": 7,
+    "ReportTo": [ "it@example.com" ],
+    "Ous": [],
+    "WarnDays": 14,
+    "MaxChangesPerRun": 50
+  },
+  "Reports": {
+    "Enabled": true,
+    "MaxUsers": 2000,
+    "MaxEventsScanned": 50000
+  },
   "PasswordPolicies": {
     "AllowChanges": true,
     "ShowOwnPolicy": true
@@ -1109,6 +1131,8 @@ Every email can use `{DisplayName}` (not the registration code, which has no acc
 | `HelpdeskCode` | When the helpdesk checks who they're talking to | `{Helpdesk}` (their display name), `{Code}` (required, never in the subject), `{ExpiresIn}` |
 | `HelpdeskLink` | When the helpdesk sends a link to choose a new password | `{Helpdesk}`, `{PasswordLink}` (required, never in the subject; a button in the HTML version when it's alone in its paragraph), `{ExpiresAt}` |
 | `SecurityNotice` | Every [security notice](#notifications-security-notices-and-password-expiry-reminders) | `{When}`, `{Event}` (the default subject, such as "Your password was changed"), `{What}` (required: what happened, to which account, when, from where or by whom), `{Advice}`, `{ResetLink}` (the Forgot password link, for changes the owner made), `{ContactText}`, `{SecureLink}` |
+| `StaleAccountWarning` | Before a [scheduled cleanup](#cleanup-stale-accounts) disables or moves an unused account | `{LastSignIn}` (such as "since 2026-08-01"), `{Action}` ("disabled" or "moved out of use"), `{ActsOn}` (required: the day, UTC), `{ContactText}` |
+| `CleanupReport` | To `Cleanup:ReportTo` after each scheduled cleanup | `{When}`, `{Found}`, `{Summary}` (what the run did), `{ReviewLink}` (the report, a button in the HTML version); no `{DisplayName}` or `{Username}`, and never an account's name |
 
 `{PortalAddress}` and `{ResetLink}` become links in the HTML version (only `https://` and `http://` addresses), and a
 paragraph whose placeholders are all empty this time (no contact line, say) is left out. `{SecureLink}` is the
@@ -1709,7 +1733,8 @@ shared with every admin.
   the one who saved it can make it personal again. A file that can't be read is reported (event 7355) and never written over.
 
 **Bulk actions** (enable, disable, unlock, add to or remove from a group, move to an OU, set an allow-listed attribute,
-expire the LAPS password) always start with a dry run that lists, for each object, what would change, what's already
+expire the LAPS password; on the Stale accounts page also add a note to the description and delete, see
+[Cleanup](#cleanup-stale-accounts)) always start with a dry run that lists, for each object, what would change, what's already
 that way, and what's skipped and why. Applying then needs that preview, from the same admin, within 30 minutes. The
 selection belongs to one run of one query: running another query, changing a parameter or running it again empties it
 (another page of the same results keeps it), and while results load nothing can be selected or changed, so rows still on
@@ -2164,6 +2189,85 @@ offered in direct LDAP mode.
   recorded (event 7620) with the admin, the user, the hours, the DCs and how many events and sources it found, never the
   events themselves.
 - If this section can't be used (it breaks its rules), the card says so and the rest of the user's page still works.
+
+
+### Cleanup: stale accounts
+
+The console's **Stale accounts** page (Manage) lists users and computers nobody has signed in to for `InactiveDays`, that
+never signed in and were created at least `NeverSignedInDays` ago, or (users) whose expiry date has passed. The admin can
+change the numbers for one look, include disabled accounts, and act on what they select. An optional scheduled run uses
+the same rules. None of it is offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `InactiveDays` | `90` | No sign-in for at least this many days (15 to 3650; at least 30 for a run that changes accounts) |
+| `NeverSignedInDays` | `30` | An account that never signed in only counts once it's this old (1 to 3650), so a new one isn't caught before its first sign-in |
+| `IncludeExpired` | `true` | Users whose `accountExpires` has passed count too |
+| `IncludeComputers` | `true` | Computers count too, for scheduled runs (domain controllers never do) |
+| `ExcludeGroups` | `[]` | Groups (sAMAccountName or DN) whose members are never listed or changed: nested membership and the primary group count. If one can't be found (or the admin looking can't see it), nothing is listed and no run happens until it's fixed |
+| `ExcludeOus` | `[]` | OUs (sub-OUs included) whose accounts are never listed or changed |
+| `MaxScanned` | `5000` | The most objects one look or run reads (100 to 20000); a list cut short says so |
+| `ScheduleEnabled` | `false` | Runs the rules every `EveryDays` days at `RunTime` and writes a report |
+| `ScheduledAction` | `ReportOnly` | `ReportOnly`, `Disable` or `Move`. There is no delete |
+| `RunTime` | `03:00` | Time of day, hours:minutes in the DC's time zone |
+| `EveryDays` | `7` | Days between scheduled runs (1 to 90) |
+| `ReportTo` | `[]` | Email addresses that get each run's summary and a link to its report (`{PortalAddress}/admin/stale/runs/<id>`); no account names are in the email |
+| `Ous` | `[]` | The only OUs a `Disable` or `Move` run acts in (required for those); a report-only run looks here too, or at the whole domain when empty |
+| `MoveTo` | | The OU a `Move` run moves stale accounts to (required for it); what's there already is left alone |
+| `WarnDays` | `14` | Days between emailing a user that their account will be disabled or moved and doing it (0 to 90; 0 doesn't warn). Users who can't be warned are left alone |
+| `MaxChangesPerRun` | `50` | The most accounts one run warns, disables or moves (1 to 500); the longest unused go first, the rest wait |
+
+- **The last sign-in.** The list searches with `lastLogonTimestamp`, which Active Directory updates only every 9 to 14 days,
+  so it never misses a stale account but can list one that signed in lately. Where it's cheap SHIP then asks for the exact
+  one: with one DC the search already read its `lastLogon`; with more, each other DC is asked for each candidate's `lastLogon`
+  (with the broker's rights, like a user's Overview, at most 600 reads for the page), and an account any DC saw sign in since
+  is dropped (the page says how many). Each row says whether its date is from every DC or approximate.
+- **Acting on the list** goes through the bulk actions (`Queries`), with their preview, recent sign-in and per-object checks:
+  **Disable**, **Move to an OU**, **Add a note to the description** (appended, never replacing it; needs `description` in
+  `Queries:BulkAttributes`) and **Delete**, offered only while `AdminLifecycle:AllowDelete` is on and the AD Recycle Bin is,
+  so each one can be restored, after one more confirmation. Deleting follows Delete's rules (never the admin's own account,
+  critical, protected-from-deletion objects or ones holding anything, such as BitLocker keys; protected accounts only as
+  `Admin:AllowProtectedAccounts` allows). Every change is the admin's own (S4U) and is audited per object (7361 to 7366).
+- **Scheduled runs and their rights.** A run has nobody signed in, so it can't act as an admin through S4U, and the broker's
+  own identity (LocalSystem, the DC's computer account) can't be narrowed in Active Directory. So by default a run only
+  reports: it writes a report (the latest 12 are kept in `cleanup.json` in the data folder) and emails `ReportTo` a link,
+  and an admin acts on it from the report with their own rights. Choosing `Disable` or `Move` lets runs act with the
+  broker's rights, which SHIP narrows itself: only accounts under `Ous`; only setting the disabled flag (an exact swap of
+  `userAccountControl`, so a change made meanwhile is never undone) or moving into `MoveTo`; never protected (`adminCount`),
+  critical or built-in accounts, domain controllers, members of the admin group (`Admin:Group`, which must be found) or
+  anything excluded; for a stale sign-in, only once every DC confirmed it (an expired account needs no sign-in check);
+  after warning the user `WarnDays` earlier (computers aren't warned); at most `MaxChangesPerRun` a run, each object read
+  and checked again right before the change. Runs never delete. **Run now** in Settings starts one with the saved settings.
+- **Reports** open from the Stale accounts page (Scheduled runs) and from the link in the email. A run reads with the broker's
+  rights, so a report shows each admin only the accounts they can read now (the rest are counted, never named), and the
+  listed ones can be acted on there like on the page.
+- A user who signs in after the warning is left alone, and their warning is forgotten, so a later spell of disuse warns
+  them again. Warnings older than 180 days are dropped. If `cleanup.json` can't be read, runs stop (event 7652) rather than
+  forget who was warned; fix or delete it.
+- If this section can't be used (it breaks its rules), the Stale accounts page and runs are refused (event 2006 / 7644);
+  nothing else depends on it.
+
+### Reports: enrollment and usage
+
+The console's **Reports** page (Investigate) is read only, for admins, over what they can read, and every report downloads
+as CSV (cells that start like a formula are prefixed with an apostrophe).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Shows the enrollment and usage reports |
+| `MaxUsers` | `2000` | The most users the enrollment report looks at (100 to 20000); more say so, and an OU or group narrows it |
+| `MaxEventsScanned` | `50000` | The most of SHIP's events the usage report reads (1000 to 200000), newest first |
+
+- **Enrollment**: for the whole domain, an OU or a group (nested members too), how many enabled users have a recovery email,
+  an authenticator app, security questions and a push channel, and at least one way to recover, in total and per OU. Users
+  are found as the admin (S4U); whether each has an authenticator, answers or a push channel is read the way a user's page
+  reads it, and only counted. Methods turned off here are listed as not in use.
+- **Usage**: per day (UTC) for the last 7, 30 or 90 days, from SHIP's activity log: sign-ins (1001, 1101, 1201, 1209, and 1211, which also counts as a method set up),
+  refused sign-ins (1002), passwords reset with Forgot password (6006), accounts created (4001) and methods set up (1203,
+  1211, 6104, 5104, 6403). It needs `History:Activity` and a broker (not direct LDAP mode).
+- **Passwords expiring** in the next 14 days is the built-in query (so it follows `Queries`), shown without bulk actions,
+  and **Stale accounts** counts what the Stale accounts page finds with the cleanup settings' rules.
+- Each look is recorded (event 7657); refusals are 7659.
 
 
 ### People: finding colleagues
@@ -2790,7 +2894,7 @@ an object's history or activity doesn't name it as a target.
 | 7501 | Information | An admin downloaded SHIP activity as CSV: the filters and how many events |
 | 7502 | Information | An admin looked at an object's attribute history (the object's name and objectGUID) |
 | 7503 | Warning | Looking at attribute history or SHIP activity was refused, with the reason (turned off, direct LDAP mode, filters that can't be used, no such object, the log busy with other searches) |
-| 7504 | Error | The broker couldn't read its own event log for the Activity page, including the exception |
+| 7504 | Error | The broker couldn't read its own event log for the Activity page (or the Reports page's usage report), including the exception |
 | 7505 | Warning | Replication metadata values of an object weren't in the format Active Directory writes, so they were left out of its history, with how many |
 | **7530s** | | **Permissions and Delegate control** |
 | 7530 | Information | An admin delegated control of an OU: the OU, who got permissions, and each entry added (who, the rights, which objects it applies to), or that every entry was already there |
@@ -2833,6 +2937,27 @@ an object's history or activity doesn't name it as a target.
 | 7622 | Warning | A domain controller's Security log couldn't be read, or only partly (access denied, unreachable, timed out, cut short at the most events), during a lockout search |
 | 7623 | Debug | An admin read a user's sign-ins on the domain controllers, with how many didn't answer. Not written to the Application log |
 | 7624 | Warning | A domain controller didn't give a user's sign-ins (unreachable, timed out), with the reason |
+| **7640 to 7659** | | **Stale accounts, scheduled cleanup and the Reports page** |
+| 7640 | Information | An admin listed stale accounts: the rules, how many were found, excluded, and left out because another DC saw a recent sign-in |
+| 7641 | Warning | The stale accounts page or a cleanup report was refused for an admin, with the reason (an excluded group they can't find, a hidden attribute the rules need, no such report) |
+| 7642 | Information | A scheduled stale account cleanup started (scheduled, or Run now in Settings), with what it does and how many stale accounts it found |
+| 7643 | Information | A scheduled cleanup finished: found, warned, changed, left alone, failed, left for the next run, excluded, and the report's ID |
+| 7644 | Warning | A scheduled cleanup was refused, with the reason (the section can't be used, a group or OU wasn't found, no OUs to act in, the admin group can't be read, direct LDAP mode) |
+| 7645 | Error | A scheduled cleanup failed with an error, including the exception |
+| 7646 | Information | A scheduled cleanup disabled an account with the broker's rights, with why it was stale |
+| 7647 | Information | A scheduled cleanup moved an account with the broker's rights, with where to and why |
+| 7648 | Warning | A scheduled cleanup left an account alone, with why (protected, outside its OUs, sign-in not confirmed on every DC, couldn't be warned, changed meanwhile) |
+| 7649 | Error | Active Directory refused a scheduled cleanup's change to an account, with the result |
+| 7650 | Information | A scheduled cleanup warned an account's owner that it will be disabled or moved, with the day |
+| 7651 | Error | A scheduled cleanup's warning email couldn't be sent, so the account was left alone |
+| 7652 | Error | `cleanup.json` (who was warned, and the reports) can't be read, so runs stop and reports can't be shown until it's fixed or removed |
+| 7653 | Error | `cleanup.json` couldn't be saved |
+| 7654 | Error | The email with a cleanup report's link couldn't be sent to an address in `Cleanup:ReportTo` |
+| 7655 | Information | An admin pressed Run now for stale account cleanup in Settings, with whether it started |
+| 7656 | Information | An admin opened a cleanup report, with how many accounts were shown and how many they can't see were left out |
+| 7657 | Information | An admin looked at a report on the Reports page (enrollment or usage), with its scope |
+| 7658 | Warning | Something a stale accounts list or report uses couldn't be read, so it shows less: the DCs (sign-ins stay approximate), whether the AD Recycle Bin is on (deleting isn't offered), a user's methods (counted as not set up) |
+| 7659 | Warning | A report on the Reports page was refused, with the reason (reports off, the activity log off or not available, a scope the admin can't see) |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
