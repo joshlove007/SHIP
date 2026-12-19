@@ -1,32 +1,47 @@
 using Ship.Channel;
+using Ship.Core.Mail;
 using Ship.Portal.Settings;
 
 namespace Ship.Portal.Components.Settings;
 
 /// <summary>
 /// Splits a section's actions into tests (they check the saved settings and change nothing: a test email, a preview, a
-/// lookup) and the few that do real work (sending every due reminder now), so the two never sit side by side looking alike.
+/// lookup) and the ones that do real work (sending every due reminder now), so the two never sit side by side looking alike.
 /// Real work also asks first.
 /// </summary>
 public static class SettingsActionPanels
 {
-    /// <summary>Actions that do real work rather than check something. Anything not listed here is a test.</summary>
-    private static readonly HashSet<string> LiveActions = new(StringComparer.Ordinal) { "send-reminders", "run-cleanup" };
+    /// <summary>
+    /// The broker's actions known to change nothing, by section and key. Anything else, such as an action a newer broker
+    /// adds, counts as real work: it's set apart and asks first.
+    /// </summary>
+    private static readonly HashSet<(string Section, string Key)> Tests =
+    [
+        ("Authenticator", "check-authenticator-key"),
+        ("AuditForwarding", "send-test-event"),
+        ("Mail", "send-test-email"),
+        (MailTemplates.SectionName, MailTemplates.TestActionKey),
+        ("Notifications", "preview-reminders"),
+        ("PasswordRules", "test-breach-check"),
+        ("Recovery", "check-user"),
+        ("SecurityQuestions", "check-answer-key"),
+    ];
 
     public const string TestsTitle = "Test these settings";
 
     public const string LiveTitle = "Run now";
 
-    public static bool IsLive(string actionKey) => LiveActions.Contains(actionKey);
+    public static bool IsLive(string section, string actionKey) => !Tests.Contains((section, actionKey));
 
     public static List<SettingsPanelContent> Build(
-        IEnumerable<SettingsActionInfo> actions, Func<string, string?, CancellationToken, Task<SettingsActionResult>> run)
+        string section, IEnumerable<SettingsActionInfo> actions, Func<string, string?, CancellationToken, Task<SettingsActionResult>> run)
     {
+        ArgumentNullException.ThrowIfNull(section);
         ArgumentNullException.ThrowIfNull(actions);
         ArgumentNullException.ThrowIfNull(run);
         var all = actions.ToList();
         var panels = new List<SettingsPanelContent>();
-        var tests = all.Where(action => !IsLive(action.Key)).ToList();
+        var tests = all.Where(action => !IsLive(section, action.Key)).ToList();
         if (tests.Count > 0)
         {
             panels.Add(new SettingsPanelContent(
@@ -35,7 +50,7 @@ public static class SettingsActionPanels
                 Actions: [.. tests.Select(action => Action(action, run, live: false))]));
         }
 
-        var live = all.Where(action => IsLive(action.Key)).ToList();
+        var live = all.Where(action => IsLive(section, action.Key)).ToList();
         if (live.Count > 0)
         {
             panels.Add(new SettingsPanelContent(

@@ -26,14 +26,17 @@
                     <span class="ship-account-sub">My profile</span>
                 </span>
             </a>
-            <form method="post" action="@ThemePreference.PostPath">
-                <AntiforgeryToken />
-                <input type="hidden" name="mode" value="@(IsDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
-                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-                <button type="submit" class="ship-account-static-item" aria-pressed="@(IsDarkMode ? "true" : "false")">
-                    <MudIcon Icon="@Icons.Material.Outlined.DarkMode" Size="Size.Small" /> Dark mode
-                </button>
-            </form>
+            @if (ShowDarkMode)
+            {
+                <form method="post" action="@ThemePreference.PostPath">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="mode" value="@(IsDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
+                    <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                    <button type="submit" class="ship-account-static-item" aria-pressed="@(IsDarkMode ? "true" : "false")">
+                        <MudIcon Icon="@Icons.Material.Outlined.DarkMode" Size="Size.Small" /> Dark mode
+                    </button>
+                </form>
+            }
             <form method="post" action="/auth/signout">
                 <AntiforgeryToken />
                 <button type="submit" class="ship-account-static-item">
@@ -102,6 +105,10 @@ else
 
     [Parameter]
     public EventCallback OnToggleDarkMode { get; set; }
+
+    /// <summary>False on a page the plain-HTML dark mode post would reload and lose (it shows something only once).</summary>
+    [Parameter]
+    public bool ShowDarkMode { get; set; } = true;
 
     /// <summary>Where the plain-HTML dark mode post comes back to: this page.</summary>
     [Parameter]

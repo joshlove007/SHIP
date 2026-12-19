@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using MudBlazor;
 using Ship.Channel;
 using Ship.Portal.Components.Admin;
+using Ship.Portal.Components.Layout;
+using Ship.Portal.Settings;
 
 namespace Ship.Tests.Hosting;
 
@@ -98,6 +100,75 @@ public class ThemeAndSafetyTests
         Assert.Equal(HttpStatusCode.Redirect, ignored.StatusCode);
         Assert.False(ignored.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(value => value.StartsWith("ship-theme=", StringComparison.Ordinal)));
     }
+
+    [Theory]
+    [InlineData("#7c7c7c", "#000000")]
+    [InlineData("#1d4ed8", "#ffffff")]
+    [InlineData("#888888", "#0f172a")]
+    public void Primary_button_text_reaches_4_5_to_1_on_any_accent(string accent, string text)
+    {
+        var theme = ShipTheme.For(accent);
+
+        Assert.Equal(text, theme.PaletteLight.PrimaryContrastText);
+        foreach (var palette in new Palette[] { theme.PaletteLight, theme.PaletteDark })
+        {
+            Assert.True(ShipTheme.Contrast(Hex(palette.Primary), Hex(palette.PrimaryContrastText)) >= 4.5);
+        }
+    }
+
+    [Theory]
+    [InlineData("#ffffff")]
+    [InlineData("#fef08a")]
+    [InlineData("#000000")]
+    [InlineData("#1d4ed8")]
+    public void Focus_rings_and_links_drawn_in_the_accent_stay_visible_in_both_themes(string accent)
+    {
+        var theme = ShipTheme.For(accent);
+
+        Assert.True(ShipTheme.Contrast(Hex(theme.PaletteLight.Primary), ShipTheme.LightBackground) >= 3);
+        Assert.True(ShipTheme.Contrast(Hex(theme.PaletteDark.Primary), ShipTheme.DarkSurface) >= 3);
+    }
+
+    [Fact]
+    public void Settings_refuse_an_accent_too_light_to_see_but_a_saved_one_still_loads()
+    {
+        using var folder = new TempDirectory();
+        File.WriteAllText(Path.Combine(folder.Path, "branding.json"), """{"siteName":"Lovelace Family","tagline":"","accentColor":"#fafafa"}""");
+
+        Assert.NotNull(BrandingStore.Check("SHIP", null, "#fafafa"));
+        Assert.NotNull(BrandingStore.Check("SHIP", null, "#a3a3a3"));
+        Assert.Null(BrandingStore.Check("SHIP", null, "#7c7c7c"));
+        Assert.Equal("Lovelace Family", new BrandingStore(folder.Path).Current.SiteName);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("#f50000")]
+    [InlineData("#7c7c7c")]
+    [InlineData("#888888")]
+    [InlineData("#1d4ed8")]
+    [InlineData("#ffffff")]
+    [InlineData("#000000")]
+    public void Primary_button_text_stays_readable_along_the_whole_gradient(string? accent)
+    {
+        var theme = ShipTheme.For(accent);
+
+        foreach (var palette in new Palette[] { theme.PaletteLight, theme.PaletteDark })
+        {
+            var (from, to, text) = (palette.Primary, palette.Secondary, Hex(palette.PrimaryContrastText));
+            for (var step = 0; step <= 10; step++)
+            {
+                var along = new MudBlazor.Utilities.MudColor(
+                    (byte)Math.Round(from.R + ((to.R - from.R) * step / 10.0)),
+                    (byte)Math.Round(from.G + ((to.G - from.G) * step / 10.0)),
+                    (byte)Math.Round(from.B + ((to.B - from.B) * step / 10.0)),
+                    (byte)255);
+                Assert.True(ShipTheme.Contrast(Hex(along), text) >= 4.5, $"{Hex(along)} under {text}");
+            }
+        }
+    }
+
+    private static string Hex(MudBlazor.Utilities.MudColor color) => color.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex);
 
     [Fact]
     public async Task A_bulk_change_starts_with_no_action_chosen_so_nothing_can_be_previewed_until_the_admin_picks_one()
