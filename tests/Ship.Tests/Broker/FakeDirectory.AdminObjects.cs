@@ -131,8 +131,16 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
     /// <summary>Attributes the admin's permissions don't let them read: admin reads leave them out, as Active Directory does.</summary>
     public HashSet<string> AttributesUnreadable { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Objects whose admin reads throw, as when the connection to the DC drops.</summary>
+    public HashSet<Guid> AdminReadThrows { get; } = [];
+
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
     {
+        if (target?.ObjectGuid is { } wanted && AdminReadThrows.Contains(wanted))
+        {
+            throw new InvalidOperationException("The connection to the DC dropped.");
+        }
+
         // Reads run as the admin (S4U), which needs their current name.
         ActAs(admin);
         RequestedAttributes.AddRange(attributes);

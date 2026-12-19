@@ -59,7 +59,7 @@ public sealed partial class HelpdeskLinkResetOperation(
             // The directory write lock is taken here rather than by the router, so it covers the checks and the change but not
             // the wait below: an unusable link must never hold up other changes for the failure floor. Taken before the link
             // is looked at, so a busy broker gives every link the same answer.
-            using var held = await writes.TryEnterAsync((request.ExpiresAt - request.IssuedAt) / 2, cancellationToken);
+            using var held = await writes.TryEnterAsync(request, timeProvider, cancellationToken);
             if (held is null)
             {
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");

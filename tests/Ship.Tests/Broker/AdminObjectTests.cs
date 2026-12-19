@@ -719,6 +719,25 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_change_that_only_gets_the_lock_after_its_request_ran_out_is_refused_unmade()
+    {
+        DirectoryWriteLock? writes = null;
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, logs: _logs, built: provider => writes = provider.GetRequiredService<DirectoryWriteLock>());
+        var session = await broker.SignInAsync(_time);
+        using var held = await writes!.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken);
+
+        var change = broker.SendAsync(_time, AdminObjectOperations.ChangeAttributes,
+            new AdminAttributeChangeRequest(session, Id(FakeDirectory.Ann.Summary.Id), [new AdminAttributeEdit("title", [], ["Late"])]));
+        // The change before it ends long after the portal stopped waiting for this one (and the broker's clock-skew allowance).
+        _time.Advance(TimeSpan.FromMinutes(3));
+        held!.Dispose();
+        var response = await change;
+
+        Assert.Equal(BrokerErrorCodes.Busy, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
     public async Task A_change_waits_at_most_half_its_requests_lifetime()
     {
         var session = await SignInAsync();

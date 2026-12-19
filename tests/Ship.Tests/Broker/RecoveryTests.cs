@@ -27,6 +27,7 @@ public class RecoveryTests
 
     private TimeSpan _floor = TimeSpan.Zero;
     private IBrokerRequestHandler? _broker;
+    private Ship.Broker.Core.Operations.DirectoryWriteLock? _writes;
 
     public RecoveryTests()
     {
@@ -52,7 +53,8 @@ public class RecoveryTests
     ];
 
     private IBrokerRequestHandler Broker => _broker ??=
-        TestBroker.Create(_directory, _time, _floor, _policy, services => services.AddSingleton<IBrokerMailer>(_mailer), _logs);
+        TestBroker.Create(_directory, _time, _floor, _policy, services => services.AddSingleton<IBrokerMailer>(_mailer), _logs,
+            built: provider => _writes = provider.GetRequiredService<Ship.Broker.Core.Operations.DirectoryWriteLock>());
 
     private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
 
@@ -100,6 +102,46 @@ public class RecoveryTests
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, notice.To);
         Assert.Equal("Your password was reset", notice.Subject);
         Assert.True((await SendAsync(BrokerOperations.SignInWithPassword, new PasswordSignInRequest("josh.lovelace", NewPassword, PortalSession))).Success);
+    }
+
+    [Fact]
+    public async Task A_reset_waits_for_other_directory_changes_and_a_busy_broker_leaves_the_token_for_another_try()
+    {
+        var verified = await VerifiedAsync();
+        var held = await _writes!.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken);
+        var now = _time.GetUtcNow();
+        var payload = JsonSerializer.SerializeToElement(new RecoveryResetRequest(verified.ResetToken!, PortalSession, NewPassword), ChannelProtocol.JsonOptions);
+
+        // A request that may wait no time at all for the change holding the lock.
+        var busy = await Broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), RecoveryOperations.Reset, now, now, payload), TestContext.Current.CancellationToken);
+        var changedWhileBusy = _directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid);
+        held!.Dispose();
+        var reset = await ResetAsync(verified.ResetToken);
+
+        Assert.Equal(BrokerErrorCodes.Busy, busy.ErrorCode);
+        Assert.False(changedWhileBusy);
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(NewPassword, _directory.ChangedPasswords[FakeDirectory.Josh.Sid]);
+    }
+
+    [Fact]
+    public async Task A_reset_that_waited_for_another_change_is_refused_when_recovery_was_turned_off_meanwhile()
+    {
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Recovery": { "Enabled": true, "AllowedOus": [ "CN=Users,DC=example,DC=test" ] } }""");
+        _broker = TestBroker.Create(_directory, _time, _floor, services: services => services.AddSingleton<IBrokerMailer>(_mailer), logs: _logs, policyFile: file,
+            built: provider => _writes = provider.GetRequiredService<Ship.Broker.Core.Operations.DirectoryWriteLock>());
+        var verified = await VerifiedAsync();
+        var held = await _writes!.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken);
+
+        // The reset queues behind a Settings change that turns recovery off.
+        var reset = ResetAsync(verified.ResetToken);
+        file.Edit("""{ "Recovery": { "Enabled": false, "AllowedOus": [ "CN=Users,DC=example,DC=test" ] } }""");
+        held!.Dispose();
+        var response = await reset;
+
+        Assert.False(response.Success);
+        Assert.Equal(RecoveryErrorCodes.Unavailable, response.ErrorCode);
+        Assert.False(_directory.ChangedPasswords.ContainsKey(FakeDirectory.Josh.Sid));
     }
 
     [Theory]

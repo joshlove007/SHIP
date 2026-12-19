@@ -99,6 +99,10 @@ public sealed record AdminAccessEntry(
 /// <param name="CanDelegate">The Delegate control wizard is offered here (an OU, and turned on in the broker policy).</param>
 /// <param name="DelegateBlocker">Why it isn't, for an OU or container where people might expect it.</param>
 /// <param name="NamesComplete">False when some rights or object types couldn't be named and are shown as GUIDs.</param>
+/// <param name="Unverified">
+/// Only in the answer to a delegation or a removal: it was written, but reading the permissions back right after showed
+/// something else or nothing (Active Directory changed an entry, or someone wrote at the same moment), so it isn't confirmed.
+/// </param>
 public sealed record AdminPermissions(
     AdminObjectSummary Target,
     AdminTrustee? Owner,
@@ -107,7 +111,8 @@ public sealed record AdminPermissions(
     string Version,
     bool CanDelegate,
     string? DelegateBlocker,
-    bool NamesComplete = true);
+    bool NamesComplete = true,
+    bool Unverified = false);
 
 /// <summary>Payload of <see cref="AdminDelegationOperations.EffectiveAccess"/>.</summary>
 /// <param name="Principal">The user, group or computer (objectGUID) to estimate for.</param>

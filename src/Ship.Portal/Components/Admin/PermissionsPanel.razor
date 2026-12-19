@@ -306,7 +306,21 @@ else
             {
                 Permissions = value;
                 _estimate = null;
-                Snackbar.Add($"{delegation.Trustee.Name} no longer has {delegation.Label.ToLowerInvariant()} here.", Severity.Success);
+                if (value.Unverified)
+                {
+                    Snackbar.Add($"SHIP took back {delegation.Label.ToLowerInvariant()} from {delegation.Trustee.Name}, but couldn't confirm it: reading the permissions back right after showed something else. Check the list below.", Severity.Warning);
+                }
+                else
+                {
+                    Snackbar.Add($"{delegation.Trustee.Name} no longer has {delegation.Label.ToLowerInvariant()} here.", Severity.Success);
+                }
+            }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // It was taken back: the list starts again from what the directory has now.
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+                _removing = null;
+                await LoadAsync();
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {

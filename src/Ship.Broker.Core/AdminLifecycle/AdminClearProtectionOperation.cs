@@ -47,6 +47,7 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
             return refused;
         }
 
+        var cleared = false;
         if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) != false)
         {
             var outcome = await actions.Directory.ClearDeletionProtectionAsync(admin.Account, state.Id, cancellationToken);
@@ -55,23 +56,53 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
                 return Inherited(request, admin, state);
             }
 
-            if (outcome != AdminChangeOutcome.Done)
+            // Written but not read back (Unverified) is made: the check below reads what's there now.
+            if (outcome is not (AdminChangeOutcome.Done or AdminChangeOutcome.Unverified))
             {
                 return actions.Failed(request, admin, Action, state, outcome);
             }
 
-            // Checked again: protection passed down from an OU above isn't the object's own, so clearing doesn't remove it.
-            if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) == true)
-            {
-                actions.Done(admin, Action, AdminLifecycleActions.Label(state), "its own protection was removed, but it still inherits protection from above");
-                return Inherited(request, admin, state);
-            }
-
-            actions.Done(admin, Action, AdminLifecycleActions.Label(state), "it can be moved and deleted now");
+            cleared = true;
         }
 
-        var plan = await deletions.PlanAsync(admin, state, policy, cancellationToken);
-        return BrokerResponse.Ok(request.Id, plan.Preview);
+        // Once the protection is cleared, reading the object again failing mustn't report the change as not made.
+        var recorded = false;
+        try
+        {
+            if (cleared)
+            {
+                // Checked again: protection passed down from an OU above isn't the object's own, so clearing doesn't remove it.
+                // Unreadable is neither: the change is recorded, never confirmed as making the object deletable.
+                switch (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken))
+                {
+                    case true:
+                        actions.Done(admin, Action, AdminLifecycleActions.Label(state), "its own protection was removed, but it still inherits protection from above");
+                        return Inherited(request, admin, state);
+                    case null:
+                        return SavedButUnreadable(request, admin, state);
+                }
+
+                actions.Done(admin, Action, AdminLifecycleActions.Label(state), "it can be moved and deleted now");
+                recorded = true;
+            }
+
+            var plan = await deletions.PlanAsync(admin, state, policy, cancellationToken);
+            return BrokerResponse.Ok(request.Id, plan.Preview);
+        }
+        catch (Exception ex) when (cleared && ex is not OperationCanceledException)
+        {
+            return recorded
+                ? BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, UnreadableMessage)
+                : SavedButUnreadable(request, admin, state);
+        }
+    }
+
+    private const string UnreadableMessage = "The protection was cleared, but SHIP couldn't read the object again. Reload to see what deleting it would take.";
+
+    private BrokerResponse SavedButUnreadable(BrokerRequest request, AdminSession admin, AdminObjectState state)
+    {
+        actions.Done(admin, Action, AdminLifecycleActions.Label(state), "its own protection was removed, but SHIP couldn't read it again afterwards");
+        return BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, UnreadableMessage);
     }
 
     private BrokerResponse Inherited(BrokerRequest request, AdminSession admin, AdminObjectState state) =>

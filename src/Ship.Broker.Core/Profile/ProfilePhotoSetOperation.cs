@@ -8,7 +8,7 @@ namespace Ship.Broker.Core.Profile;
 
 /// <summary><see cref="ProfileOperations.SetPhoto"/>: replaces the signed-in user's photo and thumbnail after checking both are real JPEGs.</summary>
 public sealed partial class ProfilePhotoSetOperation(
-    SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfilePhotoSetOperation> logger) : IBrokerOperation
+    SessionResolver sessions, ProfileWriter writer, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfilePhotoSetOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => ProfileOperations.SetPhoto;
 

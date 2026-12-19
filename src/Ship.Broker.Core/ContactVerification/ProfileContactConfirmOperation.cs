@@ -21,7 +21,7 @@ public sealed partial class ProfileContactConfirmOperation(
     ProfileWriter writer,
     RecoveryEmailNotice notice,
     SecurityNotices notices,
-    ILogger<ProfileContactConfirmOperation> logger) : IBrokerOperation
+    ILogger<ProfileContactConfirmOperation> logger) : IDirectoryWriteOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
 
