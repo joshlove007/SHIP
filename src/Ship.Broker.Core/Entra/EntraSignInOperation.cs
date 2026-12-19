@@ -76,7 +76,9 @@ public sealed partial class EntraSignInOperation(
         var (account, matchedBy, byName) = await FindAccountAsync(identity, settings.AccountMatching, cancellationToken);
         if (account is null)
         {
-            LogSignInRefused(logger, identity.Label, $"no AD account matches its {matchedBy}");
+            LogSignInRefused(logger, identity.Label, !byName && identity.OnPremisesSid is null
+                ? "the token has no on-premises SID (onprem_sid). Add onprem_sid as an optional ID token claim on the app registration (Token configuration), or the user isn't synced from AD"
+                : $"no AD account matches its {matchedBy}");
             return NoAccount(request);
         }
 
