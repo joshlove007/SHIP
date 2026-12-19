@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
@@ -29,6 +30,7 @@ public sealed partial class AdminGate(
             return (AdminAccess.InvalidSession, null);
         }
 
+        AuditScope.SetClientAddress(AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString());
         var current = Policy;
         if (!current.ConsoleEnabled)
         {

@@ -442,6 +442,71 @@ public class RecoveryTests
     }
 
     [Fact]
+    public async Task An_account_on_the_address_whose_profile_group_is_missing_stops_the_reminder()
+    {
+        // Josh matches the first profile; the other account would be decided by one whose group isn't in the directory.
+        _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:Name"] = "Staff";
+        _policy["Recovery:Profiles:0:Ous:0"] = "CN=Users,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:1:Name"] = "Kids";
+        _policy["Recovery:Profiles:1:Groups:0"] = "No Such Group";
+        _policy["Recovery:Profiles:1:EmailCode"] = "Required";
+        _directory.Add("1213", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("kid has that recovery email too", StringComparison.Ordinal) &&
+            record.Message.Contains("No Such Group", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_account_with_unreadable_groups_that_could_never_get_email_codes_doesnt_stop_the_reminder()
+    {
+        // Josh's profile sends email codes; nothing the other account could fall under does, whatever its groups.
+        _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:EmailCode"] = "Off";
+        _policy["Recovery:SecurityQuestions"] = "Required";
+        _policy["Recovery:Profiles:0:Name"] = "Staff";
+        _policy["Recovery:Profiles:0:Ous:0"] = "CN=Users,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        var kid = _directory.Add("1214", "kid.unread", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Recovery[kid.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, null);
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task An_account_on_the_address_whose_groups_cant_be_read_stops_the_reminder(int adminCount, bool protectedProfile)
+    {
+        if (protectedProfile)
+        {
+            // With its groups, this admin might have been in the profile that allows it.
+            _policy["Recovery:Profiles:0:Name"] = "Administrators";
+            _policy["Recovery:Profiles:0:Groups:0"] = "Domain Admins";
+            _policy["Recovery:Profiles:0:AllowProtectedAccounts"] = "true";
+            _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+            _policy["Recovery:Profiles:0:SecurityQuestions"] = "Required";
+        }
+
+        var twin = _directory.Add("1212", "josh.unread", FakeDirectory.JoshRecoveryEmail);
+        _directory.Recovery[twin.Sid] = (FakeDirectory.JoshRecoveryEmail, adminCount, null);
+
+        var response = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+
+        Assert.True(response.Success);
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("josh.unread", StringComparison.Ordinal) &&
+            record.Message.Contains("couldn't be decided", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_address_on_more_accounts_than_the_limit_gets_no_reminder_and_the_lookup_is_bounded()
     {
         for (var i = 0; i < RecoveryUsernameOperation.MaxMatches; i++)
