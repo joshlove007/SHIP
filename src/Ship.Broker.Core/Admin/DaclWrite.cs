@@ -24,7 +24,7 @@ public static class DaclWrite
     /// <param name="unreadable">What to answer when <paramref name="read"/> finds nothing.</param>
     /// <param name="target">The object whose permissions change.</param>
     /// <param name="unverified">
-    /// When set, what to answer right away when a write's read-back is missing or differs, instead of trying again from a
+    /// When set, what to answer right away when a write's read-back is missing, differs or fails, instead of trying again from a
     /// fresh read: for an edit that only applies to the DACL it was planned on, where a fresh read after its own write would
     /// look like someone else's change.
     /// </param>
@@ -62,14 +62,23 @@ public static class DaclWrite
             }
 
             write(updated);
+            if (unverified is { } answer)
+            {
+                // The write was made, so reading it back failing (a dropped connection, the object deleted meanwhile, a
+                // descriptor that doesn't parse) is still "written but not verified", never a failure.
+                try
+                {
+                    return read() is { } readBack && SameOwnEntries(readBack, updated) ? AdminChangeOutcome.Done : answer;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    return answer;
+                }
+            }
+
             if (read() is { } written && SameOwnEntries(written, updated))
             {
                 return AdminChangeOutcome.Done;
-            }
-
-            if (unverified is { } answer)
-            {
-                return answer;
             }
 
             if (attempt >= MaxAttempts)

@@ -618,6 +618,14 @@ public class AdminDelegationTests
         var outcome = DaclWrite.Apply(Guid.NewGuid(), () => store, _ => DaclEdit.To(wanted), _ => { writes++; store = other; }, AdminChangeOutcome.AccessDenied, AdminChangeOutcome.Unverified);
 
         Assert.Equal((AdminChangeOutcome.Unverified, 1), (outcome, writes));
+
+        // Reading it back failing after the write (a dropped connection, say) is still a write that was made.
+        writes = 0;
+        store = before;
+        var failing = DaclWrite.Apply(Guid.NewGuid(), () => writes == 0 ? store : throw new InvalidOperationException("connection dropped"), _ => DaclEdit.To(wanted),
+            _ => writes++, AdminChangeOutcome.AccessDenied, AdminChangeOutcome.Unverified);
+
+        Assert.Equal((AdminChangeOutcome.Unverified, 1), (failing, writes));
     }
 
     [Fact]
