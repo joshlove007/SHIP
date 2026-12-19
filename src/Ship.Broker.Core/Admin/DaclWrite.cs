@@ -51,13 +51,26 @@ public static class DaclWrite
 
         for (var attempt = 1; ; attempt++)
         {
-            var change = edit(current);
+            DaclEdit change;
+            bool unchanged;
+            try
+            {
+                change = edit(current);
+                unchanged = change.Updated is { } planned && SameOwnEntries(current, planned);
+            }
+            catch (Exception ex) when (attempt > 1 && ex is not OperationCanceledException)
+            {
+                // A retry's fresh copy that can't be edited (a descriptor that doesn't parse, say): the earlier write was made,
+                // so it's "written but not verified", never a failure.
+                return AdminChangeOutcome.Unverified;
+            }
+
             if (change.Updated is not { } updated)
             {
                 return change.Outcome;
             }
 
-            if (SameOwnEntries(current, updated))
+            if (unchanged)
             {
                 return AdminChangeOutcome.Done;
             }
@@ -100,16 +113,11 @@ public static class DaclWrite
             }
 
             // Someone wrote over it at the same moment: the edit is made again on a fresh read, so whatever else they changed
-            // by then is kept. This write was made, so that read failing, or giving a descriptor that doesn't parse (which
-            // would otherwise throw in the edit), is still "written but not verified".
+            // by then is kept. This write was made, so that read failing is still "written but not verified".
             byte[]? fresh;
             try
             {
                 fresh = read();
-                if (fresh is not null)
-                {
-                    _ = OwnEntries(fresh).ToList();
-                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
