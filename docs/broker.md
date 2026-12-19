@@ -2293,9 +2293,13 @@ as CSV (cells that start like a formula are prefixed with an apostrophe).
 - **Enrollment**: for the whole domain, an OU or a group (nested members too), how many enabled users have a recovery email,
   an authenticator app, security questions and a push channel, and at least one way to recover, in total and per OU. Users
   are found as the admin (S4U); whether each has an authenticator, answers or a push channel is read the way a user's page
-  reads it, and only counted. Methods turned off here are listed as not in use.
+  reads it, and only counted. A method counts only when recovery could use it: an authenticator SHIP can read, at least as
+  many usable answers as `SecurityQuestions:QuestionsToAsk`, a push destination on a channel that's on. One that's stored
+  but can't be read (damaged, or a store that fails) counts as not set up, and the user as not fully readable. Methods
+  turned off here are listed as not in use.
 - **Usage**: per day (UTC) for the last 7, 30 or 90 days, from SHIP's activity log: sign-ins (1001, 1101, 1201, 1209, and 1211, which also counts as a method set up),
-  refused sign-ins (1002), passwords reset with Forgot password (6006), accounts created (4001) and methods set up (1203,
+  refused sign-ins (1002, 1102, 1103 and 1105 with Microsoft, and 1202 for a refused authenticator code), passwords reset with
+  Forgot password (6006), accounts created (4001) and methods set up (1203,
   1211, 6104, 5104, 6403). It needs `History:Activity` and a broker (not direct LDAP mode).
 - **Passwords expiring** in the next 14 days is the built-in query (so it follows `Queries`), shown without bulk actions,
   and **Stale accounts** counts what the Stale accounts page finds with the cleanup settings' rules.
