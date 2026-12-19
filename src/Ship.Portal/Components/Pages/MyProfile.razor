@@ -323,7 +323,7 @@ else
             var ways = new List<RecoveryWay>();
             var canEditEmail = EditableFields.Any(editable => editable.Attribute == ProfileAttributes.RecoveryEmail);
             ways.Add(Profile?.RecoveryEmail is { Length: > 0 } email
-                ? new("Recovery email", true, false, $"A code can be sent to {email}.", canEditEmail ? "Change" : null, null)
+                ? new("Recovery email", true, false, $"Set to {email}.", canEditEmail ? "Change" : null, null)
                 : new("Recovery email", false, false,
                     canEditEmail ? "A personal address we can send a code to." : "Not set. Ask your administrator to add a personal address.",
                     canEditEmail ? "Add" : null, null));
@@ -351,16 +351,16 @@ else
     private string RecoveryAnswer => RecoveryWays.Count(way => way.Ready) switch
     {
         0 => "You haven't set up a way to prove it's you yet",
-        1 => "You have 1 way to prove it's you if you forget your password",
-        var count => $"You have {count} ways to prove it's you if you forget your password",
+        1 => "You've set up 1 way to prove it's you",
+        var count => $"You've set up {count} ways to prove it's you",
     };
 
     private string RecoveryAdvice => RecoveryWays switch
     {
         var ways when ways.Any(way => way.Required) => "Your organization asks you to finish setting up what's marked below.",
-        var ways when ways.All(way => way.Ready) => "Which of these you're asked for depends on your organization's settings.",
-        var ways when ways.Any(way => way.Ready) => "Setting up another gives you a backup. Which you're asked for depends on your organization's settings.",
-        _ => "Set one up below so you can reset a forgotten password yourself, without waiting for an administrator.",
+        var ways when ways.All(way => way.Ready) => "Whether they let you reset a forgotten password depends on your organization's settings.",
+        var ways when ways.Any(way => way.Ready) => "Another one gives you a backup. Whether they let you reset a forgotten password depends on your organization's settings.",
+        _ => "Set one up below. Whether it lets you reset a forgotten password depends on your organization's settings.",
     };
 
     private string Initials =>

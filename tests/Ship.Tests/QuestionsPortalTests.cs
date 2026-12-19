@@ -76,7 +76,7 @@ public class QuestionsPortalTests
 
         // "Can I get back in?": what's set up (a recovery email), and what the policy asks for that's missing.
         var recovery = System.Net.WebUtility.HtmlDecode(profile);
-        Assert.Contains("You have 1 way to prove it's you if you forget your password", recovery, StringComparison.Ordinal);
+        Assert.Contains("You've set up 1 way to prove it's you", recovery, StringComparison.Ordinal);
         Assert.Contains("Your organization asks you to finish setting up what's marked below.", recovery, StringComparison.Ordinal);
         Assert.Contains("href=\"/me#questions\"", home, StringComparison.Ordinal);
     }
