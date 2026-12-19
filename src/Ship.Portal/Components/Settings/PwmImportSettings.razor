@@ -10,11 +10,14 @@
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 
-<MudText Typo="Typo.h5" HtmlTag="h2">Import from PWM</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Bring your settings over from PWM. SHIP reads PWM's configuration file on the domain controller, shows what it would change, and
-    saves only what you pick, with the same checks as any other change. Passwords in the file are never imported.
-</MudText>
+@if (ShowIntro)
+{
+    <MudText Typo="Typo.h5" HtmlTag="h2">Import from PWM</MudText>
+    <MudText Class="mud-text-secondary mb-4">
+        Bring your settings over from PWM. SHIP reads PWM's configuration file on the domain controller, shows what it would change, and
+        saves only what you pick, with the same checks as any other change. Passwords in the file are never imported.
+    </MudText>
+}
 
 <MudPaper Class="pa-6" Outlined="true">
     <MudText Typo="Typo.h6" HtmlTag="h3">Choose the file</MudText>
@@ -181,6 +184,14 @@
     [Parameter]
     public string? PreviewId { get; set; }
 
+    /// <summary>The page this sits on, which an upload returns to with its preview (Settings, or the setup wizard's step).</summary>
+    [Parameter]
+    public string Path { get; set; } = "/settings/import";
+
+    /// <summary>Whether to show the heading and explanation (the setup wizard has its own).</summary>
+    [Parameter]
+    public bool ShowIntro { get; set; } = true;
+
     private int PickedCount => _preview?.Changes.Count(change => _picked.Contains(change.Id) && !change.Unchanged) ?? 0;
 
     private bool PicksMail => _preview?.Changes.Any(change => change.Section == "Mail" && _picked.Contains(change.Id) && !change.Unchanged) == true;
@@ -228,7 +239,7 @@
             var result = await JS.InvokeAsync<UploadResult>("ship.uploadFile", _input, PwmImportEndpoints.UploadPath, token.FormFieldName, token.Value, PwmImportEndpoints.FileField);
             if (result is { Ok: true, Id: { } id })
             {
-                Navigation.NavigateTo($"/settings/import?preview={Uri.EscapeDataString(id)}");
+                Navigation.NavigateTo($"{Path}?preview={Uri.EscapeDataString(id)}");
             }
             else if (result.Status == StatusCodes.Status401Unauthorized)
             {
