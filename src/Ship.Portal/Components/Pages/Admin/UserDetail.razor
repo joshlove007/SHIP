@@ -144,6 +144,10 @@ else
                             <dd>@(user.Summary.Enabled ? "Enabled" : "Disabled")</dd>
                             <dt>Lockout</dt>
                             <dd>@(user.Summary.LockedOut ? $"Locked out since {ShipText.DateTime(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
+                            @if (ObjectsOffered)
+                            {
+                                <ResultantPasswordPolicy TargetId="user.Summary.Id" />
+                            }
                         </dl>
                     </MudPaper>
                 </MudItem>
