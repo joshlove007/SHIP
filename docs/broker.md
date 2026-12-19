@@ -145,7 +145,8 @@ before you enter a domain admin's password for it.
 Once the broker is paired (or direct LDAP is on), the setup page offers **Sign in and finish setting up**. You sign in with
 your directory account, and `/setup/wizard` walks through:
 
-1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins. Only a domain
+1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins (found by its RID,
+   512, so a non-English domain's own name for it is suggested). Only a domain
    administrator can choose it here: the broker (`setup.claim-admin`) writes `Admin:Group` only while `policy.json` names
    no admin group at all (a missing file counts as none), for a valid session with a recent sign-in whose own token on the
    DC (S4U, as every admin check reads it) holds BUILTIN\Administrators (S-1-5-32-544) and the chosen group, nested groups

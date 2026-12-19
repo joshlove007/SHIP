@@ -18,6 +18,11 @@ internal sealed partial class FakeDirectory : ISetupDirectory
     /// <summary>Runs during setup's check, so a test can change policy.json while it's in progress.</summary>
     public Action? DuringSetupCheck { get; set; }
 
+    /// <summary>What the domain calls its Domain Admins group (RID 512); null when there's none.</summary>
+    public string? DomainAdminsName { get; set; } = "Domain Admins";
+
+    public Task<string?> DomainAdminsGroupAsync(DirectoryAccount account, CancellationToken cancellationToken) => Task.FromResult(DomainAdminsName);
+
     public Task<SetupCallerCheck> CheckCallerAsync(DirectoryAccount account, string? group, CancellationToken cancellationToken)
     {
         DuringSetupCheck?.Invoke();

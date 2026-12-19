@@ -76,6 +76,9 @@ window.ship = {
     document.cookie = `${name}=1; Path=/; Max-Age=${Math.floor(days * 86400)}; SameSite=Lax${secure}`;
   },
 
+  // Whether rememberChoice stored this choice, for a page that wasn't rendered from a request (in-app navigation).
+  hasChoice: (name) => document.cookie.split('; ').some((cookie) => cookie.startsWith(`${name}=`)),
+
   // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
   openFilePicker: (input) => input.click(),
 

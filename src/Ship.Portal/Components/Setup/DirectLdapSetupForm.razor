@@ -114,13 +114,25 @@
     [Parameter]
     public Ship.Portal.Discovery.DomainControllerCandidate? Picked { get; set; }
 
+    /// <summary>Whether <see cref="Picked"/> was picked by the automatic search rather than by the admin: then it only fills an empty form.</summary>
+    [Parameter]
+    public bool PickedBySearch { get; set; }
+
     private Ship.Portal.Discovery.DomainControllerCandidate? _pickedFrom;
+    private bool _pickedFromSearch;
 
     protected override void OnParametersSet()
     {
-        if (Picked is { } picked && picked != _pickedFrom)
+        if (Picked is { } picked && (picked != _pickedFrom || PickedBySearch != _pickedFromSearch))
         {
             _pickedFrom = picked;
+            _pickedFromSearch = PickedBySearch;
+            // A late search result never replaces what the admin typed; a domain controller they pick does.
+            if (PickedBySearch && !string.IsNullOrWhiteSpace(_server))
+            {
+                return;
+            }
+
             _flavor = DirectoryFlavor.ActiveDirectory;
             _server = picked.HostName;
             _baseDn = picked.NamingContext ?? _baseDn;
