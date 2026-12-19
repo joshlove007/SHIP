@@ -21,18 +21,42 @@ const SHELL_TYPES = /\.(css|js|mjs|woff2?|ttf|otf|png|svg|ico|webp)$/;
 // Never, whatever the name looks like: the Blazor connection and any API.
 const NEVER = ['/_blazor', '/api'];
 
-const isShellAsset = (url) => {
+// Requests the worker never answers at all, not even with the offline page: another site, the Blazor connection, any API,
+// and anything with a query string or credentials in the address. The browser handles them exactly as without the worker.
+const isLeftToBrowser = (url) => {
   if (url.origin !== self.location.origin || url.search !== '' || url.username !== '' || url.password !== '') {
-    return false;
+    return true;
   }
 
   // ASP.NET Core routes ignore case, so the rules do too.
   const path = url.pathname.toLowerCase();
-  if (NEVER.some((prefix) => path === prefix || path.startsWith(prefix + '/')) || path === '/sw.js' || !SHELL_TYPES.test(path)) {
+  return NEVER.some((prefix) => path === prefix || path.startsWith(prefix + '/'));
+};
+
+const isShellAsset = (url) => {
+  if (isLeftToBrowser(url)) {
+    return false;
+  }
+
+  const path = url.pathname.toLowerCase();
+  if (path === '/sw.js' || !SHELL_TYPES.test(path)) {
     return false;
   }
 
   return SHELL_FOLDERS.some((folder) => path.startsWith(folder)) || /^\/[^/]+$/.test(path);
+};
+
+// Whether a failed page load may get the offline page.
+const isOfflinePage = (request) => {
+  if (!request || request.mode !== 'navigate' || request.method !== 'GET') {
+    return false;
+  }
+
+  try {
+    return !isLeftToBrowser(new URL(request.url));
+  } catch {
+    return false;
+  }
 };
 
 // Whether a request may be answered from (and stored in) the shell cache.
@@ -66,9 +90,11 @@ const shouldStore = (response) => {
     !cacheControl.includes('private') && !type.startsWith('text/html');
 };
 
+// Drops the oldest stored files past the limit. The precached files (the offline page and its icon) are the oldest of all,
+// but they're never dropped: an offline page load still needs them.
 const trim = async (cache) => {
-  const keys = await cache.keys();
-  for (let i = 0; i < keys.length - MAX_ENTRIES; i++) {
+  const keys = (await cache.keys()).filter((key) => !PRECACHE.includes(new URL(key.url).pathname));
+  for (let i = 0; i < keys.length - (MAX_ENTRIES - PRECACHE.length); i++) {
     await cache.delete(keys[i]);
   }
 };
@@ -125,11 +151,11 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (shouldCache(request)) {
     event.respondWith(fromShell(event));
-  } else if (request.mode === 'navigate' && request.method === 'GET') {
+  } else if (isOfflinePage(request)) {
     event.respondWith(pageOrOffline(event));
   }
 
-  // Anything else (the Blazor connection, API calls, downloads, form posts) isn't touched: the browser fetches it itself.
+  // Anything else (the Blazor connection, API calls, addresses with a query string, downloads, form posts) isn't touched: the browser fetches it itself.
 });
 
-self.shipWorker = { VERSION, CACHE, OFFLINE_PAGE, shouldCache, shouldStore };
+self.shipWorker = { VERSION, CACHE, OFFLINE_PAGE, MAX_ENTRIES, shouldCache, shouldStore, isOfflinePage };

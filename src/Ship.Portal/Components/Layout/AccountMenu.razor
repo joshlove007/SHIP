@@ -165,22 +165,9 @@ else
         }
     }
 
-    // The browser's own install prompt; it says whether it worked.
     private async Task InstallAsync()
     {
-        try
-        {
-            // No time limit: the browser's install sheet can stay open as long as the person likes.
-            await Browser.InvokeAsync<bool>("ship.pwa.install", CancellationToken.None, []);
-        }
-        catch (JSException)
-        {
-            Snackbar.Add($"This browser didn't install it. Use its menu to add {Branding.Current.SiteName} to your home screen instead.", Severity.Info);
-        }
-        catch (JSDisconnectedException)
-        {
-        }
-
+        await InstallButton.Install(Browser, Snackbar, Branding.Current.SiteName);
         _canInstall = false;
     }
 

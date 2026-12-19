@@ -433,8 +433,8 @@ public class ShipScriptTests
             const cache = {
               match: async (request) => store.get(keyOf(request)),
               put: async (request, response) => { puts.push(keyOf(request)); store.set(keyOf(request), response); },
-              keys: async () => [...store.keys()],
-              delete: async (key) => store.delete(key),
+              keys: async () => [...store.keys()].map((key) => ({ url: 'https://ship.example' + key })),
+              delete: async (request) => store.delete(keyOf(request)),
               addAll: async (urls) => urls.forEach((url) => store.set(url, { offline: url })),
             };
             const headers = (values = {}) => ({ get: (name) => values[name.toLowerCase()] ?? null, has: (name) => name.toLowerCase() in values });
@@ -512,6 +512,9 @@ public class ShipScriptTests
               assert.strictEqual((await dispatch(request('/_blazor?id=abc', { mode: 'cors' }))).touched, false);
               assert.strictEqual((await dispatch(request('/api/users', { mode: 'cors' }))).touched, false);
               assert.strictEqual((await dispatch(request('/auth/signout', { method: 'POST', mode: 'navigate', destination: 'document' }))).touched, false);
+              for (const url of ['/api/users', '/API/v1/x', '/_blazor', '/_blazor/initializers', '/admin/users?q=smith', '/signin?ReturnUrl=%2Fme']) {
+                assert.strictEqual((await dispatch(request(url, { mode: 'navigate', destination: 'document' }))).touched, false, 'page load of ' + url);
+              }
 
               // Pages come from the network and are never stored.
               const page = await dispatch(request('/admin/users', { mode: 'navigate', destination: 'document' }));
@@ -533,6 +536,18 @@ public class ShipScriptTests
               assert.deepStrictEqual(away.result, { offline: '/offline.html' });
               assert.deepStrictEqual(puts, ['/app.k3j4.css']);
               assert.ok(![...store.keys()].some((key) => key === '/me' || key === '/admin/users'), 'no page was stored');
+
+              // A full cache drops its oldest stored files, never the offline page and its icon (stored first of all).
+              offline = false;
+              for (let i = 0; i < self.shipWorker.MAX_ENTRIES + 10; i++) {
+                await dispatch(request(`/_content/x/file${i}.abcd${i}.js`));
+              }
+
+              assert.strictEqual(store.size, self.shipWorker.MAX_ENTRIES);
+              assert.ok(store.has('/offline.html') && store.has('/icons/ship-192.png'), 'the precached files stay');
+              assert.ok(!store.has('/app.k3j4.css') && store.has(`/_content/x/file${self.shipWorker.MAX_ENTRIES + 9}.abcd${self.shipWorker.MAX_ENTRIES + 9}.js`), 'the oldest go');
+              offline = true;
+              assert.deepStrictEqual((await dispatch(request('/me', { mode: 'navigate', destination: 'document' }))).result, { offline: '/offline.html' });
 
               // A new version takes over only when a page asks it to, then drops the older caches (and only SHIP's).
               listeners.message({ data: 'something else' });
@@ -562,14 +577,24 @@ public class ShipScriptTests
 
               assert.strictEqual(context.window.ship.pwa.canInstall(), false);
               assert.strictEqual(await context.window.ship.pwa.install(), false);
+              const told = [];
+              const watcher = context.window.ship.pwa.watch({ invokeMethodAsync: (name, value) => { told.push([name, value]); return Promise.resolve(); } });
+              context.window.ship.pwa.watch({ invokeMethodAsync: () => Promise.reject(new Error('gone')) });
               let prevented = false;
               let prompted = false;
               windowHandlers.beforeinstallprompt({ preventDefault: () => { prevented = true; }, prompt: async () => { prompted = true; }, userChoice: Promise.resolve({ outcome: 'accepted' }) });
               assert.ok(prevented, "the browser's own banner waits for the menu");
+              assert.deepStrictEqual(told, [['InstallChanged', true]], 'the app bar hears when the browser offers it');
               assert.strictEqual(context.window.ship.pwa.canInstall(), true);
               assert.strictEqual(await context.window.ship.pwa.install(), true);
               assert.ok(prompted);
               assert.strictEqual(context.window.ship.pwa.canInstall(), false, 'a prompt is used once');
+              assert.deepStrictEqual(told, [['InstallChanged', true], ['InstallChanged', false]]);
+              watcher.stop();
+              windowHandlers.beforeinstallprompt({ preventDefault: () => {}, prompt: async () => {}, userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+              windowHandlers.appinstalled();
+              assert.strictEqual(told.length, 2, 'a stopped watcher hears nothing');
+              assert.strictEqual(context.window.ship.pwa.canInstall(), false, 'installed some other way');
               console.log('passed');
             })().catch((error) => { console.error(error); process.exit(1); });
             """, reportsItself: true);

@@ -3,6 +3,7 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime Browser
 @inject AdminPins Pins
+@inject ISnackbar Snackbar
 
 @* The console's menu: a column beside the page on wide screens, and on narrower ones a drawer opened by the "Admin menu"
    button above the page. When the admin is browsing by location, the OU tree comes with it (beside the menu when there's
@@ -50,13 +51,18 @@
             }
             @if (_pins.Count > 0)
             {
-                @* The admin's pins (C35), in the order pinned. *@
+                @* The admin's pins (C35), in the order pinned. Each can be unpinned here too, since a pin whose object or saved
+                   query is gone has no page with a pin button left. *@
                 <div class="ship-admin-nav-group" aria-hidden="true">Pinned</div>
                 @foreach (var pin in _pins)
                 {
-                    <a href="@pin.Href" class="ship-admin-nav-link ship-admin-nav-pin" title="@(pin.Detail is null ? pin.Label : $"{pin.Label} ({pin.Detail})")">
-                        <MudIcon Icon="@pin.Icon" Size="Size.Small" aria-hidden="true" /> <span class="ship-admin-nav-text">@pin.Label</span>
-                    </a>
+                    <div class="ship-admin-nav-pin-row" @key="pin">
+                        <a href="@pin.Href" class="ship-admin-nav-link ship-admin-nav-pin" title="@(pin.Detail is null ? pin.Label : $"{pin.Label} ({pin.Detail})")">
+                            <MudIcon Icon="@pin.Icon" Size="Size.Small" aria-hidden="true" /> <span class="ship-admin-nav-text">@pin.Label</span>
+                        </a>
+                        <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" Class="ship-admin-nav-unpin"
+                                       aria-label="@($"Unpin {pin.Label}")" title="Unpin" OnClick="() => Unpin(pin)" />
+                    </div>
                 }
             }
             @if (More is not null)
@@ -126,6 +132,22 @@
             StateHasChanged();
         }
     });
+
+    private void Unpin(AdminPin pin)
+    {
+        if (_pinsKey is not { } key)
+        {
+            return;
+        }
+
+        // False also when it was already unpinned elsewhere (another tab); only a pin still there is a failure.
+        if (!Pins.Unpin(key, pin.Kind, pin.Target) && Pins.IsPinned(key, pin.Kind, pin.Target))
+        {
+            Snackbar.Add("That didn't work. Try again.", Severity.Error);
+        }
+
+        _pins = Pins.List(key);
+    }
 
     private void OnShellChanged() => _ = InvokeAsync(StateHasChanged);
 

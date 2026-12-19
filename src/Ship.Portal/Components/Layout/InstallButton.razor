@@ -1,0 +1,99 @@
+@implements IAsyncDisposable
+@inject IJSRuntime Browser
+@inject ISnackbar Snackbar
+@inject BrandingStore Branding
+
+@* The wide app bar's Install button: only once the browser has said it can install SHIP as an app (beforeinstallprompt,
+   see ship.pwa in ship.js), which can happen any time after the page loaded. Phones get the same in the account menu. *@
+
+@if (_canInstall)
+{
+    <span class="@Class">
+        <MudTooltip Text="@Label" Placement="Placement.Bottom">
+            <MudIconButton Icon="@Icons.Material.Outlined.InstallDesktop" Color="Color.Inherit" aria-label="@Label" OnClick="InstallAsync" />
+        </MudTooltip>
+    </span>
+}
+
+@code {
+    [Parameter]
+    public string? Class { get; set; }
+
+    private bool _canInstall;
+    private DotNetObjectReference<InstallButton>? _self;
+    private IJSObjectReference? _watch;
+
+    private string Label => $"Install {Branding.Current.SiteName}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        try
+        {
+            _self = DotNetObjectReference.Create(this);
+            _watch = await Browser.InvokeAsync<IJSObjectReference>("ship.pwa.watch", _self);
+            await InstallChanged(await Browser.InvokeAsync<bool>("ship.pwa.canInstall"));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            // No button then; the browser's own menu can still install it.
+        }
+    }
+
+    [JSInvokable]
+    public Task InstallChanged(bool canInstall) => InvokeAsync(() =>
+    {
+        if (_canInstall != canInstall)
+        {
+            _canInstall = canInstall;
+            StateHasChanged();
+        }
+    });
+
+    private async Task InstallAsync()
+    {
+        _canInstall = false;
+        await Install(Browser, Snackbar, Branding.Current.SiteName);
+    }
+
+    /// <summary>Shows the browser's own install prompt (kept by ship.js), which says whether it worked.</summary>
+    public static async Task Install(IJSRuntime browser, ISnackbar snackbar, string siteName)
+    {
+        ArgumentNullException.ThrowIfNull(browser);
+        ArgumentNullException.ThrowIfNull(snackbar);
+        try
+        {
+            // No time limit: the browser's install sheet can stay open as long as the person likes.
+            await browser.InvokeAsync<bool>("ship.pwa.install", CancellationToken.None, []);
+        }
+        catch (JSException)
+        {
+            snackbar.Add($"This browser didn't install it. Use its menu to add {siteName} to your home screen instead.", Severity.Info);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_watch is not null)
+            {
+                await _watch.InvokeVoidAsync("stop");
+                await _watch.DisposeAsync();
+            }
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException)
+        {
+            // The page is gone anyway.
+        }
+
+        _self?.Dispose();
+    }
+}
