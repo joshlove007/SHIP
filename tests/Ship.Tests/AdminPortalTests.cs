@@ -193,17 +193,20 @@ public class AdminPortalTests
     }
 
     [Theory]
-    // Opened with adv=1 (Back to a list shown with Advanced, a pasted link): the switch turns on.
-    [InlineData(true, false, true, true, false)]
+    // An address with adv=1 the list didn't ask for (Back or Forward to a list shown with Advanced, a pasted link): the switch turns on.
+    [InlineData(true, false, null, true, null, false)]
     // The switch is on and the address doesn't say so (the menu, an OU opened from the tree): it stays on, and the address says it.
-    [InlineData(false, true, true, true, true)]
-    // Afterwards the address follows the switch: turned off, adv=1 goes.
-    [InlineData(true, false, false, false, true)]
-    [InlineData(false, false, true, false, false)]
-    [InlineData(true, true, false, true, false)]
+    [InlineData(false, true, null, true, null, true)]
+    // The list's own adv=1 arrived after the switch was turned off again: the address follows the switch.
+    [InlineData(true, false, true, false, null, true)]
+    // The list's own update arrived and matches.
+    [InlineData(false, false, false, false, null, false)]
+    [InlineData(true, true, true, true, null, false)]
+    // Still on its way: the rows follow the switch meanwhile.
+    [InlineData(false, false, true, false, true, false)]
     public void A_container_lists_Advanced_switch_comes_back_from_the_address_and_then_the_address_follows_it(
-        bool inAddress, bool switchedOn, bool first, bool advanced, bool updateAddress) =>
-        Assert.Equal((advanced, updateAddress), Ship.Portal.Components.Admin.ContainerContents.AdvancedFor(inAddress, switchedOn, first));
+        bool inAddress, bool switchedOn, bool? asked, bool advanced, bool? stillAsked, bool updateAddress) =>
+        Assert.Equal((advanced, stillAsked, updateAddress), Ship.Portal.Components.Admin.ContainerContents.AdvancedFor(inAddress, switchedOn, asked));
 
     [Fact]
     public void A_users_row_action_runs_only_while_its_row_is_still_in_the_results_shown()
