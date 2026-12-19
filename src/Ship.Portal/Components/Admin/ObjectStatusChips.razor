@@ -1,28 +1,24 @@
-@* Status at a glance for any object: enabled or disabled, protected, and SHIP's own limits. *@
+@* Status at a glance for any object: what's out of the ordinary (disabled, protected) and SHIP's own limits. Enabled is the
+   norm, so it isn't shown. *@
 
 <div class="ship-chips">
-    @if (Item.Enabled is { } enabled)
+    @if (Item.Enabled == false)
     {
-        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(enabled ? Color.Success : Color.Default)"
-                 Icon="@(enabled ? Icons.Material.Outlined.CheckCircle : Icons.Material.Outlined.Block)" Class="ma-0">@(enabled ? "Enabled" : "Disabled")</MudChip>
+        <StatusBadge Text="Disabled" Tone="StatusTone.Neutral" Icon="@Icons.Material.Outlined.Block" />
     }
     @if (IsCritical)
     {
-        <MudTooltip Text="SHIP never changes this object.">
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default" Icon="@Icons.Material.Outlined.Shield" Class="ma-0">System object</MudChip>
-        </MudTooltip>
+        <StatusBadge Text="System object" Tone="StatusTone.Neutral" Icon="@Icons.Material.Outlined.Shield" Hint="SHIP never changes this object." />
     }
     @if (Item.IsProtected)
     {
-        <MudTooltip Text="adminCount=1: a protected account or group, such as Domain Admins. Changes need a recent sign-in.">
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Icon="@Icons.Material.Outlined.VerifiedUser" Class="ma-0">Protected</MudChip>
-        </MudTooltip>
+        <StatusBadge Text="Protected" Tone="StatusTone.Warning" Icon="@Icons.Material.Outlined.VerifiedUser"
+                     Hint="An admin account or group, now or before, such as Domain Admins (adminCount=1). Changes need a recent sign-in." />
     }
     @if (ProtectedFromDeletion == true)
     {
-        <MudTooltip Text="Its permissions deny everyone the right to delete it (ADUC's &quot;Protect object from accidental deletion&quot;).">
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Info" Icon="@Icons.Material.Outlined.Lock" Class="ma-0">Protected from deletion</MudChip>
-        </MudTooltip>
+        <StatusBadge Text="Protected from deletion" Tone="StatusTone.Info" Icon="@Icons.Material.Outlined.Lock"
+                     Hint="Its permissions deny everyone the right to delete it (ADUC's &quot;Protect object from accidental deletion&quot;)." />
     }
 </div>
 

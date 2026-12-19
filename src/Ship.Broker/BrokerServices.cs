@@ -12,6 +12,7 @@ using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.RecycleBin;
 using Ship.Broker.Core.Registration;
 using Ship.Broker.Core.Settings;
 
@@ -41,6 +42,7 @@ internal static class BrokerServices
         services.AddSingleton<IAdminCreateDirectory>(Instance);
         services.AddSingleton<IQueryDirectory>(Instance);
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
+        services.AddSingleton<IRecycleBinDirectory>(Instance);
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);

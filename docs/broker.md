@@ -389,6 +389,10 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxBulkMove": 100,
     "CopyAttributes": [ "company", "department", "title", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "c", "co", "countryCode", "manager", "profilePath", "homeDirectory", "homeDrive", "scriptPath" ]
   },
+  "RecycleBin": {
+    "AllowRestore": true,
+    "MaxScanned": 2000
+  },
   "PasswordPolicies": {
     "AllowChanges": true,
     "ShowOwnPolicy": true
@@ -900,7 +904,7 @@ The console is off until you name the AD group whose members may use it.
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
 | `AllowAttributeEditing` | `true` | Lets admins change values in the All attributes tab. When `false` the tab only shows values |
 | `ReadOnlyAttributes` | `[]` | Attributes (lDAPDisplayName) the All attributes tab shows but never changes, on top of the ones SHIP never edits |
-| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`, and `pwdLastSet`, which decides whether a change would make an admin change a password they can't) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing. Nor can that `Attribute` be one that holds another secret: passwords and keys (the never-read list below, apart from PWM's `pwmResponseSet` and `pwmOtpSecret`) or any LAPS (`msLAPS-*`, `ms-Mcs-AdmPwd*`), BitLocker (`msFVE-*`), KDS (`msKds-*`) or TPM (`msTPM-*`) attribute |
+| `HiddenAttributes` | `[]` | Attributes the group, computer and OU pages and the All attributes tab never read or show, for example ones holding personal data. Secrets are never read anyway (see below), and the LAPS and BitLocker Show buttons leave hidden attributes out too. The attributes SHIP decides with (`objectGUID`, `objectClass`, `objectSid`, `sAMAccountName`, `userAccountControl`, `adminCount`, `isCriticalSystemObject`, `allowedAttributes`, `allowedAttributesEffective`, `showInAdvancedViewOnly`, `pwdLastSet`, which decides whether a change would make an admin change a password they can't, and for deleted objects `isDeleted`, `isRecycled`, `lastKnownParent` and `msDS-LastKnownRDN`) can't be hidden. For the same reason, neither they nor `memberOf`, `member`, `primaryGroupID`, `distinguishedName` or `nTSecurityDescriptor` can be the `Attribute` of `SecurityQuestions` or `Authenticator` (whose attribute is never read here): that section is refused, and if `policy.json` names one anyway, the console reads nothing. Nor can that `Attribute` be one that holds another secret: passwords and keys (the never-read list below, apart from PWM's `pwmResponseSet` and `pwmOtpSecret`) or any LAPS (`msLAPS-*`, `ms-Mcs-AdmPwd*`), BitLocker (`msFVE-*`), KDS (`msKds-*`) or TPM (`msTPM-*`) attribute |
 | `AllowLapsReveal` | `true` | Lets admins show a computer's LAPS password on its LAPS tab. Active Directory's permissions on the LAPS attributes still decide who can read it, and every time it's shown is recorded (event 7300). Set to `false` to remove the Show button everywhere |
 | `AllowBitLockerReveal` | `true` | Lets admins show BitLocker recovery passwords on a computer's BitLocker tab and in Find a BitLocker recovery key, the same way (event 7301). Key IDs and dates are listed either way |
 | `RevealMaxSignInAge` | `00:15:00` | Showing a LAPS password or a BitLocker recovery password needs a sign-in at most this old (1 minute to 8 hours), whatever the session's age for other actions. Older sessions are sent through sign-in first |
@@ -1069,8 +1073,8 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 **One change at a time.** The broker makes the changes that SHIP makes to the directory one at a time, whoever asks for
 them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
-deleting and clearing protection, creating, changing, deleting and applying fine-grained password policies), bulk
-actions, registration, and saving or resetting any Settings section. Each one
+deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
+password policies), bulk actions, registration, and saving or resetting any Settings section. Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
 into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
 other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
@@ -1318,7 +1322,8 @@ own permissions decide; these settings and the rules below only narrow them. Non
   change which policies and delegated permissions apply to them.
 - **Delete** shows what goes with the object (its group memberships, a group's members, how many objects are inside it)
   and whether the AD Recycle Bin can bring it back (a stronger warning when it's off or unknown), and needs the object's
-  name typed. It's never offered for critical objects, the admin's own account or an OU it's in, the admin group (or an
+  name typed. When the Recycle Bin is on, the message after the delete says it can be restored and links to the
+  console's Deleted objects page, filtered to its name. It's never offered for critical objects, the admin's own account or an OU it's in, the admin group (or an
   OU holding it), or a group the admin is a member of, directly or through other groups (or an OU holding one), since
   their access to the console may run through it; a membership that can't be checked counts as one. An object protected from accidental deletion needs that cleared first, as a step of its own that needs a
   recent sign-in and is recorded on its own (event 7201). The preview lists every reason SHIP won't delete it, and offers
@@ -1337,6 +1342,46 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - Events 7201 to 7204 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
   passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
   and the rest of the console don't depend on it.
+
+### RecycleBin: deleted objects and the AD Recycle Bin
+
+The console's **Deleted** page lists what's in the domain's Deleted Objects container and restores it, the way the AD
+Administrative Center's Recycle Bin view does. Everything runs as the signed-in admin (S4U), so Active Directory's own
+permissions decide: by default only Domain Admins can list Deleted Objects, and restoring needs the Reanimate Tombstones
+right on the domain plus permission to create the object where it goes. None of it is offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowRestore` | `true` | Lets admins restore deleted users, groups, computers (and service accounts), contacts and OUs. `false` still lists them |
+| `MaxScanned` | `2000` | The most deleted objects one search looks at (100 to 10000); a search that finds more asks the admin to narrow it down |
+
+- **Is it on?** SHIP reads `msDS-EnabledFeature` on `CN=Partitions` (and the feature's `msDS-EnabledFeatureBL`) in the
+  Configuration partition. When it's off, the page explains what the Recycle Bin is and shows the PowerShell that turns it
+  on (`Enable-ADOptionalFeature -Identity 'Recycle Bin Feature' -Scope ForestOrConfigurationSet -Target '<forest>'`, run as
+  an Enterprise Admin; it can't be turned off again). SHIP never turns it on. When SHIP can't tell, it treats it as off:
+  nothing is listed or restored.
+- **How long?** The page says how many days after deletion an object stays restorable: `msDS-deletedObjectLifetime` on
+  `CN=Directory Service`, or `tombstoneLifetime` when that isn't set, or 60 days when neither is. After that the object is
+  recycled: it's still listed (read-only, marked recycled) until Active Directory removes it, but can't be restored.
+- **The list** shows each deleted user, group, computer, contact and OU with the name it had (`msDS-LastKnownRDN`), its type,
+  when it was deleted (`whenChanged`), where it was (`lastKnownParent`: a link when that OU still exists, "deleted" when it
+  was deleted too) and whether it can still be restored. Newest deletions come first (the DC sorts them, so a search that stops at `MaxScanned` keeps the
+  recent ones); it can be filtered by type and by name, username or display name.
+- **Restore** puts the object back where it was by default, with Active Directory's own restore (one modify of the deleted
+  object that removes `isDeleted` and sets its new DN, with the Show Deleted control), so it comes back with its attributes,
+  group memberships, SID and password as they were, enabled or disabled as it was; the page then shows its state and links to
+  it, and the console's directory tree reads its open levels again so a restored OU shows up. If the OU it was in was deleted too, the admin can restore those OUs first (outermost first, up to 10 levels; only the ones the page showed, so if another admin deleted one more meanwhile the restore stops and asks to check again), or choose
+  another OU or container. If something there has its name now, it needs a new name. Objects that were inside a restored OU
+  stay deleted until they're restored too.
+- SHIP never restores critical objects (krbtgt, domain controllers, objects Windows marks critical). Protected ones
+  (`adminCount=1`) follow `Admin:AllowProtectedAccounts` and need a recent sign-in. An object whose username or sign-in name
+  another account uses now isn't restored (rename that account first). Restored objects only go into OUs and containers in
+  the domain's own partition, never into System or Domain Controllers, and only deleted objects directly in this domain's
+  Deleted Objects container are listed or restored.
+- Events 7450 to 7453 record every restore and refusal with the object's name, objectGUID and DN, never attribute values.
+  If this section can't be used (it breaks its rules), the Deleted page refuses (event 2006); the rest of the console
+  doesn't depend on it.
+
 ### PasswordPolicies: fine-grained password policies
 
 The console's **Password policies** page shows the domain's own password and lockout settings (read-only, from the domain
@@ -1747,7 +1792,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7101 | Information | An admin's change to a group, computer, attributes or a user's Account or Organization tab succeeded: the action (members added or removed with their names, enable or disable, the attribute names changed, the account options turned on or off) and the object, never attribute values |
 | 7102 | Warning | Such a change was refused, with the reason (critical object, protected account, old sign-in, a value that doesn't fit, an attribute SHIP doesn't edit, changed meanwhile, or Active Directory said no) |
 | 7103 | Warning | Active Directory refused a change to an object, with the attributes, its result code and message |
-| 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, creating objects, or copying, renaming, moving or deleting objects was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
+| 7104 | Warning | A request for groups, computers, OUs, the tree, the attribute editor, creating objects, copying, renaming, moving or deleting objects, or the AD Recycle Bin was refused because this directory connection doesn't offer them (direct LDAP mode), naming the admin |
 | **7200s** | | **Copy, rename, move and delete** |
 | 7201 | Information | An admin copied a user, renamed, moved or deleted an object, or cleared its protection from accidental deletion: the action and the object's name, objectGUID and DN (for a copy, the new user and the original), never values or passwords |
 | 7202 | Warning | Such an action was refused, with the reason (critical object, protected account, old sign-in, a name in use, protected from accidental deletion, not empty, objects inside hidden from the admin, outside the domain partition, the typed name or count didn't match, too many objects, or Active Directory said no) |
@@ -1787,7 +1832,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7364 | Information | A bulk plan ended (applied, stopped, replaced by a newer preview, expired, or still open when the broker stopped), with how many objects changed, were already that way, were skipped, failed and weren't applied |
 | 7365 | Warning | A bulk request was refused as a whole, with the reason (bulk actions off, no recent sign-in, too many objects, the plan expired, the group or OU can't be used, an attribute that isn't allowed) |
 | 7366 | Error | A bulk action failed on an object with an error, including the exception; the other objects went on |
-| **7400s** | | **A user's Account and Organization tabs, and the reset dialog** |
+| **7400s** | | **A user's Account and Organization tabs, and the reset dialog (7400 to 7449)** |
 | 7401 | Warning | An admin made an account easier to attack: turned on reversible encryption or "Do not require Kerberos preauthentication", or turned off "Smart card is required", "Account is sensitive and cannot be delegated" or Kerberos AES support. The change itself is in 7101 |
 | 7402 | Warning | Account settings only partly applied: some of the attributes and "User cannot change password" (the account's permissions) changed and the rest didn't, with which |
 | 7403 | Information | A user was told at their recovery email that an admin reset their password (never the password) |
@@ -1796,6 +1841,11 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
+| **7450s** | | **The AD Recycle Bin** |
+| 7450 | Information | An admin restored a deleted object from the AD Recycle Bin: its name, objectGUID and DN, where it went (and its new name, if it got one) and whether the account is enabled; an OU restored first, before an object that was in it, is recorded on its own |
+| 7451 | Warning | Listing deleted objects or restoring one was refused, with the reason (the Recycle Bin off or unknown, restoring turned off, Deleted Objects hidden from the admin, recycled, a critical object, a protected one with the policy off or an old sign-in, a username or sign-in name in use, where it was gone or deleted too, a destination SHIP doesn't use, or Active Directory said no) |
+| 7452 | Warning | Active Directory refused restoring an object, with its result code and message |
+| 7453 | Warning | A restore only partly applied: OUs it was in were restored, then a later one (or the object itself) wasn't |
 | **7480s** | | **Fine-grained password policies (7480 to 7499)** |
 | 7480 | Information | An admin created a fine-grained password policy (PSO), with its precedence |
 | 7481 | Information | An admin changed a PSO, naming the settings that changed (never values) |
@@ -1804,6 +1854,7 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7484 | Warning | A PSO change was refused, with the reason (changes turned off, no recent sign-in, settings that break Active Directory's rules, a name in use, not a user or global security group, a protected account while they're turned off, protected from accidental deletion, Active Directory denied access, changed meanwhile) |
 | 7485 | Warning | A PSO change made passwords easier to attack: reversible encryption on, complexity off, a shorter minimum length or history, lockout off or later, passwords expiring later or never. The change itself is in 7480 or 7481 |
 | 7486 | Warning | The fine-grained password policy of someone changing their password couldn't be read, so the checklist showed the domain's rules (with the exception, if any) |
+| **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
 | 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |

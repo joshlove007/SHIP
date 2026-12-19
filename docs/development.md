@@ -44,6 +44,7 @@ Ship.Broker.Core/
   AdminCreate/     creating users, groups, OUs, contacts and computers in the console, and object templates
   Queries/         saved queries, the built-in query pack and bulk actions in the admin console
   AdminLifecycle/  the console's Copy (users), Rename, Move and Delete, with their own policy section
+  RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
   PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
@@ -120,7 +121,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7480 to 7499: fine-grained password policies; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
@@ -174,6 +175,17 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
+- **Status:** `<StatusBadge Text=... Tone=... Icon=... Hint=...>` (soft tint, readable in both themes) for an object's state,
+  and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
+  from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);
+  don't hard-code hex colors in pages.
+- **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
+  that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
+  search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).
+  Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
+  visible replacement.
+- **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
+  rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
   friendly, plain sentences; no em dashes.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
