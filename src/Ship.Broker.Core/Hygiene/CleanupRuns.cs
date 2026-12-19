@@ -52,6 +52,8 @@ public sealed partial class CleanupRuns(
 
     private const long AccountDisabled = 0x2;
 
+    private const string BusyDetail = "SHIP was busy with another change to the directory; it waits for the next run.";
+
     private static readonly string[] Attributes = [.. StaleRules.Attributes, ProfileAttributes.RecoveryEmail, "mail"];
 
     private readonly Lock _gate = new();
@@ -312,6 +314,11 @@ public sealed partial class CleanupRuns(
             return (AdminCleanupOutcome.Left, "The most changes per run was reached; it waits for the next run.");
         }
 
+        if (plan.WritesBusy)
+        {
+            return (AdminCleanupOutcome.Left, BusyDetail);
+        }
+
         if (!InOus(plan.Ous, candidate.Entry))
         {
             return Skip("It isn't in the OUs scheduled runs act in.", "outside Cleanup:Ous");
@@ -348,13 +355,13 @@ public sealed partial class CleanupRuns(
 
         // The final read and the change happen under the lock every SHIP change to the directory takes, so an admin's change
         // (a tree delete that checked what's inside, a group the account joins) can't land between them. When it's busy, the
-        // account waits for the next run, and so do the rest: the run doesn't wait again for each of them.
-        using var held = plan.WritesBusy ? null : await writes.TryEnterAsync(writes.Wait, cancellationToken);
+        // account waits for the next run, and so do the rest (not warned either): the run doesn't wait again for each of them.
+        using var held = await writes.TryEnterAsync(writes.Wait, cancellationToken);
         if (held is null)
         {
             plan.WritesBusy = true;
             LogSkipped(logger, label, "SHIP was busy with another change to the directory");
-            return (AdminCleanupOutcome.Left, "SHIP was busy with another change to the directory; it waits for the next run.");
+            return (AdminCleanupOutcome.Left, BusyDetail);
         }
 
         // Read and checked again right before the change, all of it: the cleanup filter itself (so a group the account joined

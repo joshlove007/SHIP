@@ -602,6 +602,8 @@ public class HygieneTests
         using var writes = new DirectoryWriteLock(TimeSpan.FromMilliseconds(50));
         _lateServices = services => services.AddSingleton(writes);
         var pc = _directory.AddStale(1, "OLD-PC", "old-pc", Now.AddDays(-400), Now.AddDays(-200), computer: true);
+        var user = _directory.AddStale(2, "Long Gone", "long.gone", Now.AddDays(-400), Now.AddDays(-100));
+        user.Values["mail"] = ["long.gone@example.test"];
         _policy["Cleanup:ScheduleEnabled"] = "true";
         _policy["Cleanup:ScheduledAction"] = "Disable";
         _policy["Cleanup:Ous:0"] = Staff;
@@ -612,8 +614,11 @@ public class HygieneTests
         {
             Assert.NotNull(admin);
             var busy = await runs.RunAsync(AdminCleanupTrigger.Settings, ct);
+            // Once the lock was busy, the rest wait for the next run too, without being warned.
             Assert.Equal(AdminCleanupOutcome.Left, Outcome(busy!, pc.Id));
+            Assert.Equal(AdminCleanupOutcome.Left, Outcome(busy!, user.Id));
             Assert.Empty(_directory.CleanupCalls);
+            Assert.Empty(_mailer.Sent);
         }
 
         var lockedDuringChange = false;
@@ -625,6 +630,7 @@ public class HygieneTests
         var report = await runs.RunAsync(AdminCleanupTrigger.Settings, ct);
 
         Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(report!, pc.Id));
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome(report!, user.Id));
         Assert.True(lockedDuringChange);
     }
 

@@ -2287,7 +2287,7 @@ the same rules. None of it is offered in direct LDAP mode.
   anything excluded; for a stale sign-in, only once every DC confirmed it (an expired account needs no sign-in check);
   after warning the user `WarnDays` earlier (computers aren't warned); at most `MaxChangesPerRun` a run, each object read
   and checked again right before the change, under the same lock as every other change SHIP makes (see "One change at a
-  time"; when another change holds it for 30 seconds, that account and the rest wait for the next run). Every DC is asked about the
+  time"; when another change holds it for 30 seconds, that account and the rest, unwarned ones included, wait for the next run). Every DC is asked about the
   accounts a run could change, longest unused first, leaving out those it would skip anyway (outside `Ous`, protected, or
   a user with no address to warn). A move keeps the account's name exactly as its DN writes it. Runs never delete. **Run
   now** in Settings starts one with the saved settings.
