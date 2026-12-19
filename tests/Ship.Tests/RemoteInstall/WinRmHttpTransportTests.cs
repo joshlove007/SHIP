@@ -300,6 +300,10 @@ public class WinRmHttpTransportTests
             catch (OperationCanceledException)
             {
             }
+            catch (Exception ex) when (_stop.IsCancellationRequested && ex is InvalidOperationException or ObjectDisposedException or SocketException)
+            {
+                // Stopping the listener can win the race with the cancellation and surface as "not listening".
+            }
         }
 
         private async Task ServeAsync(TcpClient client)

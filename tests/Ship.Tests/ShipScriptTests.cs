@@ -135,6 +135,8 @@ public class ShipScriptTests
             const page = node('page', shell);
             const alreadyInert = node('dialog', shell);
             alreadyInert.inert = true;
+            const skip = node('skip');
+            document.querySelectorAll = (selector) => selector === '[data-ship-modal-outside]' ? [skip] : [];
             pane.closest = (selector) => selector === '.mud-layout' ? layout : null;
             pane.querySelector = () => close;
             document.removeEventListener = (type, handler) => { if (documentHandlers[type] === handler) delete documentHandlers[type]; };
@@ -146,7 +148,7 @@ public class ShipScriptTests
 
             document.activeElement = opener;
             context.window.ship.modal.open(pane, owner, 'opener', '(min-width: 961px)');
-            assert.deepStrictEqual([appBar, header, page, backdrop, pane, main].map((element) => element.inert), [true, true, true, false, false, false]);
+            assert.deepStrictEqual([appBar, header, page, skip, backdrop, pane, main].map((element) => element.inert), [true, true, true, true, false, false, false]);
             assert.strictEqual(document.activeElement, close);
 
             let prevented = false;
@@ -158,7 +160,7 @@ public class ShipScriptTests
             assert.deepStrictEqual(asked, ['CloseFromScript', 'CloseFromScript']);
 
             context.window.ship.modal.close(true);
-            assert.deepStrictEqual([appBar, header, page].map((element) => element.inert), [false, false, false]);
+            assert.deepStrictEqual([appBar, header, page, skip].map((element) => element.inert), [false, false, false, false]);
             assert.ok(alreadyInert.inert, 'something inert before stays inert');
             assert.strictEqual(document.activeElement, opener);
             assert.strictEqual(documentHandlers.keydown, undefined);

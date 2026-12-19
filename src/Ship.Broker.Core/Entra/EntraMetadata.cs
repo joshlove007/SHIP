@@ -40,17 +40,24 @@ public sealed partial class EntraMetadata : IEntraMetadata, IDisposable
         _logger = logger;
     }
 
-    /// <summary>The metadata document for <paramref name="tenantId"/> (v2.0 endpoints).</summary>
-    public static string MetadataAddress(string tenantId) => $"{EntraSignIn.Authority}/{tenantId}/v2.0/.well-known/openid-configuration";
+    /// <summary>
+    /// The metadata document for <paramref name="tenantId"/> (v2.0 endpoints) as seen by the app <paramref name="clientId"/>.
+    /// With <c>appid</c>, Entra points <c>jwks_uri</c> at the keys that app's tokens are really signed with: the tenant's
+    /// keys, or the app's own signing key when it has one (SAML single sign-on or a claims-mapping policy).
+    /// </summary>
+    public static string MetadataAddress(string tenantId, string clientId) =>
+        $"{EntraSignIn.Authority}/{tenantId}/v2.0/.well-known/openid-configuration?appid={Uri.EscapeDataString(clientId)}";
 
-    public async Task<EntraTenantKeys?> GetAsync(string tenantId, bool refresh, CancellationToken cancellationToken)
+    public async Task<EntraTenantKeys?> GetAsync(string tenantId, string clientId, bool refresh, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(tenantId);
+        ArgumentException.ThrowIfNullOrEmpty(clientId);
+        var cacheKey = tenantId + "|" + clientId;
         await _gate.WaitAsync(cancellationToken);
         try
         {
             var now = _timeProvider.GetUtcNow();
-            if (_tenants.TryGetValue(tenantId, out var cached) && cached is not null)
+            if (_tenants.TryGetValue(cacheKey, out var cached) && cached is not null)
             {
                 var fresh = cached.Keys is not null && now - cached.Fetched < (refresh ? MinimumRefreshInterval : CacheLifetime);
                 var sinceAttempt = now - cached.Attempted;
@@ -63,9 +70,9 @@ public sealed partial class EntraMetadata : IEntraMetadata, IDisposable
 
             try
             {
-                var configuration = await OpenIdConnectConfigurationRetriever.GetAsync(MetadataAddress(tenantId), _retriever, cancellationToken);
+                var configuration = await OpenIdConnectConfigurationRetriever.GetAsync(MetadataAddress(tenantId, clientId), _retriever, cancellationToken);
                 var keys = new EntraTenantKeys(configuration.Issuer ?? string.Empty, [.. configuration.SigningKeys]);
-                _tenants[tenantId] = new Entry(keys, now, now);
+                _tenants[cacheKey] = new Entry(keys, now, now);
                 return keys;
             }
             catch (Exception ex) when (ex is IOException or HttpRequestException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException ||
@@ -73,7 +80,7 @@ public sealed partial class EntraMetadata : IEntraMetadata, IDisposable
             {
                 // Keys rotate slowly, so an older copy is better than refusing everyone while Microsoft is unreachable.
                 LogMetadataUnavailable(_logger, ex, tenantId, cached?.Keys is null ? "none" : "the copy from " + cached.Fetched.ToString("u", System.Globalization.CultureInfo.InvariantCulture));
-                _tenants[tenantId] = new Entry(cached?.Keys, cached?.Fetched ?? now, now);
+                _tenants[cacheKey] = new Entry(cached?.Keys, cached?.Fetched ?? now, now);
                 return cached?.Keys;
             }
         }

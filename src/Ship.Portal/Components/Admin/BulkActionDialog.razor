@@ -9,7 +9,7 @@
     <TitleContent>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudIcon Icon="@Icons.Material.Outlined.PlaylistAddCheck" Color="Color.Primary" />
-            <MudText Typo="Typo.h6">@Title</MudText>
+            <MudText Typo="Typo.h6" HtmlTag="h2">@Title</MudText>
         </MudStack>
     </TitleContent>
     <DialogContent>
@@ -22,12 +22,12 @@
         {
             <form id="ship-bulk-form" @onsubmit="PreviewAsync" @onsubmit:preventDefault="true">
                 <MudText Typo="Typo.body2" Class="mb-2">What should happen to the @Targets.Count selected @(Targets.Count == 1 ? "object" : "objects")?</MudText>
-                <MudRadioGroup T="AdminBulkAction" @bind-Value="_action" Disabled="_busy" aria-label="Action">
+                <MudRadioGroup T="AdminBulkAction?" @bind-Value="_action" Disabled="_busy" aria-label="Action">
                     @foreach (var (action, label) in Actions)
                     {
                         var unavailable = action == AdminBulkAction.ExpireLapsPassword && !Options.LapsAvailable ||
                                           action == AdminBulkAction.SetAttribute && Options.Attributes.Count == 0;
-                        <MudRadio T="AdminBulkAction" Value="action" Disabled="unavailable" Color="Color.Primary" Class="d-flex">
+                        <MudRadio T="AdminBulkAction?" Value="@((AdminBulkAction?)action)" Disabled="unavailable" Color="Color.Primary" Class="d-flex">
                             @label @(unavailable ? (action == AdminBulkAction.ExpireLapsPassword ? " (not available)" : " (no attributes allowed in Settings)") : null)
                         </MudRadio>
                     }
@@ -178,7 +178,8 @@
     public AdminBulkOptions Options { get; set; } = default!;
 
     private Step _step;
-    private AdminBulkAction _action = AdminBulkAction.Disable;
+    // Nothing is chosen at first: a bulk change is never one click away from a default the admin didn't pick.
+    private AdminBulkAction? _action;
     private AdminObjectSummary? _group;
     private AdminObjectSummary? _container;
     private string? _attribute;
@@ -196,6 +197,7 @@
 
     private bool CanPreview => _action switch
     {
+        null => false,
         AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup => _group is not null,
         AdminBulkAction.Move => _container is not null,
         AdminBulkAction.SetAttribute => !string.IsNullOrEmpty(_attribute),
@@ -286,7 +288,7 @@
 
     private async Task PreviewAsync()
     {
-        if (!CanPreview || _busy)
+        if (!CanPreview || _busy || _action is not { } action)
         {
             return;
         }
@@ -295,10 +297,10 @@
         _error = null;
         try
         {
-            var set = _action == AdminBulkAction.SetAttribute;
-            var result = await QueryCalls.PreviewAsync(Principal, _action, Targets.Select(target => target.Id),
-                _action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup ? _group?.Id : null,
-                _action == AdminBulkAction.Move ? _container?.Id : null,
+            var set = action == AdminBulkAction.SetAttribute;
+            var result = await QueryCalls.PreviewAsync(Principal, action, Targets.Select(target => target.Id),
+                action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup ? _group?.Id : null,
+                action == AdminBulkAction.Move ? _container?.Id : null,
                 set ? _attribute : null,
                 set ? _value?.Trim() ?? string.Empty : null,
                 CancellationToken.None);

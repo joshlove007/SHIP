@@ -7,7 +7,7 @@
                   Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
                   UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
     <MudTooltip Text="Also show objects ADUC only shows with Advanced Features">
-        <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced" />
+        <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced"><span class="ship-sr-only">: also show objects ADUC only shows with Advanced Features</span></MudSwitch>
     </MudTooltip>
 </div>
 
