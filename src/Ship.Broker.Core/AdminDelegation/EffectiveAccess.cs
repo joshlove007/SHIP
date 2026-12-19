@@ -71,13 +71,12 @@ public static class EffectiveAccess
             if (entry.ObjectType is { } limited && (type is null || (limited != type && limited != propertySet)))
             {
                 // A right on every attribute, class or extended right isn't whole when one of them was denied before it was
-                // allowed: by the entry that allows everything, or by an earlier one for it or its property set.
+                // allowed (see Overridden).
                 if (type is null && entry.IsAllow)
                 {
                     specificAllows.Add(limited);
                 }
-                else if (type is null && specificDeny is null && !specificAllows.Contains(limited) &&
-                         !(names.Attribute(limited)?.PropertySet is { } set && specificAllows.Contains(set)))
+                else if (type is null && specificDeny is null && !Overridden(limited, specificAllows, names))
                 {
                     specificDeny = entry;
                 }
@@ -94,6 +93,21 @@ public static class EffectiveAccess
         }
 
         return (AdminEffectiveDecision.NotGranted, null, false);
+    }
+
+    /// <summary>
+    /// Whether a deny limited to <paramref name="type"/> comes too late to matter: it, its property set, or (for a property set
+    /// the schema lists members of) every attribute in it was already allowed.
+    /// </summary>
+    private static bool Overridden(Guid type, HashSet<Guid> allowed, AccessNameCatalog names)
+    {
+        if (allowed.Contains(type) || (names.Attribute(type)?.PropertySet is { } set && allowed.Contains(set)))
+        {
+            return true;
+        }
+
+        var members = names.InSet(type).ToList();
+        return members.Count > 0 && members.TrueForAll(member => allowed.Contains(member.Id));
     }
 
     private static IEnumerable<Check> Checks(AdminObjectKind kind, AccessNameCatalog names)
