@@ -50,8 +50,13 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
     public Task<BrokerResult<RecoveryVerifyResult>> AuthenticatorAsync(string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Authenticator, new RecoveryAuthenticatorRequest(username, portalSessionId, code), cancellationToken);
 
-    /// <summary>Sets the new password; once it's set, whoever else was signed in to the account is signed out.</summary>
-    public async Task<BrokerResult<RecoveryResetResult>> ResetAsync(string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sets the new password; once it's set, whoever else was signed in to the account is signed out. So are they when the
+    /// broker's answer is lost (it may have set the password), by <paramref name="verifiedAccount"/>: the username the broker
+    /// named when the code or answers were checked.
+    /// </summary>
+    public async Task<BrokerResult<RecoveryResetResult>> ResetAsync(
+        string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken, string? verifiedAccount = null)
     {
         if (!passwordAttempts.TryAcquire(client))
         {
@@ -62,6 +67,10 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
         if (result.Value is { } reset)
         {
             revocations.PasswordRecovered(reset.Sid, reset.SamAccountName);
+        }
+        else if (result.ErrorCode is BrokerErrorCodes.Unavailable or BrokerErrorCodes.BrokerError && !string.IsNullOrEmpty(verifiedAccount))
+        {
+            revocations.PasswordMaybeRecovered(verifiedAccount);
         }
 
         return result;
