@@ -544,6 +544,36 @@ public class RecoveryTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_account_with_unreadable_groups_whose_unprotected_profile_is_settled_doesnt_stop_the_reminder(bool adminsFirst)
+    {
+        // Unprotected, the kid surely gets the questions-only Kids profile (never the default, which sends email codes);
+        // protected, no profile allows it. An Admins profile naming Domain Admins can't apply either way: being in that
+        // group would make it protected.
+        _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
+        var kids = adminsFirst ? 1 : 0;
+        if (adminsFirst)
+        {
+            _policy["Recovery:Profiles:0:Name"] = "Admins";
+            _policy["Recovery:Profiles:0:Groups:0"] = "Domain Admins";
+            _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        }
+
+        _policy[$"Recovery:Profiles:{kids}:Name"] = "Kids";
+        _policy[$"Recovery:Profiles:{kids}:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy[$"Recovery:Profiles:{kids}:EmailCode"] = "Off";
+        _policy[$"Recovery:Profiles:{kids}:SecurityQuestions"] = "Required";
+        var kid = _directory.Add("1099", "kid.unread", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.Recovery[kid.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, null);
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]
     public async Task An_account_on_the_address_whose_groups_cant_be_read_stops_the_reminder(int adminCount, bool protectedProfile)

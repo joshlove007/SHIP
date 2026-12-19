@@ -106,7 +106,7 @@ public static class RecoveryEligibility
     /// account's groups (null <see cref="RecoveryAccount.GroupSids"/>, so only adminCount and the groups' own SIDs can say
     /// it's protected) and the profiles' groups (missing ones, or all of them when <paramref name="groupSids"/> is null because
     /// the lookup failed). Profiles it surely doesn't match are left out; the list stops at the first one it surely gets, and
-    /// ends with the default profile when it might be unprotected and nothing before it surely applies. Empty when the
+    /// ends with the default profile when it might be unprotected and no profile surely applies to it unprotected. Empty when the
     /// account can't use recovery whatever its groups are.
     /// </summary>
     public static IReadOnlyList<RecoveryProfile> PossibleProfiles(
@@ -122,24 +122,36 @@ public static class RecoveryEligibility
 
         var maybeUnprotected = candidate.AdminCount == 0 && (candidate.GroupSids is null || !candidate.GroupSids.Any(IsProtectedGroup));
         var surelyUnprotected = maybeUnprotected && candidate.GroupSids is not null;
+        // Set once a profile surely matches if the account is unprotected: later profiles only apply if it's protected.
+        var unprotectedSettled = false;
         var possible = new List<RecoveryProfile>();
         foreach (var profile in policy.Profiles.Where(profile => profile is not null))
         {
             var allowsProtected = profile is { AllowProtectedAccounts: true, IsExplicit: true };
-            var member = MightBeIn(profile, candidate, groupSids);
-            if ((!maybeUnprotected && !allowsProtected) || !IsInAllowedOus(dn, profile.Ous) || member == false)
+            if ((!maybeUnprotected || unprotectedSettled) && !allowsProtected)
+            {
+                continue;
+            }
+
+            var member = MightBeIn(profile, candidate, groupSids, allowsProtected);
+            if (!IsInAllowedOus(dn, profile.Ous) || member == false)
             {
                 continue;
             }
 
             possible.Add(profile);
-            if (member == true && (surelyUnprotected || allowsProtected))
+            if (member == true)
             {
-                return possible;
+                if (surelyUnprotected || allowsProtected)
+                {
+                    return possible;
+                }
+
+                unprotectedSettled = true;
             }
         }
 
-        if (maybeUnprotected)
+        if (maybeUnprotected && !unprotectedSettled)
         {
             possible.Add(policy.DefaultProfile);
         }
@@ -149,9 +161,10 @@ public static class RecoveryEligibility
 
     /// <summary>
     /// <see cref="Matches"/>'s group test with unknowns: true when the account is surely in one of the profile's groups (or it
-    /// names none), false when surely in none, null when a group it might be in couldn't be read.
+    /// names none), false when surely in none, null when a group it might be in couldn't be read. For a profile that skips
+    /// protected accounts, a protected group can't count: being in it would make the account protected.
     /// </summary>
-    private static bool? MightBeIn(RecoveryProfile profile, RecoveryAccount candidate, IReadOnlyDictionary<string, string?>? groupSids)
+    private static bool? MightBeIn(RecoveryProfile profile, RecoveryAccount candidate, IReadOnlyDictionary<string, string?>? groupSids, bool allowsProtected)
     {
         if (profile.Groups.Count == 0)
         {
@@ -161,7 +174,15 @@ public static class RecoveryEligibility
         var unknown = false;
         foreach (var group in profile.Groups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()))
         {
-            if (candidate.GroupSids is null || groupSids is null || !groupSids.TryGetValue(group, out var sid) || sid is null)
+            if (groupSids is null || !groupSids.TryGetValue(group, out var sid) || sid is null)
+            {
+                unknown = true;
+            }
+            else if (!allowsProtected && IsProtectedGroup(sid))
+            {
+                continue;
+            }
+            else if (candidate.GroupSids is null)
             {
                 unknown = true;
             }
