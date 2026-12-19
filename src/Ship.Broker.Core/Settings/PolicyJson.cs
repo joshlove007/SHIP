@@ -181,6 +181,58 @@ internal static class PolicyJson
     public static string? FindKey(JsonObject obj, string name) =>
         obj.Select(entry => entry.Key).FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// A section as one object however policy.json writes it: nested (<c>{ "Admin": { "Group": "x" } }</c>), as flattened
+    /// names (<c>{ "Admin:Group": "x" }</c>) or both, which the configuration system reads the same. Null when the document
+    /// doesn't have it. <paramref name="keys"/> are the document's names that hold it, so a save can replace them all.
+    /// </summary>
+    /// <remarks>
+    /// Flattened names that can't be folded into one object (<c>"Admin:X": 1</c> next to <c>"Admin:X:Y": 2</c>, or a nested
+    /// section that isn't an object) leave the section as just its nested part, as before flattened names were looked at.
+    /// </remarks>
+    public static JsonNode? FindSection(JsonObject document, string name, out IReadOnlyList<string> keys)
+    {
+        var nested = FindKey(document, name);
+        var prefix = name + ConfigurationPath.KeyDelimiter;
+        var flattened = document.Select(entry => entry.Key).Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        keys = nested is null ? [] : [nested];
+        if (flattened.Count == 0 || (nested is not null && document[nested] is not JsonObject))
+        {
+            return nested is null ? null : document[nested];
+        }
+
+        var section = nested is null ? [] : (JsonObject)document[nested]!.DeepClone();
+        foreach (var key in flattened)
+        {
+            var path = key[prefix.Length..].Split(ConfigurationPath.KeyDelimiter);
+            var node = document[key]?.DeepClone();
+            for (var i = path.Length - 1; i > 0; i--)
+            {
+                node = new JsonObject { [path[i]] = node };
+            }
+
+            if (path.Any(segment => segment.Length == 0) || !Fold(section, path[0], node))
+            {
+                return nested is null ? null : document[nested];
+            }
+        }
+
+        keys = nested is null ? flattened : [nested, .. flattened];
+        return section;
+    }
+
+    // Puts value at name in target, merging objects, and refuses (false) where two values would land on one name.
+    private static bool Fold(JsonObject target, string name, JsonNode? value)
+    {
+        if (FindKey(target, name) is not { } existing)
+        {
+            target[name] = value?.DeepClone();
+            return true;
+        }
+
+        return target[existing] is JsonObject into && value is JsonObject from && from.All(entry => Fold(into, entry.Key, entry.Value));
+    }
+
     /// <summary>A short fingerprint of a section's content, so a change made meanwhile can be noticed.</summary>
     public static string Version(JsonNode? section)
     {

@@ -195,12 +195,8 @@ non-blockers under the beta triage rule, not filed yet:
 
 Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-blockers:
 
-- Discovery's rootDSE reader refuses a BER length written in 4 bytes (it accepts up to 3), so a directory that answers
-  that way isn't confirmed (NetworkDomainControllerProbe.ReadMessageAsync).
 - A proxy that adds none of the headers SHIP looks for makes every visitor look like the home network (documented in
   broker.md; set Ship__Setup__RequireCode=Always).
-- DC discovery stores a placeholder result before it runs, so a second request from the same browser within 10 s (while
-  the first still runs) gets "none found".
 - SettingsService.AdminGroupState waits on its lock synchronously (as Describe does), holding a thread while a save runs.
 - A rogue host on the LAN answering LDAP on 389 can show up as a DC card (documented: check the name before entering a
   domain admin's password).

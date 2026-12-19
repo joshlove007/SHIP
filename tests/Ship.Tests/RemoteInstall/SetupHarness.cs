@@ -58,7 +58,7 @@ public class SetupHarness
         public Task<Ship.Portal.Discovery.RootDse?> ReadRootDseAsync(System.Net.IPAddress address, CancellationToken cancellationToken) =>
             Task.FromResult<Ship.Portal.Discovery.RootDse?>(new("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true));
 
-        public IReadOnlyList<string> LocalDomains() => ["local.josh-nas.com"];
+        public Task<IReadOnlyList<string>> LocalDomainsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>(["local.josh-nas.com"]);
     }
 
     private sealed class PretendDomainController : IWinRmConnector

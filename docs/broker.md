@@ -349,6 +349,9 @@ A few rules apply to every section:
 - A setting name the broker doesn't know (a typo such as `"AllowedOu"`), or a section name it doesn't know (such as
   `"Profle"`), is refused too, instead of being ignored. Each section, and each group of settings inside one, must be a
   JSON object (`{}` keeps the defaults); `null`, `[]` or a plain value there is refused.
+- A setting can also be written as one flattened name, the way .NET configuration reads it (`"Registration:Enabled": false`
+  next to or instead of `"Registration": { ... }`). Settings and the setup wizard count it as written like the nested form,
+  and saving that section in Settings writes it back as one `"Registration": { ... }` object (a reset removes both forms).
 - A single setting (a switch, number, text or choice) must be a single value, not `null`, a list or an object.
   A choice (such as `Security`) must be one of its names; numbers and comma lists are refused. Durations are positive and
   written with all three parts, hours:minutes:seconds with hours 0 to 23 (`"00:15:00"`), and days as `"1.00:00:00"`: a

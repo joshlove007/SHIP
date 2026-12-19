@@ -82,16 +82,19 @@ public class SetupTests
         Assert.Equal(suggested, status.SuggestedGroup);
     }
 
-    [Fact]
-    public async Task Other_admin_settings_written_before_stay_when_the_group_is_set()
+    [Theory]
+    [InlineData("""{ "Admin": { "AllowSelfChanges": true }, "Mail": { "Host": "mail.example.test" } }""")]
+    [InlineData("""{ "Admin:AllowSelfChanges": true, "Mail": { "Host": "mail.example.test" } }""")]
+    public async Task Other_admin_settings_written_before_stay_when_the_group_is_set(string policy)
     {
-        _file.Write("""{ "Admin": { "AllowSelfChanges": true }, "Mail": { "Host": "mail.example.test" } }""");
+        _file.Write(policy);
         var session = await Broker.SignInAsync(_time);
 
         Assert.True((await ClaimAsync(session)).Success);
 
         var document = JsonNode.Parse(_file.Read()!)!;
         Assert.True(document["Admin"]!["AllowSelfChanges"]!.GetValue<bool>());
+        Assert.False(document.AsObject().ContainsKey("Admin:AllowSelfChanges"));
         Assert.Equal("mail.example.test", document["Mail"]!["Host"]!.GetValue<string>());
     }
 
@@ -99,11 +102,14 @@ public class SetupTests
     [InlineData("""{ "Admin": { "Group": "SHIP Admins" } }""")]
     [InlineData("""{ "Admin": { "Group": "" } }""")]
     [InlineData("""{ "admin": { "group": "Someone Else" } }""")]
+    [InlineData("""{ "Admin:Group": "SHIP Admins" }""")]
+    [InlineData("""{ "Admin": { "AllowSelfChanges": true }, "admin:group": "" }""")]
     public async Task Any_admin_group_already_in_policy_json_is_refused(string policy)
     {
         _file.Write(policy);
         var session = await Broker.SignInAsync(_time);
 
+        Assert.Equal(SetupAdminState.Set, (await StatusAsync(session)).AdminGroup);
         AssertRefused(await ClaimAsync(session), SetupErrorCodes.AdminGroupSet, policy);
     }
 
