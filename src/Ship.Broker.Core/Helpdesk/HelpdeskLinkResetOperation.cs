@@ -167,7 +167,7 @@ public sealed partial class HelpdeskLinkResetOperation(
             return (null, null, null, "the Helpdesk section of the policy can't be used");
         }
 
-        if (!current.Enabled || !current.AllowPasswordReset || current.LinkAddress is null)
+        if (!current.Enabled || !current.AllowPasswordReset || !current.AllowSetPasswordLink)
         {
             return (null, null, null, "the helpdesk, its password resets or its links are turned off");
         }

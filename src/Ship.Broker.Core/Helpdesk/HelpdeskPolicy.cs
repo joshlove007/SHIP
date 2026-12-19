@@ -18,7 +18,7 @@ namespace Ship.Broker.Core.Helpdesk;
 ///   "ProfileFields": [ "title", "department", "mail", "telephoneNumber" ],
 ///   "AllowClearQuestions": false,
 ///   "UnlockVerification": "AnyMethod",
-///   "SetPasswordLinkAddress": "https://passwords.example.com",
+///   "AllowSetPasswordLink": true,
 ///   "AllowTypedPassword": false
 /// }
 /// </code>
@@ -135,10 +135,18 @@ public sealed class HelpdeskPolicy : IValidatableObject
     public TimeSpan VerificationLifetime { get; set; } = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// The address people open SHIP at (https://...), for the "set your password" links the helpdesk sends to a user's recovery
-    /// email. The user chooses their own password, so the helpdesk never knows it. Default: none, which turns links off.
+    /// Lets the helpdesk email a user a one-time "set your password" link to their recovery email, so the user chooses their
+    /// own password and the helpdesk never knows it. Links go to <c>Notifications:PortalAddress</c> (or the obsolete
+    /// <see cref="SetPasswordLinkAddress"/>); without an address there are no links. Default: on.
     /// </summary>
-    [Display(Name = "Address for set-password links", Description = "The address people open SHIP at, for example https://passwords.example.com. The helpdesk can then email users a one-time link to choose their own password, so nobody else ever knows it. Leave it empty to turn links off.", GroupName = "Password resets", Order = 300)]
+    [Display(Name = "Set-password links", Description = "The helpdesk can email users a one-time link to choose their own password, so nobody else ever knows it. Links point to the portal address set under Notifications.", GroupName = "Password resets", Order = 300)]
+    public bool AllowSetPasswordLink { get; set; } = true;
+
+    /// <summary>
+    /// Obsolete: links use <c>Notifications:PortalAddress</c>. When set, links still point here instead, so settings saved
+    /// before keep working. Default: none.
+    /// </summary>
+    [Display(Name = "Address for set-password links (old setting)", Description = "No longer needed: links use the portal address under Notifications. Leave it empty; when it's set, links point here instead.", GroupName = "Password resets", Order = 305)]
     [MaxLength(512)]
     public string? SetPasswordLinkAddress { get; set; }
 
@@ -175,8 +183,14 @@ public sealed class HelpdeskPolicy : IValidatableObject
     /// <summary>The trimmed, non-blank scope OUs.</summary>
     public IReadOnlyList<string> Scope => [.. ScopeOus.Where(ou => !string.IsNullOrWhiteSpace(ou)).Select(ou => ou.Trim())];
 
-    /// <summary>The link address without a trailing slash, or null when links are off.</summary>
-    public string? LinkAddress => string.IsNullOrWhiteSpace(SetPasswordLinkAddress) ? null : SetPasswordLinkAddress.Trim().TrimEnd('/');
+    /// <summary>
+    /// Where set-password links point, without a trailing slash: the obsolete <see cref="SetPasswordLinkAddress"/> when it's
+    /// set, otherwise <paramref name="portal"/> (<c>Notifications:PortalAddress</c>). Null when links are off or there's no address.
+    /// </summary>
+    public string? LinkAddress(Uri? portal) =>
+        !AllowSetPasswordLink ? null
+        : !string.IsNullOrWhiteSpace(SetPasswordLinkAddress) ? SetPasswordLinkAddress.Trim().TrimEnd('/')
+        : portal?.AbsoluteUri.TrimEnd('/');
 
     public bool Allows(HelpdeskAction action) => action switch
     {
@@ -285,10 +299,10 @@ public sealed class HelpdeskPolicy : IValidatableObject
                 [VerificationSetting(action)]);
         }
 
-        if (AllowPasswordReset && LinkAddress is null && !AllowGeneratedPassword && !AllowTypedPassword)
+        if (AllowPasswordReset && !AllowSetPasswordLink && !AllowGeneratedPassword && !AllowTypedPassword)
         {
             yield return new ValidationResult(
-                "Password resets need a way to reach the user: a link address, generated passwords or typed passwords.", [nameof(AllowGeneratedPassword)]);
+                "Password resets need a way to reach the user: set-password links, generated passwords or typed passwords.", [nameof(AllowGeneratedPassword)]);
         }
     }
 

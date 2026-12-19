@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
 using Ship.Channel;
 
@@ -238,6 +239,42 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task Wasnt_me_links_stay_in_emails_while_the_Notifications_section_cant_be_used()
+    {
+        _policy["Notifications:ReminderDays:0"] = "ninety";
+        var session = await Broker.SignInAsync(_time);
+
+        var changed = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?> { [ProfileAttributes.RecoveryEmail] = "josh@new.example" }));
+        var mail = await _mailer.NextAsync();
+
+        Assert.True(changed.Success, changed.ErrorMessage);
+        Assert.Equal((FakeDirectory.JoshRecoveryEmail, "Your recovery email was changed"), (mail.To, mail.Subject));
+        Assert.Contains($"{Portal}/secure-account?t=w1.", mail.TextBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_partly_saved_profile_change_announces_only_what_was_saved()
+    {
+        _policy["Profile:NotifyPreviousRecoveryEmail"] = "false";
+        _policy["Profile:BrokerWritableAttributes:0"] = ProfileAttributes.RecoveryEmail;
+        _directory.UserWritable.Remove(ProfileAttributes.RecoveryEmail);
+        _directory.BrokerLacksRights = true;
+        StartWorker();
+        var session = await Broker.SignInAsync(_time);
+
+        var changed = await SendFromAsync(ProfileOperations.Update, new ProfileUpdateRequest(session, new Dictionary<string, string?>
+        {
+            [ProfileAttributes.RecoveryEmail] = "josh@new.example",
+            [ProfileAttributes.Mobile] = "+1 555 0199",
+        }));
+        var mail = await _mailer.NextAsync();
+
+        Assert.Equal(ProfileErrorCodes.PartlySaved, changed.ErrorCode);
+        Assert.Equal("Your mobile phone number was changed", mail.Subject);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
     public async Task A_changed_recovery_email_goes_to_the_accounts_email_when_that_is_the_fallback()
     {
         _policy["Notifications:SendTo"] = "RecoveryEmailOrMail";
@@ -305,7 +342,7 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal("due.soon@personal.example", mail.To);
         Assert.Equal("Your password expires in 3 days", mail.Subject);
         Assert.Contains($"{Portal}/password", mail.TextBody, StringComparison.Ordinal);
-        Assert.Contains($"<a href=\"{Portal}/password\">", mail.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{Portal}/password\"", mail.HtmlBody, StringComparison.Ordinal);
         Assert.All(_directory.ExpirySearches, search => Assert.Equal([Staff], search.Ous));
     }
 
@@ -409,7 +446,7 @@ public sealed class NotificationTests : IDisposable
         _ = Broker;
         var store = new FlakyStateStore { FailWrites = true };
         var reminders = new ExpiryReminders(
-            _directory, _services!.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<NotificationsPolicy>>(), store, _mailer, _time,
+            _directory, _services!.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<NotificationsPolicy>>(), store, _mailer, Service<MailComposer>(), _time,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExpiryReminders>.Instance);
 
         var notSaved = await WhileAdvancingAsync(reminders.RunAsync(ReminderTrigger.Settings, TestContext.Current.CancellationToken));
@@ -556,7 +593,7 @@ public sealed class NotificationTests : IDisposable
         Assert.False(reminders.IsDue(_time.GetUtcNow()));
 
         var restarted = new ExpiryReminders(
-            _directory, _services!.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<NotificationsPolicy>>(), _state, _mailer, _time,
+            _directory, _services!.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<NotificationsPolicy>>(), _state, _mailer, Service<MailComposer>(), _time,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExpiryReminders>.Instance);
         Assert.False(restarted.IsDue(_time.GetUtcNow()));
         _time.Advance(TimeSpan.FromDays(1));
@@ -590,6 +627,33 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal(valid, problems.Count == 0);
     }
 
+    [Theory]
+    [InlineData(null, null, "Change your password:\n    " + Portal + "/password\n")]
+    [InlineData(NotificationsPolicy.DefaultReminderText, null, "Change your password:\n    " + Portal + "/password\n")]
+    [InlineData("Old: {Name} {ChangePasswordUrl}", null, "Old: due.soon " + Portal + "/password")]
+    [InlineData("Old: {Name} {ChangePasswordUrl}", "New: {DisplayName}\n\n{ChangePasswordLink}", "New: due.soon\n\nChange your password:\n    " + Portal + "/password\n")]
+    public async Task Reminders_are_worded_in_Emails_and_old_wording_counts_only_until_they_are_changed_there(string? old, string? changed, string text)
+    {
+        EnableReminders("7");
+        if (old is not null)
+        {
+            _policy["Notifications:ReminderText"] = old;
+        }
+
+        if (changed is not null)
+        {
+            _policy["MailTemplates:Templates:0:Mail"] = "PasswordExpiryReminder";
+            _policy["MailTemplates:Templates:0:Body"] = changed;
+        }
+
+        _directory.AddExpiring("3001", "due.soon", _time.GetUtcNow().AddDays(2));
+
+        Assert.Equal(1, (await RunRemindersAsync())!.Sent);
+        var mail = Assert.Single(_mailer.Sent);
+        Assert.Equal("Your password expires in 2 days", mail.Subject);
+        Assert.Contains(text, mail.TextBody, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Names_in_a_reminder_are_encoded_in_its_html()
     {
@@ -597,7 +661,7 @@ public sealed class NotificationTests : IDisposable
         var account = new DirectoryAccount("S-1-5-21-1-2-3-4000", "eve", "eve@example.test", "<b>Eve</b>", "CN=Eve," + Staff, true);
         var candidate = new ExpiryCandidate(account, _time.GetUtcNow().AddDays(-80), _time.GetUtcNow().AddDays(2), false, false, false, "eve@personal.example", null);
 
-        var mail = ExpiryReminders.Mail(policy, new PlannedReminder(candidate, candidate.PasswordExpires!.Value, 2, 3, ["eve@personal.example"]), "eve@personal.example", _time.GetUtcNow());
+        var mail = ExpiryReminders.Mail(policy, Service<MailComposer>(), new PlannedReminder(candidate, candidate.PasswordExpires!.Value, 2, 3, ["eve@personal.example"]), "eve@personal.example", _time.GetUtcNow());
 
         Assert.Equal("<p>Hi &lt;b&gt;Eve&lt;/b&gt;</p>", mail.HtmlBody);
         Assert.StartsWith("Hi <b>Eve</b>,", mail.TextBody, StringComparison.Ordinal);

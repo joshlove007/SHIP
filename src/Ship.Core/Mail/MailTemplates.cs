@@ -45,6 +45,9 @@ public static class MailTemplates
     public const string Found = "Found";
     public const string Summary = "Summary";
     public const string ReviewLink = "ReviewLink";
+    public const string Days = "Days";
+    public const string ExpiresOn = "ExpiresOn";
+    public const string ChangePasswordLink = "ChangePasswordLink";
 
     /// <summary>What the preview shows for <c>{PortalAddress}</c> until one is set.</summary>
     public const string SamplePortalAddress = "https://ship.example.com";
@@ -256,6 +259,24 @@ public static class MailTemplates
                 PortalAddressValue,
             ],
             []),
+        new(
+            MailTemplateKind.PasswordExpiryReminder,
+            "Password expiry reminder",
+            "Sent before someone's password expires, when reminders are on in Settings, Notifications (which also says how many days before).",
+            "Your password expires {When}",
+            "Hi {DisplayName},\n\n" +
+            "The password of your account {Username} expires {When} ({ExpiresOn}). Change it before then so you can keep signing in.\n\n" +
+            "{ChangePasswordLink}\n\n" +
+            "If you've already changed it, you can ignore this email.",
+            [
+                DisplayNameValue, UsernameValue,
+                new(When, "How soon it expires: \"within a day\" or \"in 3 days\"", "in 3 days"),
+                new(Days, "How many days are left, such as \"3\"", "3"),
+                new(ExpiresOn, "When it expires, in UTC", "2026-12-20 08:00 UTC"),
+                new(ChangePasswordLink, "The portal's Change password page (shown as a button)", SamplePortalAddress + "/password", Link: true, ButtonText: "Change your password"),
+                PortalAddressValue,
+            ],
+            [ChangePasswordLink]),
     ];
 
     public static MailTemplate Get(MailTemplateKind kind) =>

@@ -2,7 +2,9 @@ using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Recovery;
+using Ship.Core.Mail;
 
 namespace Ship.Broker.Core.Notifications;
 
@@ -21,6 +23,7 @@ public sealed partial class ExpiryReminders(
     IOptionsMonitor<NotificationsPolicy> policy,
     IReminderStateStore store,
     IBrokerMailer mailer,
+    MailComposer composer,
     TimeProvider timeProvider,
     ILogger<ExpiryReminders> logger)
 {
@@ -308,7 +311,7 @@ public sealed partial class ExpiryReminders(
                 _lastSend = at;
                 try
                 {
-                    await mailer.SendAsync(Mail(current, reminder, address, at), cancellationToken);
+                    await mailer.SendAsync(Mail(current, composer, reminder, address, at), cancellationToken);
                     return (null, false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -399,13 +402,30 @@ public sealed partial class ExpiryReminders(
                (groupSids.Count == 0 || (candidate.GroupSids is { } memberOf && memberOf.Any(sid => groupSids.Contains(sid, StringComparer.OrdinalIgnoreCase))));
     }
 
-    /// <summary>The reminder for one person at one address, from the policy's templates, as of <paramref name="now"/>.</summary>
-    internal static BrokerMail Mail(NotificationsPolicy current, PlannedReminder reminder, string address, DateTimeOffset now)
+    /// <summary>
+    /// The reminder for one person at one address, as of <paramref name="now"/>: worded in Settings, Emails
+    /// (<see cref="MailTemplateKind.PasswordExpiryReminder"/>), or with the obsolete Notifications wording while that's set and
+    /// the reminder isn't changed in Emails.
+    /// </summary>
+    internal static BrokerMail Mail(NotificationsPolicy current, MailComposer composer, PlannedReminder reminder, string address, DateTimeOffset now)
     {
         var account = reminder.Candidate.Account;
         var portal = current.Portal;
         var change = portal is null ? string.Empty : new Uri(portal, "password").ToString();
         var days = DaysLeft(reminder.Expires, now);
+        if (!current.HasOldReminderWording || composer.IsChanged(MailTemplateKind.PasswordExpiryReminder))
+        {
+            return composer.Compose(MailTemplateKind.PasswordExpiryReminder, address, new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [MailTemplates.DisplayName] = account.DisplayName,
+                [MailTemplates.Username] = account.SamAccountName,
+                [MailTemplates.When] = WhenText(days),
+                [MailTemplates.Days] = days.ToString(CultureInfo.InvariantCulture),
+                [MailTemplates.ExpiresOn] = Date(reminder.Expires),
+                [MailTemplates.ChangePasswordLink] = change,
+            });
+        }
+
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [ReminderTemplate.Name] = OneLine(account.DisplayName),
@@ -416,11 +436,12 @@ public sealed partial class ExpiryReminders(
             [ReminderTemplate.ChangePasswordUrl] = change,
             [ReminderTemplate.PortalUrl] = portal?.ToString() ?? string.Empty,
         };
-        var text = ReminderTemplate.Text(current.ReminderText, values);
+        var text = ReminderTemplate.Text(string.IsNullOrWhiteSpace(current.ReminderText) ? NotificationsPolicy.DefaultReminderText : current.ReminderText, values);
         var html = string.IsNullOrWhiteSpace(current.ReminderHtml)
             ? ReminderTemplate.HtmlFromText(text, [change, values[ReminderTemplate.PortalUrl]])
             : ReminderTemplate.Html(current.ReminderHtml, values);
-        return new BrokerMail(address, OneLine(ReminderTemplate.Text(current.ReminderSubject, values)), text, html);
+        var subject = string.IsNullOrWhiteSpace(current.ReminderSubject) ? NotificationsPolicy.DefaultReminderSubject : current.ReminderSubject;
+        return new BrokerMail(address, OneLine(ReminderTemplate.Text(subject, values)), text, html);
     }
 
     private static string WhenText(int days) => days <= 1 ? "within a day" : $"in {days} days";

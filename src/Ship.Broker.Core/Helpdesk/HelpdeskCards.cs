@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -12,7 +13,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// is read with the broker's rights (the attributes are usually confidential); the answers and secrets never leave it.
 /// </summary>
 public sealed partial class HelpdeskCards(
-    HelpdeskVerifications verifications, SecurityQuestions questions, Authenticators authenticators, IBrokerMailer mailer, ILogger<HelpdeskCards> logger)
+    HelpdeskVerifications verifications, SecurityQuestions questions, Authenticators authenticators, IBrokerMailer mailer, PortalAddress portal, ILogger<HelpdeskCards> logger)
 {
     private static readonly HelpdeskVerificationMethod[] Methods =
         [HelpdeskVerificationMethod.EmailCode, HelpdeskVerificationMethod.Authenticator, HelpdeskVerificationMethod.SecurityQuestions];
@@ -70,7 +71,7 @@ public sealed partial class HelpdeskCards(
         var reset = policy.AllowPasswordReset
             ? new HelpdeskResetOptions(
                 // As the reset itself requires: with no last-set time (it must be changed already), a link can't be tied to the password.
-                policy.LinkAddress is not null && mailer.IsConfigured && address is not null && user.PasswordLastSet is not null,
+                policy.LinkAddress(portal.Current) is not null && mailer.IsConfigured && address is not null && user.PasswordLastSet is not null,
                 address is null ? null : ContactMail.Mask(address),
                 policy.SetPasswordLinkLifetime,
                 policy.AllowGeneratedPassword,

@@ -40,7 +40,7 @@ public partial class HelpdeskTests
         ["Helpdesk:Enabled"] = "true",
         ["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup,
         ["Helpdesk:ScopeOus:0"] = Staff,
-        ["Helpdesk:SetPasswordLinkAddress"] = "https://passwords.example.test/",
+        ["Notifications:PortalAddress"] = "https://passwords.example.test/",
     };
 
     private readonly DirectoryAccount _kim;
@@ -494,6 +494,49 @@ public partial class HelpdeskTests
         Assert.Equal(HelpdeskErrorCodes.LinkInvalid, again.ErrorCode);
         Assert.Equal((unknown.ErrorCode, unknown.ErrorMessage), (again.ErrorCode, again.ErrorMessage));
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(token, StringComparison.Ordinal) || record.Message.Contains(GoodPassword, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null, null, "https://passwords.example.test/set-password#")]
+    [InlineData("https://old.example.test/", null, "https://old.example.test/set-password#")]
+    [InlineData(null, "false", null)]
+    public async Task Links_point_to_the_portal_address_unless_the_old_setting_is_there_and_can_be_turned_off(string? old, string? allowed, string? expected)
+    {
+        foreach (var (key, value) in new[] { ("Helpdesk:SetPasswordLinkAddress", old), ("Helpdesk:AllowSetPasswordLink", allowed) })
+        {
+            if (value is not null)
+            {
+                _policy[key] = value;
+            }
+        }
+
+        var kim = await SignInAsync();
+        var card = await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        var sent = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
+
+        Assert.Equal(expected is not null, card.Reset!.Link);
+        if (expected is null)
+        {
+            Assert.Equal(HelpdeskErrorCodes.ActionOff, sent.ErrorCode);
+            return;
+        }
+
+        Assert.True(sent.Success, sent.ErrorMessage);
+        Assert.StartsWith(expected + "h1.", LinkToken().Match((await _mailer.NextAsync()).TextBody).Value, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_portal_address_the_helpdesk_offers_no_links()
+    {
+        _policy.Remove("Notifications:PortalAddress");
+        var kim = await SignInAsync();
+        var card = await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        var sent = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
+
+        Assert.False(card.Reset!.Link);
+        Assert.Equal(HelpdeskErrorCodes.ActionOff, sent.ErrorCode);
     }
 
     [Fact]

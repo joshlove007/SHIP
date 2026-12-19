@@ -33,8 +33,12 @@ public sealed class NotificationsPolicy : IValidatableObject
     /// <summary>The largest number of days before expiry a reminder can be sent.</summary>
     public const int MaxReminderDays = 90;
 
+    private const string OldReminderGroup = "Reminder email (old settings)";
+
+    /// <summary>The subject obsolete reminder wording falls back to.</summary>
     public const string DefaultReminderSubject = "Your password expires {When}";
 
+    /// <summary>The text obsolete reminder wording falls back to.</summary>
     public const string DefaultReminderText =
         "Hi {Name},\n\n" +
         "The password of your account {Account} expires {When} ({ExpiresOn}). Change it before then so you can keep signing in:\n\n" +
@@ -42,11 +46,11 @@ public sealed class NotificationsPolicy : IValidatableObject
         "If you've already changed it, you can ignore this email.\n";
 
     /// <summary>
-    /// The address people use to reach SHIP, for the links in emails (the change password page, and resetting a forgotten
-    /// password). Needs https (http only for this computer). Default: none, so messages have no links and reminders can't be
-    /// turned on.
+    /// The address people use to reach SHIP, for the links in every email (the change password page, resetting a forgotten
+    /// password, "Wasn't me" links and helpdesk set-password links). Needs https (http only for this computer). Default: none,
+    /// so messages have no links and reminders can't be turned on.
     /// </summary>
-    [Display(Name = "Portal address", Description = "The address people use to reach SHIP, for example https://passwords.example.com. Emails link to it. Reminders need it.", GroupName = "General", Order = 1)]
+    [Display(Name = "Portal address", Description = "The address people use to reach SHIP, for example https://passwords.example.com. Every email links to it, helpdesk set-password links too. Reminders need it.", GroupName = "General", Order = 1)]
     [MaxLength(200)]
     public string? PortalAddress { get; set; }
 
@@ -134,28 +138,34 @@ public sealed class NotificationsPolicy : IValidatableObject
     [Range(1, 600)]
     public int RemindersPerMinute { get; set; } = 30;
 
-    /// <summary>The reminder's subject. Default: "Your password expires {When}".</summary>
-    [Display(Name = "Subject", Description = "Placeholders: {Name}, {Account}, {When} (today, tomorrow or in 3 days), {Days}, {ExpiresOn}, {ChangePasswordUrl}, {PortalUrl}.", GroupName = "Reminder email", Order = 30)]
-    [Required]
+    /// <summary>
+    /// Obsolete: reminders are worded in Settings, Emails (<c>MailTemplates</c>, <c>PasswordExpiryReminder</c>). Wording saved
+    /// here (this, <see cref="ReminderText"/> or <see cref="ReminderHtml"/>) still goes out while the reminder isn't changed
+    /// there, so settings saved before keep working. Default: none.
+    /// </summary>
+    [Display(Name = "Subject (old setting)", Description = "No longer needed: word reminders under Emails, with a preview and a test. Wording saved here only counts while the reminder isn't changed there. Placeholders: {Name}, {Account}, {When}, {Days}, {ExpiresOn}, {ChangePasswordUrl}, {PortalUrl}.", GroupName = OldReminderGroup, Order = 30)]
     [MaxLength(200)]
     [RegularExpression(@"^[^\p{Cc}]*$", ErrorMessage = "Use one line of text.")]
-    public string ReminderSubject { get; set; } = DefaultReminderSubject;
+    public string? ReminderSubject { get; set; }
 
-    /// <summary>The reminder as plain text, with the same placeholders as the subject. Default: a short note with the change password link.</summary>
-    [Display(Name = "Message", Description = "Plain text, with the same placeholders as the subject.", GroupName = "Reminder email", Order = 31)]
+    /// <summary>Obsolete, see <see cref="ReminderSubject"/>: the reminder as plain text. Default: none.</summary>
+    [Display(Name = "Message (old setting)", Description = "No longer needed: word reminders under Emails. Plain text, with the same placeholders as the subject.", GroupName = OldReminderGroup, Order = 31)]
     [SettingEditor(SettingEditor.MultilineText)]
-    [Required]
     [MaxLength(4000)]
-    public string ReminderText { get; set; } = DefaultReminderText;
+    public string? ReminderText { get; set; }
 
-    /// <summary>
-    /// The reminder as simple HTML, with the same placeholders. Default: none, which sends the plain text message formatted
-    /// as HTML.
-    /// </summary>
-    [Display(Name = "Message as HTML", Description = "Optional. Simple formatting only (p, strong, em, ul, li, a with https links, style); leave it empty to send the plain text message nicely formatted.", GroupName = "Reminder email", Order = 32)]
+    /// <summary>Obsolete, see <see cref="ReminderSubject"/>: the reminder as simple HTML. Default: none.</summary>
+    [Display(Name = "Message as HTML (old setting)", Description = "No longer needed: word reminders under Emails. Simple formatting only (p, strong, em, ul, li, a with https links, style).", GroupName = OldReminderGroup, Order = 32)]
     [SettingEditor(SettingEditor.MultilineText)]
     [MaxLength(8000)]
     public string? ReminderHtml { get; set; }
+
+    /// <summary>
+    /// Whether wording was saved in the obsolete reminder settings: anything but empty or SHIP's old defaults (which Settings
+    /// used to write out).
+    /// </summary>
+    public bool HasOldReminderWording =>
+        IsChanged(ReminderSubject, DefaultReminderSubject) || IsChanged(ReminderText, DefaultReminderText) || !string.IsNullOrWhiteSpace(ReminderHtml);
 
     /// <summary>The portal's address as a URI, or null when it isn't set (or isn't usable).</summary>
     public Uri? Portal => PortalAddressProblem(PortalAddress) is null && !string.IsNullOrWhiteSpace(PortalAddress)
@@ -237,6 +247,10 @@ public sealed class NotificationsPolicy : IValidatableObject
             }
         }
     }
+
+    private static bool IsChanged(string? value, string standard) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        !string.Equals(value.Replace("\r\n", "\n", StringComparison.Ordinal).Trim(), standard.Trim(), StringComparison.Ordinal);
 
     /// <summary>Why <paramref name="address"/> can't be the portal's address, or null (also when it's empty).</summary>
     internal static string? PortalAddressProblem(string? address)

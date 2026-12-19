@@ -51,7 +51,7 @@ public sealed class NotificationPortalTests : IDisposable
 
         var page = System.Net.WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/settings/Notifications", UriKind.Relative), TestContext.Current.CancellationToken));
 
-        foreach (var text in new[] { "Portal address", "Sign-in from a new browser", "Days before expiry", "Your password expires {When}", "Preview reminders", "Send reminders now" })
+        foreach (var text in new[] { "Portal address", "Sign-in from a new browser", "Days before expiry", "Subject (old setting)", "Preview reminders", "Send reminders now" })
         {
             Assert.Contains(text, page, StringComparison.Ordinal);
         }

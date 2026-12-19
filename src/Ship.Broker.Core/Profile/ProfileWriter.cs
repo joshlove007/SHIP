@@ -10,7 +10,8 @@ namespace Ship.Broker.Core.Profile;
 /// </summary>
 public sealed partial class ProfileWriter(IProfileDirectory directory, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileWriter> logger)
 {
-    public async Task<ProfileWriteOutcome> WriteAsync(DirectoryAccount account, IReadOnlyList<AttributeChange> changes, CancellationToken cancellationToken)
+    /// <summary>Writes <paramref name="changes"/>, and says which of them were saved, so callers only announce those.</summary>
+    public async Task<ProfileWriteResult> WriteAsync(DirectoryAccount account, IReadOnlyList<AttributeChange> changes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(changes);
@@ -46,28 +47,30 @@ public sealed partial class ProfileWriter(IProfileDirectory directory, IOptionsM
         {
             var failed = Finish(account, forBroker, outcome, WriteAs.Broker);
             // The user's part is already in the directory, so say so instead of reporting a clean failure.
-            return userOnly.Count > 0 ? ProfileWriteOutcome.PartlyWritten : failed;
+            return userOnly.Count > 0 ? new ProfileWriteResult(ProfileWriteOutcome.PartlyWritten, Names(userOnly)) : failed;
         }
 
         LogWroteWithBrokerRights(logger, account.SamAccountName, forBroker);
-        return ProfileWriteOutcome.Written;
+        return new ProfileWriteResult(ProfileWriteOutcome.Written, Names(changes));
     }
 
-    private ProfileWriteOutcome Finish(DirectoryAccount account, IReadOnlyList<AttributeChange> changes, DirectoryWriteOutcome outcome, WriteAs writeAs)
+    private static string[] Names(IEnumerable<AttributeChange> changes) => [.. changes.Select(change => change.Attribute)];
+
+    private ProfileWriteResult Finish(DirectoryAccount account, IReadOnlyList<AttributeChange> changes, DirectoryWriteOutcome outcome, WriteAs writeAs)
     {
         switch (outcome)
         {
             case DirectoryWriteOutcome.Written:
                 LogWritten(logger, account.SamAccountName, changes);
-                return ProfileWriteOutcome.Written;
+                return new ProfileWriteResult(ProfileWriteOutcome.Written, Names(changes));
             case DirectoryWriteOutcome.InsufficientRights:
                 LogRefused(logger, account.SamAccountName, changes, writeAs == WriteAs.User
                     ? "the account may not write them and they aren't in Profile:BrokerWritableAttributes"
                     : "the broker itself lacks the rights");
-                return ProfileWriteOutcome.Denied;
+                return new ProfileWriteResult(ProfileWriteOutcome.Denied, []);
             default:
                 LogRefused(logger, account.SamAccountName, changes, "the directory refused the values");
-                return ProfileWriteOutcome.Refused;
+                return new ProfileWriteResult(ProfileWriteOutcome.Refused, []);
         }
     }
 

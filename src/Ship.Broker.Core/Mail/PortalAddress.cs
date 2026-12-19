@@ -4,18 +4,24 @@ using Ship.Broker.Core.Notifications;
 namespace Ship.Broker.Core.Mail;
 
 /// <summary>
-/// The address people use to reach SHIP, for links in emails: <c>Notifications:PortalAddress</c>. A
-/// <c>MailTemplates:PortalAddress</c> saved before that was the one place still counts when Notifications has none (it's
-/// obsolete), as long as it passes the same rules. Read with <c>CurrentOrNull</c>, so a refused section only means no
-/// address, never a failed email.
+/// The address people use to reach SHIP, for links in emails: <c>Notifications:PortalAddress</c>. While the Notifications
+/// section can't be used for another reason (a reminder setting that breaks its rules, say), the address as written still
+/// counts when it passes its own rules, so links in emails that don't depend on that section (resets, "Wasn't me") stay. A
+/// <c>MailTemplates:PortalAddress</c> saved before that was the one place still counts when there's no address (it's
+/// obsolete), under the same rules. Never throws: a refused section only means no address, never a failed email.
 /// </summary>
-public sealed class PortalAddress(IOptionsMonitor<NotificationsPolicy> notifications, IOptionsMonitor<MailTemplatesPolicy> templates)
+public sealed class PortalAddress(IOptionsMonitor<NotificationsPolicy> notifications, IOptionsMonitor<MailTemplatesPolicy> templates, WrittenPolicy written)
 {
     /// <summary>The address with a trailing slash, ready for relative links, or null when none is set or usable.</summary>
-    public Uri? Current => notifications.CurrentOrNull()?.Portal ?? Obsolete(templates.CurrentOrNull()?.EffectivePortalAddress);
+    public Uri? Current =>
+        (notifications.CurrentOrNull() is { } usable
+            ? usable.Portal
+            : Parse(written.Setting(NotificationsPolicy.SectionName, nameof(NotificationsPolicy.PortalAddress)).Text)) ??
+        Parse(templates.CurrentOrNull()?.EffectivePortalAddress);
 
-    private static Uri? Obsolete(string? address) =>
-        address is not null && NotificationsPolicy.PortalAddressProblem(address) is null && Uri.TryCreate(address.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
+    private static Uri? Parse(string? address) =>
+        !string.IsNullOrWhiteSpace(address) && NotificationsPolicy.PortalAddressProblem(address) is null &&
+        Uri.TryCreate(address.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
             ? uri
             : null;
 }

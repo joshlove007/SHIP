@@ -55,17 +55,15 @@ public sealed partial class ProfileContactConfirmOperation(
 
         var previous = await notice.ReadPreviousAsync(account, cancellationToken);
         AttributeChange[] changes = [new(field.Attribute, Text: address)];
-        var outcome = await writer.WriteAsync(account, changes, cancellationToken);
+        var written = await writer.WriteAsync(account, changes, cancellationToken);
+        var outcome = written.Outcome;
         if (outcome == ProfileWriteOutcome.Written)
         {
             LogConfirmed(logger, account.SamAccountName, field.Attribute);
         }
 
         await notice.AfterWriteAsync(account, previous, outcome, address);
-        if (outcome is ProfileWriteOutcome.Written or ProfileWriteOutcome.PartlyWritten)
-        {
-            notices.ContactChanged(account, request, [field.Attribute]);
-        }
+        notices.ContactChanged(account, request, written.Written);
 
         return ProfileResponses.From(request, outcome, changes);
     }
