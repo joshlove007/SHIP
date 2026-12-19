@@ -187,13 +187,18 @@ public sealed partial class RecoveryUsernameOperation(
     /// <summary>
     /// Unreadable groups make an account count as protected, and leave group-based profiles unmatched; with them, it might
     /// have been allowed (or matched another profile). Only refusals that don't depend on groups settle it: it can't use
-    /// SHIP, it's outside the allowed OUs, or it's protected by adminCount and no profile allows protected accounts.
+    /// SHIP, it's outside the allowed OUs, or it's protected by adminCount and no group-based profile that allows protected
+    /// accounts covers it and sends email codes.
     /// </summary>
-    private static bool GroupsCouldChangeTheAnswer(RecoveryAccount candidate, RecoveryPolicy policy) =>
+    private bool GroupsCouldChangeTheAnswer(RecoveryAccount candidate, RecoveryPolicy policy) =>
         candidate.GroupSids is null &&
         AccountPolicy.CanSignIn(candidate.Account) &&
         RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, policy.AllowedOus) &&
-        (candidate.AdminCount == 0 || policy.Profiles.Any(profile => profile is { AllowProtectedAccounts: true, IsExplicit: true }));
+        (candidate.AdminCount == 0 || policy.Profiles.Any(profile =>
+            profile is { AllowProtectedAccounts: true } &&
+            profile.Groups.Any(group => !string.IsNullOrWhiteSpace(group)) &&
+            RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, profile.Ous) &&
+            flow.CanUseEmail(candidate, profile)));
 
     private Task SendInBackground(BrokerMail mail, string account) =>
         Task.Run(async () =>

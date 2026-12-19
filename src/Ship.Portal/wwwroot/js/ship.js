@@ -449,8 +449,12 @@ const runFormBotCheck = (answer) => {
   const bar = status.querySelector('progress');
   const button = form.querySelector('button[type="submit"]');
   // When the challenge runs out by this browser's clock: the server says how long it has left, not when that is, since
-  // the two clocks can be minutes apart.
-  let deadline = Date.now() + Number(answer.dataset.validFor);
+  // the two clocks can be minutes apart. It's counted from when the page was asked for (that's when it was made); without
+  // that time, the page's challenge counts as run out and a fresh one is fetched first.
+  const navigation = window.performance?.getEntriesByType?.('navigation')?.[0];
+  let deadline = navigation && window.performance.timeOrigin > 0
+    ? window.performance.timeOrigin + navigation.requestStart + Number(answer.dataset.validFor)
+    : 0;
   let running = null;
   let submitting = false;
   let solved = false;

@@ -20,18 +20,25 @@ public sealed partial class RecoveryProfiles(
     public async Task<RecoveryMatch> MatchAsync(RecoveryAccount? candidate, CancellationToken cancellationToken)
     {
         var current = Policy;
-        // Only look groups up for accounts that exist; unknown usernames are answered after the same time floor anyway.
+        // Only look groups up for accounts that could use recovery at all: unknown usernames are answered after the same time
+        // floor anyway, and a failed lookup shouldn't leave a disabled or out-of-scope account undecided.
+        if (candidate is null || !AccountPolicy.CanSignIn(candidate.Account) ||
+            !RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, current.AllowedOus))
+        {
+            return RecoveryEligibility.Match(candidate, current, new Dictionary<string, string?>());
+        }
+
         Dictionary<string, string?> groupSids;
         try
         {
-            groupSids = candidate is null ? [] : await ResolveGroupsAsync(current, cancellationToken);
+            groupSids = await ResolveGroupsAsync(current, cancellationToken);
         }
 #pragma warning disable CA1031 // Any directory failure gets the same refusal as everything else.
         catch (Exception ex) when (ex is not OperationCanceledException)
 #pragma warning restore CA1031
         {
             // Refused rather than matched without the group: falling through to another profile could mean weaker methods.
-            LogGroupLookupFailed(logger, ex, candidate!.Account.SamAccountName);
+            LogGroupLookupFailed(logger, ex, candidate.Account.SamAccountName);
             return RecoveryMatch.Unknown("looking up a recovery profile's groups failed");
         }
 

@@ -441,6 +441,26 @@ public class RecoveryTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("more than one account", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task An_account_on_the_address_whose_profile_group_is_missing_stops_the_reminder()
+    {
+        // Josh matches the first profile; the other account would be decided by one whose group isn't in the directory.
+        _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:Name"] = "Staff";
+        _policy["Recovery:Profiles:0:Ous:0"] = "CN=Users,DC=example,DC=test";
+        _policy["Recovery:Profiles:0:EmailCode"] = "Required";
+        _policy["Recovery:Profiles:1:Name"] = "Kids";
+        _policy["Recovery:Profiles:1:Groups:0"] = "No Such Group";
+        _policy["Recovery:Profiles:1:EmailCode"] = "Required";
+        _directory.Add("1213", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+
+        Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
+
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("kid has that recovery email too", StringComparison.Ordinal) &&
+            record.Message.Contains("No Such Group", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]

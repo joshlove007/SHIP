@@ -258,7 +258,9 @@ public class ShipScriptTests
               submit: () => submitted.push([challengeField.value, answer.value]),
             };
             const formDocument = Object.assign({}, document, { querySelectorAll: (selector) => selector === 'input[data-ship-bot-check]' ? [answer] : [] });
-            const formContext = { window: { addEventListener: () => {} }, document: formDocument, MutationObserver, HTMLImageElement: class {},
+            // The page was asked for 3 seconds before the script ran; its challenge's 10 minutes count from then.
+            const performance = { timeOrigin: clock - 3500, getEntriesByType: (type) => type === 'navigation' ? [{ requestStart: 500 }] : [] };
+            const formContext = { window: { addEventListener: () => {}, performance }, document: formDocument, MutationObserver, HTMLImageElement: class {},
               setTimeout: () => {}, Number, Worker, fetch: fetchFresh, Date: { now: () => clock } };
             vm.createContext(formContext);
             vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), formContext);
