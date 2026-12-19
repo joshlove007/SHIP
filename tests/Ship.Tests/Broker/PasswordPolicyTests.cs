@@ -412,6 +412,20 @@ public class PasswordPolicyTests
     }
 
     [Fact]
+    public async Task A_policy_someone_else_changes_while_it_is_checked_is_refused_as_changed()
+    {
+        var (_, staffRules) = JoshCannotChangeHisPassword(staffRulesDays: 40);
+        var session = await Broker.SignInAsync(_time);
+        // Another admin shortens Staff rules while SHIP checks the promotion, which would then make it win for Josh.
+        _directory.BeforeContainerRead = () => _directory.Object(staffRules).Values[PasswordSettingsText.MaximumAge] = [Interval(20)];
+
+        var promote = await EditAsync(session, staffRules, values => values with { Precedence = 5 });
+
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, promote.ErrorCode);
+        Assert.Equal("20", Value(staffRules, PasswordSettingsText.Precedence));
+    }
+
+    [Fact]
     public async Task A_policy_you_cannot_see_winning_for_you_holds_up_a_change_that_would_otherwise_go_ahead()
     {
         JoshCannotChangeHisPassword(staffRulesDays: 40);

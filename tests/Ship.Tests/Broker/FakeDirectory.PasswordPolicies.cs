@@ -21,9 +21,17 @@ internal sealed partial class FakeDirectory : IPasswordPolicyDirectory
     /// <summary>The accounts whose own resultant policy was read with the broker's rights.</summary>
     public List<string> ResultantPolicyReads { get; } = [];
 
+    /// <summary>Runs once before the next read of the Password Settings Container (someone else changing a policy meanwhile).</summary>
+    public Action? BeforeContainerRead { get; set; }
+
     public Task<AdminEntry?> ReadContainerAsync(DirectoryAccount admin, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken)
     {
         AdminCalls.Add($"read password settings container by {admin.SamAccountName}");
+        if (BeforeContainerRead is { } meanwhile)
+        {
+            BeforeContainerRead = null;
+            meanwhile();
+        }
         var container = _objects.FirstOrDefault(item => string.Equals(item.DistinguishedName, PasswordSettingsContainerDn, StringComparison.OrdinalIgnoreCase));
         return Task.FromResult(PasswordSettingsReadable && container is not null ? ToEntry(container, attributes, int.MaxValue) : null);
     }

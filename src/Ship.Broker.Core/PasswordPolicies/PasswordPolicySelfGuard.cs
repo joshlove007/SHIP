@@ -148,17 +148,26 @@ public sealed class PasswordPolicySelfGuard(
         }
 
         var views = new List<View>();
+        PasswordSettingsObject? fresh = null;
         var container = await policies.ContainerAsync(admin.Account, cancellationToken);
         var complete = container is not null;
         if (container is { } found)
         {
             var (listed, truncated, skipped) = await policies.ListAsync(admin.Account, found, cancellationToken);
             complete = !truncated && !skipped;
+            fresh = listed.FirstOrDefault(item => item.Id == pso.Id);
             await ResolveAsync(listed.SelectMany(item => item.AppliesTo.Select(link => link.Id)));
             foreach (var item in listed)
             {
                 views.Add(await ViewAsync(item, ReachAsync));
             }
+        }
+
+        // The change is worked out from what the operation read; if the policy changed since, that's no longer what's there.
+        if (fresh is not null && !Same(fresh, pso))
+        {
+            return new AdminSelfChanges.Refusal(AdminErrorCodes.ChangedMeanwhile, "This policy changed while SHIP was checking it. Reload it and try again.",
+                "the policy changed between the change's read and the self-change check");
         }
 
         if (views.All(view => view.Id != pso.Id))
@@ -210,6 +219,12 @@ public sealed class PasswordPolicySelfGuard(
             pso.AppliesToUnknown || pso.AppliesTo.Count == 0 ? Reach.Unknown : await reach([.. pso.AppliesTo.Select(link => link.Id)]));
 
     private static Reach Max(Reach left, Reach right) => left > right ? left : right;
+
+    private static bool Same(PasswordSettingsObject left, PasswordSettingsObject right) =>
+        left.Precedence == right.Precedence && Equals(left.Settings, right.Settings) && left.AppliesToUnknown == right.AppliesToUnknown &&
+        left.AppliesTo.Select(Key).ToHashSet(StringComparer.Ordinal).SetEquals(right.AppliesTo.Select(Key));
+
+    private static string Key(AdminObjectLink link) => link.Id?.ToString("D") ?? link.DistinguishedName.ToUpperInvariant();
 
     /// <summary>The policies that win among those surely applying to the admin: applied directly first, then the lowest precedence (all of them on a tie).</summary>
     private static List<View> Winners(IEnumerable<View> views)
