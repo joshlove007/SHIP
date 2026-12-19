@@ -63,25 +63,27 @@ public static class ScheduleHours
     }
 
     /// <summary>
-    /// <paramref name="week"/> (for the UTC week holding <paramref name="moment"/>) with every hour that overlaps
-    /// <paramref name="moment"/> to <paramref name="until"/> allowed too, for a temporary extension. Hours of the week before
-    /// <paramref name="moment"/>, or in a later week, aren't touched.
+    /// <paramref name="week"/> (for the UTC week holding <paramref name="now"/>) with every hour that overlaps
+    /// <paramref name="from"/> to <paramref name="until"/> allowed too, for a temporary extension. logonHours repeats every
+    /// week, so an extension that runs past Sunday 00:00 UTC also sets the first hours of the week (they come next).
     /// </summary>
-    public static bool[] Extend(IReadOnlyList<bool> week, DateTimeOffset moment, DateTimeOffset until)
+    public static bool[] Extend(IReadOnlyList<bool> week, DateTimeOffset now, DateTimeOffset from, DateTimeOffset until)
     {
         ArgumentNullException.ThrowIfNull(week);
-        var start = WeekStart(moment);
+        var start = WeekStart(now);
         var hours = week.ToArray();
         for (var i = 0; i < hours.Length; i++)
         {
-            var from = start.AddHours(i);
-            if (from < until && from.AddHours(1) > moment)
+            var hour = start.AddHours(i);
+            if (Overlaps(hour) || Overlaps(hour.AddDays(7)))
             {
                 hours[i] = true;
             }
         }
 
         return hours;
+
+        bool Overlaps(DateTimeOffset hour) => hour < until && hour.AddHours(1) > from;
     }
 
     /// <summary>

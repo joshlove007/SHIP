@@ -41,6 +41,13 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
                 return (null, " (it was paused already)");
             }
 
+            // Disabled by someone else: pausing it would let it be unpaused (enabled) here, undoing their change.
+            if (input.Paused && kid.Disabled && !known.AtBedtime)
+            {
+                return (BrokerResponse.Fail(change.Request.Id, FamilyErrorCodes.NotPaused, "This account is already disabled. Ask an administrator."),
+                    "it's disabled already, and not by bedtime");
+            }
+
             var before = change.State.ToJson();
             var disable = input.Paused;
             if (input.Paused)

@@ -65,10 +65,25 @@ public class ScheduleHoursTests
     {
         var week = ScheduleHours.Week([SchoolNights], TimeZoneInfo.Utc, new DateTimeOffset(2026, 12, 17, 20, 30, 0, TimeSpan.Zero));
         Assert.False(week[Hour(DayOfWeek.Thursday, 21)]);
-        var extended = ScheduleHours.Extend(week, new DateTimeOffset(2026, 12, 17, 20, 30, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 17, 21, 30, 0, TimeSpan.Zero));
+        var extended = ScheduleHours.Extend(week, new DateTimeOffset(2026, 12, 17, 20, 30, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 17, 20, 30, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 17, 21, 30, 0, TimeSpan.Zero));
         Assert.True(extended[Hour(DayOfWeek.Thursday, 21)]);
         Assert.False(extended[Hour(DayOfWeek.Thursday, 22)]);
         Assert.Equal(week.Count(allowed => allowed) + 1, extended.Count(allowed => allowed));
+    }
+
+    [Fact]
+    public void An_extension_past_Sunday_midnight_UTC_also_allows_the_first_hours_of_the_week()
+    {
+        // Saturday 22:30 to Sunday 01:30 UTC: logonHours repeats weekly, so Sunday's first hours (indexes 0 and 1) come next.
+        var saturday = new DateTimeOffset(2026, 12, 19, 22, 30, 0, TimeSpan.Zero);
+        var none = new bool[AccountRestrictions.HoursPerWeek];
+        var extended = ScheduleHours.Extend(none, saturday, saturday, saturday.AddHours(3));
+        Assert.Equal([0, 1, Hour(DayOfWeek.Saturday, 22), Hour(DayOfWeek.Saturday, 23)], Enumerable.Range(0, AccountRestrictions.HoursPerWeek).Where(hour => extended[hour]));
+
+        // Once the week has turned, the same extension still allows them, and Saturday's past hours are left out.
+        var sunday = new DateTimeOffset(2026, 12, 20, 0, 30, 0, TimeSpan.Zero);
+        var later = ScheduleHours.Extend(none, sunday, saturday, saturday.AddHours(3));
+        Assert.Equal([0, 1], Enumerable.Range(0, AccountRestrictions.HoursPerWeek).Where(hour => later[hour]));
     }
 
     [Theory]

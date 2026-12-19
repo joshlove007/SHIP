@@ -52,7 +52,7 @@ public static class FamilyHours
         known = true;
         if (kid.ExtensionUntil is { } until && until > now)
         {
-            week = ScheduleHours.Extend(week, kid.ExtensionFrom ?? now, until);
+            week = ScheduleHours.Extend(week, now, kid.ExtensionFrom ?? now, until);
         }
 
         return AccountRestrictions.LogonHours(week);

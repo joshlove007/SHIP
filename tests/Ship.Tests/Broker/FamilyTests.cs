@@ -145,6 +145,11 @@ public class FamilyTests
         var refused = await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false));
         Assert.Equal(FamilyErrorCodes.NotPaused, refused.ErrorCode);
         Assert.True(Disabled(_emma));
+
+        // Nor by pausing it first and then unpausing it.
+        Assert.Equal(FamilyErrorCodes.NotPaused, (await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).ErrorCode);
+        Assert.Equal(FamilyErrorCodes.NotPaused, (await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false))).ErrorCode);
+        Assert.True(Disabled(_emma));
     }
 
     [Fact]
