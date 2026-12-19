@@ -43,7 +43,8 @@ public sealed class SetupStatusOperation(SessionResolver sessions, SetupAccess a
 
         return BrokerResponse.Ok(request.Id, caller?.Administrator switch
         {
-            SetupAdministrator.Yes => new SetupStatus(SetupAdminState.Claimable, RecentSignInUntil: recentUntil),
+            SetupAdministrator.Yes => new SetupStatus(SetupAdminState.Claimable, RecentSignInUntil: recentUntil,
+                SuggestedGroup: await access.DomainAdminsGroupAsync(resolved.Account, cancellationToken)),
             SetupAdministrator.NotSupported => new SetupStatus(SetupAdminState.NotSupported),
             _ => new SetupStatus(SetupAdminState.NotDomainAdministrator),
         });

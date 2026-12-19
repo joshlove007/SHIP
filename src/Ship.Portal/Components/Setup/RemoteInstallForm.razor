@@ -125,7 +125,12 @@ else
     [Parameter]
     public string? Host { get; set; }
 
+    /// <summary>Whether <see cref="Host"/> was picked by the automatic search rather than by the admin: then it only fills an empty field.</summary>
+    [Parameter]
+    public bool HostBySearch { get; set; }
+
     private string? _hostFrom;
+    private bool _hostFromSearch;
 
     private RemoteInstallRun? _run;
     private string? _host;
@@ -146,10 +151,16 @@ else
 
     protected override void OnParametersSet()
     {
-        if (Host != _hostFrom && _run is null)
+        if ((Host != _hostFrom || HostBySearch != _hostFromSearch) && _run is null)
         {
+            // A late search result never replaces what the admin typed; a domain controller they pick does.
+            if (!HostBySearch || string.IsNullOrWhiteSpace(_host))
+            {
+                _host = Host ?? _host;
+            }
+
             _hostFrom = Host;
-            _host = Host ?? _host;
+            _hostFromSearch = HostBySearch;
         }
     }
 
