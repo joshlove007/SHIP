@@ -542,10 +542,16 @@ public class AdminDelegationTests
         Assert.Equal(AdminEffectiveDecision.Denied, rights["Write pwdLastSet (must change password)"].Decision);
         Assert.Equal(AdminEffectiveDecision.Allowed, rights["Read all properties"].Decision);
 
-        // A specific deny that comes after the allow doesn't take anything away, as in Windows.
+        // A specific deny after the allow, or overridden by an earlier allow for that attribute or its property set, doesn't take
+        // anything away, as in Windows.
+        var telephoneNumber = new Guid("bf967a49-0de6-11d0-a285-00aa003049e2");
         _directory.SetPermissions(bob, DomainAdminsSid,
-            AccessEntry.Allow(ann.Sid, AccessRights.FullControl, 0),
-            FakeDirectory.Inherited(FakeDirectory.Deny(StaffSid, AccessRights.WriteProperty, AccessEntry.ContainerInherit, FakeDirectory.PwdLastSetAttribute)));
+            AccessEntry.Allow(ann.Sid, AccessRights.WriteProperty, 0, FakeDirectory.PwdLastSetAttribute),
+            AccessEntry.Allow(ann.Sid, AccessRights.WriteProperty, 0, FakeDirectory.PersonalInformationSet),
+            FakeDirectory.Inherited(FakeDirectory.Deny(StaffSid, AccessRights.WriteProperty, AccessEntry.ContainerInherit, FakeDirectory.PwdLastSetAttribute)),
+            FakeDirectory.Inherited(FakeDirectory.Deny(StaffSid, AccessRights.WriteProperty, AccessEntry.ContainerInherit, telephoneNumber)),
+            FakeDirectory.Inherited(AccessEntry.Allow(ann.Sid, AccessRights.FullControl, AccessEntry.ContainerInherit)),
+            FakeDirectory.Inherited(FakeDirectory.Deny(StaffSid, AccessRights.WriteProperty, AccessEntry.ContainerInherit, FakeDirectory.MemberAttribute)));
         rights = (await OkAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(ann.Id))))
             .Rights.ToDictionary(right => right.Name);
         Assert.Equal(AdminEffectiveDecision.Allowed, rights["Write all properties"].Decision);

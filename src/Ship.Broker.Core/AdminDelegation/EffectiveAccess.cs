@@ -59,6 +59,7 @@ public static class EffectiveAccess
 
         var propertySet = type is { } attribute ? names.Attribute(attribute)?.PropertySet : null;
         AccessEntry? specificDeny = null;
+        var specificAllows = new HashSet<Guid>();
         foreach (var entry in descriptor.Entries)
         {
             if (entry.IsInheritOnly || !entry.IsKnownType || !sids.Contains(entry.Sid) || (AccessRights.Map(entry.Mask) & right) == 0)
@@ -69,10 +70,16 @@ public static class EffectiveAccess
             // An entry limited to an object type only counts for that type (or the property set the attribute is in).
             if (entry.ObjectType is { } limited && (type is null || (limited != type && limited != propertySet)))
             {
-                // A right on every attribute, class or extended right isn't whole when one of them was denied before it was allowed.
-                if (type is null && entry.IsDeny)
+                // A right on every attribute, class or extended right isn't whole when one of them was denied before it was
+                // allowed: by the entry that allows everything, or by an earlier one for it or its property set.
+                if (type is null && entry.IsAllow)
                 {
-                    specificDeny ??= entry;
+                    specificAllows.Add(limited);
+                }
+                else if (type is null && specificDeny is null && !specificAllows.Contains(limited) &&
+                         !(names.Attribute(limited)?.PropertySet is { } set && specificAllows.Contains(set)))
+                {
+                    specificDeny = entry;
                 }
 
                 continue;
