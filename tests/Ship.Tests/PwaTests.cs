@@ -72,6 +72,23 @@ public class PwaTests
     }
 
     [Fact]
+    public async Task As_published_the_fingerprinted_shell_is_immutable_so_the_worker_keeps_it_and_plain_names_are_not()
+    {
+        // The caching a published app gets (a build's own output serves everything no-cache).
+        using var factory = new PortalFactory(("EnableStaticAssetsDevelopmentCaching", "true"));
+        using var client = factory.CreateClient();
+
+        var page = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken);
+        var fingerprinted = System.Text.RegularExpressions.Regex.Match(page, "href=\"(app\\.[a-z0-9]+\\.css)\"").Groups[1].Value;
+        Assert.NotEmpty(fingerprinted);
+        using var immutable = await client.GetAsync(new Uri("/" + fingerprinted, UriKind.Relative), TestContext.Current.CancellationToken);
+        using var plain = await client.GetAsync(new Uri("/app.css", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("immutable", immutable.Headers.CacheControl?.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("immutable", plain.Headers.CacheControl?.ToString() ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pages_link_the_manifest_for_their_theme()
     {
         using var factory = new PortalFactory();
