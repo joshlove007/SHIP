@@ -14,7 +14,13 @@ public static partial class AuditRecordText
     /// <summary>The longest message passed on; the event log keeps the rest.</summary>
     public const int MaxMessageLength = 1000;
 
+    /// <summary>What a later part of an event too long for one entry says instead of its text.</summary>
+    public const string ContinuedMessage = "The rest of a longer event. The broker's event log has it.";
+
     private const string ErrorDetails = " (The broker's event log has the error details.)";
+
+    // What the event log logger puts before each later part of an entry too long for one.
+    private const string Continuation = "...";
 
     public static AuditRecordFields Parse(string text)
     {
@@ -24,7 +30,14 @@ public static partial class AuditRecordText
         var targets = new List<string>();
         var message = text;
 
-        // Events not written by the logger (or the later parts of one too long for a single entry) have no header.
+        // A later part of an entry too long for one has no header, and may start anywhere, even inside the error details,
+        // so none of it is passed on.
+        if (text.StartsWith(Continuation, StringComparison.Ordinal))
+        {
+            return new AuditRecordFields(null, null, null, null, targets, ContinuedMessage) { Text = string.Empty };
+        }
+
+        // Events not written by the logger have no header.
         if (text.StartsWith("Category: ", StringComparison.Ordinal))
         {
             var end = text.IndexOf("\n\n", StringComparison.Ordinal);
@@ -62,24 +75,20 @@ public static partial class AuditRecordText
         }
 
         var details = message.IndexOf("\n\nException: ", StringComparison.Ordinal);
-        message = (details >= 0 ? message[..details] : message).Trim();
-        if (message.Length > MaxMessageLength)
-        {
-            message = message[..MaxMessageLength] + "…";
-        }
-
+        var full = (details >= 0 ? message[..details] : message).Trim();
+        message = full.Length > MaxMessageLength ? full[..MaxMessageLength] + "…" : full;
         if (details >= 0)
         {
             message += ErrorDetails;
         }
 
         // Events written before requests carried an actor still name the admin first ("Admin ann: ...").
-        if (actor is null && AdminFirst().Match(message) is { Success: true } match)
+        if (actor is null && AdminFirst().Match(full) is { Success: true } match)
         {
             actor = match.Groups["name"].Value;
         }
 
-        return new AuditRecordFields(category, operation, actor, actorSid, targets, message);
+        return new AuditRecordFields(category, operation, actor, actorSid, targets, message) { Text = full };
     }
 
     private static bool IsSid(string value) => Sid().IsMatch(value);

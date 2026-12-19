@@ -33,12 +33,14 @@ public enum AuditLogLevel
 /// <param name="To">Events before this time.</param>
 /// <param name="Ranges">Event IDs to include; never empty.</param>
 /// <param name="Levels">Levels to include; null for all.</param>
+/// <param name="MaxRecordId">The newest record number to include; null for all.</param>
 public sealed record AuditLogQuery(
     DateTimeOffset From,
     DateTimeOffset To,
     IReadOnlyList<(int First, int Last)> Ranges,
     IReadOnlyList<AuditLogLevel>? Levels,
-    int MaxRecords);
+    int MaxRecords,
+    long? MaxRecordId = null);
 
 /// <summary>One event as the log keeps it: <see cref="Text"/> is the whole entry, scope lines and message (<see cref="AuditRecordText"/> reads it).</summary>
 public sealed record AuditLogRecord(long RecordId, DateTimeOffset Time, int EventId, AuditLogLevel Level, string Text);

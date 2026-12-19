@@ -355,6 +355,96 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Next_pages_hold_the_events_the_first_page_read_however_many_are_logged_since()
+    {
+        // The oldest just inside the week a search covers by default.
+        _log.Add(1001, AuditLogLevel.Information, "Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1001\n\nSign-in succeeded for old.user.",
+            Now.AddDays(-AdminActivityRequest.DefaultDays).AddSeconds(90));
+        for (var i = 0; i < 2; i++)
+        {
+            _log.Add(1001, AuditLogLevel.Information, $"Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1001\n\nSign-in succeeded for user{i}.", Now.AddMinutes(-10 + i));
+        }
+
+        var session = await Broker.SignInAsync(_time);
+        var request = new AdminActivityRequest(session, Feature: "signin", PageSize: 2);
+        var first = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request);
+        // Signing in again (and the search itself, event 7500) logs events newer than what the first page read, and the week
+        // the first page covered has moved on.
+        _time.Advance(TimeSpan.FromMinutes(2));
+        await Broker.SignInAsync(_time);
+        var next = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity,
+            request with { Page = 1, From = first.From, To = first.To, Through = first.Through });
+
+        Assert.NotNull(first.Through);
+        Assert.Equal(first.Through, _log.Queries[^1].MaxRecordId);
+        Assert.Equal((first.Through, first.From, first.To, first.Total), (next.Through, next.From, next.To, next.Total));
+        Assert.Empty(first.Events.Select(item => item.RecordId).Intersect(next.Events.Select(item => item.RecordId)));
+        Assert.Equal(4, first.Events.Count + next.Events.Count);
+        Assert.Contains(next.Events, item => item.Message.Contains("old.user", StringComparison.Ordinal));
+        Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminHistoryOperations.Activity, request with { Through = 0 })).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_later_page_of_an_objects_activity_starts_where_SHIP_looks_back_to_now()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var request = new AdminActivityRequest(session, Target: AnnId.ToString("D"));
+        var first = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request);
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        var next = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request with { From = first.From, To = first.To, Through = first.Through ?? 1 });
+        var fresh = await SendAsync(AdminHistoryOperations.Activity, request with { From = first.From, To = first.To });
+
+        // Moved up to what SHIP looks back at, never earlier; without a cutoff that start is refused as before.
+        Assert.Equal(Now.AddDays(-90), next.From);
+        Assert.Equal(AdminHistoryErrorCodes.InvalidFilter, fresh.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Words_are_found_in_the_whole_message_and_later_parts_of_long_events_show_nothing_of_theirs()
+    {
+        var members = string.Join(", ", Enumerable.Range(0, 120).Select(i => $"member{i:D3}.example"));
+        _log.Add(7101, AuditLogLevel.Information, $"Category: Ship.Broker.Core.Admin.AdminActions\nEventId: 7101\n\nAdded {members} to Staff.", Now.AddMinutes(-5));
+        // What the event log logger writes after the first entry of an event too long for one: no header, maybe mid-exception.
+        _log.Add(7101, AuditLogLevel.Error, "...the rest of it.\n\nException: \nSystem.InvalidOperationException: member119 at C:\\secret\\path.cs:line 1", Now.AddMinutes(-4));
+        var session = await Broker.SignInAsync(_time);
+
+        var found = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Text: "member119.example"));
+        var details = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Text: "secret"));
+        var failed = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Outcome: AdminActivityOutcome.Failed));
+
+        var added = Assert.Single(found.Events);
+        Assert.Equal(AuditRecordText.MaxMessageLength + 1, added.Message.Length);
+        Assert.DoesNotContain("member119", added.Message, StringComparison.Ordinal);
+        Assert.Empty(details.Events);
+        var continued = Assert.Single(failed.Events);
+        Assert.Equal(AuditRecordText.ContinuedMessage, continued.Message);
+        Assert.Empty(continued.Objects);
+    }
+
+    [Fact]
+    public async Task A_request_that_throws_is_logged_with_who_acted_and_on_what()
+    {
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, services: collection =>
+        {
+            _log.Register(collection);
+            collection.AddSingleton<IBrokerOperation>(new Throws());
+        });
+        var session = await broker.SignInAsync(_time);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, Throws.Operation, null));
+        var bob = await broker.SendAsync(_time, AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: BobId.ToString("D"), Outcome: AdminActivityOutcome.Failed));
+
+        // Logged here, while the request's scope still names who and what; the host then doesn't log it again.
+        Assert.True(BrokerRequestFailure.IsLogged(thrown));
+        var failed = Assert.Single(bob.PayloadAs<AdminActivityPage>()!.Events);
+        Assert.Equal(2006, failed.EventId);
+        Assert.Equal(("josh.lovelace", FakeDirectory.Josh.Sid, Throws.Operation), (failed.Actor, failed.ActorSid, failed.Operation));
+        Assert.Contains(BobId.ToString("D"), failed.Objects);
+        Assert.DoesNotContain("secret", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Each_group_changed_names_its_members_but_not_the_other_groups()
     {
         _directory.AddBigGroup(30);
@@ -418,5 +508,19 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(BobId.ToString("D"), focused);
 
         static Dictionary<string, string> Lines() => AuditScope.Current!.ToDictionary(pair => pair.Key, pair => pair.Value.ToString() ?? string.Empty);
+    }
+
+    private sealed class Throws : IBrokerOperation
+    {
+        public const string Operation = "test.throws";
+
+        public string Name => Operation;
+
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            AuditScope.SetActor(FakeDirectory.Josh);
+            AuditScope.AddTarget(BobId, null);
+            throw new InvalidOperationException("Something secret went wrong.");
+        }
     }
 }

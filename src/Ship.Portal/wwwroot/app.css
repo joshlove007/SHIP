@@ -4105,7 +4105,9 @@ html .ship-query-run:focus-visible {
 
 .ship-activity-filters .ship-activity-object {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
   min-height: 2.5rem;
 }
 
