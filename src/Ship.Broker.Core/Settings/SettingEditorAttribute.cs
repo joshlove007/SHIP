@@ -20,6 +20,9 @@ public enum SettingEditor
 
     /// <summary>Write-only: the value is never sent back to the portal, only whether one is set.</summary>
     Secret,
+
+    /// <summary>An app tile's icon: a built-in one, an uploaded image or the site's own icon (offers all three).</summary>
+    AppIcon,
 }
 
 /// <summary>Picks a specific editor for a policy property in the Settings area.</summary>

@@ -1,0 +1,202 @@
+@using System.Text.Json.Nodes
+@inject AppIconService IconService
+@inject AntiforgeryStateProvider Antiforgery
+@inject IJSRuntime JS
+@* An app tile's icon: pick a built-in one, upload a small image, or fetch the site's own icon once. Images are stored by
+   the portal (checked, SVGs cleaned) and the tile keeps only their name. *@
+
+<div class="ship-app-icon-editor">
+    <MudText Typo="Typo.body2" Class="ship-setting-label">@Field.Label</MudText>
+    <div class="ship-app-icon-row">
+        <span class="ship-tile-icon ship-app-icon-preview" aria-hidden="true"><AppTileIcon Icon="@Current" Name="@ItemName" /></span>
+        <span class="mud-text-secondary ship-app-icon-what">@Describe</span>
+    </div>
+    <div class="ship-app-icon-actions">
+        <div class="ship-app-icon-select">
+            <MudSelect T="string" Value="@(AppTileIcons.BuiltInName(Current))" ValueChanged="PickBuiltIn" Label="Built-in icon" Variant="Variant.Outlined"
+                       Dense="true" Disabled="@Locked">
+                @foreach (var (name, label) in AppTileIcons.BuiltIn)
+                {
+                    <MudSelectItem T="string" Value="@name">
+                        <span class="ship-app-icon-option"><MudIcon Icon="@AppTileIcon.IconFor(name)" Size="Size.Small" aria-hidden="true" /> @label</span>
+                    </MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+        <label class="@($"mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-medium ship-upload-button{(Locked ? " mud-disabled" : null)}")" for="@_inputId">
+            @(_busy == Busy.Uploading ? "Uploading…" : "Upload an image")
+        </label>
+        <input id="@_inputId" type="file" accept="image/png,image/svg+xml,image/x-icon,image/jpeg,image/webp" class="ship-sr-only" @ref="_input" @onchange="UploadAsync" disabled="@Locked" />
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="FetchAsync" Disabled="@Locked" StartIcon="@Icons.Material.Outlined.Public">
+            @(_busy == Busy.Fetching ? "Fetching…" : "Use the site's icon")
+        </MudButton>
+        @if (!string.IsNullOrEmpty(Current))
+        {
+            <MudButton Variant="Variant.Text" OnClick="Clear" Disabled="@Locked">No icon</MudButton>
+        }
+    </div>
+    <div role="status" class="ship-app-icon-status">
+        @if (_message is not null)
+        {
+            <MudText Typo="Typo.caption" Color="@(_failed ? Color.Error : Color.Default)" Class="d-block">@_message</MudText>
+        }
+    </div>
+    @if (Error is not null)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block">@Error</MudText>
+    }
+</div>
+
+@code {
+    private enum Busy
+    {
+        None,
+        Uploading,
+        Fetching,
+    }
+
+    private readonly string _inputId = $"ship-app-icon-{Guid.NewGuid():N}";
+    private ElementReference _input;
+    private Busy _busy;
+    private string? _message;
+    private bool _failed;
+
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingField Field { get; set; } = default!;
+
+    /// <summary>The tile's settings: this one's value is under <see cref="SettingField.Key"/>, the address under <c>Url</c>.</summary>
+    [Parameter, EditorRequired]
+    public JsonObject Values { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Path { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    private bool Locked => State.Disabled || _busy != Busy.None;
+
+    private string? Current => SettingValueText.Text(Values[Field.Key]);
+
+    private string? ItemName => SettingValueText.Text(Values["Name"]);
+
+    private string Describe =>
+        AppTileIcons.BuiltInName(Current) is { } name ? $"Built-in: {AppTileIcons.BuiltIn.First(entry => entry.Name == name).Label}"
+        : AppTileIcons.IsStoredName(Current) ? "An image SHIP keeps"
+        : "The name's first letter";
+
+    private void PickBuiltIn(string? name) => Set(name is null ? null : AppTileIcons.BuiltInPrefix + name, null);
+
+    private void Clear() => Set(null, null);
+
+    private async Task UploadAsync()
+    {
+        if (Locked)
+        {
+            return;
+        }
+
+        if (Antiforgery.GetAntiforgeryToken() is not { } token)
+        {
+            Say(ShipText.PageExpired, failed: true);
+            return;
+        }
+
+        _busy = Busy.Uploading;
+        _message = null;
+        try
+        {
+            var result = await JS.InvokeAsync<UploadResult>("ship.uploadFile", _input, AppIconEndpoints.UploadPath, token.FormFieldName, token.Value, AppIconEndpoints.IconField);
+            if (result.Ok && AppTileIcons.IsStoredName(result.Id))
+            {
+                ApplyIfStillEditing(result.Id!, "Uploaded. Save to keep it.");
+            }
+            else if (result.Status != 0 || result.Message is not null)
+            {
+                Say(result.Message ?? "The icon couldn't be uploaded. Try again.", failed: true);
+            }
+        }
+        catch (JSException)
+        {
+            Say("This browser couldn't upload the image. Try another browser.", failed: true);
+        }
+        finally
+        {
+            _busy = Busy.None;
+        }
+    }
+
+    private async Task FetchAsync()
+    {
+        if (Locked)
+        {
+            return;
+        }
+
+        var url = SettingValueText.Text(Values["Url"]);
+        if (AppTileUrl.Parse(url) is null)
+        {
+            Say("Enter the app's address first, then fetch its icon.", failed: true);
+            return;
+        }
+
+        _busy = Busy.Fetching;
+        _message = null;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            var (id, problem) = await IconService.FetchSiteIconAsync(user, url, CancellationToken.None);
+            // The address changed while fetching: this icon is for the old one.
+            if (!string.Equals(SettingValueText.Text(Values["Url"]), url, StringComparison.Ordinal))
+            {
+                Say("The address changed while fetching. Fetch the icon again.", failed: true);
+            }
+            else if (id is not null)
+            {
+                ApplyIfStillEditing(id, "Fetched the site's icon. Save to keep it.");
+            }
+            else
+            {
+                Say(problem ?? "The site's icon couldn't be fetched.", failed: true);
+            }
+        }
+        finally
+        {
+            _busy = Busy.None;
+        }
+    }
+
+    // A save that started meanwhile locked the form; changing the tile under it would be lost or saved by surprise.
+    private void ApplyIfStillEditing(string id, string message)
+    {
+        if (State.Disabled)
+        {
+            Say("Settings were being saved. Try again.", failed: true);
+            return;
+        }
+
+        Set(id, message);
+    }
+
+    private void Set(string? icon, string? message)
+    {
+        Values[Field.Key] = icon is null ? null : JsonValue.Create(icon);
+        _message = message;
+        _failed = false;
+        State.NotifyChanged(Path);
+    }
+
+    private void Say(string message, bool failed)
+    {
+        _message = message;
+        _failed = failed;
+    }
+
+    private sealed record UploadResult(bool Ok, int Status, string? Message, string? Id);
+}
