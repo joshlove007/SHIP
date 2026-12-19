@@ -638,7 +638,7 @@ public class QueriesTests
         var applied = (await ApplyAsync(session, plan, FakeDirectory.StaffGroupId)).PayloadAs<AdminBulkApplyResult>()!;
 
         var outcome = Assert.Single(applied.Items);
-        Assert.Equal(AdminBulkOutcomeState.Failed, outcome.State);
+        Assert.Equal((AdminBulkOutcomeState.Failed, false), (outcome.State, outcome.PartlyDone));
         Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
         Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
         Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
@@ -677,8 +677,26 @@ public class QueriesTests
         var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [carl], group: FakeDirectory.StaffGroupId);
         var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
 
-        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.Equal((AdminBulkOutcomeState.Failed, false, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.PartlyDone, outcome.ErrorCode));
         Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", Values(FakeDirectory.StaffGroupId, "member"));
+    }
+
+    [Fact]
+    public async Task A_bulk_add_that_couldnt_be_taken_out_again_says_the_group_changed()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [carl], group: FakeDirectory.StaffGroupId);
+        _directory.BeforeNextModify = () => _directory.BeforeNextModify = () => throw new InvalidOperationException("The admin's token couldn't be made.");
+        var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
+
+        // Still failed, but the results shown must be read again: Carl is in the group now.
+        Assert.Equal((AdminBulkOutcomeState.Failed, true, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.PartlyDone, outcome.ErrorCode));
+        Assert.Contains(carlDn, Values(FakeDirectory.StaffGroupId, "member"));
     }
 
     [Fact]
@@ -694,7 +712,7 @@ public class QueriesTests
         var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [carl], group: FakeDirectory.StaffGroupId);
         var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
 
-        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.Equal((AdminBulkOutcomeState.Failed, false, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.PartlyDone, outcome.ErrorCode));
         Assert.Contains(carlDn, Values(FakeDirectory.StaffGroupId, "member"));
     }
 
@@ -712,8 +730,9 @@ public class QueriesTests
         _directory.BeforeNextModify = () => _directory.BeforeNextModify = () => throw new InvalidOperationException("The admin's token couldn't be made.");
         var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
 
-        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.Equal((AdminBulkOutcomeState.Failed, true, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.PartlyDone, outcome.ErrorCode));
         Assert.Contains("couldn't put them back", outcome.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(carlDn, Values(FakeDirectory.StaffGroupId, "member"));
     }
 
     [Fact]

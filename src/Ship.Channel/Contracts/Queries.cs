@@ -418,7 +418,8 @@ public enum AdminBulkOutcomeState
     Failed,
 }
 
-public sealed record AdminBulkOutcome(Guid Id, string Name, AdminBulkOutcomeState State, string Message, string? ErrorCode = null);
+/// <param name="PartlyDone">Not done, but the object changed anyway: a group change SHIP couldn't take back (a removal not put back, an add not taken out again).</param>
+public sealed record AdminBulkOutcome(Guid Id, string Name, AdminBulkOutcomeState State, string Message, string? ErrorCode = null, bool PartlyDone = false);
 
 /// <param name="Remaining">How many of the plan's objects haven't been applied yet.</param>
 /// <param name="Summary">Set when this was the last part of the plan.</param>

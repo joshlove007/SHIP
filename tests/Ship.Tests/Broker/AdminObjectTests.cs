@@ -451,6 +451,21 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_container_search_leaves_out_advanced_ones_only_when_asked()
+    {
+        var session = await SignInAsync();
+
+        var all = await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "System", AdminObjectFilter.Container));
+        var plain = await OkAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(session, "System", AdminObjectFilter.Container, Advanced: false));
+
+        // Every other search still finds them, as before the tree's search followed its Advanced switch.
+        Assert.Contains(all.Items, item => item.Name == "System");
+        Assert.DoesNotContain(plain.Items, item => item.Name == "System");
+        Assert.DoesNotContain("showInAdvancedViewOnly", _directory.ObjectSearches[0].LdapFilter, StringComparison.Ordinal);
+        Assert.Contains("(!(showInAdvancedViewOnly=TRUE))", _directory.ObjectSearches[1].LdapFilter, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Group_details_decode_scope_and_type_and_link_to_objects_by_guid()
     {
         var session = await SignInAsync();

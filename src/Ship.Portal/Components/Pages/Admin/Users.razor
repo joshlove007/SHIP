@@ -70,7 +70,7 @@
             <div class="ship-admin-name">
                 <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@ShipText.Initials(context.DisplayName)</div>
                 <div>
-                    <a href="@UserHref(context)" data-ship-row="@context.Id.ToString("D")">@context.DisplayName</a>
+                    <a href="@UserHref(context)" data-ship-row="@context.Id.ToString("D")" @onclick:stopPropagation="true">@context.DisplayName</a>
                     <div class="ship-admin-sub ship-card-hide">@context.UserPrincipalName</div>
                     <div class="ship-admin-sub ship-card-only">@context.SamAccountName · @context.OrganizationalUnit</div>
                 </div>
@@ -297,12 +297,18 @@
 
     private async Task CommandAsync(AdminUserSummary row, AdminUserCommand command)
     {
+        var key = Key;
         if (!CanActOnRows || !await ConfirmUserCommandAsync(row, command))
         {
             return;
         }
 
-        var key = Key;
+        // Back or Forward may have moved the list on while the confirmation was open.
+        if (!CanActOnRows || !StillShown(key, Key, Current, row.Id))
+        {
+            return;
+        }
+
         _acting = true;
         try
         {
@@ -354,7 +360,7 @@
                 return;
             }
 
-            if (key != Key || Current?.Users.Any(shown => shown.Id == row.Id) != true)
+            if (!StillShown(key, Key, Current, row.Id))
             {
                 // The admin moved to another search or page while the account was read: the row isn't on screen any more.
                 return;
@@ -458,6 +464,13 @@
             _bulkOpen = false;
         }
     }
+
+    /// <summary>
+    /// Whether a row an action started on is still in the results on screen: the same search and page as when it started
+    /// (<paramref name="startedKey"/>), loaded, and listing the user.
+    /// </summary>
+    internal static bool StillShown(string startedKey, string currentKey, AdminUserSearchResult? current, Guid id) =>
+        startedKey == currentKey && current?.Users.Any(user => user.Id == id) == true;
 
     /// <summary>
     /// The selected users as the objects a bulk action takes: only those listed in the results shown now, as they're listed,

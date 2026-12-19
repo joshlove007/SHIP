@@ -232,7 +232,7 @@ else
                     @if (ObjectsOffered)
                     {
                         <MudItem xs="12">
-                            <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" />
+                            <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" AskedAgain="RefreshAsync" />
                         </MudItem>
                     }
 
@@ -340,6 +340,31 @@ else
             User = value;
         }
     }
+
+    /// <summary>
+    /// Reads the user again for the sign-ins card's Ask again, so a lockout that ended (or began) while the page was open
+    /// shows. Only kept when nothing else showed a newer state meanwhile: an action running or finished, or another read.
+    /// </summary>
+    private async Task RefreshAsync()
+    {
+        var id = Id;
+        var shown = User;
+        if (shown is null || _busy)
+        {
+            return;
+        }
+
+        var principal = await GetUserAsync();
+        var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
+        if (KeepsRefresh(shown, User, _busy, id, Id) && result.Value is { } value && value.Summary.Id == id)
+        {
+            User = value;
+        }
+    }
+
+    /// <summary>Whether a re-read started while <paramref name="shown"/> was on screen may replace what's on screen now.</summary>
+    internal static bool KeepsRefresh(AdminUserDetails shown, AdminUserDetails? now, bool busy, Guid id, Guid currentId) =>
+        !busy && id == currentId && ReferenceEquals(shown, now);
 
     private static AdminObjectSummary AsObject(AdminUserDetails user) => new(
         user.Summary.Id, AdminObjectKind.User, user.Summary.DisplayName, user.DistinguishedName, user.Summary.OrganizationalUnit,

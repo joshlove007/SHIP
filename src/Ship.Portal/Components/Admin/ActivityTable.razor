@@ -1,6 +1,6 @@
 @* SHIP's events, newest first: when, how it ended, which part of SHIP, who, and what happened. Stacks into cards on phones. *@
 
-<MudTable T="AdminActivityEvent" Items="Events" Hover="true" Outlined="true" Elevation="0" Loading="Loading" Breakpoint="Breakpoint.Sm" Dense="Dense"
+<MudTable T="AdminActivityEvent" Items="Events" Hover="true" Outlined="true" Elevation="0" Loading="@(Loading && Events.Count > 0)" Breakpoint="Breakpoint.Sm" Dense="Dense"
           Class="ship-admin-table ship-activity-table" RowsPerPage="Math.Max(Events.Count, 1)" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>When</MudTh>

@@ -145,9 +145,10 @@ internal sealed class AdminClient(
         broker.CallAsync<AdminObjectList>(AdminObjectOperations.Children,
             new AdminChildrenRequest(Session(user), parent is { } id ? Target(id) : null, containersOnly, advanced, query, page, pageSize), cancellationToken);
 
+    /// <summary>Objects of one kind across the domain by name; <paramref name="advanced"/> off leaves out what ADUC only shows with Advanced Features.</summary>
     public Task<BrokerResult<AdminObjectList>> SearchObjectsAsync(
-        ClaimsPrincipal user, string? query, AdminObjectFilter filter, int page, CancellationToken cancellationToken, int pageSize = AdminObjectSearchRequest.DefaultPageSize) =>
-        broker.CallAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(Session(user), query, filter, page, pageSize), cancellationToken);
+        ClaimsPrincipal user, string? query, AdminObjectFilter filter, int page, CancellationToken cancellationToken, int pageSize = AdminObjectSearchRequest.DefaultPageSize, bool advanced = true) =>
+        broker.CallAsync<AdminObjectList>(AdminObjectOperations.Search, new AdminObjectSearchRequest(Session(user), query, filter, page, pageSize, advanced), cancellationToken);
 
     public Task<BrokerResult<AdminObjectDetails>> GetObjectAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminObjectDetails>(AdminObjectOperations.Get, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);

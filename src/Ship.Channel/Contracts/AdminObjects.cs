@@ -114,12 +114,14 @@ public sealed record AdminChildrenRequest(
 }
 
 /// <summary>Payload of <see cref="AdminObjectOperations.Search"/>. Pages are zero-based.</summary>
+/// <param name="Advanced">Also find what ADUC only shows with Advanced Features (showInAdvancedViewOnly), as every search did before the tree's search followed its switch.</param>
 public sealed record AdminObjectSearchRequest(
     SessionRequest Session,
     string? Query,
     AdminObjectFilter Filter,
     int Page = 0,
-    int PageSize = AdminObjectSearchRequest.DefaultPageSize)
+    int PageSize = AdminObjectSearchRequest.DefaultPageSize,
+    bool Advanced = true)
 {
     public const int DefaultPageSize = 25;
     public const int MaxPageSize = 50;
