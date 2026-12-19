@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Helpdesk;
 
@@ -20,6 +21,7 @@ internal static class HelpdeskServices
         services.AddSingleton<HelpdeskCallers>();
         services.AddSingleton<HelpdeskPasswordPolicy>();
         services.AddSingleton<HelpdeskFileSecrets>();
+        services.AddSingleton<ISettingsCheck, HelpdeskResetMethodCheck>();
         services.AddSingleton<IBrokerOperation, HelpdeskCapabilitiesOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskSearchOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskGetOperation>();

@@ -68,18 +68,15 @@ public sealed partial class ProfileUpdateOperation(
 
         var recoveryEmail = changes.FirstOrDefault(change => change.Attribute == ProfileAttributes.RecoveryEmail);
         var previous = recoveryEmail is null ? null : await notice.ReadPreviousAsync(account, cancellationToken);
-        var outcome = await writer.WriteAsync(account, changes, cancellationToken);
-        if (recoveryEmail is not null)
+        var written = await writer.WriteAsync(account, changes, cancellationToken);
+        if (recoveryEmail is not null && written.Written.Contains(recoveryEmail.Attribute, StringComparer.OrdinalIgnoreCase))
         {
-            await notice.AfterWriteAsync(account, previous, outcome, recoveryEmail.Text);
+            notice.AfterWrite(account, previous, recoveryEmail.Text);
         }
 
-        if (outcome is ProfileWriteOutcome.Written or ProfileWriteOutcome.PartlyWritten)
-        {
-            notices.ContactChanged(account, request, changes.Select(change => change.Attribute));
-        }
-
-        return ProfileResponses.From(request, outcome, changes);
+        // Only what was saved: when the broker's part of a change failed, the rest wasn't changed and isn't announced.
+        notices.ContactChanged(account, request, written.Written);
+        return ProfileResponses.From(request, written.Outcome, changes);
     }
 
     [LoggerMessage(EventId = 5106, Level = LogLevel.Warning, Message = "Profile update refused for {Account}: a new recovery email has to be confirmed with a code (Profile:VerifyRecoveryEmail).")]

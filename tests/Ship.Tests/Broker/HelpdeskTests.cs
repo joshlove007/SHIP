@@ -40,7 +40,7 @@ public partial class HelpdeskTests
         ["Helpdesk:Enabled"] = "true",
         ["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup,
         ["Helpdesk:ScopeOus:0"] = Staff,
-        ["Helpdesk:SetPasswordLinkAddress"] = "https://passwords.example.test/",
+        ["Notifications:PortalAddress"] = "https://passwords.example.test/",
     };
 
     private readonly DirectoryAccount _kim;
@@ -494,6 +494,108 @@ public partial class HelpdeskTests
         Assert.Equal(HelpdeskErrorCodes.LinkInvalid, again.ErrorCode);
         Assert.Equal((unknown.ErrorCode, unknown.ErrorMessage), (again.ErrorCode, again.ErrorMessage));
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(token, StringComparison.Ordinal) || record.Message.Contains(GoodPassword, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null, null, "https://passwords.example.test/set-password#")]
+    [InlineData("https://old.example.test/", null, "https://old.example.test/set-password#")]
+    [InlineData(null, "false", null)]
+    public async Task Links_point_to_the_portal_address_unless_the_old_setting_is_there_and_can_be_turned_off(string? old, string? allowed, string? expected)
+    {
+        foreach (var (key, value) in new[] { ("Helpdesk:SetPasswordLinkAddress", old), ("Helpdesk:AllowSetPasswordLink", allowed) })
+        {
+            if (value is not null)
+            {
+                _policy[key] = value;
+            }
+        }
+
+        var kim = await SignInAsync();
+        var card = await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        var sent = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
+
+        Assert.Equal(expected is not null, card.Reset!.Link);
+        if (expected is null)
+        {
+            Assert.Equal(HelpdeskErrorCodes.ActionOff, sent.ErrorCode);
+            return;
+        }
+
+        Assert.True(sent.Success, sent.ErrorMessage);
+        Assert.StartsWith(expected + "h1.", LinkToken().Match((await _mailer.NextAsync()).TextBody).Value, StringComparison.Ordinal);
+    }
+
+    private async Task<SettingsUpdateResult> SaveHelpdeskAsync(object values)
+    {
+        var josh = await SignInAsync("josh.lovelace");
+        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, HelpdeskPolicy.SectionName));
+        Assert.True(get.Success, get.ErrorMessage);
+        var version = Assert.Single(get.PayloadAs<SettingsOverview>()!.Details).Version;
+        var saved = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(josh, HelpdeskPolicy.SectionName, version, System.Text.Json.JsonSerializer.SerializeToElement(values)));
+        Assert.True(saved.Success, saved.ErrorMessage);
+        return saved.PayloadAs<SettingsUpdateResult>()!;
+    }
+
+    [Fact]
+    public async Task A_link_already_sent_stops_working_once_links_are_turned_off()
+    {
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+
+        Assert.True((await SaveHelpdeskAsync(new { AllowSetPasswordLink = false })).Saved);
+        var check = await SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token));
+        var reset = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
+
+        Assert.Equal((HelpdeskErrorCodes.LinkInvalid, HelpdeskErrorCodes.LinkInvalid), (check.ErrorCode, reset.ErrorCode));
+        Assert.False(_directory.ResetPasswords.ContainsKey(FakeDirectory.Ann.Summary.Id));
+    }
+
+    [Fact]
+    public async Task Links_still_work_while_the_Notifications_section_cant_be_used()
+    {
+        _policy["Notifications:ReminderDays:0"] = "ninety";
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var link = LinkToken().Match((await _mailer.NextAsync()).TextBody);
+        var reset = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(link.Groups[1].Value, GoodPassword));
+
+        Assert.StartsWith("https://passwords.example.test/set-password#h1.", link.Value, StringComparison.Ordinal);
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(GoodPassword, _directory.ResetPasswords[FakeDirectory.Ann.Summary.Id]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Links_as_the_only_way_to_reset_need_an_address_for_them(bool portal)
+    {
+        if (!portal)
+        {
+            _policy.Remove("Notifications:PortalAddress");
+        }
+
+        var saved = await SaveHelpdeskAsync(new { AllowGeneratedPassword = false, AllowTypedPassword = false });
+
+        Assert.Equal(portal, saved.Saved);
+        string[] expected = portal ? [] : ["AllowGeneratedPassword"];
+        Assert.Equal(expected, saved.Errors.Select(error => error.Field));
+    }
+    [Fact]
+    public async Task Without_a_portal_address_the_helpdesk_offers_no_links()
+    {
+        _policy.Remove("Notifications:PortalAddress");
+        var kim = await SignInAsync();
+        var card = await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        var sent = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
+
+        Assert.False(card.Reset!.Link);
+        Assert.Equal(HelpdeskErrorCodes.ActionOff, sent.ErrorCode);
     }
 
     [Fact]

@@ -10,8 +10,6 @@ namespace Ship.Broker.Core.Notifications;
 /// </summary>
 public static class NotificationMail
 {
-    internal const string Style = MailTemplateText.Style;
-
     public static BrokerMail Security(MailComposer composer, SecurityNotice notice, NotificationContact contact, string address, NotificationsPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(composer);

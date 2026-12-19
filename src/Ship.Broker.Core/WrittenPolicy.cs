@@ -6,7 +6,9 @@ namespace Ship.Broker.Core;
 /// <summary>
 /// policy.json as written, for the few decisions that can't wait for a section to be fixed when it can't be used (it breaks
 /// its rules, the file has a section the broker doesn't know, or the file couldn't be read at all). Only ever used to be
-/// more careful: what's written can rule something out, never let more through than the section would.
+/// more careful: what's written can rule something out, never let more through than the section would. The one other use
+/// is <see cref="Mail.PortalAddress"/>, which reads the portal's address on its own (checked by its own rules) so links in
+/// emails don't depend on unrelated settings next to it.
 /// </summary>
 public sealed class WrittenPolicy(IConfiguration policy)
 {

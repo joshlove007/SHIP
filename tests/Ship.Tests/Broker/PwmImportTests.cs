@@ -430,10 +430,10 @@ public class PwmImportTests
         var preview = await PreviewOkAsync(Configuration(("pwm.selfURL", "STRING", ["https://passwordreset.example.test/pwm"], null)));
 
         var portal = Change(preview, "Notifications.PortalAddress");
-        var links = Change(preview, "Helpdesk.SetPasswordLinkAddress");
-        Assert.Equal(("https://passwordreset.example.test", "https://passwordreset.example.test"), (portal.Value.GetString(), links.Value.GetString()));
+        Assert.Equal("https://passwordreset.example.test", portal.Value.GetString());
         Assert.True(portal.Recommended);
-        Assert.True(links.Recommended);
+        // Helpdesk links use the same address, so the old setting of their own isn't set.
+        Assert.DoesNotContain(preview.Changes, change => change.Id == "Helpdesk.SetPasswordLinkAddress");
         Assert.Contains("leaves PWM's path off", portal.Note, StringComparison.Ordinal);
         Assert.DoesNotContain(preview.Notes, note => note.PwmSetting == "pwm.selfURL");
 
@@ -442,7 +442,6 @@ public class PwmImportTests
         _broker = null;
         var again = await PreviewOkAsync(Configuration(("pwm.selfURL", "STRING", ["http://passwordreset.example.test/pwm"], null)));
         Assert.False(Change(again, "Notifications.PortalAddress").Recommended);
-        Assert.False(Change(again, "Helpdesk.SetPasswordLinkAddress").Recommended);
     }
 
     [Fact]

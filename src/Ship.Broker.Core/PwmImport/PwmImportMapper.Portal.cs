@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net.Mail;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
 using Ship.Channel;
@@ -220,8 +219,8 @@ public static partial class PwmImportMapper
 
     /// <summary>
     /// PWM's own address as people open it (Site URL, <c>pwm.selfURL</c>; older files call it <c>pwm.siteURL</c>), which its
-    /// emails linked to: SHIP's emails link to <c>Notifications:PortalAddress</c>, and helpdesk set-password links to
-    /// <c>Helpdesk:SetPasswordLinkAddress</c>, the same address. SHIP runs at the root of its site, so PWM's path (usually
+    /// emails linked to: SHIP's emails and helpdesk set-password links point to <c>Notifications:PortalAddress</c>. SHIP runs at
+    /// the root of its site, so PWM's path (usually
     /// <c>/pwm</c>) is left off, and it's only picked while SHIP has no address yet: it's where PWM was, which may not be where
     /// SHIP goes. Settings checks it as usual (https, apart from this machine).
     /// </summary>
@@ -263,7 +262,6 @@ public static partial class PwmImportMapper
             ? "PWM's address. Check it's where people will open SHIP."
             : $"PWM's address was {Shown(url)}; SHIP runs at the root of its site, so this leaves PWM's path off. Check it's where people will open SHIP.";
         context.Propose(new PwmProposal(NotificationsPolicy.SectionName, nameof(NotificationsPolicy.PortalAddress), site, [from]) { Note = note, OnlyWhenUnset = true });
-        context.Propose(new PwmProposal(HelpdeskPolicy.SectionName, nameof(HelpdeskPolicy.SetPasswordLinkAddress), site, [from]) { Note = note, OnlyWhenUnset = true });
     }
 
     /// <summary>A PNG, JPEG or WebP image from a data URL's base64, or null when it isn't one or is too large.</summary>

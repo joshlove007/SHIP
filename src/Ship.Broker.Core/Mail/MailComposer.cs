@@ -13,11 +13,19 @@ namespace Ship.Broker.Core.Mail;
 public sealed partial class MailComposer(
     IOptionsMonitor<MailTemplatesPolicy> policy, PortalAddress portal, SecureAccount.SecureAccountLinks links, ILogger<MailComposer> logger)
 {
+    // Why the Emails section was last refused, once that's been logged: a refusal is logged with the first email it changes,
+    // not with every one, and again once the section was usable in between or is refused for another reason.
+    private string? _refusalLogged;
+
     /// <summary>
     /// The value of <c>{SecureLink}</c> in a notice to <paramref name="account"/>'s owner: a "Wasn't me" link of its own, or
     /// null when those are off or there's no portal address (the paragraph then isn't sent).
     /// </summary>
     public string? SecureLinkFor(DirectoryAccount account) => links.LinkFor(account)?.AbsoluteUri;
+
+    /// <summary>Whether the admin changed the wording of <paramref name="kind"/> (and the Emails section can be used).</summary>
+    public bool IsChanged(MailTemplateKind kind) =>
+        Current(kind)?.Find(kind) is { } custom && (!string.IsNullOrWhiteSpace(custom.Subject) || !string.IsNullOrWhiteSpace(custom.Body));
 
     /// <param name="values">The placeholders' values. <c>{PortalAddress}</c> comes from <see cref="PortalAddress"/>.</param>
     /// <param name="defaultSubject">The subject when the admin didn't change it, for emails whose own subject depends on what happened.</param>
@@ -33,14 +41,13 @@ public sealed partial class MailComposer(
     {
         ArgumentNullException.ThrowIfNull(values);
         var template = MailTemplates.Get(kind);
-        var current = policy.CurrentOrNull();
-        var custom = current?.Find(kind);
+        var custom = Current(kind)?.Find(kind);
         var subject = custom?.Subject;
         var body = custom?.Body;
         // Checked when saved and when policy.json is read; checked again here so nothing unchecked is ever sent.
         if (custom is not null && (MailTemplateText.SubjectProblem(template, subject) ?? MailTemplateText.BodyProblem(template, body)) is { } problem)
         {
-            LogUnusable(logger, kind.ToString(), problem);
+            LogUnusable(logger, kind.ToString(), $"its saved wording can't be used ({problem})");
             subject = body = null;
         }
 
@@ -53,6 +60,27 @@ public sealed partial class MailComposer(
         return MailTemplateText.Render(template, subject, body, all);
     }
 
-    [LoggerMessage(EventId = 6312, Level = LogLevel.Warning, Message = "The saved wording of the email {Mail} can't be used ({Reason}), so SHIP's own was sent.")]
+    /// <summary>The Emails section, or null when it's refused (logged once per refusal, see <see cref="_refusalLogged"/>).</summary>
+    private MailTemplatesPolicy? Current(MailTemplateKind kind)
+    {
+        try
+        {
+            var current = policy.CurrentValue;
+            Volatile.Write(ref _refusalLogged, null);
+            return current;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        {
+            // Events 3006 and 8007 already say why when policy.json is read; this says what it means for the emails.
+            if (!string.Equals(Interlocked.Exchange(ref _refusalLogged, ex.Message), ex.Message, StringComparison.Ordinal))
+            {
+                LogUnusable(logger, kind.ToString(), "the Emails settings can't be used (events 3006 and 8007 say why), so every email uses SHIP's own wording until they're fixed");
+            }
+
+            return null;
+        }
+    }
+
+    [LoggerMessage(EventId = 6312, Level = LogLevel.Warning, Message = "SHIP's own wording of the email {Mail} was sent: {Reason}.")]
     private static partial void LogUnusable(ILogger logger, string mail, string reason);
 }

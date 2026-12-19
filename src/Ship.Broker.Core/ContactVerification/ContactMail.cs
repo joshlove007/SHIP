@@ -40,18 +40,15 @@ public static class ContactMail
 
     /// <summary>Tells <paramref name="previous"/> that it's no longer the account's recovery email.</summary>
     /// <param name="current">The new address (shown partly hidden), null when it was removed.</param>
-    /// <param name="currentKnown">False when the change only partly went through and the new value couldn't be read back.</param>
-    public static BrokerMail RecoveryEmailChanged(MailComposer composer, DirectoryAccount account, string previous, string? current, bool currentKnown, DateTimeOffset changedAt)
+    public static BrokerMail RecoveryEmailChanged(MailComposer composer, DirectoryAccount account, string previous, string? current, DateTimeOffset changedAt)
     {
         ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(account);
         var when = RecoveryMail.When(changedAt);
-        var removed = currentKnown && string.IsNullOrWhiteSpace(current);
-        var what = !currentKnown
-            ? $"The recovery email of the account {account.SamAccountName} may have been changed on {when}."
-            : removed
-                ? $"The recovery email of the account {account.SamAccountName} was removed on {when}. Password reset codes won't be sent to this address any more."
-                : $"The recovery email of the account {account.SamAccountName} was changed on {when}. Password reset codes now go to {Mask(current!)} instead of this address.";
+        var removed = string.IsNullOrWhiteSpace(current);
+        var what = removed
+            ? $"The recovery email of the account {account.SamAccountName} was removed on {when}. Password reset codes won't be sent to this address any more."
+            : $"The recovery email of the account {account.SamAccountName} was changed on {when}. Password reset codes now go to {Mask(current!)} instead of this address.";
         return composer.Compose(
             MailTemplateKind.RecoveryEmailChanged,
             previous,

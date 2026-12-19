@@ -215,6 +215,19 @@ public class MailTemplateTests
     }
 
     [Fact]
+    public async Task A_refused_Emails_section_is_logged_once_not_with_every_email()
+    {
+        _file = new InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true }, "MailTemplates": { "Templates": "oops" } }""");
+
+        await RecoveryCodeMailAsync();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await RecoveryCodeMailAsync();
+
+        var logged = Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 6312);
+        Assert.Contains("the Emails settings can't be used", logged.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Send_me_a_test_sends_the_saved_wording_with_sample_values_to_the_admins_own_address()
     {
         var session = await Broker.SignInAsync(_time);

@@ -144,11 +144,10 @@ public class DevHarness
             ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
             // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
             ["AdminLifecycle:AllowSubtreeDelete"] = "true",
-            // The helpdesk: kim.helpdesk helps people in OU=Staff; set-password links come back to this harness.
+            // The helpdesk: kim.helpdesk helps people in OU=Staff; set-password links come back to this harness (Notifications:PortalAddress).
             ["Helpdesk:Enabled"] = "true",
             ["Helpdesk:Groups:0"] = FakeDirectory.HelpdeskGroup,
             ["Helpdesk:ScopeOus:0"] = "OU=Staff,DC=example,DC=test",
-            ["Helpdesk:SetPasswordLinkAddress"] = $"http://127.0.0.1:{port}",
             ["Helpdesk:AllowTypedPassword"] = "true",
             // Notifications: security notices (a new browser too) and password expiry reminders go to the mail file.
             ["Notifications:NewSignIn"] = "true",
