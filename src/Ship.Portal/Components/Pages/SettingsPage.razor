@@ -53,15 +53,25 @@
                               Class="ship-settings-search"
                               UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search settings by name or description", ["aria-controls"] = "ship-settings-nav", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
                 @{ var menu = Menu; var stillLooking = Searching && _fieldsLoading; }
-                <span class="ship-sr-only" role="status">@(!Searching || stillLooking ? null : menu.Count == 0 ? "No settings match." : $"{menu.Count} section{(menu.Count == 1 ? "" : "s")} match.")</span>
+                <span class="ship-sr-only" role="status">@(!Searching || stillLooking ? null : (menu.Count == 0 ? "No settings match." : $"{menu.Count} section{(menu.Count == 1 ? "" : "s")} match.") + (_fieldsFailed ? " " + FieldsFailedText : null))</span>
                 <nav class="ship-settings-nav" id="ship-settings-nav" aria-label="Settings sections" aria-busy="@(stillLooking ? "true" : null)">
                     @if (stillLooking)
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">Looking through every setting…</MudText>
                     }
-                    else if (Searching && menu.Count == 0)
+                    else
                     {
-                        <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">No settings match &ldquo;@_search!.Trim()&rdquo;. Try another word.</MudText>
+                        @if (Searching && _fieldsFailed)
+                        {
+                            <div class="px-3 py-2">
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">@FieldsFailedText</MudText>
+                                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadFieldsAsync">Try again</MudButton>
+                            </div>
+                        }
+                        @if (Searching && menu.Count == 0)
+                        {
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">No settings match &ldquo;@_search!.Trim()&rdquo;. Try another word.</MudText>
+                        }
                     }
                     @foreach (var group in menu.GroupBy(entry => entry.Group))
                     {
@@ -309,6 +319,11 @@
     private Dictionary<string, List<(string Label, string? Description)>>? _fields;
     private bool _fieldsLoading;
 
+    // The last read of the setting names failed: the search shows section matches only, and says so.
+    private bool _fieldsFailed;
+
+    private const string FieldsFailedText = "Only section names were searched: the individual settings couldn't be read.";
+
     // The portal's own settings, with the same names and help as their editors (GeneralSettings).
     private static readonly Dictionary<string, List<(string Label, string? Description)>> PortalFields = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -316,7 +331,7 @@
         [
             ("Site name", "Shown in the top bar and in browser tabs."),
             ("Tagline", "Shown next to the site name on wider screens. Leave it empty for none."),
-            ("Use my own accent color", "Buttons, links and highlights. Dark mode uses a lighter shade of it."),
+            ("Use my own accent color", "Buttons, links, focus outlines and highlights, so it needs to stand out on a light page. Dark mode uses a lighter shade of it."),
             ("Logo", "A square PNG, JPEG or WebP image. It appears in the top bar and on the sign-in page."),
         ],
     };
@@ -324,19 +339,32 @@
     private async Task OnSearchChanged(string? value)
     {
         _search = value;
-        if (!Searching || _fields is not null || _fieldsLoading)
+        if (Searching)
+        {
+            await LoadFieldsAsync();
+        }
+    }
+
+    // Only names and descriptions are kept; the values aren't. A failed read is tried again on the next search, or with
+    // "Try again".
+    private async Task LoadFieldsAsync()
+    {
+        if (_fields is not null || _fieldsLoading)
         {
             return;
         }
 
-        // Only names and descriptions are kept; the values aren't. A failed read is tried again on the next search.
         _fieldsLoading = true;
         try
         {
             var result = await SettingsApi.GetAsync(_user, null, CancellationToken.None);
-            if (result.Value is { } overview)
+            if (result.Value is { } overview && Remember(overview.Details))
             {
-                Remember(overview.Details);
+                _fieldsFailed = false;
+            }
+            else if (!TryHandleSessionError(result.ErrorCode))
+            {
+                _fieldsFailed = true;
             }
         }
         finally
@@ -345,11 +373,12 @@
         }
     }
 
-    private void Remember(IReadOnlyList<SettingsSection> sections)
+    /// <returns>False when the answer didn't list every section's settings.</returns>
+    private bool Remember(IReadOnlyList<SettingsSection> sections)
     {
         if (sections.Count < 2)
         {
-            return;
+            return false;
         }
 
         _fields = new Dictionary<string, List<(string Label, string? Description)>>(StringComparer.OrdinalIgnoreCase);
@@ -357,6 +386,9 @@
         {
             _fields.TryAdd(section.Key, Flatten(section.Fields).ToList());
         }
+
+        _fieldsFailed = false;
+        return true;
 
         static IEnumerable<(string Label, string? Description)> Flatten(IEnumerable<SettingField> fields) =>
             fields.SelectMany(field => Flatten(field.Fields ?? []).Prepend((field.Label, field.Description)));
@@ -606,7 +638,7 @@
     {
         // The Emails editor runs its own test sends, one email at a time.
         var actions = details.Actions.Where(action => !(IsMailTemplates(details) && action.Key == Ship.Core.Mail.MailTemplates.TestActionKey));
-        var panels = SettingsActionPanels.Build(actions, (action, input, cancellationToken) => RunBrokerActionAsync(details.Key, action, input, cancellationToken));
+        var panels = SettingsActionPanels.Build(details.Key, actions, (action, input, cancellationToken) => RunBrokerActionAsync(details.Key, action, input, cancellationToken));
         foreach (var panel in Panels.Where(panel => string.Equals(panel.Section, details.Key, StringComparison.OrdinalIgnoreCase)))
         {
             if (await panel.DescribeAsync(PanelContext, CancellationToken.None) is { } content)

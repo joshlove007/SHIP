@@ -127,6 +127,25 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public void Only_the_brokers_known_tests_count_as_tests_and_anything_else_asks_first()
+    {
+        IServiceProvider? broker = null;
+        TestBroker.Create(new FakeDirectory(), TestBroker.Clock(), built: provider => broker = provider);
+        var actions = broker!.GetServices<Ship.Broker.Core.Settings.ISettingsAction>().ToList();
+
+        Assert.NotEmpty(actions);
+        Assert.All(actions, action => Assert.Equal(action.Info.Key == "send-reminders", SettingsActionPanels.IsLive(action.Section, action.Info.Key)));
+        Assert.True(SettingsActionPanels.IsLive("Mail", "purge-queue"), "an action a newer broker adds");
+        Assert.True(SettingsActionPanels.IsLive("Recovery", "send-test-email"), "a test's key in another section");
+
+        var panels = SettingsActionPanels.Build("Mail",
+            [new Ship.Channel.SettingsActionInfo("send-test-email", "Send test email"), new Ship.Channel.SettingsActionInfo("purge-queue", "Empty the queue", InputLabel: "Type PURGE")],
+            (_, _, _) => Task.FromResult(new Ship.Channel.SettingsActionResult(true, "Done.")));
+        Assert.Equal([SettingsActionPanels.TestsTitle, SettingsActionPanels.LiveTitle], panels.Select(panel => panel.Title));
+        Assert.True(Assert.Single(panels[1].Actions!).Live);
+    }
+
+    [Fact]
     public async Task The_delegation_settings_point_to_browse_only_where_the_console_can_browse()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
