@@ -47,7 +47,6 @@ public sealed class FamilySetScheduleOperation(FamilyActions actions) : IDirecto
                 }
             }
 
-            var before = change.State.ToJson();
             known.Mode = input.Mode;
             known.Schedules = schedules;
             known.Custom = input.Mode == FamilyHoursMode.Custom ? AccountRestrictions.NormalizeLogonHours(input.LogonHours) : null;
@@ -67,7 +66,7 @@ public sealed class FamilySetScheduleOperation(FamilyActions actions) : IDirecto
                 FamilyHoursMode.Custom => ": custom hours",
                 _ => ": any time",
             } + (input.Bedtime ? ", with bedtime" : string.Empty);
-            return await actions.SaveThenAsync(change, before, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), detail);
+            return await actions.SaveThenAsync(change, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), detail);
         }, cancellationToken);
     }
 }
