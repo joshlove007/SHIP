@@ -140,7 +140,13 @@ public sealed partial class RecoveryCoordinator(
         ArgumentNullException.ThrowIfNull(directory);
         try
         {
-            return (await directory.FindRecoveryAccountAsync(login, cancellationToken), null);
+            var candidate = await directory.FindRecoveryAccountAsync(login, cancellationToken);
+            if (candidate is not null)
+            {
+                AuditScope.AddTarget(null, candidate.Account.Sid);
+            }
+
+            return (candidate, null);
         }
 #pragma warning disable CA1031 // Any directory failure gets the same refusal as everything else.
         catch (Exception ex) when (ex is not OperationCanceledException)

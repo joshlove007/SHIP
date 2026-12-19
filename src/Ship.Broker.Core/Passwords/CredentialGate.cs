@@ -20,6 +20,12 @@ public sealed class CredentialGate(IAccountDirectory directory, SignInThrottle t
     {
         var started = timeProvider.GetTimestamp();
         var account = await directory.FindByLoginAsync(login, cancellationToken);
+        if (account is not null)
+        {
+            // The account the attempt is for, so its page lists failed attempts too; who acts is only known once the password was right.
+            AuditScope.AddTarget(null, account.Sid);
+        }
+
         // Only real accounts can be guessed at, so only they get a counter; unknown names can't fill the table.
         if (account is not null && !throttle.TryReserveAttempt(account.Sid))
         {
@@ -38,6 +44,7 @@ public sealed class CredentialGate(IAccountDirectory directory, SignInThrottle t
     public void Succeeded(DirectoryAccount account)
     {
         ArgumentNullException.ThrowIfNull(account);
+        AuditScope.SetActor(account);
         throttle.Reset(account.Sid);
     }
 
