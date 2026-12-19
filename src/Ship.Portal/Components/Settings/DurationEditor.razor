@@ -1,18 +1,24 @@
 @using System.Globalization
-@* A length of time as a number and a unit ("15 minutes"), stored as d.hh:mm:ss text. *@
+@* A length of time as a number and a unit ("15 minutes"), stored as d.hh:mm:ss text. The name sits above the pair, so a
+   long one isn't cut off inside the narrow number box. *@
 
-<div class="ship-setting-duration">
-    <MudNumericField T="int?" Value="_amount" ValueChanged="AmountChanged" Label="@Label" Variant="Variant.Outlined" Immediate="true" Min="0"
-                     Disabled="State.Disabled" Error="Error is not null" ErrorText="@Error" Clearable="Optional" />
-    <MudSelect T="Unit" Value="_unit" ValueChanged="UnitChanged" Label="Unit" Variant="Variant.Outlined" Disabled="State.Disabled" Class="ship-setting-unit">
-        @foreach (var unit in Enum.GetValues<Unit>())
-        {
-            <MudSelectItem T="Unit" Value="unit">@(unit.ToString().ToLowerInvariant())</MudSelectItem>
-        }
-    </MudSelect>
+<div class="ship-setting-duration" role="group" aria-labelledby="@_labelId">
+    <div class="ship-setting-label" id="@_labelId">@Label</div>
+    <div class="ship-setting-duration-row">
+        <MudNumericField T="int?" Value="_amount" ValueChanged="AmountChanged" Label="Amount" Variant="Variant.Outlined" Immediate="true" Min="0"
+                         Disabled="State.Disabled" Error="Error is not null" ErrorText="@Error" Clearable="Optional"
+                         UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = $"{Label}: amount" })" />
+        <MudSelect T="Unit" Value="_unit" ValueChanged="UnitChanged" Label="Unit" Variant="Variant.Outlined" Disabled="State.Disabled" Class="ship-setting-unit">
+            @foreach (var unit in Enum.GetValues<Unit>())
+            {
+                <MudSelectItem T="Unit" Value="unit">@(unit.ToString().ToLowerInvariant())</MudSelectItem>
+            }
+        </MudSelect>
+    </div>
 </div>
 
 @code {
+    private readonly string _labelId = $"ship-duration-{Guid.NewGuid():N}";
     private enum Unit
     {
         Seconds,

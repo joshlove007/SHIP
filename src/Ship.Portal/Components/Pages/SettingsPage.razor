@@ -19,7 +19,7 @@
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
 <PageHeader Icon="@Icons.Material.Outlined.Settings" Title="Settings" Color="Color.Tertiary">
-    Choose who may do what in SHIP and how the site looks. Changes apply right away.
+    Choose who may do what in SHIP and how the site looks. Saved changes take effect immediately.
 </PageHeader>
 
 @switch (View?.Gate)
@@ -47,29 +47,45 @@
         }
 
         <div class="ship-settings">
-            <nav class="ship-settings-nav" aria-label="Settings sections">
-                <a href="/settings/general" class="ship-settings-link @(IsCurrent(GeneralKey) ? "active" : null)" aria-current="@(IsCurrent(GeneralKey) ? "page" : null)">
-                    <MudIcon Icon="@Icons.Material.Outlined.Palette" Size="Size.Small" /> General
-                </a>
-                @foreach (var section in View.Sections)
-                {
-                    <a href="@($"/settings/{Uri.EscapeDataString(section.Key)}")" class="ship-settings-link @(IsCurrent(section.Key) ? "active" : null)"
-                       aria-current="@(IsCurrent(section.Key) ? "page" : null)" title="@section.Description">
-                        <MudIcon Icon="@Icons.Material.Outlined.Tune" Size="Size.Small" /> @section.Title
-                    </a>
-                }
-                <a href="/settings/import" class="ship-settings-link @(IsCurrent(ImportKey) ? "active" : null)" aria-current="@(IsCurrent(ImportKey) ? "page" : null)">
-                    <MudIcon Icon="@Icons.Material.Outlined.UploadFile" Size="Size.Small" /> Import from PWM
-                </a>
-                <a href="/settings/broker" class="ship-settings-link @(IsCurrent(BrokerKey) ? "active" : null)" aria-current="@(IsCurrent(BrokerKey) ? "page" : null)">
-                    <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> @BrokerTitle
-                </a>
-                <a href="@SetupWizard.BasePath" class="ship-settings-link">
-                    <MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" Size="Size.Small" /> Guided setup
-                </a>
-            </nav>
+            <div class="@($"ship-settings-side{(Searching ? " searching" : null)}")">
+                <MudTextField T="string" Value="_search" ValueChanged="OnSearchChanged" Immediate="true" DebounceInterval="150" Placeholder="Search settings"
+                              Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
+                              Class="ship-settings-search"
+                              UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search settings by name or description", ["aria-controls"] = "ship-settings-nav", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                @{ var menu = Menu; var stillLooking = Searching && _fieldsLoading; }
+                <span class="ship-sr-only" role="status">@(!Searching || stillLooking ? null : menu.Count == 0 ? "No settings match." : $"{menu.Count} section{(menu.Count == 1 ? "" : "s")} match.")</span>
+                <nav class="ship-settings-nav" id="ship-settings-nav" aria-label="Settings sections" aria-busy="@(stillLooking ? "true" : null)">
+                    @if (stillLooking)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">Looking through every setting…</MudText>
+                    }
+                    else if (Searching && menu.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">No settings match &ldquo;@_search!.Trim()&rdquo;. Try another word.</MudText>
+                    }
+                    @foreach (var group in menu.GroupBy(entry => entry.Group))
+                    {
+                        <div class="ship-settings-nav-group">@group.Key</div>
+                        @foreach (var entry in group)
+                        {
+                            var current = entry.Key is { } key && IsCurrent(key);
+                            <a href="@entry.Href" class="ship-settings-link @(current ? "active" : null)" aria-current="@(current ? "page" : null)" title="@entry.Description">
+                                <MudIcon Icon="@entry.Icon" Size="Size.Small" aria-hidden="true" />
+                                <span class="ship-settings-link-text">
+                                    <span>@entry.Title</span>
+                                    @if (entry.Hits.Count > 0)
+                                    {
+                                        <span class="ship-settings-hits">@string.Join(" · ", entry.Hits)</span>
+                                    }
+                                </span>
+                            </a>
+                        }
+                    }
+                </nav>
+            </div>
             @{ var sectionLinks = SectionLinks; }
             <SectionPicker Label="Settings section" Class="ship-settings-picker" Items="@sectionLinks.Select(link => (link.Href, link.Label)).ToList()"
+                           Groups="@sectionLinks.ToDictionary(link => link.Href, link => link.Group)"
                            Current="@sectionLinks.FirstOrDefault(link => link.Current).Href" />
 
             <section class="ship-settings-body">
@@ -104,10 +120,28 @@
                 }
                 else if (Details is { } details && _draft is not null)
                 {
-                    <MudText Typo="Typo.h5" HtmlTag="h2">@details.Title</MudText>
+                    <div class="ship-settings-title">
+                        <span class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@SettingsMenu.IconOf(details.Key)" Size="Size.Small" /></span>
+                        <MudText Typo="Typo.h5" HtmlTag="h2">@details.Title</MudText>
+                    </div>
                     @if (details.Description is { } description)
                     {
                         <MudText Class="mud-text-secondary mb-4">@description</MudText>
+                    }
+
+                    @if (string.Equals(details.Key, DelegationKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ContentAlignment="HorizontalAlignment.Start">
+                            @if (View.DirectoryObjects)
+                            {
+                                <span>These settings decide what the wizard may do. To give someone permissions, open an OU in Browse and choose Delegate control.</span>
+                                <MudLink Href="/admin/browse" Class="ship-link ml-1">Go to Browse</MudLink>
+                            }
+                            else
+                            {
+                                <span>These settings decide what the Delegate control wizard may do. The wizard works on OUs in the directory admin console, which needs the SHIP broker on a domain controller.</span>
+                            }
+                        </MudAlert>
                     }
 
                     @if (details.Problem is { } sectionProblem)
@@ -212,9 +246,13 @@
 }
 
 @code {
-    private const string GeneralKey = "general";
-    private const string BrokerKey = "broker";
-    private const string ImportKey = "import";
+    private const string GeneralKey = SettingsMenu.General;
+    private const string BrokerKey = SettingsMenu.Broker;
+    private const string ImportKey = SettingsMenu.Import;
+    private const string DelegationKey = "AdminDelegation";
+
+    /// <summary>A link in the Settings menu. Key is null for a link that isn't a section (the guided setup).</summary>
+    private sealed record MenuEntry(string? Key, string Href, string Title, string? Description, string Icon, string Group, IReadOnlyList<string> Hits);
 
     public enum Gate
     {
@@ -232,7 +270,8 @@
         SettingsSection? Details = null,
         string? Problem = null,
         DateTimeOffset? RecentSignInUntil = null,
-        string? Error = null);
+        string? Error = null,
+        bool DirectoryObjects = true);
 
     [Parameter]
     public string? Section { get; set; }
@@ -264,6 +303,65 @@
     private int _loadGeneration;
     private bool _conflict;
 
+    // The menu's search, and every section's setting names and descriptions for it (null until known: read with the
+    // section list when General, Broker or Import loads, or once when the admin first searches from a section).
+    private string? _search;
+    private Dictionary<string, List<(string Label, string? Description)>>? _fields;
+    private bool _fieldsLoading;
+
+    // The portal's own settings, with the same names and help as their editors (GeneralSettings).
+    private static readonly Dictionary<string, List<(string Label, string? Description)>> PortalFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [GeneralKey] =
+        [
+            ("Site name", "Shown in the top bar and in browser tabs."),
+            ("Tagline", "Shown next to the site name on wider screens. Leave it empty for none."),
+            ("Use my own accent color", "Buttons, links and highlights. Dark mode uses a lighter shade of it."),
+            ("Logo", "A square PNG, JPEG or WebP image. It appears in the top bar and on the sign-in page."),
+        ],
+    };
+
+    private async Task OnSearchChanged(string? value)
+    {
+        _search = value;
+        if (!Searching || _fields is not null || _fieldsLoading)
+        {
+            return;
+        }
+
+        // Only names and descriptions are kept; the values aren't. A failed read is tried again on the next search.
+        _fieldsLoading = true;
+        try
+        {
+            var result = await SettingsApi.GetAsync(_user, null, CancellationToken.None);
+            if (result.Value is { } overview)
+            {
+                Remember(overview.Details);
+            }
+        }
+        finally
+        {
+            _fieldsLoading = false;
+        }
+    }
+
+    private void Remember(IReadOnlyList<SettingsSection> sections)
+    {
+        if (sections.Count < 2)
+        {
+            return;
+        }
+
+        _fields = new Dictionary<string, List<(string Label, string? Description)>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var section in sections)
+        {
+            _fields.TryAdd(section.Key, Flatten(section.Fields).ToList());
+        }
+
+        static IEnumerable<(string Label, string? Description)> Flatten(IEnumerable<SettingField> fields) =>
+            fields.SelectMany(field => Flatten(field.Fields ?? []).Prepend((field.Label, field.Description)));
+    }
+
     private string Key => string.IsNullOrEmpty(Section) ? GeneralKey : Section;
 
     private SettingsSection? Details => View?.Details;
@@ -273,14 +371,63 @@
 
     private string BrokerTitle => LdapMode.IsConfigured ? "Directory connection" : "Broker";
 
+    private const string BrokerDescription = "How SHIP reaches the domain controller, and checking the connection.";
+
+    private const string ImportDescription = "Bring settings over from a PWM configuration file, with a preview first.";
+
+    // Every section, grouped by job and in menu order (sections within a group keep the broker's order).
+    private List<MenuEntry> AllEntries
+    {
+        get
+        {
+            var entries = new List<MenuEntry> { Entry(GeneralKey, "General", "How the site looks to everyone: name, tagline, accent color and logo.") };
+            entries.AddRange((View?.Sections ?? []).Select(section => Entry(section.Key, section.Title, section.Description)));
+            entries.Add(Entry(ImportKey, "Import from PWM", ImportDescription));
+            entries.Add(Entry(BrokerKey, BrokerTitle, BrokerDescription));
+            entries.Add(new MenuEntry(null, SetupWizard.BasePath, "Guided setup", "Step through the choices a new SHIP needs, one at a time.",
+                Icons.Material.Outlined.RocketLaunch, "Advanced", []));
+            return [.. entries.Select((entry, index) => (entry, index)).OrderBy(pair => SettingsMenu.GroupOrder(pair.entry.Group)).ThenBy(pair => pair.index).Select(pair => pair.entry)];
+        }
+    }
+
+    private static MenuEntry Entry(string key, string title, string? description) =>
+        new(key, $"/settings/{Uri.EscapeDataString(key)}", title, description, SettingsMenu.IconOf(key), SettingsMenu.GroupOf(key), []);
+
+    private bool Searching => !string.IsNullOrWhiteSpace(_search);
+
+    /// <summary>The menu as shown: everything, or while searching only the sections that match, with the settings that did.</summary>
+    private List<MenuEntry> Menu
+    {
+        get
+        {
+            if (!Searching)
+            {
+                return AllEntries;
+            }
+
+            var matches = new List<MenuEntry>();
+            foreach (var entry in AllEntries)
+            {
+                var fields = entry.Key is not { } key ? []
+                    : PortalFields.GetValueOrDefault(key) ?? _fields?.GetValueOrDefault(key) ?? [];
+                var section = new[] { entry.Title, entry.Description, entry.Group, entry.Key is { } k ? SettingsMenu.WordsOf(k) : null };
+                // A setting matches when it has some of the words and its section has the rest ("SMTP port" finds Port under Mail).
+                var hits = fields.Where(setting => SettingsMenu.Matches(_search, [setting.Label, setting.Description, .. section]) &&
+                                                   SettingsMenu.MatchesAny(_search, setting.Label, setting.Description))
+                    .Select(setting => setting.Label).Distinct().ToList();
+                if (hits.Count > 0 || SettingsMenu.Matches(_search, section))
+                {
+                    matches.Add(entry with { Hits = hits.Count > 3 ? [.. hits.Take(3), $"{hits.Count - 3} more"] : hits });
+                }
+            }
+
+            return matches;
+        }
+    }
+
     // The same sections as the side navigation, for the list a phone shows instead.
-    private List<(string Href, string Label, bool Current)> SectionLinks =>
-    [
-        ("/settings/general", "General", IsCurrent(GeneralKey)),
-        .. (View?.Sections ?? Array.Empty<SettingsSectionSummary>()).Select(section => ($"/settings/{Uri.EscapeDataString(section.Key)}", section.Title, IsCurrent(section.Key))),
-        ("/settings/import", "Import from PWM", IsCurrent(ImportKey)),
-        ("/settings/broker", BrokerTitle, IsCurrent(BrokerKey)),
-    ];
+    private List<(string Href, string Label, string Group, bool Current)> SectionLinks =>
+        [.. AllEntries.Where(entry => entry.Key is not null).Select(entry => (entry.Href, entry.Title, entry.Group, IsCurrent(entry.Key!)))];
 
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
 
@@ -397,15 +544,20 @@
 
             if (result.Value is { } overview)
             {
+                if (key is null)
+                {
+                    Remember(overview.Details);
+                }
+
                 // Only the open section's details are kept, so the state handed to the interactive session stays small.
-                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil);
+                View = new SettingsView(Gate.Allowed, overview.Sections, key is null ? null : overview.Details.FirstOrDefault(), overview.Problem, overview.RecentSignInUntil, DirectoryObjects: allowed.DirectoryObjects);
             }
             else if (!TryHandleSessionError(result.ErrorCode))
             {
                 View = new SettingsView(Gate.Allowed, View?.Sections ?? [], null, null, allowed.RecentSignInUntil,
                     result.ErrorCode == SettingsErrorCodes.UnknownSection
                         ? "There's no such settings section. Pick one from the list."
-                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."));
+                        : ShipText.Describe(result.ErrorCode, "The settings couldn't be loaded. Try again in a moment."), allowed.DirectoryObjects);
             }
         }
         finally
@@ -452,21 +604,9 @@
     /// <summary>The section's actions from the broker (such as "Send test email") and whatever the portal adds for it.</summary>
     private async Task<List<SettingsPanelContent>> PanelsAsync(SettingsSection details)
     {
-        var panels = new List<SettingsPanelContent>();
         // The Emails editor runs its own test sends, one email at a time.
-        var actions = details.Actions.Where(action => !(IsMailTemplates(details) && action.Key == Ship.Core.Mail.MailTemplates.TestActionKey)).ToList();
-        if (actions.Count > 0)
-        {
-            panels.Add(new SettingsPanelContent(
-                "Check these settings",
-                Actions: [.. actions.Select(action => new SettingsPanelAction(
-                    action.Label,
-                    (context, input, cancellationToken) => RunBrokerActionAsync(details.Key, action.Key, input, cancellationToken),
-                    action.Description,
-                    action.InputLabel,
-                    action.InputType))]));
-        }
-
+        var actions = details.Actions.Where(action => !(IsMailTemplates(details) && action.Key == Ship.Core.Mail.MailTemplates.TestActionKey));
+        var panels = SettingsActionPanels.Build(actions, (action, input, cancellationToken) => RunBrokerActionAsync(details.Key, action, input, cancellationToken));
         foreach (var panel in Panels.Where(panel => string.Equals(panel.Section, details.Key, StringComparison.OrdinalIgnoreCase)))
         {
             if (await panel.DescribeAsync(PanelContext, CancellationToken.None) is { } content)

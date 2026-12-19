@@ -826,7 +826,7 @@
                 @foreach (var section in View?.Others ?? [])
                 {
                     <MudListItem T="string" Href="@($"/settings/{Uri.EscapeDataString(section.Key)}")"
-                                 Icon="@(section.Written ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Tune)"
+                                 Icon="@(section.Written ? Icons.Material.Filled.CheckCircle : Ship.Portal.Components.Settings.SettingsMenu.IconOf(section.Key))"
                                  IconColor="@(section.Written ? Color.Success : Color.Default)">
                         <div class="ship-picker-item">
                             <span class="ship-wizard-summary-title">

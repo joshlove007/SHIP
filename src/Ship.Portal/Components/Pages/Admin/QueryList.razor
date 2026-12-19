@@ -34,69 +34,89 @@ else
         <MudAlert Severity="Severity.Warning" Class="mb-4">@savedError</MudAlert>
     }
 
-    @if (Catalog.Saved.Count > 0)
+    <MudTextField T="string" @bind-Value="_filter" Immediate="true" DebounceInterval="150" Placeholder="Find a query" Variant="Variant.Outlined" Margin="Margin.Dense"
+                  Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Class="ship-query-filter ship-search mb-4"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find a query by name or description", ["autocomplete"] = "off" })" />
+
+    var saved = Catalog.Saved.Where(query => Shows(query.Name, query.Description)).ToList();
+    var builtIn = Catalog.BuiltIn.Where(query => Shows(query.Name, query.Explanation, query.Category)).ToList();
+    <span class="ship-sr-only" role="status">@(string.IsNullOrWhiteSpace(_filter) ? null : $"{saved.Count + builtIn.Count} queries match.")</span>
+
+    @if (saved.Count > 0)
     {
         <section aria-labelledby="ship-saved-queries" class="mb-6">
             <MudText Typo="Typo.h6" HtmlTag="h2" id="ship-saved-queries" Class="mb-2">Saved queries</MudText>
-            <div class="ship-query-grid">
-                @foreach (var saved in Catalog.Saved)
+            <ul class="ship-query-list">
+                @foreach (var query in saved)
                 {
-                    <MudPaper Outlined="true" Class="ship-query-card pa-4">
-                        <div class="ship-query-card-title">
-                            <MudIcon Icon="@(saved.Shared ? Icons.Material.Outlined.Groups : Icons.Material.Outlined.Person)" Size="Size.Small" aria-hidden="true" />
-                            <a href="/admin/queries/saved/@saved.Id.ToString("D")">@saved.Name</a>
-                        </div>
-                        @if (!string.IsNullOrEmpty(saved.Description))
-                        {
-                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">@saved.Description</MudText>
-                        }
-                        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2 d-block">
-                            @(saved.Shared ? $"Shared by {saved.Owner}" : "Only you can see it") · changed @ShipText.Date(saved.Updated)
-                        </MudText>
-                    </MudPaper>
+                    var descriptionId = $"ship-query-{query.Id:N}";
+                    <li class="ship-query-row">
+                        <span class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@(query.Shared ? Icons.Material.Outlined.Groups : Icons.Material.Outlined.Person)" Size="Size.Small" /></span>
+                        <span class="ship-query-row-text">
+                            <span class="ship-query-name">@query.Name</span>
+                            @if (!string.IsNullOrEmpty(query.Description))
+                            {
+                                <span class="ship-query-description" id="@descriptionId">@query.Description</span>
+                            }
+                            <span class="ship-query-meta" id="@($"{descriptionId}-meta")">
+                                @(query.Shared ? $"Shared by {query.Owner}" : "Only you can see it") · changed @ShipText.Date(query.Updated)
+                            </span>
+                        </span>
+                        <a class="ship-query-run" href="/admin/queries/saved/@query.Id.ToString("D")" aria-label="@($"Run {query.Name}")"
+                           aria-describedby="@(string.IsNullOrEmpty(query.Description) ? $"{descriptionId}-meta" : $"{descriptionId} {descriptionId}-meta")">
+                            <MudIcon Icon="@Icons.Material.Outlined.PlayArrow" Size="Size.Small" aria-hidden="true" /> Run
+                        </a>
+                    </li>
                 }
-            </div>
+            </ul>
         </section>
     }
 
-    @foreach (var category in Catalog.BuiltIn.GroupBy(query => query.Category))
+    @foreach (var category in builtIn.GroupBy(query => query.Category))
     {
         var headingId = "ship-queries-" + category.Key.Replace(' ', '-');
         <section aria-labelledby="@headingId" class="mb-6">
             <MudText Typo="Typo.h6" HtmlTag="h2" id="@headingId" Class="mb-2">@category.Key</MudText>
-            <div class="ship-query-grid">
+            <ul class="ship-query-list">
                 @foreach (var query in category)
                 {
-                    <MudPaper Outlined="true" Class="@($"ship-query-card pa-4 {(query.Unavailable is null ? null : "unavailable")}")">
-                        <div class="ship-query-card-title">
-                            <MudIcon Icon="@QueryIcon(query)" Size="Size.Small" aria-hidden="true" />
-                            @if (query.Unavailable is null)
+                    var descriptionId = $"ship-query-{query.Id}";
+                    <li class="@($"ship-query-row{(query.Unavailable is null ? null : " unavailable")}")">
+                        <span class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@QueryIcon(query)" Size="Size.Small" /></span>
+                        <span class="ship-query-row-text">
+                            <span class="ship-query-name">@query.Name</span>
+                            <span class="ship-query-description" id="@descriptionId">@query.Explanation</span>
+                            @if (query.Unavailable is { } why)
                             {
-                                <a href="/admin/queries/run/@query.Id">@query.Name</a>
+                                <span class="ship-query-unavailable">@why</span>
                             }
-                            else
-                            {
-                                <span>@query.Name</span>
-                            }
-                        </div>
-                        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">@query.Explanation</MudText>
-                        @if (query.Unavailable is { } why)
+                        </span>
+                        @if (query.Unavailable is null)
                         {
-                            <MudText Typo="Typo.caption" Color="Color.Warning" Class="mt-2 d-block">@why</MudText>
+                            <a class="ship-query-run" href="/admin/queries/run/@query.Id" aria-label="@($"Run {query.Name}")" aria-describedby="@descriptionId">
+                                <MudIcon Icon="@Icons.Material.Outlined.PlayArrow" Size="Size.Small" aria-hidden="true" /> Run
+                            </a>
                         }
-                    </MudPaper>
+                    </li>
                 }
-            </div>
+            </ul>
         </section>
     }
-}
 
+    @if (saved.Count == 0 && builtIn.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.ManageSearch" Title="@($"No queries match \u201c{_filter?.Trim()}\u201d")" />
+    }
+}
 @code {
     // Fetched while prerendering and handed over to the interactive session, so one visit asks the broker once.
     [PersistentState]
     public AdminQueryCatalog? Catalog { get; set; }
 
     private string? _error;
+    private string? _filter;
+
+    private bool Shows(params string?[] texts) => Ship.Portal.Components.Settings.SettingsMenu.Matches(_filter, texts);
 
     protected override async Task OnInitializedAsync()
     {
@@ -121,7 +141,28 @@ else
         }
     }
 
-    private static string QueryIcon(AdminQueryDefinition query) => query.Kind switch
+    // Each built-in query its own icon where one says what it finds; otherwise the kind of object it lists.
+    private static string QueryIcon(AdminQueryDefinition query) => query.Id switch
+    {
+        "locked-out-users" => Icons.Material.Outlined.LockClock,
+        "disabled-users" => Icons.Material.Outlined.PersonOff,
+        "password-expiring" => Icons.Material.Outlined.EventBusy,
+        "password-never-expires" => Icons.Material.Outlined.AllInclusive,
+        "never-signed-in" => Icons.Material.Outlined.NoAccounts,
+        "stale-users" or "stale-computers" => Icons.Material.Outlined.Bedtime,
+        "admin-count" => Icons.Material.Outlined.AdminPanelSettings,
+        "kerberoastable" or "asrep-roastable" => Icons.Material.Outlined.VpnKey,
+        "unconstrained-delegation" => Icons.Material.Outlined.SwapHoriz,
+        "password-not-required" => Icons.Material.Outlined.NoEncryption,
+        "reversible-encryption" => Icons.Material.Outlined.LockOpen,
+        "empty-groups" => Icons.Material.Outlined.GroupOff,
+        "groups-without-owner" => Icons.Material.Outlined.PersonSearch,
+        "unsupported-os" => Icons.Material.Outlined.Dangerous,
+        "computers-by-os" => Icons.Material.Outlined.DesktopWindows,
+        _ => KindIcon(query),
+    };
+
+    private static string KindIcon(AdminQueryDefinition query) => query.Kind switch
     {
         AdminQueryObjectKind.Users => Icons.Material.Outlined.Person,
         AdminQueryObjectKind.Computers => Icons.Material.Outlined.Computer,

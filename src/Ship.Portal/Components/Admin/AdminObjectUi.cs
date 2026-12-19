@@ -40,6 +40,18 @@ internal static class AdminObjectUi
 
     public static bool IsContainer(AdminObjectKind kind) => kind is AdminObjectKind.Domain or AdminObjectKind.OrganizationalUnit or AdminObjectKind.Container;
 
+    /// <summary>
+    /// Whether it's in System or Domain Controllers (its top-most part below the domain is one of them), where the broker
+    /// never changes permissions. Only decides what the console offers; the broker checks for itself.
+    /// </summary>
+    public static bool IsInSystemArea(string distinguishedName)
+    {
+        var top = System.Text.RegularExpressions.Regex.Split(distinguishedName, @"(?<!\\),")
+            .Select(part => part.Trim())
+            .LastOrDefault(part => part.Length > 0 && !part.StartsWith("DC=", StringComparison.OrdinalIgnoreCase));
+        return top is not null && (top.Equals("CN=System", StringComparison.OrdinalIgnoreCase) || top.Equals("OU=Domain Controllers", StringComparison.OrdinalIgnoreCase));
+    }
+
     public static string Scope(AdminGroupScope scope) => scope switch
     {
         AdminGroupScope.DomainLocal => "Domain local",

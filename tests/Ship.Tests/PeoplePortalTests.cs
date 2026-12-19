@@ -157,7 +157,7 @@ public class PeoplePortalTests
 
         var home = await browser.GetStringAsync(Path("/"), TestContext.Current.CancellationToken);
 
-        Assert.Contains("aria-label=\"Open People\"", home, StringComparison.Ordinal);
+        Assert.Contains("class=\"ship-tile-link\" href=\"/people\"", home, StringComparison.Ordinal);
         Assert.Contains("aria-label=\"People\"", home, StringComparison.Ordinal);
         Assert.DoesNotContain("Coming soon", home, StringComparison.Ordinal);
     }
