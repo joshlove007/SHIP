@@ -165,7 +165,7 @@ public sealed partial class CleanupRuns(
         var mode = current.ScheduledAction;
         LogStarted(logger, trigger, mode, plan.Scan.Stale.Count);
         var entries = new List<AdminCleanupEntry>();
-        var (warned, changed, skipped, failed, left, unlisted) = (0, 0, 0, 0, 0, 0);
+        var (warned, changed, skipped, failed, left) = (0, 0, 0, 0, 0);
         var stillStale = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var saved = false;
         try
@@ -201,10 +201,6 @@ public sealed partial class CleanupRuns(
                     entries.Add(new AdminCleanupEntry(candidate.Item.Id, candidate.Item.Name, candidate.Item.Kind, candidate.Item.Location,
                         candidate.Reasons[0], candidate.LastSignIn, outcome, detail));
                 }
-                else
-                {
-                    unlisted++;
-                }
             }
 
             // Warnings for accounts that aren't stale any more go (they signed in), so a later spell of disuse warns again. Only
@@ -228,7 +224,9 @@ public sealed partial class CleanupRuns(
         finally
         {
             // Also when the host stops in the middle: who was warned (and what changed) must be on record.
-            var summary = new AdminCleanupRunSummary(Guid.NewGuid(), now, trigger, mode, plan.Scan.Stale.Count, warned, changed, skipped, failed, left, plan.Scan.Truncated, unlisted);
+            var summary = new AdminCleanupRunSummary(Guid.NewGuid(), now, trigger, mode, plan.Scan.Stale.Count, warned, changed, skipped, failed, left, plan.Scan.Truncated,
+                // Whatever the report doesn't list: past the most it keeps, or not reached when the run stopped early.
+                plan.Scan.Stale.Count - entries.Count);
             state.Add(new CleanupReport(summary, plan.Rules.Describe(), entries));
             saved = TrySave(state);
         }
@@ -291,7 +289,7 @@ public sealed partial class CleanupRuns(
             ExactBudget,
             // Changes need every DC's word, so at least the ones a run could change are asked about: what it would skip anyway
             // (outside its OUs, protected, or a user it can't warn) isn't, so it can't use up the questions and keep the rest waiting.
-            current.Acts ? ordered => [.. ordered.Where(candidate => MayChange(current, ous, state, candidate)).Take(current.MaxChangesPerRun * 2)] : null,
+            current.Acts ? ordered => [.. ordered.Where(candidate => MayChange(current, ous, state, candidate, now)).Take(current.MaxChangesPerRun * 2)] : null,
             cancellationToken);
         return (new Plan(rules, scan, ous, moveTo, names), null);
     }
@@ -333,9 +331,10 @@ public sealed partial class CleanupRuns(
         var sid = candidate.Sid;
         // People are told first, unless their account already expired (they can't sign in to keep it anyway). A warning counts
         // only while nobody signed in since it was sent (and it isn't too old): otherwise they're warned again.
+        CleanupWarning? warning = null;
         if (current.WarnDays > 0 && item.Kind == AdminObjectKind.User && signInBased)
         {
-            if (!state.Warned.TryGetValue(sid, out var warning) || !warning.Holds(item.Id, candidate.LastSignIn, now))
+            if (!state.Warned.TryGetValue(sid, out warning) || !warning.Holds(item.Id, candidate.LastSignIn, now))
             {
                 return await WarnAsync(current, state, candidate, label, now, cancellationToken);
             }
@@ -390,6 +389,13 @@ public sealed partial class CleanupRuns(
         {
             return Skip("It changed since the search (it signed in, became protected, moved or was excluded), or not every domain controller confirmed it's unused, so it was left alone.",
                 "it changed since the search, or its last sign-in couldn't be confirmed again on every domain controller");
+        }
+
+        // A sign-in the final read found (still long enough ago to leave it stale) is newer than the warning too.
+        if (warning is not null && again!.Reasons.Any(reason => reason != AdminStaleReason.Expired) && !warning.Holds(item.Id, again.LastSignIn, now))
+        {
+            return Skip("It was signed in to since its owner was warned, so it was left alone; they're warned again if it stays unused.",
+                "it was signed in to since the warning");
         }
 
         AdminChangeOutcome outcome;
@@ -458,7 +464,7 @@ public sealed partial class CleanupRuns(
             failure = await SecurityNoticeSender.TrySendAsync(mailer, composer.Compose(MailTemplateKind.StaleAccountWarning, address, values), [], timeProvider, cancellationToken);
             if (failure is null)
             {
-                state.Warned[candidate.Sid] = new CleanupWarning(now, candidate.Item.Id, candidate.LastSignIn);
+                state.Warned[candidate.Sid] = new CleanupWarning(now, candidate.Item.Id, candidate.LastSignIn, LastSignInKept: true);
                 var day = Day(actsOn);
                 LogWarned(logger, label, day);
                 return (AdminCleanupOutcome.Warned, $"Its owner was told it changes from {day} unless they sign in.");
@@ -484,7 +490,7 @@ public sealed partial class CleanupRuns(
             ? "Nothing was changed: scheduled runs only report here, so review them and act from the report."
             : $"{summary.Changed} were {(summary.Mode == AdminCleanupMode.Disable ? "disabled" : "moved")}, {summary.Warned} warned first, {summary.Skipped} left alone and {summary.Failed} failed; {summary.Left} wait for the next run.";
         var incomplete = (summary.Truncated ? " More objects matched than a run looks at, so the list is incomplete." : string.Empty) +
-            (summary.Unlisted > 0 ? $" The report lists {summary.Found - summary.Unlisted:N0} of them; the other {summary.Unlisted:N0} aren't in it." : string.Empty) +
+            (summary.Unlisted > 0 ? $" The report lists {summary.Found - summary.Unlisted:N0} of them (it keeps at most {CleanupState.MaxEntries:N0}); the other {summary.Unlisted:N0} aren't in it." : string.Empty) +
             (saved ? string.Empty : " The report couldn't be saved on the broker, so there's none to open (event 7653 in the broker's event log says why).");
         var values = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
@@ -509,11 +515,15 @@ public sealed partial class CleanupRuns(
 
     /// <summary>
     /// Whether a run could change this account at all, before every DC is asked about it: inside its OUs, not protected, and
-    /// (for a user who must be warned first and wasn't yet) with an address to warn. <see cref="ActAsync"/> checks it all again.
+    /// (for a user who must be warned first and has no warning that still counts) with an address to warn. An expired user
+    /// needs no warning once every DC rules out a recent sign-in, so it's asked about either way. <see cref="ActAsync"/> checks
+    /// it all again.
     /// </summary>
-    private bool MayChange(CleanupPolicy current, IReadOnlyList<string> ous, CleanupState state, StaleCandidate candidate) =>
+    private bool MayChange(CleanupPolicy current, IReadOnlyList<string> ous, CleanupState state, StaleCandidate candidate, DateTimeOffset now) =>
         InOus(ous, candidate.Entry) && !candidate.Item.IsProtected &&
-        (current.WarnDays == 0 || candidate.Item.Kind != AdminObjectKind.User || state.Warned.ContainsKey(candidate.Sid) || WarningAddresses(candidate.Entry).Count > 0);
+        (current.WarnDays == 0 || candidate.Item.Kind != AdminObjectKind.User || candidate.Reasons.Contains(AdminStaleReason.Expired) ||
+         (state.Warned.TryGetValue(candidate.Sid, out var warning) && warning.Holds(candidate.Item.Id, candidate.LastSignIn, now)) ||
+         WarningAddresses(candidate.Entry).Count > 0);
 
     private IReadOnlyList<string> WarningAddresses(AdminEntry entry) =>
         notifications.CurrentOrNull() is { } notify && mailer.IsConfigured

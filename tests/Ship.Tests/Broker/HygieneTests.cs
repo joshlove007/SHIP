@@ -564,6 +564,39 @@ public class HygieneTests
     }
 
     [Fact]
+    public async Task A_sign_in_the_final_read_finds_or_a_warning_saved_without_its_sign_in_means_warning_again()
+    {
+        var user = _directory.AddStale(1, "Long Gone", "long.gone", Now.AddDays(-400), Now.AddDays(-200));
+        user.Values["mail"] = ["long.gone@example.test"];
+        var never = _directory.AddStale(2, "Never Used", "never.used", Now.AddDays(-400));
+        never.Values["mail"] = ["never.used@example.test"];
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Disable";
+        _policy["Cleanup:Ous:0"] = Staff;
+        _policy["Cleanup:InactiveDays"] = "30";
+        _policy["Cleanup:WarnDays"] = "14";
+        // Never Used was warned 20 days ago by a broker that didn't keep the last sign-in with its warnings.
+        var legacy = new { warned = new Dictionary<string, object> { [never.Text("objectSid")!] = new { at = Now.AddDays(-20), id = never.Id } } };
+        _store.Write(System.Text.Json.JsonSerializer.Serialize(legacy));
+
+        var first = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome(first!, never.Id));
+        Assert.Equal(AdminCleanupOutcome.Warned, Outcome(first!, user.Id));
+        Assert.Empty(_directory.CleanupCalls);
+
+        // Between the search and the final read before Long Gone's change, a domain controller reports a sign-in newer than
+        // the one the warning was about, though still long enough ago to leave the account stale.
+        _time.Advance(TimeSpan.FromDays(15));
+        _directory.BeforeNextCleanupRead = () => user.Values["lastLogon"] = [FileTime(Now.AddDays(-35))];
+        var second = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(second!, never.Id));
+        Assert.Equal(AdminCleanupOutcome.Skipped, Outcome(second!, user.Id));
+        Assert.Equal("512", user.Text("userAccountControl"));
+        Assert.Equal([$"disable {never.Id:D}"], _directory.CleanupCalls);
+    }
+
+    [Fact]
     public async Task A_run_changes_accounts_under_the_directory_write_lock_and_leaves_them_for_the_next_run_when_it_is_busy()
     {
         using var writes = new DirectoryWriteLock(TimeSpan.FromMilliseconds(50));

@@ -2298,7 +2298,7 @@ the same rules. None of it is offered in direct LDAP mode.
   has no link, since there's no report to open.
 - A user who signs in after the warning is left alone, and their warning is forgotten, so a later spell of disuse warns
   them again. A warning only counts while nobody signed in to the account since it was sent (the run keeps the last sign-in
-  it warned about), so someone who signed in once and went quiet again before the next run is warned again rather than
+  it warned about and checks it again in its final read before a change), so someone who signed in once and went quiet again before the next run is warned again rather than
   changed. Warnings older than 180 days don't count and are dropped. If `cleanup.json` can't be read, runs stop (event 7652) rather than
   forget who was warned; fix or delete it.
 - If this section can't be used (it breaks its rules), the Stale accounts page and runs are refused (event 2006 / 7644);

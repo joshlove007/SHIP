@@ -18,6 +18,9 @@ internal sealed partial class FakeDirectory : ICleanupDirectory
     /// <summary>Each cleanup search: the bases (empty: the domain) and the filter.</summary>
     public List<(IReadOnlyList<string> Bases, string Filter)> CleanupSearches { get; } = [];
 
+    /// <summary>Runs before the next read of one object by a cleanup run (its final read before a change).</summary>
+    public Action? BeforeNextCleanupRead { get; set; }
+
     /// <summary>Runs before the next cleanup change, so a test can change the object meanwhile.</summary>
     public Action? BeforeNextCleanupChange { get; set; }
 
@@ -68,8 +71,16 @@ internal sealed partial class FakeDirectory : ICleanupDirectory
         return Task.FromResult(new AdminEntryPage([.. matches.Take(maxEntries).Select(item => ToEntry(item, attributes, int.MaxValue))], matches.Count > maxEntries));
     }
 
-    public Task<AdminEntry?> ReadAsync(Guid id, IReadOnlyList<string> attributes, CancellationToken cancellationToken) =>
-        Task.FromResult(_objects.FirstOrDefault(item => item.Id == id) is { } found ? ToEntry(found, attributes, int.MaxValue) : null);
+    public Task<AdminEntry?> ReadAsync(Guid id, IReadOnlyList<string> attributes, CancellationToken cancellationToken)
+    {
+        if (BeforeNextCleanupRead is { } meanwhile)
+        {
+            BeforeNextCleanupRead = null;
+            meanwhile();
+        }
+
+        return Task.FromResult(_objects.FirstOrDefault(item => item.Id == id) is { } found ? ToEntry(found, attributes, int.MaxValue) : null);
+    }
 
     public Task<AdminChangeOutcome> DisableAsync(Guid id, long expectedUserAccountControl, CancellationToken cancellationToken)
     {
