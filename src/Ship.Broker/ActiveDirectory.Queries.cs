@@ -12,5 +12,5 @@ internal sealed partial class ActiveDirectory : IQueryDirectory
 {
     public Task<AdminEntryPage> SearchAsync(DirectoryAccount admin, QuerySearch search, CancellationToken cancellationToken) =>
         Task.Run(() => AsUser(admin, connection =>
-            SearchEntries(connection, _baseDn.Value, search.LdapFilter, SearchScope.Subtree, [.. search.Attributes], search.MaxEntries)), cancellationToken);
+            SearchEntries(connection, search.BaseDn ?? _baseDn.Value, search.LdapFilter, SearchScope.Subtree, [.. search.Attributes], search.MaxEntries)), cancellationToken);
 }

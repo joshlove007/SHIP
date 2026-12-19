@@ -136,7 +136,7 @@ public static class AdminActivityFeatures
         new("profile", "Profile editing", [new(5000, 5999)]),
         new("recovery", "Forgotten passwords", [new(6000, 6199), new(6250, 6999)]),
         new("notifications", "Notifications", [new(6200, 6249)]),
-        new("admin", "Directory admin console", [new(7000, 7199), new(7400, 7449), new(7600, 7999)]),
+        new("admin", "Directory admin console", [new(7000, 7199), new(7400, 7449), new(7600, 7639), new(7660, 7999)]),
         new("lifecycle", "Creating, copying, moving and deleting", [new(7200, 7299)]),
         new("secrets", "LAPS and BitLocker", [new(7300, 7349)]),
         new("queries", "Queries and bulk actions", [new(7350, 7399)]),
@@ -145,6 +145,7 @@ public static class AdminActivityFeatures
         new("history", "History and activity", [new(7500, 7529)]),
         new("delegation", "Permissions and delegation", [new(7530, 7559)]),
         new("helpdesk", "Helpdesk", [new(7560, 7599)]),
+        new("hygiene", "Stale accounts and reports", [new(7640, 7659)]),
         new("settings", "Settings", [new(8000, 8999)]),
         new("people", "People search", [new(9000, 9999)]),
     ];

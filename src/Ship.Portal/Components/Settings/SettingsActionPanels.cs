@@ -11,7 +11,7 @@ namespace Ship.Portal.Components.Settings;
 public static class SettingsActionPanels
 {
     /// <summary>Actions that do real work rather than check something. Anything not listed here is a test.</summary>
-    private static readonly HashSet<string> LiveActions = new(StringComparer.Ordinal) { "send-reminders" };
+    private static readonly HashSet<string> LiveActions = new(StringComparer.Ordinal) { "send-reminders", "run-cleanup" };
 
     public const string TestsTitle = "Test these settings";
 

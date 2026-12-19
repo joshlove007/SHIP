@@ -9,6 +9,7 @@ using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.History;
+using Ship.Broker.Core.Hygiene;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Notifications;
@@ -52,6 +53,7 @@ internal static class BrokerServices
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
         services.AddSingleton<IAdminDelegationDirectory>(Instance);
         services.AddSingleton<ISignInActivityDirectory>(Instance);
+        services.AddSingleton<ICleanupDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
@@ -82,6 +84,14 @@ internal static class BrokerServices
     /// </summary>
     public static IServiceCollection AddReminderStateFile(this IServiceCollection services) =>
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "reminders.json"), BrokerDataDirectory.Protect));
+
+    /// <summary>
+    /// What scheduled stale account cleanup remembers (who was warned when, and its latest reports), in <c>cleanup.json</c> in
+    /// the data folder, written in one step and owned like the policy file. Registered before the broker core, which otherwise
+    /// keeps it in memory (and would warn everyone again after a restart).
+    /// </summary>
+    public static IServiceCollection AddCleanupStateFile(this IServiceCollection services) =>
+        services.AddSingleton<ICleanupStore>(new CleanupStateFile(Path.Combine(BrokerDataDirectory.Path, "cleanup.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
     /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, the

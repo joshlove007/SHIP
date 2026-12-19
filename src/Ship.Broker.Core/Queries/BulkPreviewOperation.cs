@@ -94,7 +94,7 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         return ids;
     }
 
-    /// <summary>The action with exactly what it needs: a group, a container, or an attribute and value; null for anything else.</summary>
+    /// <summary>The action with exactly what it needs: a group, a container, an attribute and value, or a note; null for anything else.</summary>
     private static BulkRequest? Parse(AdminBulkPreviewRequest input)
     {
         if (!Enum.IsDefined(input.Action))
@@ -107,11 +107,20 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         var membership = input.Action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup;
         var move = input.Action == AdminBulkAction.Move;
         var set = input.Action == AdminBulkAction.SetAttribute;
+        var note = input.Action == AdminBulkAction.AddNote;
         if (membership != (input.Group is not null) || (membership && group is null) ||
             move != (input.Container is not null) || (move && container is null) ||
-            set != (input.Attribute is not null) || (!set && input.Value is not null))
+            set != (input.Attribute is not null) || (!set && !note && input.Value is not null) || (note && input.Value is null))
         {
             return null;
+        }
+
+        if (note)
+        {
+            var text = input.Value!.Trim();
+            return text.Length is > 0 and <= AdminBulkPreviewRequest.MaxNoteLength && !text.Any(char.IsControl)
+                ? new BulkRequest(input.Action, Value: text)
+                : null;
         }
 
         if (!set)
