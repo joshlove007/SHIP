@@ -2503,11 +2503,16 @@ img.ship-avatar {
 }
 
 /* The logon hours grid: a day label and 24 hours a row, small enough for a phone. */
+/* A finger on an hour paints instead of scrolling; the day and hour labels still scroll the page (on a phone the sideways
+   grid is taller than the screen, so they're where a swipe moves it). */
 .ship-hours {
   display: grid;
   gap: 2px;
-  touch-action: none;
   user-select: none;
+}
+
+.ship-hours-cell[role="gridcell"] {
+  touch-action: none;
 }
 
 .ship-hours-row {
@@ -2579,8 +2584,8 @@ img.ship-avatar {
    the columns), so each hour is a target big enough for a finger. LogonHoursDialog turns the arrow keys to match. */
 @media (max-width: 600px) {
   .ship-hours {
-    grid-template-columns: 2.5rem repeat(7, minmax(0, 1fr));
-    grid-template-rows: auto repeat(24, minmax(1.6rem, auto));
+    grid-template-columns: 3rem repeat(7, minmax(0, 1fr));
+    grid-template-rows: auto repeat(24, minmax(1.5rem, auto));
     grid-auto-flow: column;
   }
 
@@ -2590,7 +2595,7 @@ img.ship-avatar {
 
   .ship-hours-cell {
     min-width: 0;
-    min-height: 1.6rem;
+    min-height: 1.5rem;
   }
 
   .ship-hours-day .ship-hours-toggle {

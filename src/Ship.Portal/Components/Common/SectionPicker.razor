@@ -5,7 +5,7 @@
 
 <label class="ship-section-picker @Class">
     <span class="ship-section-picker-label">@Label</span>
-    <select value="@(Current ?? string.Empty)" @onchange="OnChange">
+    <select value="@(_picked ?? Current ?? string.Empty)" @onchange="OnChange">
         @if (Current is null)
         {
             <option value="" disabled selected>Choose a section</option>
@@ -33,10 +33,18 @@
     [Parameter]
     public string? Class { get; set; }
 
+    // The section just picked, rendered once so the list matches what the browser shows. The render after that goes back to
+    // Current: the new section after a navigation, or the same one when leaving was cancelled (Settings asks first when
+    // there are unsaved changes), which puts the list back.
+    private string? _picked;
+
+    protected override void OnAfterRender(bool firstRender) => _picked = null;
+
     private void OnChange(ChangeEventArgs e)
     {
-        var href = e.Value as string;
-        if (href is not null && href != Current && Items.Any(item => item.Href == href))
+        var href = e.Value as string ?? string.Empty;
+        _picked = href;
+        if (href != Current && Items.Any(item => item.Href == href))
         {
             Navigation.NavigateTo(href);
         }

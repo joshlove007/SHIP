@@ -39,13 +39,15 @@
                            Current="@VisibleSections.FirstOrDefault(section => section.Prefixes.Any(IsActive)).Href" />
             @if (ObjectsOffered)
             {
-                <MudTooltip Text="Browse the directory">
-                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AccountTree" Class="ship-admin-tree-open ship-admin-tree-button"
-                               OnClick="OpenTree" aria-controls="ship-admin-tree" aria-expanded="@(_treeOpen ? "true" : "false")"
-                               aria-label="Browse the directory" id="@TreeOpenerId">
-                        <span class="ship-hide-sm">Browse the directory</span>
-                    </MudButton>
-                </MudTooltip>
+                <span class="ship-admin-tree-open">
+                    <MudTooltip Text="Browse the directory">
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AccountTree" Class="ship-admin-tree-button"
+                                   OnClick="OpenTree" aria-controls="ship-admin-tree" aria-expanded="@(_treeOpen ? "true" : "false")"
+                                   aria-label="Browse the directory" id="@TreeOpenerId">
+                            <span class="ship-hide-sm">Browse the directory</span>
+                        </MudButton>
+                    </MudTooltip>
+                </span>
             }
         </div>
         <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
@@ -193,6 +195,10 @@
             not null => State.NotAdmin,
             null => State.Unavailable,
         };
+        if (_state != State.Allowed || !ObjectsOffered)
+        {
+            _treeOpen = false;
+        }
 
         // A plain page load gets a real status code, not a 200 with a "no access" message.
         if (_state != State.Allowed && HttpContext is { Response.HasStarted: false } http)
@@ -235,15 +241,17 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // The pane is only there while the console is shown with objects (a reconnect can swap it for a "no access" page).
+        var modal = _treeOpen && _state == State.Allowed && ObjectsOffered;
         try
         {
-            if (_treeOpen && !_treeModal)
+            if (modal && !_treeModal)
             {
                 _treeModal = true;
                 _self ??= DotNetObjectReference.Create(this);
                 await Browser.InvokeVoidAsync("ship.modal.open", _treePane, _self, TreeOpenerId, "(min-width: 961px)");
             }
-            else if (!_treeOpen && _treeModal)
+            else if (!modal && _treeModal)
             {
                 _treeModal = false;
                 await Browser.InvokeVoidAsync("ship.modal.close", _returnFocus);
