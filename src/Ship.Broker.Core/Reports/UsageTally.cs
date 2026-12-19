@@ -13,7 +13,11 @@ public static class UsageTally
     /// <summary>Finished sign-ins, including one finished by setting up an authenticator app (which counts as a method set up too).</summary>
     public static IReadOnlyList<int> SignIns { get; } = [1001, 1101, 1201, 1209, 1211];
 
-    public static IReadOnlyList<int> FailedSignIns { get; } = [1002];
+    /// <summary>
+    /// Refused sign-ins: with a password (1002), with Microsoft (1102 for an account, 1103 for a rejected ID token, 1105 while
+    /// it's off), and codes refused at the second step (1202). A refused attempt logs only one of them, so none counts twice.
+    /// </summary>
+    public static IReadOnlyList<int> FailedSignIns { get; } = [1002, 1102, 1103, 1105, 1202];
 
     public static IReadOnlyList<int> Recoveries { get; } = [6006];
 
