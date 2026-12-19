@@ -6,36 +6,80 @@ using Ship.Channel;
 namespace Ship.Broker.Core.PasswordPolicies;
 
 /// <summary>
-/// The self-change guard for fine-grained password policies: SHIP doesn't let an admin change or apply a PSO that reaches
-/// their own account (directly, or through a security group they're in) when its maximum age would make their password
-/// expire right away and their account may not change its password ("User cannot change password"), since they then
-/// couldn't sign in at all. Anything SHIP can't read counts against the change: an unreadable pwdLastSet or
-/// userAccountControl, whether they may change their password, their groups, or who the policy applies to.
+/// The self-change guard for fine-grained password policies: SHIP doesn't let an admin change, apply, stop applying or
+/// delete a PSO when that leaves their own account with a maximum password age that makes their password expire right
+/// away while their account may not change its password ("User cannot change password"), since they then couldn't sign
+/// in at all. It works out which policy wins for the admin before and after the change the way Active Directory does (a
+/// policy applied to the account directly beats one applied through a group; then the lowest precedence; otherwise the
+/// domain's), from every PSO's msDS-PSOAppliesTo and the admin's groups, and checks that the winner it finds now is the
+/// admin's msDS-ResultantPSO. Anything it can't read or check (pwdLastSet, userAccountControl, their permissions or groups,
+/// who a policy applies to, a winner that doesn't match) counts against the change: every policy that might win does.
 /// </summary>
-public sealed class PasswordPolicySelfGuard(AdminObjects objects, AdminSelfChanges selfChanges, IAdminLifecycleDirectory lifecycle, TimeProvider timeProvider)
+public sealed class PasswordPolicySelfGuard(
+    PasswordSettingsObjects policies, AdminObjects objects, AdminSelfChanges selfChanges, IAdminLifecycleDirectory lifecycle, TimeProvider timeProvider)
 {
-    private static readonly string[] AccountAttributes = ["objectGUID", "userAccountControl", "pwdLastSet"];
+    private static readonly string[] AccountAttributes = ["objectGUID", "userAccountControl", "pwdLastSet", PasswordSettingsText.Resultant];
 
-    /// <summary>
-    /// The refusal when a policy with <paramref name="settings"/> (null when they can't all be read) that applies to
-    /// <paramref name="principals"/> (objectGUIDs; null ones, or <paramref name="unknown"/>, are ones SHIP can't tell) would
-    /// lock the admin out; null when it wouldn't.
-    /// </summary>
-    public async Task<AdminSelfChanges.Refusal?> CheckAsync(
-        AdminSession admin, PasswordSettings? settings, IEnumerable<Guid?> principals, bool unknown, CancellationToken cancellationToken)
+    // Ordered so that combining links takes the strongest: one applied to the account itself wins over anything else, and
+    // one SHIP can't place might be that.
+    private enum Reach
+    {
+        None,
+        Group,
+        Unknown,
+        Direct,
+    }
+
+    private sealed record View(Guid Id, string DistinguishedName, int? Precedence, PasswordSettings? Settings, Reach Reach);
+
+    /// <summary>The refusal when the policy's new precedence and settings would lock the admin out; null when they wouldn't.</summary>
+    public Task<AdminSelfChanges.Refusal?> CheckChangeAsync(AdminSession admin, PasswordSettingsObject pso, PasswordSettingsValues after, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        return CheckAsync(admin, pso, (view, _) => Task.FromResult<View?>(view with { Precedence = after.Precedence, Settings = after.Settings }), cancellationToken);
+    }
+
+    /// <summary>The refusal when applying the policy to <paramref name="principals"/> (or no longer) would lock the admin out; null when it wouldn't.</summary>
+    public Task<AdminSelfChanges.Refusal?> CheckAppliesToAsync(
+        AdminSession admin, PasswordSettingsObject pso, IReadOnlyCollection<Guid> principals, bool add, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(pso);
+        ArgumentNullException.ThrowIfNull(principals);
+        return CheckAsync(admin, pso, async (view, reach) => view with
+        {
+            Reach = add ? Max(view.Reach, await reach([.. principals.Select(id => (Guid?)id)]))
+                : pso.AppliesToUnknown ? Reach.Unknown
+                : await reach([.. pso.AppliesTo.Select(link => link.Id).Where(id => id is not { } known || !principals.Contains(known))]),
+        }, cancellationToken);
+    }
+
+    /// <summary>The refusal when deleting the policy would lock the admin out (the next one, or the domain's rules, takes over); null when it wouldn't.</summary>
+    public Task<AdminSelfChanges.Refusal?> CheckDeleteAsync(AdminSession admin, PasswordSettingsObject pso, CancellationToken cancellationToken) =>
+        CheckAsync(admin, pso, (_, _) => Task.FromResult<View?>(null), cancellationToken);
+
+    private async Task<AdminSelfChanges.Refusal?> CheckAsync(
+        AdminSession admin, PasswordSettingsObject pso, Func<View, Func<IReadOnlyList<Guid?>, Task<Reach>>, Task<View?>> change, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        ArgumentNullException.ThrowIfNull(principals);
-        if (settings is { MaximumAge: null })
-        {
-            return null;
-        }
-
+        ArgumentNullException.ThrowIfNull(pso);
         var target = admin.AccountId is { } mine ? AdminTarget.FromGuid(mine) : AdminTarget.Parse(admin.Account.Sid);
         var account = target is null ? null : await objects.ReadInDomainAsync(admin.Account, target, objects.Rules.Without(AccountAttributes), 1, cancellationToken);
-        if (!ExpiresNow(account, settings?.MaximumAge))
+        DateTimeOffset? setAt = null;
+        if (account is not null)
         {
-            return null;
+            if (AccountAttributeText.UserAccountControl(account.Text("userAccountControl")) is { } flags && (flags & PasswordFlags.DontExpirePassword) != 0)
+            {
+                return null;
+            }
+
+            var pwdLastSet = account.Number("pwdLastSet");
+            if (pwdLastSet == 0)
+            {
+                // They have to change it at next logon already, whatever the policy says.
+                return null;
+            }
+
+            setAt = AdminObjectText.FileTime(pwdLastSet);
         }
 
         var accountId = admin.AccountId ?? (account is null ? null : AdminObjects.Id(account));
@@ -44,49 +88,155 @@ public sealed class PasswordPolicySelfGuard(AdminObjects objects, AdminSelfChang
             return null;
         }
 
-        if (!await ReachesAsync(admin, principals, unknown, cancellationToken))
+        IReadOnlySet<string>? groups;
+        try
         {
+            groups = await lifecycle.GroupSidsAsync(admin.Account, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            groups = null;
+        }
+
+        var sids = new Dictionary<Guid, Reach>();
+        var sidAttributes = objects.Rules.Without(["objectGUID", "objectSid"]);
+        async Task<Reach> ReachAsync(IReadOnlyList<Guid?> ids)
+        {
+            var reach = Reach.None;
+            foreach (var id in ids)
+            {
+                if (id is not { } known)
+                {
+                    reach = Max(reach, Reach.Unknown);
+                    continue;
+                }
+
+                if (!sids.TryGetValue(known, out var one))
+                {
+                    var entry = known == accountId ? null : await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(known), sidAttributes, 1, cancellationToken);
+                    var sid = AdminObjectText.SidText(entry?.Bytes("objectSid"));
+                    sids[known] = one = known == accountId || (sid is not null && string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase)) ? Reach.Direct
+                        : sid is null || groups is null ? Reach.Unknown
+                        : groups.Contains(sid) ? Reach.Group
+                        : Reach.None;
+                }
+
+                reach = Max(reach, one);
+            }
+
+            return reach;
+        }
+
+        var views = new List<View>();
+        var container = await policies.ContainerAsync(admin.Account, cancellationToken);
+        var complete = container is not null;
+        if (container is { } found)
+        {
+            var (listed, truncated) = await policies.ListAsync(admin.Account, found, cancellationToken);
+            complete = !truncated;
+            foreach (var item in listed)
+            {
+                views.Add(await ViewAsync(item, ReachAsync));
+            }
+        }
+
+        if (views.All(view => view.Id != pso.Id))
+        {
+            complete = false;
+            views.Add(await ViewAsync(pso, ReachAsync));
+        }
+
+        // What SHIP worked out has to be what Active Directory says applies to them now; otherwise any policy might.
+        var resultant = account?.Text(PasswordSettingsText.Resultant) is { Length: > 0 } link ? AdminObjectText.ParseLink(link).DistinguishedName : null;
+        var winners = Winners(views);
+        var verified = complete && account is not null && !objects.Rules.NeverRead.Contains(PasswordSettingsText.Resultant) &&
+                       views.All(view => view.Reach == Reach.None || (view.Reach != Reach.Unknown && view.Precedence is not null)) &&
+                       (winners.Count == 0 ? resultant is null : winners.Count == 1 && string.Equals(winners[0].DistinguishedName, resultant, StringComparison.OrdinalIgnoreCase));
+        if (!verified)
+        {
+            views = [.. views.Select(view => view.Reach == Reach.None ? view with { Reach = Reach.Unknown } : view)];
+        }
+
+        var domain = await policies.ReadDomainAsync(admin.Account, cancellationToken);
+        var before = verified ? MaximumAge(views, domain) : null;
+        var changed = await change(views.Single(view => view.Id == pso.Id), ReachAsync);
+        if (!verified && changed is { Reach: Reach.None })
+        {
+            changed = changed with { Reach = Reach.Unknown };
+        }
+
+        var after = MaximumAge([.. views.Where(view => view.Id != pso.Id), .. changed is null ? Array.Empty<View>() : [changed]], domain);
+        if (!ExpiresNow(after, setAt) || (before is { } known && ExpiresNow(known, setAt)))
+        {
+            // Their password doesn't expire because of it, or it already had to be changed before.
             return null;
         }
 
         return new AdminSelfChanges.Refusal(AdminErrorCodes.SelfAction,
-            "This policy applies to you, and with it your password would expire right away. Your account isn't allowed to change its password (or SHIP can't tell whether it is), so you couldn't sign in. Turn off \"User cannot change password\" on your account first, or ask another admin.",
-            "the policy would make the admin's own password expire at once while their account may not change it, or that couldn't be read");
+            "With this change your own password would expire right away (or SHIP can't tell that it wouldn't). Your account isn't allowed to change its password (or SHIP can't tell whether it is), so you couldn't sign in. Turn off \"User cannot change password\" on your account first, or ask another admin.",
+            "the change would make the admin's own password expire at once while their account may not change it, or that couldn't be ruled out");
+    }
+
+    private static async Task<View> ViewAsync(PasswordSettingsObject pso, Func<IReadOnlyList<Guid?>, Task<Reach>> reach) =>
+        new(pso.Id, pso.Entry.DistinguishedName, pso.Precedence, pso.Settings,
+            pso.AppliesToUnknown ? Reach.Unknown : await reach([.. pso.AppliesTo.Select(link => link.Id)]));
+
+    private static Reach Max(Reach left, Reach right) => left > right ? left : right;
+
+    /// <summary>The policies that win among those surely applying to the admin: applied directly first, then the lowest precedence (all of them on a tie).</summary>
+    private static List<View> Winners(IEnumerable<View> views)
+    {
+        var sure = views.Where(view => view.Reach is Reach.Direct or Reach.Group && view.Precedence is not null).ToList();
+        var tier = sure.Any(view => view.Reach == Reach.Direct) ? [.. sure.Where(view => view.Reach == Reach.Direct)] : sure;
+        return tier.Count == 0 ? [] : [.. tier.Where(view => view.Precedence == tier.Min(other => other.Precedence))];
     }
 
     /// <summary>
-    /// Whether the admin's password would have to be changed now under <paramref name="maximumAge"/> (null: unknown). False
-    /// when "Password never expires" is on, or when pwdLastSet is 0 (they already have to change it, whatever the policy
-    /// says); true when anything needed can't be read.
+    /// The shortest maximum age the admin may end up with: the winner's (or the domain's when none applies), and that of every
+    /// policy that might apply without SHIP being able to tell. Wrapped so that "never expires" (null inside) differs from
+    /// "unknown" (null outside).
     /// </summary>
-    private bool ExpiresNow(AdminEntry? account, TimeSpan? maximumAge)
+    private static Age? MaximumAge(IReadOnlyList<View> views, PasswordSettings? domain)
     {
-        if (account is null)
+        var winners = Winners(views);
+        var candidates = new List<PasswordSettings?>();
+        if (winners.Count == 0)
         {
-            return true;
+            candidates.Add(domain);
+        }
+        else
+        {
+            candidates.AddRange(winners.Select(view => view.Settings));
         }
 
-        if (AccountAttributeText.UserAccountControl(account.Text("userAccountControl")) is { } flags && (flags & PasswordFlags.DontExpirePassword) != 0)
+        candidates.AddRange(views.Where(view => view.Reach != Reach.None && !winners.Contains(view) && (view.Reach == Reach.Unknown || view.Precedence is null))
+            .Select(view => view.Settings));
+        if (candidates.Any(settings => settings is null))
+        {
+            return null;
+        }
+
+        return new Age(candidates.Select(settings => settings!.MaximumAge).Aggregate((TimeSpan?)null, (shortest, age) =>
+            age is not { } value ? shortest : shortest is { } known && known <= value ? known : value));
+    }
+
+    /// <summary>A maximum password age; null inside means passwords never expire.</summary>
+    private sealed record Age(TimeSpan? Maximum);
+
+    /// <summary>Whether a password set at <paramref name="setAt"/> (null: unknown) has to be changed now under <paramref name="age"/> (null: unknown).</summary>
+    private bool ExpiresNow(Age? age, DateTimeOffset? setAt)
+    {
+        if (age is { Maximum: null })
         {
             return false;
         }
 
-        if (account.Number("pwdLastSet") is not { } pwdLastSet)
+        if (age?.Maximum is not { } maximum || setAt is not { } set)
         {
             return true;
         }
 
-        if (pwdLastSet == 0)
-        {
-            return false;
-        }
-
-        if (maximumAge is not { } age || AdminObjectText.FileTime(pwdLastSet) is not { } setAt)
-        {
-            return true;
-        }
-
-        return setAt.UtcTicks + Math.Min(age.Ticks, DateTimeOffset.MaxValue.UtcTicks - setAt.UtcTicks) <= timeProvider.GetUtcNow().UtcTicks;
+        return set.UtcTicks + Math.Min(maximum.Ticks, DateTimeOffset.MaxValue.UtcTicks - set.UtcTicks) <= timeProvider.GetUtcNow().UtcTicks;
     }
 
     private async Task<bool> MayChangeAsync(AdminSession admin, Guid account, CancellationToken cancellationToken)
@@ -99,48 +249,5 @@ public sealed class PasswordPolicySelfGuard(AdminObjects objects, AdminSelfChang
         {
             return false;
         }
-    }
-
-    /// <summary>Whether any of the principals is the admin, or a group in their token; true when SHIP can't tell.</summary>
-    private async Task<bool> ReachesAsync(AdminSession admin, IEnumerable<Guid?> principals, bool unknown, CancellationToken cancellationToken)
-    {
-        var ids = principals.ToList();
-        if (unknown || ids.Any(id => id is null))
-        {
-            return true;
-        }
-
-        if (ids.Count == 0)
-        {
-            return false;
-        }
-
-        IReadOnlySet<string>? groups;
-        try
-        {
-            groups = await lifecycle.GroupSidsAsync(admin.Account, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return true;
-        }
-
-        var attributes = objects.Rules.Without(["objectGUID", "objectSid"]);
-        foreach (var id in ids.OfType<Guid>().Distinct())
-        {
-            if (admin.AccountId == id)
-            {
-                return true;
-            }
-
-            var entry = await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(id), attributes, 1, cancellationToken);
-            if (AdminObjectText.SidText(entry?.Bytes("objectSid")) is not { } sid ||
-                string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase) || groups.Contains(sid))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

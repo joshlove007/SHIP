@@ -95,9 +95,9 @@ public sealed class PasswordPolicyChangeOperation(PasswordSettingsObjects polici
                 return protectedRefusal;
             }
 
-            // A new maximum age, or a precedence that lets this policy win, can make the admin's own password expire.
+            // A new maximum age, or a precedence that changes which policy wins, can make the admin's own password expire.
             if ((changed.Contains(PasswordSettingsText.MaximumAge) || changed.Contains(PasswordSettingsText.Precedence)) &&
-                await selfGuard.CheckAsync(admin, merged.Settings, pso.AppliesTo.Select(link => link.Id), pso.AppliesToUnknown, cancellationToken) is { } self)
+                await selfGuard.CheckChangeAsync(admin, pso, merged, cancellationToken) is { } self)
             {
                 return policies.Refuse(request, admin, Action, pso.Label, self.Code, self.Message, self.Reason);
             }

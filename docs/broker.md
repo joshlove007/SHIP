@@ -1963,11 +1963,15 @@ note, and a change Active Directory refuses says so.
   or groups, follow `Admin:AllowProtectedAccounts`. SHIP looks at the users and groups a PSO is applied to directly
   (`adminCount`), not at the members of those groups. Settings `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes`
   name aren't changed.
-- **Your own password**: a change to a PSO's maximum age or precedence, or applying it, is refused when the PSO reaches
-  the admin's own account (directly, or through a security group in their token) and its maximum age would make their
-  password expire right away while "User cannot change password" is on for them: they couldn't sign in again. Anything
-  SHIP can't read counts as that risk (`pwdLastSet`, `userAccountControl`, their permissions, their groups, who the PSO
-  applies to); "Password never expires" on their account, or a PSO whose passwords never expire, is never held up.
+- **Your own password**: changing a PSO's maximum age or precedence, applying it or no longer, and deleting it are refused
+  when that would leave the admin with a maximum age that makes their password expire right away while "User cannot
+  change password" is on for them: they couldn't sign in again. SHIP works out which policy wins for them before and
+  after the change the way Active Directory does (one applied to the account directly beats one applied through a group,
+  then the lowest precedence, otherwise the domain's rules), from every PSO's `msDS-PSOAppliesTo` and their token's
+  groups, and checks the winner it finds now against their `msDS-ResultantPSO`. Anything it can't read or check
+  (`pwdLastSet`, `userAccountControl`, their permissions, their groups, who a PSO applies to, a winner that doesn't match)
+  counts against the change, as if every PSO might apply. "Password never expires" on their account is never held up, and
+  neither is a change when their password already had to be changed before it.
 - **Applying to many at once**: the page sends the users and groups picked in batches of 50 (what the broker takes in
   one change) and stops at the first batch that's refused, saying how many were applied.
 - A user's page shows the policy that applies to them (`msDS-ResultantPSO`, read as the admin) with a link, or the domain's
