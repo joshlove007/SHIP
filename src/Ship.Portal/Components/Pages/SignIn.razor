@@ -69,7 +69,7 @@
             {
                 <input type="hidden" name="botCheck" value="@check.Token" />
                 <input type="hidden" name="botCheckSolution" value="" data-ship-bot-check="@check.NonceHex" data-difficulty="@check.Difficulty"
-                       data-expires="@check.ExpiresAt.ToUnixTimeMilliseconds()" data-worker="@Assets["js/bot-check-worker.js"]" data-refresh="@BotCheckServices.ChallengePath" />
+                       data-valid-for="@((long)check.ValidFor.TotalMilliseconds)" data-worker="@Assets["js/bot-check-worker.js"]" data-refresh="@BotCheckServices.ChallengePath" />
                 <div class="ship-bot-check" data-ship-bot-check-status hidden>
                     <span data-ship-bot-check-text role="status" aria-live="polite">Checking your browser…</span>
                     <progress max="100" value="0" aria-label="Browser check progress"></progress>

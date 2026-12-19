@@ -448,7 +448,13 @@ const runFormBotCheck = (answer) => {
   const text = status.querySelector('[data-ship-bot-check-text]');
   const bar = status.querySelector('progress');
   const button = form.querySelector('button[type="submit"]');
-  let expires = Number(answer.dataset.expires);
+  // When the challenge runs out by this browser's clock: the server says how long it has left, not when that is, since
+  // the two clocks can be minutes apart. It's counted from when the page was asked for (that's when it was made); without
+  // that time, the page's challenge counts as run out and a fresh one is fetched first.
+  const navigation = window.performance?.getEntriesByType?.('navigation')?.[0];
+  let deadline = navigation && window.performance.timeOrigin > 0
+    ? window.performance.timeOrigin + navigation.requestStart + Number(answer.dataset.validFor)
+    : 0;
   let running = null;
   let submitting = false;
   let solved = false;
@@ -464,23 +470,38 @@ const runFormBotCheck = (answer) => {
     bar.hidden = false;
     bar.value = 0;
     try {
-      if (Date.now() > expires - 30000) {
-        const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
-        if (!response.ok) {
-          throw new Error('No new challenge.');
+      // A held submit only goes once the answer's challenge still has time left: a tab suspended while solving can wake
+      // up after it ran out, and the server would refuse it, so that one gets a fresh challenge and is solved again.
+      for (let tries = 0; ; tries++) {
+        if (Date.now() > deadline - 30000) {
+          const asked = Date.now();
+          const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
+          if (!response.ok) {
+            throw new Error('No new challenge.');
+          }
+
+          const fresh = await response.json();
+          challenge.value = fresh.token;
+          answer.dataset.shipBotCheck = fresh.nonce;
+          answer.dataset.difficulty = String(fresh.difficulty);
+          deadline = asked + Number(fresh.validFor);
         }
 
-        const fresh = await response.json();
-        challenge.value = fresh.token;
-        answer.dataset.shipBotCheck = fresh.nonce;
-        answer.dataset.difficulty = String(fresh.difficulty);
-        expires = fresh.expires;
+        const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
+          bar.value = percent;
+        }).done;
+        if (!submitting || Date.now() < deadline - 5000) {
+          answer.value = counter;
+          break;
+        }
+
+        if (tries >= 2) {
+          throw new Error('The challenge keeps running out.');
+        }
+
+        bar.value = 0;
       }
 
-      const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
-        bar.value = percent;
-      }).done;
-      answer.value = counter;
       solved = true;
       bar.value = 100;
       bar.hidden = true;
@@ -502,7 +523,7 @@ const runFormBotCheck = (answer) => {
   };
 
   form.addEventListener('submit', (event) => {
-    if (solved && Date.now() < expires - 5000) {
+    if (solved && Date.now() < deadline - 5000) {
       return;
     }
 

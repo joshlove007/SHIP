@@ -65,7 +65,8 @@ internal sealed partial class BotCheckService(
             return null;
         }
 
-        var failuresBeyond = purpose == BotCheckPurpose.SignIn && current.SignInAfterFailures > 0
+        // The threshold only decides when sign-in starts asking (0: always); failures past it still make the check harder.
+        var failuresBeyond = purpose == BotCheckPurpose.SignIn
             ? Math.Max(0L, (long)tracker.AddressFailures(client) - current.SignInAfterFailures)
             : 0L;
         byte[] secret;
@@ -174,8 +175,8 @@ internal sealed partial class BotCheckService(
         BinaryPrimitives.WriteInt64BigEndian(token[3..11], expires.ToUnixTimeSeconds());
         RandomNumberGenerator.Fill(token.Slice(11, NonceLength));
         Mac(key, token[..PayloadLength], client, token[PayloadLength..]);
-        return new BotChallenge(Base64Url.EncodeToString(token), Convert.ToHexStringLower(token.Slice(11, NonceLength)), difficulty,
-            DateTimeOffset.FromUnixTimeSeconds(expires.ToUnixTimeSeconds()));
+        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(expires.ToUnixTimeSeconds());
+        return new BotChallenge(Base64Url.EncodeToString(token), Convert.ToHexStringLower(token.Slice(11, NonceLength)), difficulty, expiresAt, expiresAt - now);
     }
 
     internal BotCheckOutcome Check(BotCheckPurpose purpose, string? client, BotCheckProof? proof, ProofOfWorkSettings current, byte[] secret, DateTimeOffset now)
