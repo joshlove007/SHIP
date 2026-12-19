@@ -9,20 +9,21 @@ namespace Ship.Broker.Core.Helpdesk;
 
 /// <summary>
 /// <see cref="HelpdeskOperations.ResetAuthenticator"/>: removes a user's authenticator app and recovery codes, for example
-/// after a lost phone. In the directory it runs with the helpdesk user's own rights. The user is told when
+/// after a lost phone. In the directory it runs with the helpdesk user's own rights; in SHIP's files, only where the helpdesk user's rights in the directory reach
+/// (<see cref="HelpdeskFileSecrets"/>). The user is told when
 /// <see cref="NotificationsPolicy.AuthenticatorChanged"/> is on.
 /// </summary>
 public sealed partial class HelpdeskResetAuthenticatorOperation(
-    HelpdeskActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, SecurityNotices notices, ILogger<HelpdeskResetAuthenticatorOperation> logger) : IDirectoryWriteOperation
+    HelpdeskActions actions, Authenticators authenticators, HelpdeskFileSecrets files, AuthenticatorThrottle throttle, SecurityNotices notices, ILogger<HelpdeskResetAuthenticatorOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => HelpdeskOperations.ResetAuthenticator;
 
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
         BrokerRequests.TryRead<HelpdeskUserRequest>(request, out var input)
             ? actions.RunAsync(request, input.Session, input.Target, [HelpdeskAction.ResetAuthenticator], "reset authenticator app",
-                (_, _, _, _) => Task.FromResult(authenticators.PolicyOrNull is { Enabled: true }
-                    ? null
-                    : new HelpdeskActions.Refusal(
+                (helpdesk, _, target, ct) => authenticators.PolicyOrNull is { Enabled: true } current
+                    ? files.CheckAsync(helpdesk, target, current.Storage != AuthenticatorStorage.DirectoryAttribute, "authenticator apps", ct)
+                    : Task.FromResult<HelpdeskActions.Refusal?>(new HelpdeskActions.Refusal(
                         r => BrokerResponse.Fail(r.Id, AuthenticatorErrorCodes.Disabled, "Authenticator apps aren't turned on here."), "authenticator apps are turned off")),
                 ResetAsync, respond: null, cancellationToken)
             : Task.FromResult(BrokerRequests.InvalidRequest(request));
