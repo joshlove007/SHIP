@@ -7,13 +7,16 @@ namespace Ship.Broker.Core.PasswordPolicies;
 
 /// <summary>
 /// The self-change guard for fine-grained password policies: SHIP doesn't let an admin change, apply, stop applying or
-/// delete a PSO when that leaves their own account with a maximum password age that makes their password expire right
+/// delete a PSO when that may leave their own account with a maximum password age that makes their password expire right
 /// away while their account may not change its password ("User cannot change password"), since they then couldn't sign
-/// in at all. It works out which policy wins for the admin before and after the change the way Active Directory does (a
-/// policy applied to the account directly beats one applied through a group; then the lowest precedence; otherwise the
+/// in at all. It works out which policy wins for the admin after the change the way Active Directory does (a policy
+/// applied to the account directly beats one applied through a group; then the lowest precedence; otherwise the
 /// domain's), from every PSO's msDS-PSOAppliesTo and the admin's groups, and checks that the winner it finds now is the
-/// admin's msDS-ResultantPSO. Anything it can't read or check (pwdLastSet, userAccountControl, their permissions or groups,
-/// who a policy applies to, a winner that doesn't match) counts against the change: every policy that might win does.
+/// admin's msDS-ResultantPSO. Anything it can't read or check counts against the change: an unreadable pwdLastSet or
+/// userAccountControl, their permissions or groups, a policy whose msDS-PSOAppliesTo is empty (it can't be told from a
+/// hidden one) or can't all be placed, more policies than SHIP lists, or a winner that doesn't match (then every policy
+/// might apply). Such a policy's maximum age counts as if it applied. Admins who may change their password, or whose
+/// password never expires, are never held up.
 /// </summary>
 public sealed class PasswordPolicySelfGuard(
     PasswordSettingsObjects policies, AdminObjects objects, AdminSelfChanges selfChanges, IAdminLifecycleDirectory lifecycle, TimeProvider timeProvider)
@@ -48,7 +51,7 @@ public sealed class PasswordPolicySelfGuard(
         return CheckAsync(admin, pso, async (view, reach) => view with
         {
             Reach = add ? Max(view.Reach, await reach([.. principals.Select(id => (Guid?)id)]))
-                : pso.AppliesToUnknown ? Reach.Unknown
+                : pso.AppliesToUnknown || pso.AppliesTo.Count == 0 ? Reach.Unknown
                 : await reach([.. pso.AppliesTo.Select(link => link.Id).Where(id => id is not { } known || !principals.Contains(known))]),
         }, cancellationToken);
     }
@@ -146,29 +149,28 @@ public sealed class PasswordPolicySelfGuard(
             views.Add(await ViewAsync(pso, ReachAsync));
         }
 
-        // What SHIP worked out has to be what Active Directory says applies to them now; otherwise any policy might.
+        // What SHIP works out has to agree with what the domain controller says wins for them now (msDS-ResultantPSO, which
+        // can't be told apart from none when it's hidden). When it doesn't, nothing SHIP read about who policies apply to
+        // counts, and any of them might.
         var resultant = account?.Text(PasswordSettingsText.Resultant) is { Length: > 0 } link ? AdminObjectText.ParseLink(link).DistinguishedName : null;
         var winners = Winners(views);
-        var verified = complete && account is not null && !objects.Rules.NeverRead.Contains(PasswordSettingsText.Resultant) &&
-                       views.All(view => view.Reach == Reach.None || (view.Reach != Reach.Unknown && view.Precedence is not null)) &&
-                       (winners.Count == 0 ? resultant is null : winners.Count == 1 && string.Equals(winners[0].DistinguishedName, resultant, StringComparison.OrdinalIgnoreCase));
-        if (!verified)
+        var mismatch = resultant is not null && !(winners.Count == 1 && string.Equals(winners[0].DistinguishedName, resultant, StringComparison.OrdinalIgnoreCase));
+        if (mismatch)
         {
-            views = [.. views.Select(view => view.Reach == Reach.None ? view with { Reach = Reach.Unknown } : view)];
+            views = [.. views.Select(view => view with { Reach = Reach.Unknown })];
         }
 
         var domain = await policies.ReadDomainAsync(admin.Account, cancellationToken);
-        var before = verified ? MaximumAge(views, domain) : null;
         var changed = await change(views.Single(view => view.Id == pso.Id), ReachAsync);
-        if (!verified && changed is { Reach: Reach.None })
+        if (mismatch && changed is not null)
         {
             changed = changed with { Reach = Reach.Unknown };
         }
 
-        var after = MaximumAge([.. views.Where(view => view.Id != pso.Id), .. changed is null ? Array.Empty<View>() : [changed]], domain);
-        if (!ExpiresNow(after, setAt) || (before is { } known && ExpiresNow(known, setAt)))
+        // With policies SHIP didn't list, one of them might take over.
+        var after = complete ? MaximumAge([.. views.Where(view => view.Id != pso.Id), .. changed is null ? Array.Empty<View>() : [changed]], domain) : null;
+        if (!ExpiresNow(after, setAt))
         {
-            // Their password doesn't expire because of it, or it already had to be changed before.
             return null;
         }
 
@@ -177,9 +179,10 @@ public sealed class PasswordPolicySelfGuard(
             "the change would make the admin's own password expire at once while their account may not change it, or that couldn't be ruled out");
     }
 
+    // An empty msDS-PSOAppliesTo reads the same as one the admin isn't allowed to read, so such a policy might apply.
     private static async Task<View> ViewAsync(PasswordSettingsObject pso, Func<IReadOnlyList<Guid?>, Task<Reach>> reach) =>
         new(pso.Id, pso.Entry.DistinguishedName, pso.Precedence, pso.Settings,
-            pso.AppliesToUnknown ? Reach.Unknown : await reach([.. pso.AppliesTo.Select(link => link.Id)]));
+            pso.AppliesToUnknown || pso.AppliesTo.Count == 0 ? Reach.Unknown : await reach([.. pso.AppliesTo.Select(link => link.Id)]));
 
     private static Reach Max(Reach left, Reach right) => left > right ? left : right;
 
