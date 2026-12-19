@@ -121,7 +121,7 @@ internal sealed partial class MetricsAccess
         if (_networks.Count > 0)
         {
             // The connection's own peer, before any forwarded header was applied, and only when nothing passed the request on.
-            if (context.Features.Get<ImmediatePeer>() is not { Forwarded: false, Address: var peer })
+            if (context.Features.Get<ImmediatePeer>() is not { Forwarded: false, Address: var peer } || PassedOn(context.Request.Headers))
             {
                 return MetricsDecision.Forbidden;
             }
@@ -135,6 +135,17 @@ internal sealed partial class MetricsAccess
 
         return MetricsDecision.Allowed;
     }
+
+    // Any header a proxy adds, beyond the ones peer capture knows: every X-Forwarded-* (Prefix, Server, Port...), the
+    // X-Original-* the forwarded headers middleware leaves behind, and the client address headers proxies and CDNs use.
+    private static bool PassedOn(IHeaderDictionary headers) =>
+        headers.Keys.Any(name =>
+            name.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase) || name.StartsWith("X-Original-", StringComparison.OrdinalIgnoreCase) ||
+            ProxyHeaders.Contains(name));
+
+    private static readonly HashSet<string> ProxyHeaders = new(
+        ["Forwarded", "Via", "X-Real-IP", "X-Client-IP", "X-Cluster-Client-IP", "Client-IP", "True-Client-IP", "CF-Connecting-IP", "Fastly-Client-IP"],
+        StringComparer.OrdinalIgnoreCase);
 
     internal static bool IsUsableToken(string token) =>
         token.Length is >= MinTokenLength and <= MaxTokenLength &&

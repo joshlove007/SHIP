@@ -80,6 +80,20 @@ public partial class MetricsTests : IDisposable
         Assert.Equal(MetricsDecision.Forbidden, access.Check(Request()));
     }
 
+    [Theory]
+    [InlineData("X-Forwarded-Prefix", "/ship")]
+    [InlineData("X-Forwarded-Server", "proxy.example.test")]
+    [InlineData("X-Original-For", "203.0.113.7:51234")]
+    [InlineData("CF-Connecting-IP", "203.0.113.7")]
+    public void Any_header_a_proxy_adds_means_the_request_was_passed_on(string header, string value)
+    {
+        var access = Access(null, "10.0.0.0/8");
+        var request = Request(peer: "10.1.2.3");
+        request.Request.Headers[header] = value;
+
+        Assert.Equal(MetricsDecision.Forbidden, access.Check(request));
+    }
+
     [Fact]
     public void With_a_token_and_networks_both_are_needed()
     {
