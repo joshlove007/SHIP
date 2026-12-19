@@ -1,0 +1,133 @@
+@using Ship.Portal.ImportExport
+@* Choosing what an export holds: the file format and the attributes, in order. The broker checks every attribute again and
+   refuses secrets and hidden ones; this only helps the admin pick. *@
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Outlined.Download" Color="Color.Primary" />
+            <MudText Typo="Typo.h6" HtmlTag="h2">Export @What</MudText>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-1" id="ship-export-format">File format</MudText>
+        <MudRadioGroup T="AdminExportFormat" @bind-Value="_format" aria-labelledby="ship-export-format">
+            <MudRadio T="AdminExportFormat" Value="AdminExportFormat.Csv" Color="Color.Primary">CSV, for spreadsheets</MudRadio>
+            <MudRadio T="AdminExportFormat" Value="AdminExportFormat.Ldif" Color="Color.Primary">LDIF, for directory tools</MudRadio>
+        </MudRadioGroup>
+
+        <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mt-4 mb-1">Attributes</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+            In this order, after the distinguished name. Several values go in one cell, separated by semicolons.
+        </MudText>
+        @if (_attributes.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="mb-2">Add at least one attribute.</MudText>
+        }
+        <MudChipSet T="string" AllClosable="true" OnClose="Remove" aria-label="Attributes to export">
+            @foreach (var chosen in _attributes)
+            {
+                <MudChip T="string" Value="@chosen" Text="@chosen" Color="Color.Primary" Variant="Variant.Outlined" />
+            }
+        </MudChipSet>
+
+        <MudStack Row="true" AlignItems="AlignItems.Start" Spacing="2" Class="mt-2">
+            <MudTextField T="string" @bind-Value="_typed" Label="Add an attribute" Placeholder="lDAPDisplayName, like employeeID" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Immediate="true" OnKeyDown="OnKeyDown" Error="@(_typedProblem is not null)" ErrorText="@_typedProblem" MaxLength="128" Class="flex-grow-1" />
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="AddTyped" Class="mt-1">Add</MudButton>
+        </MudStack>
+
+        @if (Suggestions.Count > 0)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-3 mb-1">Suggestions</MudText>
+            <div class="d-flex flex-wrap gap-1">
+                @foreach (var suggestion in Suggestions)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Add" OnClick="() => Add(suggestion)"
+                               aria-label="@($"Add {suggestion}")">@suggestion</MudButton>
+                }
+            </div>
+        }
+
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">
+            Values are read with your own permissions. Passwords, LAPS and BitLocker secrets, permissions and attributes the broker policy hides are never exported.
+        </MudAlert>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Disabled="@(_attributes.Count == 0)" OnClick="Done">
+            Download @(_format == AdminExportFormat.Ldif ? "LDIF" : "CSV")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    /// <summary>What's exported, for the heading ("users", "these results").</summary>
+    [Parameter, EditorRequired]
+    public string What { get; set; } = default!;
+
+    /// <summary>The attributes chosen at first.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Defaults { get; set; } = [];
+
+    /// <summary>Attributes offered with one click.</summary>
+    [Parameter]
+    public IReadOnlyList<string> Offered { get; set; } = [];
+
+    private readonly List<string> _attributes = [];
+    private AdminExportFormat _format = AdminExportFormat.Csv;
+    private string? _typed;
+    private string? _typedProblem;
+
+    private List<string> Suggestions => [.. Offered.Where(name => !_attributes.Contains(name, StringComparer.OrdinalIgnoreCase))];
+
+    protected override void OnInitialized() => _attributes.AddRange(Defaults);
+
+    private void Add(string name)
+    {
+        if (!_attributes.Contains(name, StringComparer.OrdinalIgnoreCase) && _attributes.Count < AdminExportRequest.MaxAttributes)
+        {
+            _attributes.Add(name);
+        }
+    }
+
+    private void Remove(MudChip<string> chip) => _attributes.Remove(chip.Value!);
+
+    private void AddTyped()
+    {
+        var name = _typed?.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            return;
+        }
+
+        if (!ExportChoices.IsAttributeName(name))
+        {
+            _typedProblem = "That isn't an attribute name. Use the lDAPDisplayName, like employeeID.";
+            return;
+        }
+
+        if (_attributes.Count >= AdminExportRequest.MaxAttributes)
+        {
+            _typedProblem = $"An export holds at most {AdminExportRequest.MaxAttributes} attributes.";
+            return;
+        }
+
+        _typedProblem = null;
+        _typed = null;
+        Add(name);
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            AddTyped();
+        }
+    }
+
+    private void Done() => Dialog.Close(DialogResult.Ok(new ExportChoice(_format, [.. _attributes])));
+}

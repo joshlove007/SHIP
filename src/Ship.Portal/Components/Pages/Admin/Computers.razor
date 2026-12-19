@@ -5,6 +5,7 @@
 <ShipPageHeader Title="Computers">
     <ChildContent>Find a computer by name or DNS name, then open it to see its details, groups, LAPS password, BitLocker keys and attributes.</ChildContent>
     <Actions>
+        <ExportButton List="AdminObjectFilter.Computer" What="computers" />
         <MudButton Href="/admin/computers/bitlocker" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key">Find a BitLocker key</MudButton>
         <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Computer)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddToQueue">New computer</MudButton>
     </Actions>

@@ -3860,6 +3860,17 @@ html .ship-query-run:focus-visible {
   overflow: auto;
 }
 
+/* Directory admin: import */
+.ship-import-narrow {
+  max-width: 28rem;
+}
+
+.ship-import-changes {
+  margin: .25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: .8125rem;
+}
+
 @media (max-width: 700px) {
   .ship-query-condition {
     grid-template-columns: 1fr auto;

@@ -1,0 +1,427 @@
+using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core;
+using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.ImportExport;
+using Ship.Channel;
+
+namespace Ship.Tests.Broker;
+
+public class ImportExportTests
+{
+    private const string StaffDn = "OU=Staff," + FakeDirectory.DomainDn;
+    private const string FilePassword = "File-Pass-Word-91";
+
+    private static readonly DirectoryAccount Kim = new(
+        "S-1-5-21-100-200-300-1300", "kim.admin", "kim.admin@example.test", "Kim Admin", "CN=Kim Admin,CN=Users,DC=example,DC=test", true);
+
+    private readonly FakeTimeProvider _time = TestBroker.Clock();
+    private readonly FakeDirectory _directory = new();
+    private readonly FakeLogCollector _logs = new();
+    private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
+    private int? _partChars;
+    private IBrokerRequestHandler? _broker;
+
+    private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
+        services: services =>
+        {
+            if (_partChars is { } chars)
+            {
+                services.AddSingleton(new ExportParts(_time, chars));
+            }
+        });
+
+    private static Guid Ann => FakeDirectory.Ann.Summary.Id;
+
+    private static Guid Bob => FakeDirectory.LockedBob.Summary.Id;
+
+    private Task<BrokerResponse> SendAsync(string operation, object payload) => Broker.SendAsync(_time, operation, payload);
+
+    private Task<SessionRequest> SignInAsync(string username = "josh.lovelace") => Broker.SignInAsync(_time, username);
+
+    private async Task<T> OkAsync<T>(string operation, object payload)
+        where T : class
+    {
+        var response = await SendAsync(operation, payload);
+        Assert.True(response.Success, $"{response.ErrorCode}: {response.ErrorMessage}");
+        return response.PayloadAs<T>()!;
+    }
+
+    private static AdminImportRow Row(int line, string? key, params (string Name, string Value)[] values) =>
+        new(line, key, values.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.OrdinalIgnoreCase));
+
+    private Task<BrokerResponse> PreviewAsync(SessionRequest session, AdminImportMode mode, IReadOnlyList<AdminImportRow> rows, Guid? parent = null, string? template = null,
+        bool passwords = false, AdminImportMatch match = AdminImportMatch.SamAccountName, bool clear = false) =>
+        SendAsync(AdminImportExportOperations.Preview, new AdminImportPreviewRequest(session, mode, rows, match, parent?.ToString("D"), template, passwords, clear));
+
+    private async Task<AdminImportPlan> PlanAsync(SessionRequest session, AdminImportMode mode, IReadOnlyList<AdminImportRow> rows, Guid? parent = null, string? template = null,
+        bool passwords = false, AdminImportMatch match = AdminImportMatch.SamAccountName)
+    {
+        var response = await PreviewAsync(session, mode, rows, parent, template, passwords, match);
+        Assert.True(response.Success, $"{response.ErrorCode}: {response.ErrorMessage}");
+        return response.PayloadAs<AdminImportPlan>()!;
+    }
+
+    private Task<BrokerResponse> ApplyAsync(SessionRequest session, AdminImportPlan plan, params AdminImportApplyRow[] rows) =>
+        SendAsync(AdminImportExportOperations.Apply, new AdminImportApplyRequest(session, plan.PlanId ?? Guid.Empty,
+            rows.Length > 0 ? rows : [.. plan.Rows.Where(row => row.Action is AdminImportRowAction.Create or AdminImportRowAction.Update).Select(row => new AdminImportApplyRow(row.Line))]));
+
+    private static AdminImportPreviewRow Line(AdminImportPlan plan, int line) => plan.Rows.Single(row => row.Line == line);
+
+    private List<string> Modifies() => [.. _directory.AdminCalls.Where(call => call.StartsWith("modify", StringComparison.Ordinal))];
+
+    private List<FakeLogRecord> Logs(int id) => [.. _logs.GetSnapshot().Where(record => record.Id.Id == id)];
+
+    private Task<BrokerResponse> ExportAsync(SessionRequest session, IReadOnlyList<string> attributes, AdminObjectFilter? list = AdminObjectFilter.User, string? search = null,
+        AdminCustomQuery? custom = null, AdminExportFormat format = AdminExportFormat.Csv) =>
+        SendAsync(AdminImportExportOperations.Export, new AdminExportRequest(session, attributes, format, custom is null ? list : null, search, Custom: custom));
+
+    [Fact]
+    public async Task Exports_hold_the_chosen_attributes_of_a_list_or_query_as_the_admin_reads_them()
+    {
+        var session = await SignInAsync();
+
+        var page = await OkAsync<AdminExportPage>(AdminImportExportOperations.Export,
+            new AdminExportRequest(session, ["sAMAccountName", "title", "objectGUID", "objectSid", "manager"], AdminExportFormat.Ldif, AdminObjectFilter.User, "bob"));
+        var bob = Assert.Single(page.Rows);
+        var custom = await OkAsync<AdminExportPage>(AdminImportExportOperations.Export, new AdminExportRequest(session, ["mail"], AdminExportFormat.Csv,
+            Custom: new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All, [new AdminQueryGroup(AdminQueryMatch.All, [new AdminQueryCondition("sAMAccountName", AdminQueryOperator.Is, "ann.example")])])));
+
+        Assert.Equal(["sAMAccountName", "title", "objectGUID", "objectSid", "manager"], page.Attributes);
+        Assert.Equal(Bob, bob.Id);
+        Assert.Equal(["bob.locked"], bob.Values[0].Text);
+        Assert.Equal(["Support Engineer"], bob.Values[1].Text);
+        Assert.Equal([Bob.ToString("D")], bob.Values[2].Text);
+        Assert.Equal([Convert.ToBase64String(Bob.ToByteArray())], bob.Values[2].Base64);
+        Assert.Equal([FakeDirectory.LockedBob.Summary.Sid], bob.Values[3].Text);
+        Assert.Equal([FakeDirectory.Ann.DistinguishedName], bob.Values[4].Text);
+        Assert.Equal(Ann, Assert.Single(custom.Rows).Id);
+        Assert.Contains("sAMAccountName, title, objectGUID, objectSid, manager", Logs(7680)[0].Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("unicodePwd")]
+    [InlineData("msLAPS-Password")]
+    [InlineData("ms-Mcs-AdmPwd")]
+    [InlineData("msLAPS-EncryptedPassword")]
+    [InlineData("msFVE-RecoveryPassword")]
+    [InlineData("pwmResponseSet")]
+    [InlineData("pwmOtpSecret")]
+    [InlineData("nTSecurityDescriptor")]
+    [InlineData("telephoneNumber")]
+    public async Task Secrets_and_hidden_attributes_are_never_exported(string attribute)
+    {
+        _policy["Admin:HiddenAttributes:0"] = "telephoneNumber";
+        var session = await SignInAsync();
+
+        var response = await ExportAsync(session, ["sAMAccountName", attribute]);
+
+        Assert.Equal(AdminImportExportErrorCodes.AttributeRefused, response.ErrorCode);
+        Assert.Empty(_directory.QuerySearches);
+        Assert.DoesNotContain(_directory.RequestedAttributes, name => string.Equals(name, attribute, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Exports_follow_the_kinds_the_policy_allows_and_come_in_parts_for_their_admin_only()
+    {
+        _policy["ImportExport:AllowedObjectTypes:0"] = "User";
+        _partChars = 300;
+        var session = await SignInAsync();
+
+        var groups = await ExportAsync(session, ["sAMAccountName"], AdminObjectFilter.Group);
+        var first = await OkAsync<AdminExportPage>(AdminImportExportOperations.Export, new AdminExportRequest(session, ["sAMAccountName", "description"], AdminExportFormat.Csv, AdminObjectFilter.User));
+        var kimSession = await SignInKimAsync();
+        var stolen = await SendAsync(AdminImportExportOperations.ExportNext, new AdminExportNextRequest(kimSession, first.Next!.Value));
+        var rows = new List<AdminExportRow>(first.Rows);
+        for (var next = first.Next; next is { } id;)
+        {
+            var part = await OkAsync<AdminExportPage>(AdminImportExportOperations.ExportNext, new AdminExportNextRequest(session, id));
+            rows.AddRange(part.Rows);
+            next = part.Next;
+        }
+
+        Assert.Equal(AdminImportExportErrorCodes.KindNotAllowed, groups.ErrorCode);
+        Assert.True(first.Rows.Count < first.Total);
+        Assert.Equal(AdminImportExportErrorCodes.ExportExpired, stolen.ErrorCode);
+        Assert.Equal(first.Total, rows.Count);
+        Assert.Equal(rows.Count, rows.Select(row => row.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Import_and_export_are_refused_when_turned_off_and_options_say_so()
+    {
+        _policy["ImportExport:Enabled"] = "false";
+        var session = await SignInAsync();
+
+        var options = await OkAsync<AdminImportExportOptions>(AdminImportExportOperations.Options, session);
+        var export = await ExportAsync(session, ["sAMAccountName"]);
+        var preview = await PreviewAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", "x"))]);
+
+        Assert.False(options.Enabled);
+        Assert.Equal(AdminImportExportErrorCodes.Disabled, export.ErrorCode);
+        Assert.Equal(AdminImportExportErrorCodes.Disabled, preview.ErrorCode);
+    }
+
+    [Fact]
+    public async Task An_update_preview_shows_each_row_and_changes_nothing_and_applying_changes_what_it_showed()
+    {
+        _directory.AddQueryUser(1, "Former Contractor", "former.contractor");
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.Update,
+        [
+            Row(2, "ann.example", ("title", "Engineer"), ("department", "R&D")),
+            Row(3, "bob.locked", ("title", "Support Engineer")),
+            Row(4, "nobody.here", ("title", "x")),
+            Row(5, "ANN.EXAMPLE", ("title", "Twice")),
+            Row(6, "former.contractor", ("title", "Gone")),
+        ]);
+        var callsAfterPreview = Modifies();
+        var applied = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply,
+            new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2), new AdminImportApplyRow(6)]));
+
+        Assert.Equal(AdminImportRowAction.Update, Line(plan, 2).Action);
+        Assert.Contains("title: set to \"Engineer\"", Line(plan, 2).Changes);
+        Assert.Equal(AdminImportRowAction.NoChange, Line(plan, 3).Action);
+        Assert.Equal(AdminImportRowAction.Skip, Line(plan, 4).Action);
+        Assert.Equal(AdminErrorCodes.NotFound, Line(plan, 4).Code);
+        Assert.Equal(AdminImportRowAction.Skip, Line(plan, 5).Action);
+        Assert.Contains("Line 2", Line(plan, 5).Problem, StringComparison.Ordinal);
+        Assert.Empty(callsAfterPreview);
+        Assert.All(applied.Rows, row => Assert.Equal(AdminImportOutcomeState.Done, row.State));
+        Assert.Equal("Engineer", _directory.Object(Ann).Text("title"));
+        Assert.Equal("R&D", _directory.Object(Ann).Text("department"));
+        Assert.Equal(0, applied.Remaining);
+        Assert.Equal(new AdminImportSummary(2, 1, 2, 0, 0), applied.Summary);
+        Assert.Single(Logs(7685));
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains("Engineer", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_row_that_changed_since_the_preview_is_left_alone()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminImportMode.Update, [Row(2, "bob.locked", ("title", "Lead"))]);
+
+        // Someone else changes Bob's title after the admin saw the preview: the admin approved replacing what they saw.
+        _directory.Object(Bob).Values["title"] = ["Manager"];
+        var applied = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply, new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2)]));
+
+        var row = Assert.Single(applied.Rows);
+        Assert.Equal(AdminImportOutcomeState.Skipped, row.State);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, row.Code);
+        Assert.Equal("Manager", _directory.Object(Bob).Text("title"));
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Imports_never_change_the_admins_own_account_critical_objects_or_protected_ones_when_that_is_off()
+    {
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.Update,
+        [
+            Row(2, "josh.lovelace", ("title", "Boss")),
+            Row(3, "krbtgt", ("description", "x")),
+            Row(4, "dana.admin", ("title", "x")),
+            Row(5, "DC01$", ("description", "x")),
+        ]);
+
+        Assert.Equal(AdminErrorCodes.SelfAction, Line(plan, 2).Code);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, Line(plan, 3).Code);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, Line(plan, 4).Code);
+        Assert.Equal(AdminErrorCodes.ProtectedAccount, Line(plan, 5).Code);
+        Assert.Null(plan.PlanId);
+    }
+
+    [Theory]
+    [InlineData("title", "Admin:ReadOnlyAttributes:0", "title")]
+    [InlineData("title", "ImportExport:Attributes:0", "department")]
+    [InlineData("userPrincipalName", null, null)]
+    [InlineData("otherMailbox", null, null)]
+    [InlineData("pwmResponseSet", null, null)]
+    [InlineData("manager", null, null)]
+    public async Task Columns_imports_may_not_set_refuse_the_whole_preview(string column, string? setting, string? value)
+    {
+        if (setting is not null)
+        {
+            _policy[setting] = value;
+        }
+
+        var session = await SignInAsync();
+
+        var response = await PreviewAsync(session, AdminImportMode.Update, [Row(2, "ann.example", (column, "x@example.test"))]);
+
+        Assert.Equal(AdminImportExportErrorCodes.AttributeRefused, response.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public async Task Values_are_checked_against_their_syntax_and_rows_against_the_most_allowed()
+    {
+        _policy["ImportExport:MaxRows"] = "2";
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", new string('x', 200))), Row(3, "bob.locked", ("title", "ok\u0007"))]);
+        var tooMany = await PreviewAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", "a")), Row(3, "bob.locked", ("title", "b")), Row(4, "dana.admin", ("title", "c"))]);
+
+        Assert.All(plan.Rows, row => Assert.Equal(AdminErrorCodes.InvalidValue, row.Code));
+        Assert.Contains("at most 128", Line(plan, 2).Problem, StringComparison.Ordinal);
+        Assert.Equal(AdminImportExportErrorCodes.TooManyRows, tooMany.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Group_columns_join_and_leave_groups_through_the_members_rules()
+    {
+        _policy["Admin:AllowProtectedAccounts"] = "false";
+        _directory.AddQueryUser(1, "Former Contractor", "former.contractor");
+        _directory.AddQueryUser(2, "Second Person", "second.person");
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.Update,
+        [
+            new AdminImportRow(2, "ann.example", new Dictionary<string, string>(), AddToGroups: ["All Staff", "Staff"]),
+            new AdminImportRow(3, "bob.locked", new Dictionary<string, string>(), RemoveFromGroups: ["Staff"]),
+            new AdminImportRow(4, "former.contractor", new Dictionary<string, string>(), AddToGroups: ["Domain Admins"]),
+            new AdminImportRow(5, "second.person", new Dictionary<string, string>(), AddToGroups: ["No Such Group"]),
+        ]);
+        var applied = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply,
+            new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2), new AdminImportApplyRow(3)]));
+
+        Assert.Equal(["Joins All Staff"], Line(plan, 2).Changes);
+        Assert.Equal(["Leaves Staff"], Line(plan, 3).Changes);
+        Assert.Equal(AdminErrorCodes.NotFound, Line(plan, 4).Code);
+        Assert.Contains("protected groups such as Domain Admins", Line(plan, 4).Problem, StringComparison.Ordinal);
+        Assert.Contains("No Such Group", Line(plan, 5).Problem, StringComparison.Ordinal);
+        Assert.All(applied.Rows, row => Assert.Equal(AdminImportOutcomeState.Done, row.State));
+        Assert.Contains(FakeDirectory.Ann.DistinguishedName, _directory.Object(FakeDirectory.AllStaffListId).Values["member"]);
+        Assert.DoesNotContain(FakeDirectory.LockedBob.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
+    public async Task New_users_are_created_like_the_wizard_creates_them_with_a_generated_password_sent_once()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminImportMode.CreateUsers,
+        [
+            new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Nora", ["sn"] = "Quinn", ["title"] = "Analyst" }, AddToGroups: ["Staff"]),
+            new AdminImportRow(3, null, new Dictionary<string, string> { ["givenName"] = "Nora", ["sn"] = "Quinn" }),
+            new AdminImportRow(4, null, new Dictionary<string, string> { ["givenName"] = "Ann", ["sn"] = "Other", ["sAMAccountName"] = "ann.example" }),
+            new AdminImportRow(5, null, new Dictionary<string, string> { ["description"] = "No names" }),
+        ], parent: FakeDirectory.StaffOuId);
+        var createdBefore = _directory.CreateCalls.Count;
+
+        var applied = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply, new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2)]));
+
+        Assert.Equal(AdminImportRowAction.Create, Line(plan, 2).Action);
+        Assert.Contains("New user Nora Quinn (nora.quinn, nora.quinn@corp.example.test) in example.test/Staff", Line(plan, 2).Changes);
+        Assert.Equal(AdminCreateErrorCodes.NameTaken, Line(plan, 3).Code);
+        Assert.Equal(AdminCreateErrorCodes.NameTaken, Line(plan, 4).Code);
+        Assert.Equal(AdminCreateErrorCodes.InvalidFields, Line(plan, 5).Code);
+        Assert.Equal(0, createdBefore);
+        var row = Assert.Single(applied.Rows);
+        Assert.Equal(AdminImportOutcomeState.Done, row.State);
+        Assert.NotNull(row.NewPassword);
+        Assert.Equal(row.NewPassword, _directory.ResetPasswords[row.TargetId!.Value]);
+        Assert.Equal("Analyst", _directory.Object(row.TargetId.Value).Text("title"));
+        Assert.Equal("0", _directory.Object(row.TargetId.Value).Text("pwdLastSet"));
+        Assert.Contains("CN=Nora Quinn," + StaffDn, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+        Assert.DoesNotContain(row.NewPassword, row.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(row.NewPassword, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_template_gives_new_users_its_place_values_and_groups()
+    {
+        _policy["AdminTemplates:Templates:0:Name"] = "Staff";
+        _policy["AdminTemplates:Templates:0:Kind"] = "User";
+        _policy["AdminTemplates:Templates:0:DefaultOu"] = StaffDn;
+        _policy["AdminTemplates:Templates:0:Attributes:0:Attribute"] = "department";
+        _policy["AdminTemplates:Templates:0:Attributes:0:Value"] = "Sales";
+        _policy["AdminTemplates:Templates:0:Groups:0"] = "Staff";
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminImportMode.CreateUsers,
+            [new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Tom", ["sn"] = "Reed", ["department"] = "Support" })], template: "Staff");
+        var applied = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply, new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2)]));
+
+        var id = Assert.Single(applied.Rows).TargetId!.Value;
+        Assert.Equal(AdminImportOutcomeState.Done, applied.Rows[0].State);
+        Assert.Equal("Support", _directory.Object(id).Text("department"));
+        Assert.Contains("CN=Tom Reed," + StaffDn, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
+    public async Task Passwords_from_the_file_need_the_setting_and_must_be_the_ones_the_preview_checked_and_are_never_echoed()
+    {
+        AdminImportRow[] rows = [new AdminImportRow(2, null, new Dictionary<string, string> { ["givenName"] = "Pia", ["sn"] = "Lund" }, Password: FilePassword)];
+        var session = await SignInAsync();
+        var refused = await PreviewAsync(session, AdminImportMode.CreateUsers, rows, FakeDirectory.StaffOuId, passwords: true);
+        Assert.Equal(AdminImportExportErrorCodes.InvalidOptions, refused.ErrorCode);
+
+        _policy["ImportExport:AllowPasswordColumn"] = "true";
+        _broker = null;
+        session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminImportMode.CreateUsers, rows, FakeDirectory.StaffOuId, passwords: true);
+        var wrong = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply,
+            new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2, "Another-Pass-Word-7")]));
+        plan = await PlanAsync(session, AdminImportMode.CreateUsers, rows, FakeDirectory.StaffOuId, passwords: true);
+        var right = await OkAsync<AdminImportApplyResult>(AdminImportExportOperations.Apply,
+            new AdminImportApplyRequest(session, plan.PlanId!.Value, [new AdminImportApplyRow(2, FilePassword)]));
+
+        Assert.Equal(AdminImportOutcomeState.Skipped, Assert.Single(wrong.Rows).State);
+        var created = Assert.Single(right.Rows);
+        Assert.Equal(AdminImportOutcomeState.Done, created.State);
+        Assert.Null(created.NewPassword);
+        Assert.Equal(FilePassword, _directory.ResetPasswords[created.TargetId!.Value]);
+        Assert.DoesNotContain(FilePassword, rows[0].ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(FilePassword, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Only_the_admin_who_previewed_applies_and_only_with_a_recent_sign_in()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminImportMode.Update, [Row(2, "ann.example", ("title", "Engineer"))]);
+        var kim = await SignInKimAsync();
+
+        var byKim = await ApplyAsync(kim, plan);
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var stale = await ApplyAsync(session, plan);
+
+        Assert.Equal(AdminImportExportErrorCodes.PlanExpired, byKim.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ReauthenticationRequired, stale.ErrorCode);
+        Assert.Empty(Modifies());
+    }
+
+    [Fact]
+    public void A_plan_never_keeps_a_password_and_starts_each_row_once()
+    {
+        var row = new AdminImportRow(2, null, new Dictionary<string, string>(), Password: FilePassword);
+        var work = new ImportWork(2, AdminImportRowAction.Create, "Pia Lund", null, []);
+        var plan = new ImportPlan(Guid.NewGuid(), Kim.Sid, Kim.SamAccountName, new ImportOptions(AdminImportMode.CreateUsers, AdminImportMatch.SamAccountName, null, null, true, false, []),
+            [(work, row)], 0, 0, _time.GetUtcNow(), _time.GetUtcNow().AddMinutes(30));
+
+        var planned = plan.Pending(2)!;
+
+        Assert.Null(planned.Row.Password);
+        Assert.True(plan.SamePassword(planned, FilePassword));
+        Assert.False(plan.SamePassword(planned, FilePassword + "x"));
+        Assert.False(plan.SamePassword(planned, null));
+        Assert.Equal(ImportPlan.Start.Started, plan.TryBeginApply([2]));
+        Assert.Equal(ImportPlan.Start.Busy, plan.TryBeginApply([2]));
+        plan.Record(2, AdminImportOutcomeState.Done);
+        plan.EndApply();
+        Assert.Equal(ImportPlan.Start.NotPending, plan.TryBeginApply([2]));
+    }
+
+    private async Task<SessionRequest> SignInKimAsync()
+    {
+        _directory.Replace(Kim);
+        _directory.GroupMembers[FakeDirectory.AdminGroup].Add(Kim.Sid);
+        return await SignInAsync(Kim.SamAccountName);
+    }
+}

@@ -5,6 +5,7 @@
 <ShipPageHeader Title="Groups">
     <ChildContent>Find a group by name, then open it to see and change its members.</ChildContent>
     <Actions>
+        <ExportButton List="AdminObjectFilter.Group" What="groups" />
         <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Group)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd">New group</MudButton>
     </Actions>
 </ShipPageHeader>

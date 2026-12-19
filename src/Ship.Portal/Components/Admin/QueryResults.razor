@@ -40,6 +40,7 @@
             @* A builder query's link is a token that expires, so it's made (or renewed) when the admin asks for the file. *@
             <MudButton OnClick="ExportCustomAsync" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download">Export CSV</MudButton>
         }
+        <ExportButton Query="Spec" What="these results" Size="Size.Small" Disabled="Paused" />
     </div>
 </div>
 

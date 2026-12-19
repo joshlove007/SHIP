@@ -64,6 +64,11 @@ ADUC replacement:
       computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
 - [~] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
 - [~] A34 Bulk actions with dry-run preview (M), including expiring LAPS passwords (A26's Expire now)
+- [x] A35 CSV/LDIF import and export (M): Export… on the Users, Groups and Computers lists and query results (CSV, formula-safe
+      with a byte order mark, or LDIF; secrets and hidden attributes never), and an Import page that creates users (the New
+      user wizard's rules and templates, generated passwords shown once) or changes users, groups, computers and contacts
+      (allow-listed attributes, groups to join and leave) after a preview, applied a few rows at a time as the admin, with a
+      results CSV (LDIF import is a follow-up)
 - [~] A36 AD Recycle Bin browse and restore (M): a Deleted page in the console that explains how to turn the Recycle Bin on
       when it's off, lists deleted objects with where they were, and restores them (OUs deleted too first, or elsewhere,
       with a new name), as the admin
@@ -229,7 +234,7 @@ properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, c
 PowerShell equivalent of each action · A16 deep links by GUID · A18 profile tab (paths; no folder creation) · A21 mail
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
 duplicate check · A24 delegation view · A30 offline
-domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A35 CSV/LDIF import and export · A38
+domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A38
 domain policy view · A40 ACL viewer (beyond the Permissions tab: inherited from, editing any entry) · A41 effective
 permissions (beyond the estimate: privileges, claims) · A43 replication status · A44 sites, subnets, roles · A45 GPO
 links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50 multi-domain ·

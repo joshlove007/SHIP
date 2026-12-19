@@ -1,0 +1,701 @@
+@page "/admin/import"
+@using Ship.Portal.ImportExport
+@implements IAsyncDisposable
+@inject ImportExportClient ImportExport
+@inject IJSRuntime Browser
+
+<ShipPageTitle Text="Import · Directory admin" />
+
+<ShipPageHeader Title="Import">
+    <ChildContent>Create users, or change users, groups, computers and contacts, from a CSV file. Nothing changes until you've seen what each row would do.</ChildContent>
+</ShipPageHeader>
+
+@if (_options is null)
+{
+    @if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error">@_loadError</MudAlert>
+    }
+    else
+    {
+        <ListSkeleton Status="Loading…" />
+    }
+}
+else if (!_options.Enabled)
+{
+    <MudAlert Severity="Severity.Info">Import is turned off. An administrator can turn it on in Settings, Import and export.</MudAlert>
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">1. Choose the file</MudText>
+        <MudText Typo="Typo.subtitle2" HtmlTag="h3" id="ship-import-mode">What the file does</MudText>
+        <MudRadioGroup T="AdminImportMode" Value="_mode" ValueChanged="OnModeChanged" Disabled="Locked" aria-labelledby="ship-import-mode">
+            <MudRadio T="AdminImportMode" Value="AdminImportMode.CreateUsers" Color="Color.Primary" Disabled="@(!_options.ObjectKinds.Contains(AdminObjectKind.User))">Create new users</MudRadio>
+            <MudRadio T="AdminImportMode" Value="AdminImportMode.Update" Color="Color.Primary">Change existing objects</MudRadio>
+        </MudRadioGroup>
+
+        @if (_mode == AdminImportMode.Update)
+        {
+            <MudSelect T="AdminImportMatch" Value="_match" ValueChanged="OnMatchChanged" Label="Find each object by" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Disabled="Locked" Class="mt-2 ship-import-narrow">
+                @foreach (var match in Enum.GetValues<AdminImportMatch>())
+                {
+                    <MudSelectItem T="AdminImportMatch" Value="match">@ImportMapping.MatchLabel(match)</MudSelectItem>
+                }
+            </MudSelect>
+        }
+
+        <div class="mt-4">
+            <label for="ship-import-file" class="mud-typography mud-typography-subtitle2 d-block mb-1">CSV file</label>
+            <InputFile id="ship-import-file" OnChange="OnFileAsync" accept=".csv,text/csv" disabled="@Locked" aria-describedby="ship-import-file-help" />
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1" id="ship-import-file-help">
+                The first line names the columns. Commas, semicolons or tabs between values; save from Excel as "CSV UTF-8". At most @_options.MaxRows.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) rows.
+            </MudText>
+        </div>
+
+        @if (_fileProblem is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_fileProblem</MudAlert>
+        }
+        else if (_file is { } file)
+        {
+            <MudText Typo="Typo.body2" Class="mt-3" aria-live="polite">
+                @_fileName: @Plural(file.Records.Count, "row"), @Plural(file.Header.Count, "column"), separated by @DelimiterName(file.Delimiter).
+            </MudText>
+        }
+    </MudPaper>
+
+    @if (_file is { Records.Count: > 0 } loaded)
+    {
+        <MudPaper Outlined="true" Class="pa-4 mb-4">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">2. Match the columns</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                SHIP guessed from the headings. @(_mode == AdminImportMode.CreateUsers
+                    ? "New users need a first and last name (or a display name and a sign-in name); SHIP fills in the rest the way the New user wizard does."
+                    : "Empty cells leave the attribute as it is, unless you choose otherwise below.")
+                Groups in a cell are separated by semicolons.
+            </MudText>
+            <div class="ship-bulk-items" role="region" aria-label="Columns" tabindex="0">
+                <MudSimpleTable Dense="true" Elevation="0" Outlined="true">
+                    <thead><tr><th>Column</th><th>First value</th><th>Goes to</th></tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < loaded.Header.Count; i++)
+                        {
+                            var column = i;
+                            <tr>
+                                <td>@loaded.Header[column]</td>
+                                <td><span class="ship-admin-sub">@Sample(loaded, column)</span></td>
+                                <td>
+                                    <MudSelect T="string" Value="@_mapping[column].Id" ValueChanged="id => OnTargetChanged(column, id)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                               Disabled="Locked" aria-label="@($"Where {loaded.Header[column]} goes")" Dense="true">
+                                        @foreach (var target in _targets)
+                                        {
+                                            <MudSelectItem T="string" Value="@target.Id">@target.Label(_match)</MudSelectItem>
+                                        }
+                                    </MudSelect>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+
+            @if (_mode == AdminImportMode.CreateUsers)
+            {
+                <MudStack Spacing="2" Class="mt-4">
+                    <MudSelect T="string" Value="_template" ValueChanged="OnTemplateChanged" Label="Template" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="Locked"
+                               HelperText="Its values, groups and options apply to every new user." Class="ship-import-narrow">
+                        <MudSelectItem T="string" Value="@NoTemplate">No template</MudSelectItem>
+                        @foreach (var template in _templates)
+                        {
+                            <MudSelectItem T="string" Value="@template.Name" Disabled="@(template.Problem is not null)">
+                                @template.Name@(template.Problem is null ? null : " (can't be used now)")
+                            </MudSelectItem>
+                        }
+                    </MudSelect>
+                    <div>
+                        <MudText Typo="Typo.body2">
+                            New users go to <b>@(ContainerText ?? "a place you choose")</b>
+                        </MudText>
+                        <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.FolderOpen" Disabled="Locked" OnClick="PickContainerAsync">
+                            Choose where they go
+                        </MudButton>
+                    </div>
+                    @if (PasswordsFromFile)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">Passwords come from the file. They're checked against the password rules and never shown or logged.</MudAlert>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">Every new user gets a generated password, shown once in the results. Copy or download them before you leave this page.</MudAlert>
+                    }
+                </MudStack>
+            }
+            else
+            {
+                <MudCheckBox T="bool" Value="_clearEmpty" ValueChanged="OnClearEmptyChanged" Color="Color.Primary" Disabled="Locked" Class="mt-3">
+                    Empty cells clear the attribute
+                </MudCheckBox>
+            }
+
+            @if (_mappingProblem is not null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@_mappingProblem</MudAlert>
+            }
+
+            <MudStack Row="true" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Preview" Disabled="@(Locked || !CanPreview)" OnClick="PreviewAsync">
+                    @(_step == Step.Previewing ? "Checking every row…" : "Preview")
+                </MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
+    }
+
+    @if (_plan is { } plan)
+    {
+        <MudPaper Outlined="true" Class="pa-4 mb-4">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">3. Check and apply</MudText>
+            <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mb-3">
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Class="ma-0">@Plural(ChangeCount, "row") to apply</MudChip>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ma-0">@Count(AdminImportRowAction.NoChange) already that way</MudChip>
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Class="ma-0">@Count(AdminImportRowAction.Skip) skipped</MudChip>
+            </MudStack>
+
+            @if (_step is Step.Applying or Step.Done)
+            {
+                <MudProgressLinear Value="@Progress" Color="Color.Primary" Class="mb-2" aria-label="Progress" />
+                <MudText Typo="Typo.body2" Class="mb-3" aria-live="polite">@ProgressText</MudText>
+            }
+
+            @if (_summary is { } summary)
+            {
+                <MudAlert Severity="@(summary.Failed > 0 ? Severity.Warning : Severity.Success)" Variant="Variant.Outlined" Class="mb-3">@SummaryText(summary)</MudAlert>
+            }
+
+            <div class="ship-bulk-items" role="region" aria-label="Rows" tabindex="0">
+                <MudSimpleTable Dense="true" Hover="true" Elevation="0" Outlined="true">
+                    <thead><tr><th>Line</th><th>Object</th><th>Result</th></tr></thead>
+                    <tbody>
+                        @foreach (var row in plan.Rows)
+                        {
+                            var (text, color) = StateOf(row);
+                            var outcome = _outcomes.GetValueOrDefault(row.Line);
+                            <tr>
+                                <td>@row.Line</td>
+                                <td>@(outcome?.Target ?? row.Target)</td>
+                                <td>
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="color" Class="ma-0">@text</MudChip>
+                                    @if (outcome is not null)
+                                    {
+                                        <div class="ship-admin-sub">@outcome.Message</div>
+                                        @if (outcome.NewPassword is { } password)
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ContentCopy"
+                                                       OnClick="() => CopyAsync(password, CopiedText(outcome))" aria-label="@($"Copy the new password of {outcome.Target}")">
+                                                Copy password
+                                            </MudButton>
+                                        }
+                                    }
+                                    else if (row.Problem is not null)
+                                    {
+                                        <div class="ship-admin-sub">@row.Problem</div>
+                                    }
+                                    else
+                                    {
+                                        <ul class="ship-import-changes">
+                                            @foreach (var change in row.Changes)
+                                            {
+                                                <li>@change</li>
+                                            }
+                                        </ul>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+
+            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Class="mt-4">
+                @switch (_step)
+                {
+                    case Step.Preview:
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(plan.PlanId is null || _busy)" OnClick="ApplyAsync">
+                            @(ChangeCount == 0 ? "Nothing to apply" : $"Apply {Plural(ChangeCount, "row")}")
+                        </MudButton>
+                        <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="BackAsync">Change the file or columns</MudButton>
+                        break;
+                    case Step.Applying:
+                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" Disabled="_stopRequested" OnClick="() => _stopRequested = true">
+                            @(_stopRequested ? "Stopping…" : "Stop")
+                        </MudButton>
+                        break;
+                    case Step.Done:
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" OnClick="DownloadReportAsync">Download the results</MudButton>
+                        @if (_outcomes.Values.Any(outcome => outcome.NewPassword is not null))
+                        {
+                            <MudCheckBox T="bool" @bind-Value="_reportPasswords" Color="Color.Primary">Include the new passwords (keep the file safe)</MudCheckBox>
+                        }
+                        <MudButton Variant="Variant.Text" OnClick="StartOver">Import another file</MudButton>
+                        break;
+                }
+            </MudStack>
+        </MudPaper>
+    }
+}
+
+@code {
+    private enum Step
+    {
+        Map,
+        Previewing,
+        Preview,
+        Applying,
+        Done,
+    }
+
+    private const string NoTemplate = "";
+    private const long MaxFileBytes = 8 * 1024 * 1024;
+
+    // A few rows per request, so progress shows and one request never holds the directory for long: creating a user takes
+    // several directory calls, changing one fewer.
+    private const int CreateChunk = 5;
+    private const int UpdateChunk = 20;
+
+    private AdminImportExportOptions? _options;
+    private string? _loadError;
+    private IReadOnlyList<AdminTemplateInfo> _templates = [];
+    private AdminImportMode _mode = AdminImportMode.Update;
+    private AdminImportMatch _match = AdminImportMatch.SamAccountName;
+    private CsvFile? _file;
+    private string? _fileName;
+    private string? _fileProblem;
+    private List<ImportTarget> _targets = [];
+    private List<ImportTarget> _mapping = [];
+    private string _template = NoTemplate;
+    private AdminObjectSummary? _container;
+    private bool _clearEmpty;
+    private string? _mappingProblem;
+    private string? _error;
+
+    private Step _step = Step.Map;
+    private bool _busy;
+    private int _generation;
+    private AdminImportPlan? _plan;
+    private Dictionary<int, AdminImportRow> _rows = [];
+    private readonly Dictionary<int, AdminImportOutcome> _outcomes = [];
+    private AdminImportSummary? _summary;
+    private bool _stopRequested;
+    private bool _reportPasswords;
+
+    /// <summary>The file, its columns and the options can't change while a preview is being made, shown or applied.</summary>
+    private bool Locked => _busy || _step != Step.Map;
+
+    private bool PasswordsFromFile => _mapping.Any(target => target.Kind == ImportTargetKind.Password);
+
+    private bool CanPreview => _file is { Records.Count: > 0 } && _mappingProblem is null && (_mode == AdminImportMode.Update || ContainerText is not null);
+
+    private AdminTemplateInfo? ChosenTemplate => _templates.FirstOrDefault(template => template.Name == _template);
+
+    private string? ContainerText => (_container ?? ChosenTemplate?.DefaultContainer) is { } place ? (place.Kind == AdminObjectKind.Domain ? place.Name : $"{place.Location}/{place.Name}") : null;
+
+    private int ChangeCount => _plan?.Rows.Count(row => row.Action is AdminImportRowAction.Create or AdminImportRowAction.Update) ?? 0;
+
+    private double Progress => ChangeCount == 0 ? 0 : 100.0 * _outcomes.Count / ChangeCount;
+
+    private string ProgressText => $"{_outcomes.Count} of {ChangeCount} applied" + (_step == Step.Applying ? "…" : ".");
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await GetUserAsync();
+        var options = await ImportExport.GetOptionsAsync(user, CancellationToken.None);
+        if (options.Value is not { } offered)
+        {
+            if (!TryHandleSessionError(user, options.ErrorCode))
+            {
+                _loadError = ShipText.Describe(options.ErrorCode, options.ErrorMessage);
+            }
+
+            return;
+        }
+
+        _options = offered;
+        _mode = offered.ObjectKinds.Contains(AdminObjectKind.User) ? AdminImportMode.CreateUsers : AdminImportMode.Update;
+        if (offered.Enabled && offered.ObjectKinds.Contains(AdminObjectKind.User))
+        {
+            // Templates are offered as the New user wizard offers them; without them, users can still be imported.
+            _templates = (await Admin.GetCreateOptionsAsync(user, AdminNewObjectKind.User, null, CancellationToken.None)).Value?.Templates ?? [];
+        }
+
+        Remap();
+    }
+
+    private async Task OnFileAsync(InputFileChangeEventArgs e)
+    {
+        if (Locked || _options is null)
+        {
+            return;
+        }
+
+        var generation = ++_generation;
+        _busy = true;
+        _file = null;
+        _fileProblem = null;
+        _fileName = e.File.Name;
+        try
+        {
+            string text;
+            if (e.File.Size > MaxFileBytes)
+            {
+                _fileProblem = $"The file is larger than {MaxFileBytes / 1024 / 1024} MB. Split it into smaller files.";
+                return;
+            }
+
+            await using (var stream = e.File.OpenReadStream(MaxFileBytes))
+            using (var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+            {
+                text = await reader.ReadToEndAsync();
+            }
+
+            if (generation != _generation)
+            {
+                return;
+            }
+
+            if (text.Contains('\uFFFD', StringComparison.Ordinal))
+            {
+                _fileProblem = "The file isn't UTF-8, so names with accents would be garbled. In Excel, save it as \"CSV UTF-8 (comma delimited)\".";
+                return;
+            }
+
+            var file = CsvReader.Read(text, _options.MaxRows);
+            if (file.Problem is { } problem)
+            {
+                _fileProblem = problem;
+                return;
+            }
+
+            if (file.Records.Count == 0)
+            {
+                _fileProblem = "The file has headings but no rows.";
+                return;
+            }
+
+            _file = file;
+            Remap();
+        }
+        catch (IOException)
+        {
+            _fileProblem = "The file couldn't be read. Choose it again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OnModeChanged(AdminImportMode mode)
+    {
+        _mode = mode;
+        Remap();
+    }
+
+    private void OnMatchChanged(AdminImportMatch match)
+    {
+        _match = match;
+        Remap();
+    }
+
+    private void OnTemplateChanged(string template)
+    {
+        _template = template;
+        _generation++;
+    }
+
+    private void OnClearEmptyChanged(bool clear)
+    {
+        _clearEmpty = clear;
+        _generation++;
+    }
+
+    private void OnTargetChanged(int column, string id)
+    {
+        if (Locked || column >= _mapping.Count)
+        {
+            return;
+        }
+
+        _mapping[column] = _targets.FirstOrDefault(target => target.Id == id) ?? ImportTarget.Ignore;
+        _generation++;
+        CheckMapping();
+    }
+
+    /// <summary>Starts the mapping again from SHIP's guesses: a new file, or another kind of import.</summary>
+    private void Remap()
+    {
+        _generation++;
+        _targets = _options is null ? [] : ImportMapping.Targets(_mode, _options);
+        _mapping = _file is null ? [] : ImportMapping.Guess(_file.Header, _mode, _match, _targets);
+        CheckMapping();
+    }
+
+    private void CheckMapping() => _mappingProblem = _file is null ? null : ImportMapping.Rows(_file, _mapping, _mode).Problem;
+
+    private async Task PickContainerAsync()
+    {
+        var dialog = await Dialogs.ShowAsync<ContainerPickerDialog>("Where new users go", new DialogParameters<ContainerPickerDialog>
+        {
+            { x => x.Principal, await GetUserAsync() },
+            { x => x.Title, "Where new users go" },
+            { x => x.ActionText, "Put them here" },
+            { x => x.Explanation, "Choose the OU or container the new users are created in. Your own permissions decide where you can create them." },
+            { x => x.Exclude, new HashSet<Guid>() },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: AdminObjectSummary picked } && !Locked)
+        {
+            _container = picked;
+            _generation++;
+        }
+    }
+
+    private async Task PreviewAsync()
+    {
+        if (Locked || _file is null || _options is null || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        var (rows, problem) = ImportMapping.Rows(_file, _mapping, _mode);
+        if (problem is not null)
+        {
+            _mappingProblem = problem;
+            return;
+        }
+
+        var generation = ++_generation;
+        var spec = new ImportSpec(_mode, rows, _match, _mode == AdminImportMode.CreateUsers ? _container?.Id : null,
+            _mode == AdminImportMode.CreateUsers && _template != NoTemplate ? _template : null, _mode == AdminImportMode.CreateUsers && PasswordsFromFile,
+            _mode == AdminImportMode.Update && _clearEmpty);
+        _busy = true;
+        _error = null;
+        _step = Step.Previewing;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await ImportExport.PreviewAsync(user, spec, CancellationToken.None);
+            if (generation != _generation)
+            {
+                // The admin moved on meanwhile: this preview is for something else, so its plan is closed.
+                if (result.Value?.PlanId is { } stale)
+                {
+                    await ImportExport.FinishAsync(user, stale, CancellationToken.None);
+                }
+
+                return;
+            }
+
+            if (result.Value is not { } plan)
+            {
+                if (!TryHandleSessionError(user, result.ErrorCode))
+                {
+                    _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                }
+
+                _step = Step.Map;
+                return;
+            }
+
+            _plan = plan;
+            _rows = rows.ToDictionary(row => row.Line);
+            _outcomes.Clear();
+            _summary = null;
+            _stopRequested = false;
+            _step = Step.Preview;
+        }
+        finally
+        {
+            _busy = false;
+            if (_step == Step.Previewing)
+            {
+                _step = Step.Map;
+            }
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_plan?.PlanId is not { } planId || _busy || _step != Step.Preview || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _step = Step.Applying;
+        var user = await GetUserAsync();
+        try
+        {
+            var pending = _plan.Rows.Where(row => row.Action is AdminImportRowAction.Create or AdminImportRowAction.Update)
+                .Select(row => new AdminImportApplyRow(row.Line, _rows.GetValueOrDefault(row.Line)?.Password)).ToList();
+            foreach (var chunk in pending.Chunk(_plan.Mode == AdminImportMode.CreateUsers ? CreateChunk : UpdateChunk))
+            {
+                if (_stopRequested)
+                {
+                    break;
+                }
+
+                var result = await ImportExport.ApplyAsync(user, planId, chunk, CancellationToken.None);
+                if (result.Value is not { } applied)
+                {
+                    _error = result.ErrorCode switch
+                    {
+                        AdminErrorCodes.ReauthenticationRequired => "Your sign-in is no longer recent enough to go on. What was applied is listed below; sign in again and import the rest.",
+                        BrokerErrorCodes.InvalidSession => "Your session ended. What was applied is listed below.",
+                        _ => ShipText.Describe(result.ErrorCode, result.ErrorMessage),
+                    };
+                    break;
+                }
+
+                foreach (var outcome in applied.Rows)
+                {
+                    _outcomes[outcome.Line] = outcome;
+                }
+
+                _summary = applied.Summary;
+                StateHasChanged();
+            }
+
+            if (_summary is null)
+            {
+                // Stopped, or a part was refused: close the plan so the rest isn't applied later, and show where it got to.
+                _summary = (await ImportExport.FinishAsync(user, planId, CancellationToken.None)).Value;
+            }
+        }
+        finally
+        {
+            _busy = false;
+            _step = Step.Done;
+            // Passwords from the file were only needed to apply the rows.
+            _rows = [];
+            if (_outcomes.Values.Any(outcome => outcome.State is AdminImportOutcomeState.Done or AdminImportOutcomeState.PartlyDone))
+            {
+                DirectoryChanges.Notify();
+            }
+        }
+    }
+
+    private async Task BackAsync()
+    {
+        await ReleaseAsync();
+        _step = Step.Map;
+    }
+
+    private void StartOver()
+    {
+        _plan = null;
+        _outcomes.Clear();
+        _summary = null;
+        _rows = [];
+        _file = null;
+        _fileName = null;
+        _error = null;
+        _reportPasswords = false;
+        _step = Step.Map;
+        Remap();
+    }
+
+    private async Task DownloadReportAsync()
+    {
+        var name = $"import-results-{Time.GetUtcNow().ToString("yyyy-MM-dd-HHmm", System.Globalization.CultureInfo.InvariantCulture)}.csv";
+        try
+        {
+            await Browser.InvokeVoidAsync("ship.saveText", name, "text/csv;charset=utf-8", ImportMapping.Report(_outcomes.Values, _reportPasswords));
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The download couldn't be started. Try again.", Severity.Error);
+        }
+    }
+
+    // A previewed plan that won't be applied is closed on the broker, which writes its summary.
+    private async Task ReleaseAsync()
+    {
+        if (_plan?.PlanId is { } planId && _summary is null)
+        {
+            _busy = true;
+            try
+            {
+                await ImportExport.FinishAsync(await GetUserAsync(), planId, CancellationToken.None);
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+
+        _plan = null;
+        _rows = [];
+    }
+
+    private int Count(AdminImportRowAction action) => _plan?.Rows.Count(row => row.Action == action) ?? 0;
+
+    private (string Text, Color Color) StateOf(AdminImportPreviewRow row) => _outcomes.TryGetValue(row.Line, out var outcome)
+        ? outcome.State switch
+        {
+            AdminImportOutcomeState.Done => ("Done", Color.Success),
+            AdminImportOutcomeState.PartlyDone => ("Partly done", Color.Warning),
+            AdminImportOutcomeState.NoChange => ("Already that way", Color.Default),
+            AdminImportOutcomeState.Skipped => ("Skipped", Color.Warning),
+            _ => ("Failed", Color.Error),
+        }
+        : row.Action switch
+        {
+            AdminImportRowAction.Create => (_step == Step.Done ? "Not applied" : "Will be created", Color.Primary),
+            AdminImportRowAction.Update => (_step == Step.Done ? "Not applied" : "Will change", Color.Primary),
+            AdminImportRowAction.NoChange => ("Already that way", Color.Default),
+            _ => ("Skipped", Color.Warning),
+        };
+
+    private static string SummaryText(AdminImportSummary summary) =>
+        $"{Plural(summary.Done, "row")} done, {summary.NoChange} already that way, {summary.Skipped} skipped, {summary.Failed} failed" +
+        (summary.NotRun > 0 ? $", {summary.NotRun} not applied." : ".");
+
+    private static string CopiedText(AdminImportOutcome outcome) => $"The new password of {outcome.Target} is copied.";
+
+    private static string Sample(CsvFile file, int column) =>
+        file.Records.Select(record => record.Cells[column]).FirstOrDefault(cell => cell.Length > 0) is { } value ? value.Length > 40 ? value[..40] + "…" : value : "(empty)";
+
+    private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} {noun}s";
+
+    private static string DelimiterName(char delimiter) => delimiter switch
+    {
+        ';' => "semicolons",
+        '\t' => "tabs",
+        _ => "commas",
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        // Leaving the page with a preview open closes it; the new passwords go with the page.
+        if (_plan?.PlanId is { } planId && _summary is null && _step != Step.Applying)
+        {
+            try
+            {
+                await ImportExport.FinishAsync(await GetUserAsync(), planId, CancellationToken.None);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The connection is gone; the plan expires on the broker on its own.
+            }
+        }
+
+        _outcomes.Clear();
+        _rows = [];
+    }
+}

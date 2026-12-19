@@ -43,6 +43,7 @@ Ship.Broker.Core/
   Admin/           the directory admin console: users, groups, computers, OUs, the tree and the attribute editor
   AdminCreate/     creating users, groups, OUs, contacts and computers in the console, and object templates
   Queries/         saved queries, the built-in query pack and bulk actions in the admin console
+  ImportExport/    CSV and LDIF exports of lists and query results, and CSV imports (preview, plan, apply through the console's own operations)
   AdminLifecycle/  the console's Copy (users), Rename, Move and Delete, with their own policy section
   RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
   PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
@@ -164,7 +165,7 @@ it's about.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails; 6400 to 6429: push channels) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from; 7640 to 7659: stale accounts, scheduled cleanup and reports; 7660 to 7679: family accounts) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from; 7640 to 7659: stale accounts, scheduled cleanup and reports; 7660 to 7679: family accounts; 7680 to 7699: import and export) |
 | 8000s | Settings (policy changes; 8100 to 8199: the PWM import; 8200 to 8219: app tiles on Home, 8210 and up written by the portal) |
 | 9000s | People search |
 
