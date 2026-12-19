@@ -18,6 +18,9 @@ public static partial class MailTemplateText
     /// <summary>The style of a code (or username) alone in its paragraph.</summary>
     public const string HighlightStyle = "font-size:28px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;margin:24px 0";
 
+    /// <summary>The style of a link shown as a button.</summary>
+    public const string ButtonStyle = "background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600";
+
     /// <summary>Why <paramref name="subject"/> can't be used for <paramref name="template"/>, or null. Empty means SHIP's default.</summary>
     public static string? SubjectProblem(MailTemplate template, string? subject)
     {
@@ -42,7 +45,7 @@ public static partial class MailTemplateText
             return problem;
         }
 
-        return Placeholder().Matches(subject).Select(match => template.Find(match.Groups[1].Value)).FirstOrDefault(placeholder => placeholder?.Highlight == true) is { } secret
+        return Placeholder().Matches(subject).Select(match => template.Find(match.Groups[1].Value)).FirstOrDefault(placeholder => placeholder?.Secret == true) is { } secret
             ? $"{secret.Token} can't go in the subject: mail apps show subjects on lock screens and in notifications."
             : null;
     }
@@ -115,11 +118,21 @@ public static partial class MailTemplateText
             }
 
             if (Placeholder().Match(paragraph.Trim()) is { Success: true } alone && alone.Length == paragraph.Trim().Length &&
-                template.Find(alone.Groups[1].Value) is { Highlight: true } highlighted)
+                template.Find(alone.Groups[1].Value) is { } standalone && (standalone.Highlight || standalone.ButtonText is not null))
             {
-                var value = Value(values, highlighted.Name);
+                var value = Value(values, standalone.Name);
                 text.Append("    ").Append(value);
-                html.Append($"<p style=\"{HighlightStyle}\">").Append(WebUtility.HtmlEncode(value)).Append("</p>");
+                if (standalone.Highlight)
+                {
+                    html.Append($"<p style=\"{HighlightStyle}\">").Append(WebUtility.HtmlEncode(value)).Append("</p>");
+                }
+                else
+                {
+                    html.Append("<p style=\"margin:24px 0\">").Append(IsWebAddress(value)
+                        ? $"<a href=\"{WebUtility.HtmlEncode(value)}\" style=\"{ButtonStyle}\">{WebUtility.HtmlEncode(standalone.ButtonText)}</a>"
+                        : WebUtility.HtmlEncode(value)).Append("</p>");
+                }
+
                 continue;
             }
 

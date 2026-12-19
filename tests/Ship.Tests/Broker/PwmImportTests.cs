@@ -425,6 +425,27 @@ public class PwmImportTests
     }
 
     [Fact]
+    public async Task PWMs_address_is_where_emails_and_helpdesk_links_point_while_SHIP_has_none()
+    {
+        var preview = await PreviewOkAsync(Configuration(("pwm.selfURL", "STRING", ["https://passwordreset.example.test/pwm"], null)));
+
+        var portal = Change(preview, "Notifications.PortalAddress");
+        var links = Change(preview, "Helpdesk.SetPasswordLinkAddress");
+        Assert.Equal(("https://passwordreset.example.test", "https://passwordreset.example.test"), (portal.Value.GetString(), links.Value.GetString()));
+        Assert.True(portal.Recommended);
+        Assert.True(links.Recommended);
+        Assert.Contains("leaves PWM's path off", portal.Note, StringComparison.Ordinal);
+        Assert.DoesNotContain(preview.Notes, note => note.PwmSetting == "pwm.selfURL");
+
+        // Never picked over an address SHIP has, and an http address for another machine is refused by Settings' own check.
+        _file.Edit("""{ "Admin": { "Group": "SHIP Admins" }, "Notifications": { "PortalAddress": "https://ship.example.test" } }""");
+        _broker = null;
+        var again = await PreviewOkAsync(Configuration(("pwm.selfURL", "STRING", ["http://passwordreset.example.test/pwm"], null)));
+        Assert.False(Change(again, "Notifications.PortalAddress").Recommended);
+        Assert.False(Change(again, "Helpdesk.SetPasswordLinkAddress").Recommended);
+    }
+
+    [Fact]
     public async Task A_value_the_save_would_refuse_is_shown_with_the_reason_and_not_picked()
     {
         var preview = await PreviewOkAsync(Configuration(

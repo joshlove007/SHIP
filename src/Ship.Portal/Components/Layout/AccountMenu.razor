@@ -1,5 +1,6 @@
 @using Ship.Portal.People
 @inject AdminClient Admin
+@inject HelpdeskClient Helpdesk
 @inject PeopleClient People
 @inject IJSRuntime Browser
 @inject ISnackbar Snackbar
@@ -67,6 +68,10 @@ else
             {
                 <MudMenuItem Href="/people" Icon="@Icons.Material.Outlined.Groups">People</MudMenuItem>
             }
+            @if (_isHelpdesk)
+            {
+                <MudMenuItem Href="/helpdesk" Icon="@Icons.Material.Outlined.SupportAgent">Helpdesk</MudMenuItem>
+            }
             @if (_isAdmin)
             {
                 <MudMenuItem Href="/admin/users" Icon="@Icons.Material.Outlined.AdminPanelSettings">Directory admin</MudMenuItem>
@@ -109,6 +114,7 @@ else
     private bool _open;
     private bool _isAdmin;
     private bool _peopleEnabled;
+    private bool _isHelpdesk;
 
     private async Task OnOpenChanged(bool open)
     {
@@ -126,8 +132,10 @@ else
 
         var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
         var people = People.GetOptionsAsync(user, CancellationToken.None);
+        var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
         _isAdmin = (await admin).Value?.IsAdmin == true;
         _peopleEnabled = (await people).Value?.Enabled == true;
+        _isHelpdesk = (await helpdesk).Value?.IsHelpdesk == true;
     }
 
     // Signing out is a form post with the antiforgery token, like the wide app bar's button.

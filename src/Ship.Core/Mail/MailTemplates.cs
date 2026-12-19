@@ -35,6 +35,9 @@ public static class MailTemplates
     public const string Advice = "Advice";
     public const string ResetLink = "ResetLink";
     public const string ContactText = "ContactText";
+    public const string Helpdesk = "Helpdesk";
+    public const string PasswordLink = "PasswordLink";
+    public const string ExpiresAt = "ExpiresAt";
 
     /// <summary>What the preview shows for <c>{PortalAddress}</c> until one is set.</summary>
     public const string SamplePortalAddress = "https://ship.example.com";
@@ -44,8 +47,9 @@ public static class MailTemplates
     private static readonly MailPlaceholder DisplayNameValue = new(DisplayName, "The person's display name", "Jane Doe");
     private static readonly MailPlaceholder UsernameValue = new(Username, "Their username", "jane.doe");
     private static readonly MailPlaceholder PortalAddressValue = new(PortalAddress, "SHIP's address, set above", SamplePortalAddress, Link: true);
-    private static readonly MailPlaceholder CodeValue = new(Code, "The one-time code", "12345678", Highlight: true);
+    private static readonly MailPlaceholder CodeValue = new(Code, "The one-time code", "12345678", Highlight: true, Secret: true);
     private static readonly MailPlaceholder ExpiresInValue = new(ExpiresIn, "How long the code works, such as \"15 minutes\"", "15 minutes");
+    private static readonly MailPlaceholder HelpdeskValue = new(Helpdesk, "The display name of the helpdesk user", "Kim Helpdesk");
     private static readonly MailPlaceholder WhenValue = new(When, "When it happened, in UTC", "2026-12-18 14:30 UTC");
 
     public static IReadOnlyList<MailTemplate> All { get; } =
@@ -170,6 +174,35 @@ public static class MailTemplates
                 PortalAddressValue,
             ],
             [What]),
+        new(
+            MailTemplateKind.HelpdeskCode,
+            "Helpdesk verification code",
+            "Sent to the recovery email when the helpdesk checks who they're talking to; the user reads the code back to them.",
+            "Your helpdesk verification code",
+            "Hi {DisplayName},\n\n" +
+            "{Helpdesk} from the helpdesk wants to check it's really you they're talking to about the account {Username}. If you're talking to them right now, read them this code:\n\n" +
+            "{Code}\n\n" +
+            "It works once and expires in {ExpiresIn}.\n\n" +
+            "If you didn't contact the helpdesk, don't give this code to anyone, and tell your administrator: someone may be pretending to be you.",
+            [DisplayNameValue, UsernameValue, HelpdeskValue, CodeValue, ExpiresInValue, PortalAddressValue],
+            [Code]),
+        new(
+            MailTemplateKind.HelpdeskLink,
+            "Helpdesk password link",
+            "Sent to the recovery email when the helpdesk sends a link to choose a new password. The link works once.",
+            "Choose a new password",
+            "Hi {DisplayName},\n\n" +
+            "{Helpdesk} from the helpdesk sent you a link to choose a new password for the account {Username}.\n\n" +
+            "{PasswordLink}\n\n" +
+            "It works once, until {ExpiresAt}. Nobody else, not even the helpdesk, will know the password you choose.\n\n" +
+            "If you didn't ask the helpdesk for this, don't open the link, and tell your administrator.",
+            [
+                DisplayNameValue, UsernameValue, HelpdeskValue,
+                new(PasswordLink, "The link to choose a new password (shown as a button)", SamplePortalAddress + "/helpdesk/password?t=sample", Link: true, Secret: true, ButtonText: "Choose a new password"),
+                new(ExpiresAt, "Until when the link works, in UTC", "2026-12-19 14:30 UTC"),
+                PortalAddressValue,
+            ],
+            [PasswordLink]),
     ];
 
     public static MailTemplate Get(MailTemplateKind kind) =>

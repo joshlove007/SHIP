@@ -29,6 +29,12 @@ public enum MailTemplateKind
     [Display(Name = "Password reset by an administrator", Description = "Sent to a user after an admin reset their password in the console.")]
     AdminPasswordReset,
 
+    [Display(Name = "Helpdesk verification code", Description = "Sent to the recovery email when the helpdesk checks who they're talking to.")]
+    HelpdeskCode,
+
+    [Display(Name = "Helpdesk password link", Description = "Sent to the recovery email when the helpdesk sends a link to choose a new password.")]
+    HelpdeskLink,
+
     [Display(Name = "Security notice", Description = "Sent after a change to an account its owner should know about (Settings, Notifications says which).")]
     SecurityNotice,
 }
