@@ -311,11 +311,8 @@ else
             {
                 Result = value;
                 ResultKey = filter.Key;
-                if (filter.InactiveDays is null && filter.NeverSignedInDays is null && filter.IncludeExpired is null)
-                {
-                    // The settings' rules, now that they're known.
-                    ResetForm(filter);
-                }
+                // What the list used: the address's values, and the settings' rules for whatever it left out.
+                ResetForm(filter);
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
@@ -407,6 +404,8 @@ else
             return;
         }
 
+        // Replaces the selection, so it never grows past what one bulk action takes.
+        _selected.Clear();
         foreach (var account in result.Accounts.Take(result.Actions.Bulk.MaxObjects))
         {
             _selected[account.Item.Id] = account.Item;
