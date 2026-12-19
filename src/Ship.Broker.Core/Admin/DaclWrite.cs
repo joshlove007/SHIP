@@ -7,7 +7,8 @@ namespace Ship.Broker.Core.Admin;
 /// doesn't mean to change), writes only when the edit changes the object's own entries, and reads the result back. When
 /// the object's own entries aren't what was written (someone wrote over it at the same moment), it starts again from a
 /// fresh read, up to <see cref="MaxAttempts"/> times, and then reports a conflict (or, for a caller that asks, answers
-/// right away that the write couldn't be verified). Within this broker, changes to one
+/// right away that the write couldn't be verified). A write that can't be read back at all is
+/// <see cref="AdminChangeOutcome.Unverified"/>: it was made, so it's never reported as failed. Within this broker, changes to one
 /// object's permissions (cannot change password, deletion protection) take turns, so one can't write back a copy read
 /// before another's write and undo it unseen; another tool writing at the same moment still can.
 /// </summary>
@@ -43,13 +44,13 @@ public static class DaclWrite
     private static AdminChangeOutcome ApplyLocked(
         Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable, AdminChangeOutcome? unverified)
     {
+        if (read() is not { } current)
+        {
+            return unreadable;
+        }
+
         for (var attempt = 1; ; attempt++)
         {
-            if (read() is not { } current)
-            {
-                return unreadable;
-            }
-
             var change = edit(current);
             if (change.Updated is not { } updated)
             {
@@ -62,29 +63,41 @@ public static class DaclWrite
             }
 
             write(updated);
-            if (unverified is { } answer)
+
+            // The write was made, so reading it back failing (a dropped connection, the object deleted meanwhile, a descriptor
+            // that doesn't parse) is "written but not verified", never a failure: the change mustn't be reported as not made.
+            byte[]? readBack;
+            try
             {
-                // The write was made, so reading it back failing (a dropped connection, the object deleted meanwhile, a
-                // descriptor that doesn't parse) is still "written but not verified", never a failure.
-                try
-                {
-                    return read() is { } readBack && SameOwnEntries(readBack, updated) ? AdminChangeOutcome.Done : answer;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    return answer;
-                }
+                readBack = read();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                readBack = null;
             }
 
-            if (read() is { } written && SameOwnEntries(written, updated))
+            if (readBack is null)
+            {
+                return unverified ?? AdminChangeOutcome.Unverified;
+            }
+
+            if (SameOwnEntries(readBack, updated))
             {
                 return AdminChangeOutcome.Done;
+            }
+
+            if (unverified is { } answer)
+            {
+                return answer;
             }
 
             if (attempt >= MaxAttempts)
             {
                 return AdminChangeOutcome.Conflict;
             }
+
+            // Someone wrote over it at the same moment: the edit is made again on what's there now.
+            current = readBack;
         }
     }
 

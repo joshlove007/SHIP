@@ -90,6 +90,11 @@ public sealed class AdminDelegationApplyOperation(AdminDelegationActions actions
             actions.Risky(admin, plan.State, plan.Warnings);
         }
 
+        if (plan.ToAdd.Count > 0)
+        {
+            return await actions.AfterWriteAsync(request, admin, plan.State, unverified, cancellationToken);
+        }
+
         var (after, unreadable) = await actions.ReadSecurityAsync(request, admin, plan.State, Action, cancellationToken);
         return after is null ? unreadable! : BrokerResponse.Ok(request.Id, await actions.PermissionsAsync(admin, plan.State, after, cancellationToken));
     }

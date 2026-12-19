@@ -246,7 +246,8 @@ public sealed partial class AdminCreateOperation(
             outcome = AdminChangeOutcome.Failed;
         }
 
-        if (outcome == AdminChangeOutcome.Done)
+        // Written but not read back counts as made: it's never reported as not done.
+        if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
         {
             return (" (and through its parent)", null);
         }

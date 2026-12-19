@@ -64,8 +64,19 @@ public sealed class AdminOrganizationChangeOperation(AdminObjectActions actions,
             actions.SelfChanges.Changed(admin, action, []);
         }
 
-        return await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is var (_, tab)
-            ? BrokerResponse.Ok(request.Id, tab)
-            : AdminObjectActions.NotFound(request);
+        // The change is made: if it can't be read back now, say it was saved rather than that it failed (or isn't there).
+        AdminOrganizationTab? updated;
+        try
+        {
+            updated = (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken))?.Tab;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            updated = null;
+        }
+
+        return updated is not null
+            ? BrokerResponse.Ok(request.Id, updated)
+            : BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, "The change was saved, but SHIP couldn't read it back. Reload the page to see it.");
     }
 }

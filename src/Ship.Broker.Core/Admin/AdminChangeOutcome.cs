@@ -45,8 +45,9 @@ public enum AdminChangeOutcome
 
     /// <summary>
     /// The change was written, but reading it back showed something else or nothing (Active Directory rewrote an entry, or
-    /// someone wrote at the same moment). Only the permissions writes that ask for it (<see cref="DaclWrite.Apply"/>) report
-    /// it, so the caller records what it wrote instead of retrying a change that's already made.
+    /// someone wrote at the same moment). Only permissions writes (<see cref="DaclWrite.Apply"/>) report it: every one whose
+    /// read-back can't be read, and those that ask for it also when the read-back differs. The caller records what it wrote
+    /// instead of retrying a change that's already made, and says it was saved but couldn't be checked.
     /// </summary>
     Unverified,
 }

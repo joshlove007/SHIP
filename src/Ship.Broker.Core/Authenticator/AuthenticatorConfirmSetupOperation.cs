@@ -17,7 +17,7 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
     SignInChallenges challenges,
     AuthenticatorThrottle throttle,
     SecurityNotices notices,
-    ILogger<AuthenticatorConfirmSetupOperation> logger) : IBrokerOperation
+    ILogger<AuthenticatorConfirmSetupOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => AuthenticatorOperations.ConfirmSetup;
 

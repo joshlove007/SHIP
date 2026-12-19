@@ -15,7 +15,7 @@ namespace Ship.Broker.Core.Profile;
 /// <see cref="ContactVerificationOperations.SendProfileCode"/> instead; removing it is still done here.
 /// </summary>
 public sealed partial class ProfileUpdateOperation(
-    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, SecurityNotices notices, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IBrokerOperation
+    SessionResolver sessions, ProfileWriter writer, RecoveryEmailNotice notice, SecurityNotices notices, IOptionsMonitor<ProfilePolicy> policy, ILogger<ProfileUpdateOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => ProfileOperations.Update;
 

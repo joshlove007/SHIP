@@ -169,7 +169,8 @@ public sealed partial class AdminObjectCreation(
                 return null;
             }
 
-            if (outcome == AdminChangeOutcome.Done)
+            // Protection that was written but couldn't be read back is still there: the object isn't removed again for it.
+            if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
             {
                 return null;
             }

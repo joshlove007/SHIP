@@ -55,7 +55,8 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
                 return Inherited(request, admin, state);
             }
 
-            if (outcome != AdminChangeOutcome.Done)
+            // Written but not read back (Unverified) is made: the check below reads what's there now.
+            if (outcome is not (AdminChangeOutcome.Done or AdminChangeOutcome.Unverified))
             {
                 return actions.Failed(request, admin, Action, state, outcome);
             }

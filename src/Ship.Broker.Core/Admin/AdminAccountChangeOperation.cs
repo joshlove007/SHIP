@@ -67,6 +67,8 @@ public sealed partial class AdminAccountChangeOperation(
         }
         var permissionsChanged = false;
         var attributesChanged = false;
+        // A permissions write that was made but couldn't be read back to check it: saved, but not confirmed.
+        var unverified = false;
         for (var attempt = 1; ; attempt++)
         {
             // After a conflict the account is read and checked again like the first time (it may have become critical, or
@@ -138,7 +140,18 @@ public sealed partial class AdminAccountChangeOperation(
                         "the account's permissions deny changing the password in a way SHIP doesn't change (inherited, or with other rights)");
                 }
 
-                if (allowed != AdminChangeOutcome.Done)
+                if (allowed == AdminChangeOutcome.Unverified)
+                {
+                    // Written, but not confirmed: "must change at next logon" or anything else isn't set on top of a permission
+                    // that may not be what SHIP wrote.
+                    if (plan.Modifications.Count > 0)
+                    {
+                        return PartlyDone("\"User cannot change password\" was turned off, but SHIP couldn't read the account's permissions back to check it, so the other changes weren't saved. Reload and check the account.");
+                    }
+
+                    unverified = true;
+                }
+                else if (allowed != AdminChangeOutcome.Done)
                 {
                     return actions.Failed(request, admin, action, state, allowed);
                 }
@@ -171,7 +184,8 @@ public sealed partial class AdminAccountChangeOperation(
         {
             var outcome = await actions.ApplyAsync(admin, action, state,
                 () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange: true, cancellationToken));
-            if (outcome != AdminChangeOutcome.Done)
+            unverified |= outcome == AdminChangeOutcome.Unverified;
+            if (outcome is not (AdminChangeOutcome.Done or AdminChangeOutcome.Unverified))
             {
                 return attributesChanged
                     ? PartlyDone($"The other changes were saved, but \"User cannot change password\" wasn't: {Describe(outcome)}.")
@@ -187,6 +201,12 @@ public sealed partial class AdminAccountChangeOperation(
         if (plan.Weakened.Count > 0)
         {
             LogWeakened(logger, admin.Account.SamAccountName, state.Label, string.Join(", ", plan.Weakened));
+        }
+
+        if (unverified)
+        {
+            return BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable,
+                "The change was saved, but SHIP couldn't read the account's permissions back to check \"User cannot change password\". Reload the page to see it.");
         }
 
         // The change is made: if it can't be read back now, say it was saved rather than that it failed (or isn't there).

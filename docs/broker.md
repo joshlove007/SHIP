@@ -1463,7 +1463,10 @@ Besides users, the console has:
     account's permissions; when they can't read them the option shows as unknown. Active Directory has no conditional
     write for permissions and replaces the whole DACL, so SHIP makes the change on a copy read right before writing, then
     reads it back; if its own entries aren't what it wrote (someone wrote over it at the same moment), it starts again from
-    a fresh read, up to 3 times, and otherwise reports a conflict. Protecting a new object or OU from accidental deletion
+    a fresh read, up to 3 times, and otherwise reports a conflict. A write it can't read back at all (the connection
+    dropped, or the permissions became unreadable) was still made, so it's never reported as failed: the Account tab says
+    the change was saved but couldn't be checked (`admin_saved_unreadable`) and reloads, and when allowing the password
+    change again can't be checked, the other changes aren't made on top of it. Protecting a new object or OU from accidental deletion
     and clearing that protection write the same way. Allowing the user to change their password again is written before the attributes and denying it after them, so a failed permission change never leaves the user having to change a password they aren't allowed to change. The option
     shows as on when any entry denies Everyone, SELF, Authenticated Users, the user's own SID or one of their groups
     (tokenGroups, read with the broker's rights; when that can't be read the option shows as unknown) the right, inherited ones
@@ -1494,7 +1497,8 @@ Besides users, the console has:
   office, manager (picked from the directory, or cleared), phone numbers (telephoneNumber, mobile, homePhone, pager, fax,
   ipPhone and their "other" lists), notes and the address. Changes are reviewed old against new and applied together in
   one modify as the admin, with the same checks as All attributes (values to remove must still be there; the manager is
-  picked by objectGUID). The country is shown; since c, co and countryCode belong together it's changed in All attributes.
+  picked by objectGUID). A change that was made but can't be read back afterwards is reported as saved
+  (`admin_saved_unreadable`), and the tab reloads. The country is shown; since c, co and countryCode belong together it's changed in All attributes.
   Direct reports are listed (directReports, as the admin can see them, up to 200). Like the Account tab it follows
   `ReadOnlyAttributes` and `HiddenAttributes`, not `AllowAttributeEditing`.
 - **Resetting a password** shows the rules that apply to that user: their fine-grained password policy (msDS-ResultantPSO,
@@ -1552,15 +1556,21 @@ them: every change in the admin console (the Account, Organization and All attri
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
 deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
 password policies, delegating control and taking it back), the helpdesk's changes (password resets, including one made with
-a set-password link, unlocks, clearing security answers and authenticator resets), bulk actions, registration, and saving
-or resetting any Settings section. Each one
+a set-password link, unlocks, clearing security answers and authenticator resets), bulk actions, registration, saving
+or resetting any Settings section, and the changes users make to their own account (My profile, including a confirmed
+recovery email and the photo, security questions, setting up or removing an authenticator and new recovery codes, and a
+forgotten-password reset, which waits only once its reset token checks out). Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
-into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
-other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
-starts after the portal stopped waiting) is refused with "SHIP is still making another change to the
-directory. Try again in a moment." Reading (browsing, searching, previews) never waits. Changes users make to their own
-account (password, profile, security questions, authenticator) don't wait either. Changes made outside SHIP (ADUC,
-scripts) aren't ordered with SHIP's, but they're seen by every check that runs after them.
+into the admin group, names already taken, whether the account may still use recovery, the policy) and writes, so two
+changes can't each pass checks made before the other. A change that would wait longer than 30 seconds, half the time the
+portal gives the request, or past the moment the broker stops accepting the request (its expiry plus the 2 minutes of
+clock skew allowed) is refused with "SHIP is still making another change to the directory. Try again in a moment.", and so
+is one whose request ran out while it waited, so a change never starts after the portal stopped waiting. A busy answer
+changes nothing: a reset token or a one-time code is still there for another try. Reading (browsing, searching,
+previews) never waits, and neither do signing in (with the recovery codes and authenticator set up along the way) and
+changing a password with the current one: the directory checks that password itself, and anyone could otherwise hold up
+every change by sending wrong ones. Changes made outside SHIP (ADUC, scripts) aren't ordered with SHIP's, but they're seen
+by every check that runs after them.
 
 **Only from your network.** With `AllowedNetworks` set, the directory admin console, the helpdesk, Settings (and the portal's own settings
 pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
@@ -2037,7 +2047,9 @@ narrow that. None of it is offered in direct LDAP mode.
   exactly what was read (its entries and its inheritance flags), and read back afterwards. If someone changed it meanwhile,
   the broker reads and checks everything again (the OU, what's inside it, the trustees, the plan) and tries again, up to
   three times, so their change is kept. A write whose read-back doesn't match (Active Directory changed an entry, or
-  someone wrote at the same moment) isn't tried again: it's recorded as made (event 7530 or 7532) with a warning (7536).
+  someone wrote at the same moment) isn't tried again: it's recorded as made (event 7530 or 7532) with a warning (7536),
+  and the wizard and the Permissions tab say it was written but couldn't be confirmed instead of confirming it. When the
+  permissions can't be read at all after the write, they say it was saved (`admin_saved_unreadable`) and reload.
 - **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything
   Windows marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's
   rights so objects the admin can't see count too, is refused; protected accounts inside are mentioned, since
@@ -2645,7 +2657,7 @@ an object's history or activity doesn't name it as a target.
 | 2003 | Warning | Too many requests in progress; one was refused |
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
-| 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read). Written with the request's actor and targets, so the activity log finds it |
+| 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read). Written with the request's actor and targets, and the object a bulk action was working on when it failed, so the activity log finds it |
 | **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |

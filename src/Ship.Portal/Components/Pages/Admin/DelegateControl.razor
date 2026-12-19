@@ -523,7 +523,21 @@
 
             if (result.Value is { } permissions && permissions.Target.Id == Id)
             {
-                Snackbar.Add($"Permissions on {permissions.Target.Name} were added.", Severity.Success);
+                if (permissions.Unverified)
+                {
+                    Snackbar.Add($"The permissions were written to {permissions.Target.Name}, but SHIP couldn't confirm them: reading them back right after showed something else. Check its Permissions tab.", Severity.Warning);
+                }
+                else
+                {
+                    Snackbar.Add($"Permissions on {permissions.Target.Name} were added.", Severity.Success);
+                }
+
+                Navigation.NavigateTo(BackHref);
+            }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // Written: going back to the Permissions tab shows what's there now, and applying again would add nothing.
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
                 Navigation.NavigateTo(BackHref);
             }
             else if (!TryHandleSessionError(principal, result.ErrorCode))

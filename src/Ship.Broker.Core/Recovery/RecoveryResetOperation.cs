@@ -8,7 +8,9 @@ namespace Ship.Broker.Core.Recovery;
 /// <summary>
 /// <see cref="RecoveryOperations.Reset"/>: with a valid reset token, checks the account is still eligible and sets the
 /// new password using the broker's own rights. The token works once; it survives only a password the domain rejected, or
-/// one that breaks SHIP's password rules. Unlocking and the notice follow the account's recovery profile.
+/// one that breaks SHIP's password rules. Unlocking and the notice follow the account's recovery profile. The checks and
+/// the reset run under the <see cref="DirectoryWriteLock"/>, taken once the token checks out (so only a finished recovery
+/// ever waits for it): an admin making the account protected, or taking it out of recovery, can't land between them.
 /// </summary>
 public sealed partial class RecoveryResetOperation(
     RecoveryCoordinator recovery,
@@ -21,6 +23,8 @@ public sealed partial class RecoveryResetOperation(
     Questions.SecurityQuestions questions,
     PasswordQualityChecker quality,
     PushChannels.PushNotices pushNotices,
+    DirectoryWriteLock writes,
+    TimeProvider timeProvider,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
 {
     public const string InvalidTokenMessage = "This reset has expired or was already used. Start again to get a new code.";
@@ -50,6 +54,14 @@ public sealed partial class RecoveryResetOperation(
         var spent = false;
         try
         {
+            // Busy leaves the token for another try, like any answer that changed nothing.
+            using var held = await writes.TryEnterAsync(request, timeProvider, cancellationToken);
+            if (held is null)
+            {
+                LogResetRefused(logger, grant.Sid, "SHIP was still making another change to the directory");
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");
+            }
+
             var candidate = await directory.FindRecoveryAccountBySidAsync(grant.Sid, cancellationToken);
             AuditScope.AddTarget(null, grant.Sid);
             var name = candidate?.Account.SamAccountName ?? grant.Sid;

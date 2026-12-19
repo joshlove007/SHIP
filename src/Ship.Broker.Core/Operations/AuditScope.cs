@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 
 namespace Ship.Broker.Core.Operations;
@@ -30,11 +32,21 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
 
     private static readonly AsyncLocal<AuditScope?> CurrentScope = new();
 
+    // The targets named when an exception was first thrown inside an item or focus: those are dropped again while it unwinds,
+    // before the router logs the failure (event 2006). Weak, so an exception nobody holds anymore takes its entry with it.
+    private static readonly ConditionalWeakTable<Exception, string[]> ThrownWith = [];
+
+    [ThreadStatic]
+    private static bool t_noting;
+
     private readonly Lock _lock = new();
     private List<string> _targets = [];
+    private int _openItems;
     private string? _actor;
     private string? _actorSid;
     private string? _clientAddress;
+
+    static AuditScope() => AppDomain.CurrentDomain.FirstChanceException += NoteThrown;
 
     private AuditScope(string operation) => Operation = Clean(operation);
 
@@ -171,7 +183,7 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
 
     /// <summary>
     /// For one object of many (a bulk action): objects added until it's disposed are dropped again then, so the next object's
-    /// events don't name this one.
+    /// events don't name this one. An exception thrown inside it still names them in the request's failure (event 2006).
     /// </summary>
     public static IDisposable Item() => new Restore(Current, focus: null);
 
@@ -186,6 +198,68 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     }
 
     public IEnumerator<KeyValuePair<string, object>> GetEnumerator() => Snapshot().GetEnumerator();
+
+    /// <summary>
+    /// Names again the objects an item or focus named when <paramref name="exception"/> (or one it wraps) was thrown inside it:
+    /// they were dropped as it unwound, so the failure's event would otherwise miss the object being worked on.
+    /// </summary>
+    public static void AddTargetsThrownWith(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        if (Current is not { } scope)
+        {
+            return;
+        }
+
+        for (var thrown = exception; thrown is not null; thrown = thrown.InnerException)
+        {
+            if (ThrownWith.TryGetValue(thrown, out var targets))
+            {
+                lock (scope._lock)
+                {
+                    scope._targets = [.. targets.Concat(scope._targets).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTargets)];
+                }
+
+                return;
+            }
+        }
+    }
+
+    // Raised on the throwing thread, in the request's async flow, before anything unwinds. Only the first throw of an exception
+    // counts: an await throws it again further out, where the item is already gone.
+    private static void NoteThrown(object? sender, FirstChanceExceptionEventArgs e)
+    {
+        if (t_noting || CurrentScope.Value is not { } scope)
+        {
+            return;
+        }
+
+        t_noting = true;
+        try
+        {
+            string[] targets;
+            lock (scope._lock)
+            {
+                if (scope._openItems == 0)
+                {
+                    return;
+                }
+
+                targets = [.. scope._targets];
+            }
+
+            ThrownWith.TryAdd(e.Exception, targets);
+        }
+#pragma warning disable CA1031 // An exception here would be raised again into this handler; losing the note only loses a target.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+        }
+        finally
+        {
+            t_noting = false;
+        }
+    }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
@@ -245,6 +319,7 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     {
         private readonly AuditScope? _scope;
         private readonly List<string> _saved = [];
+        private int _disposed;
 
         public Restore(AuditScope? scope, List<string>? focus)
         {
@@ -257,6 +332,7 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
             lock (scope._lock)
             {
                 _saved.AddRange(scope._targets);
+                scope._openItems++;
                 if (focus is not null)
                 {
                     scope._targets = focus;
@@ -266,11 +342,12 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
 
         public void Dispose()
         {
-            if (_scope is not null)
+            if (_scope is not null && Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 lock (_scope._lock)
                 {
                     _scope._targets = [.. _saved];
+                    _scope._openItems--;
                 }
             }
         }

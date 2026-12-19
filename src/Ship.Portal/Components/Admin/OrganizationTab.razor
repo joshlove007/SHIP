@@ -440,6 +440,13 @@ else
                 Snackbar.Add(drafts.Count == 1 ? $"{Label(drafts[0].Attribute.Name)} was changed." : $"{drafts.Count} fields were changed.", Severity.Success);
                 await OnSaved.InvokeAsync();
             }
+            else if (result.ErrorCode == AdminErrorCodes.SavedButUnreadable)
+            {
+                // It was saved: the edits go, and the tab starts again from what the directory has now.
+                Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Warning);
+                await ReloadAsync();
+                await OnSaved.InvokeAsync();
+            }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
                 Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
