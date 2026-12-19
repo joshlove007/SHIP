@@ -47,6 +47,7 @@ public static partial class LockoutQuery
         {
             candidates.Add(userPrincipalName);
             candidates.Add(userPrincipalName.ToLowerInvariant());
+            candidates.Add(userPrincipalName.ToUpperInvariant());
         }
 
         return [.. candidates.Select(name => name.Trim()).Where(name => name.Length > 0 && Literal(name) is not null).Distinct(StringComparer.Ordinal)];
@@ -71,7 +72,8 @@ public static partial class LockoutQuery
 
     /// <summary>
     /// The XPath: the four event IDs since <paramref name="from"/>, whose TargetUserName is one of <paramref name="names"/> or
-    /// whose TargetSid (4740 and 4771 have one) is <paramref name="sid"/>. A SID that isn't a domain account's is left out.
+    /// whose TargetSid (4740 and 4771) or TargetUserSid (4625) is <paramref name="sid"/>. A SID that isn't a domain account's
+    /// is left out.
     /// </summary>
     public static string XPath(IReadOnlyList<string> names, string? sid, DateTimeOffset from)
     {
@@ -79,7 +81,9 @@ public static partial class LockoutQuery
         var terms = names.Select(Literal).OfType<string>().Select(literal => $"Data[@Name='TargetUserName']={literal}").ToList();
         if (sid is not null && DomainSid().IsMatch(sid))
         {
-            terms.Add($"Data[@Name='TargetSid']='{sid.ToUpperInvariant()}'");
+            var upper = sid.ToUpperInvariant();
+            terms.Add($"Data[@Name='TargetSid']='{upper}'");
+            terms.Add($"Data[@Name='TargetUserSid']='{upper}'");
         }
 
         if (terms.Count == 0)
