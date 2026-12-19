@@ -11,9 +11,7 @@
                       Placeholder="Find an OU or container" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true"
                       Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-        <MudTooltip Text="Also show containers ADUC only shows with Advanced Features, such as System">
-            <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Size="Size.Small" Label="Advanced" Class="ml-1"><span class="ship-sr-only">: also show containers ADUC only shows with Advanced Features, such as System</span></MudSwitch>
-        </MudTooltip>
+
     </div>
 
     @if (_error is not null)
@@ -94,7 +92,6 @@
     private AdminObjectList? _found;
     private string? _filter;
     private string? _error;
-    private bool _advanced;
     private Guid? _current;
     private int _filterVersion;
     private int _refreshVersion;
@@ -154,6 +151,7 @@
         _current = CurrentObject();
         Navigation.LocationChanged += OnLocationChanged;
         DirectoryChanges.Changed += OnDirectoryChanged;
+        Shell.AdvancedChanged += OnAdvancedChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -171,7 +169,14 @@
         _root = null;
         _branches.Clear();
         var user = await GetUserAsync();
-        var result = await Admin.GetChildrenAsync(user, null, containersOnly: true, _advanced, null, 0, PageSize, CancellationToken.None);
+        var advanced = Shell.Advanced;
+        var result = await Admin.GetChildrenAsync(user, null, containersOnly: true, advanced, null, 0, PageSize, CancellationToken.None);
+        if (advanced != Shell.Advanced)
+        {
+            // The switch changed meanwhile; the load it started shows the right tree.
+            return;
+        }
+
         if (result.Value is { Parent: { } root } value)
         {
             var branch = new Branch { HasMore = value.HasMore };
@@ -203,7 +208,7 @@
         branch.Loading = true;
         branch.Failed = false;
         var user = await GetUserAsync();
-        var result = await Admin.GetChildrenAsync(user, item.Id, containersOnly: true, _advanced, null, page, PageSize, CancellationToken.None);
+        var result = await Admin.GetChildrenAsync(user, item.Id, containersOnly: true, Shell.Advanced, null, page, PageSize, CancellationToken.None);
         branch.Loading = false;
         if (result.Value is { } value)
         {
@@ -250,11 +255,13 @@
         }
     }
 
-    private async Task OnAdvancedChanged(bool value)
+    // The one Advanced switch is on the list beside the tree (Browse, an OU's contents); the tree follows it.
+    private void OnAdvancedChanged() => _ = InvokeAsync(async () =>
     {
-        _advanced = value;
+        _refreshVersion++;
         await LoadRootAsync();
-    }
+        StateHasChanged();
+    });
 
     private Guid? CurrentObject()
     {
@@ -291,7 +298,7 @@
         }
 
         var version = ++_refreshVersion;
-        var advanced = _advanced;
+        var advanced = Shell.Advanced;
         var user = await GetUserAsync();
         foreach (var (id, branch) in _branches.ToList())
         {
@@ -301,7 +308,7 @@
             }
 
             var result = await Admin.GetChildrenAsync(user, id, containersOnly: true, advanced, null, 0, PageSize, CancellationToken.None);
-            if (version != _refreshVersion || advanced != _advanced || !_branches.TryGetValue(id, out var current) || current != branch)
+            if (version != _refreshVersion || advanced != Shell.Advanced || !_branches.TryGetValue(id, out var current) || current != branch)
             {
                 return;
             }
@@ -329,5 +336,6 @@
     {
         Navigation.LocationChanged -= OnLocationChanged;
         DirectoryChanges.Changed -= OnDirectoryChanged;
+        Shell.AdvancedChanged -= OnAdvancedChanged;
     }
 }

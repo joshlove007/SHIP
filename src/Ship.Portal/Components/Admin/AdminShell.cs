@@ -46,6 +46,26 @@ public sealed class AdminShell : IDisposable
     /// <summary>Raised when the section (and so the menu's marked link, or whether the tree shows) changes.</summary>
     public event Action? Changed;
 
+    /// <summary>Raised when <see cref="Advanced"/> changes, so the tree and the list beside it show the same objects.</summary>
+    public event Action? AdvancedChanged;
+
+    /// <summary>
+    /// Also show what ADUC only shows with Advanced Features (System and the like), in the tree and in Browse's lists alike:
+    /// one switch for both, kept while the admin moves around the console.
+    /// </summary>
+    public bool Advanced
+    {
+        get;
+        set
+        {
+            if (field != value)
+            {
+                field = value;
+                AdvancedChanged?.Invoke();
+            }
+        }
+    }
+
     /// <summary>The section the admin is working in (one of <see cref="Sections"/>' addresses), if known yet.</summary>
     public string? Section
     {

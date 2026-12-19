@@ -187,12 +187,7 @@ else
         _state.Disabled = Locked;
         _conflict = false;
         _panels = ShowActions && Details.Actions.Count > 0
-            ? [new SettingsPanelContent("Check these settings", Actions: [.. Details.Actions.Select(action => new SettingsPanelAction(
-                action.Label,
-                (context, input, cancellationToken) => RunActionAsync(Details.Key, action.Key, input, cancellationToken),
-                action.Description,
-                action.InputLabel,
-                action.InputType))])]
+            ? SettingsActionPanels.Build(Details.Actions, (action, input, cancellationToken) => RunActionAsync(Details.Key, action, input, cancellationToken))
             : [];
     }
 

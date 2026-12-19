@@ -31,6 +31,8 @@ public class AdminDelegationPortalTests
         Task<string> GetAsync(string path) => browser.GetStringAsync(new Uri(path, UriKind.Relative), ct);
 
         var ou = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.GroupsOuId:D}?tab=permissions"));
+        var ouContents = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.GroupsOuId:D}"));
+        var criticalOu = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.DomainControllersOuId:D}"));
         var user = WebUtility.HtmlDecode(await GetAsync($"/admin/users/{FakeDirectory.Ann.Summary.Id:D}?tab=permissions"));
         var wizard = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.GroupsOuId:D}/delegate"));
         var domain = WebUtility.HtmlDecode(await GetAsync($"/admin/objects/{FakeDirectory.DomainControllersOuId:D}/delegate"));
@@ -43,6 +45,9 @@ public class AdminDelegationPortalTests
         Assert.Contains("Delegated here", ou, StringComparison.Ordinal);
         Assert.Contains("Take back", ou, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/objects/{FakeDirectory.GroupsOuId:D}/delegate\"", ou, StringComparison.Ordinal);
+        // The OU's own command bar offers it on every tab, not only under Permissions.
+        Assert.Contains($"href=\"/admin/objects/{FakeDirectory.GroupsOuId:D}/delegate\"", ouContents, StringComparison.Ordinal);
+        Assert.DoesNotContain("/delegate\"", criticalOu, StringComparison.Ordinal);
         Assert.Contains("Check effective access", user, StringComparison.Ordinal);
         Assert.DoesNotContain("Delegate control</", user, StringComparison.Ordinal);
         Assert.Contains("Reset user passwords and force password change at next sign-in", wizard, StringComparison.Ordinal);

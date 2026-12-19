@@ -10,9 +10,24 @@
         {
             <option value="" disabled selected>Choose a section</option>
         }
-        @foreach (var (href, label) in Items)
+        @foreach (var group in Items.GroupBy(item => Groups?.GetValueOrDefault(item.Href)))
         {
-            <option value="@href" selected="@(href == Current)">@label</option>
+            @if (group.Key is { } heading)
+            {
+                <optgroup label="@heading">
+                    @foreach (var (href, label) in group)
+                    {
+                        <option value="@href" selected="@(href == Current)">@label</option>
+                    }
+                </optgroup>
+            }
+            else
+            {
+                @foreach (var (href, label) in group)
+                {
+                    <option value="@href" selected="@(href == Current)">@label</option>
+                }
+            }
         }
     </select>
 </label>
@@ -29,6 +44,10 @@
     /// <summary>The address of the section shown now, if it's one of <see cref="Items"/>.</summary>
     [Parameter]
     public string? Current { get; set; }
+
+    /// <summary>Optional group headings by address: items of a group are listed under it (items should come grouped).</summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, string>? Groups { get; set; }
 
     [Parameter]
     public string? Class { get; set; }

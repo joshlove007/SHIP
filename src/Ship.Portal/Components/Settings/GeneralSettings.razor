@@ -43,13 +43,20 @@
             <MudAlert Severity="Severity.Error" Dense="true" Class="mt-4">@_error</MudAlert>
         }
 
-        <div class="ship-form-actions">
-            <MudButton Variant="Variant.Text" OnClick="Reset" Disabled="@(_saving || !IsDirty)">Discard</MudButton>
-            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_saving || !IsDirty)">
-                @(_saving ? "Saving…" : "Save changes")
-            </MudButton>
-        </div>
     </MudPaper>
+
+    @if (IsDirty)
+    {
+        <div class="ship-settings-savebar" role="region" aria-label="Unsaved changes">
+            <MudText>You have unsaved changes.</MudText>
+            <div class="ship-form-actions mt-0">
+                <MudButton Variant="Variant.Text" OnClick="Reset" Disabled="_saving">Discard</MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
+                    @(_saving ? "Saving…" : "Save changes")
+                </MudButton>
+            </div>
+        </div>
+    }
 </form>
 
 <MudPaper Class="pa-6 mt-4" Outlined="true">

@@ -3,8 +3,8 @@
 @* What's inside an OU or container (or the domain), containers first, a page at a time. *@
 
 <SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Filter by name">
-    <MudTooltip Text="Also show objects ADUC only shows with Advanced Features">
-        <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced"><span class="ship-sr-only">: also show objects ADUC only shows with Advanced Features</span></MudSwitch>
+    <MudTooltip Text="Also show objects and containers ADUC only shows with Advanced Features, such as System, here and in the tree">
+        <MudSwitch T="bool" Value="Shell.Advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced"><span class="ship-sr-only">: also show objects and containers ADUC only shows with Advanced Features, such as System, here and in the tree</span></MudSwitch>
     </MudTooltip>
 </SearchBar>
 @if (_error is not null)
@@ -93,7 +93,6 @@
     private string? _query;
     private string? _error;
     private bool _loading = true;
-    private bool _advanced;
     private Guid? _loaded = Guid.Empty;
     private int _version;
     private bool _parentSent;
@@ -119,12 +118,13 @@
     private async Task GoToAsync(int page)
     {
         var version = ++_version;
-        var view = $"{ParentId}|{_advanced}|{_query?.Trim()}|{page}";
+        var advanced = Shell.Advanced;
+        var view = $"{ParentId}|{advanced}|{_query?.Trim()}|{page}";
         _loading = true;
         _error = null;
         _selection.Loading(view);
         var user = await GetUserAsync();
-        var result = await Admin.GetChildrenAsync(user, ParentId, containersOnly: false, _advanced, _query?.Trim(), page, PageSize, CancellationToken.None);
+        var result = await Admin.GetChildrenAsync(user, ParentId, containersOnly: false, advanced, _query?.Trim(), page, PageSize, CancellationToken.None);
         if (version != _version)
         {
             return;
@@ -159,7 +159,8 @@
 
     private Task OnAdvancedChanged(bool value)
     {
-        _advanced = value;
+        // The tree beside the list follows the same switch.
+        Shell.Advanced = value;
         return GoToAsync(0);
     }
 
