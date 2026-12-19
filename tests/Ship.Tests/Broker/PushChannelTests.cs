@@ -370,6 +370,33 @@ public sealed class PushChannelTests : IDisposable
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6420);
     }
 
+    [Theory]
+    [InlineData("0123456789", "123456789")]
+    [InlineData(" 00042 ", "42")]
+    [InlineData("-000100123456789", "-100123456789")]
+    [InlineData("-0", "0")]
+    public void Telegram_chat_ids_are_kept_in_one_decimal_form(string typed, string kept)
+    {
+        Assert.Equal(kept, PushDestinationRules.Normalize(PushChannelKind.Telegram, typed));
+    }
+
+    [Fact]
+    public async Task A_security_notice_goes_to_push_without_waiting_for_the_email_retries()
+    {
+        await JoshConfirmsNtfyAsync();
+        await _push.CountAfterSettlingAsync();
+        _mailer.Failure = new IOException("The mail server is down.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var sending = _services!.GetRequiredService<SecurityNoticeSender>().SendAsync(
+            new SecurityNotice(SecurityEvent.PasswordChanged, FakeDirectory.Josh.Sid, "josh.lovelace", _time.GetUtcNow(), "203.0.113.7"), stop.Token);
+
+        // The clock doesn't move, so the email's retries (1 and 5 minutes) never come: the push notice can't wait for them.
+        Assert.Equal("Your password was changed", (await _push.NextAsync()).Headers["Title"]);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
+    }
+
     // The confirmation notice for the new channel goes by mail first; recovery codes come after it.
     private async Task<BrokerMail> NextCodeMailAsync()
     {
