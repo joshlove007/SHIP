@@ -10,6 +10,7 @@ using Ship.Portal.Components.Common;
 using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
+using SignInActivityCard = Ship.Portal.Components.Admin.SignInActivityCard;
 
 namespace Ship.Tests;
 
@@ -669,5 +670,21 @@ public class AdminPortalTests
         Assert.Equal("EXAMPLE.TEST", selected);
         Assert.Equal(["old.example", "example.test"], added);
         Assert.Equal("old.example", picked);
+    }
+
+    [Fact]
+    public void The_sign_ins_card_says_hidden_for_what_the_policy_hides_and_shows_an_old_lockout_as_history()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var hidden = new AdminSignInActivity(Guid.NewGuid(), null, null, null, [], false, ["lastLogon", "badPasswordTime", "lockoutTime"], 24);
+        var shown = hidden with { Hidden = [] };
+
+        Assert.Equal(SignInActivityCard.HiddenByPolicy, SignInActivityCard.NoLastSignIn(hidden, unanswered: 0));
+        Assert.Equal("Never, on any domain controller", SignInActivityCard.NoLastSignIn(shown, unanswered: 0));
+        Assert.True(SignInActivityCard.IsHidden(hidden, "LockoutTime"));
+        Assert.Equal(SignInActivityCard.HiddenByPolicy, SignInActivityCard.TimeCell(null, hidden: true, "Never", now));
+        Assert.Equal("Never", SignInActivityCard.TimeCell(null, hidden: false, "Never", now));
+        Assert.Equal(StatusTone.Neutral, SignInActivityCard.LockoutTone(lockedOut: false));
+        Assert.Equal(StatusTone.Error, SignInActivityCard.LockoutTone(lockedOut: true));
     }
 }

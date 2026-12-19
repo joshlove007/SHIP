@@ -37,7 +37,10 @@ public static class AdminLockoutErrorCodes
 /// <param name="Problem">Why it couldn't be read (unreachable, timed out, the user isn't there yet); null when it was.</param>
 /// <param name="LastLogon">lastLogon on this DC: its last sign-in there, never replicated.</param>
 /// <param name="BadPasswordCount">badPwdCount on this DC.</param>
-/// <param name="LockoutTime">lockoutTime on this DC; null when not locked out (0).</param>
+/// <param name="LockoutTime">
+/// lockoutTime on this DC: when the account was last locked out. It stays after the lockout duration runs out, so it doesn't
+/// say the account is locked now; null when it's 0 (never locked out, or unlocked since).
+/// </param>
 public sealed record AdminDomainControllerSignIn(
     string Name,
     bool IsPdc,
@@ -127,6 +130,9 @@ public sealed record AdminLockoutLogRead(string Name, bool IsPdc, int Events, bo
 /// <param name="MoreSources">How many more sources there were than listed.</param>
 /// <param name="Logs">Each DC whose Security log was read, or tried.</param>
 /// <param name="Truncated">Some logs stopped at the most events or the time limit, so older events may be missing.</param>
+/// <param name="MoreDomainControllers">
+/// Every DC was to be read, but the domain has more than SHIP asks (50), so some DCs' Security logs weren't read.
+/// </param>
 public sealed record AdminLockoutReport(
     Guid UserId,
     int Hours,
@@ -137,4 +143,5 @@ public sealed record AdminLockoutReport(
     IReadOnlyList<AdminLockoutLogRead> Logs,
     int EventsRead,
     bool Truncated,
-    int MaxEvents);
+    int MaxEvents,
+    bool MoreDomainControllers = false);
