@@ -1,10 +1,13 @@
-@* An app tile's icon: a built-in one, a stored image, or the name's first letter. Decorative: the tile's name says what it is. *@
+@* An app tile's icon: a built-in one, a stored image, or the name's first letter (also when the stored image is gone, so the
+   page never shows a broken image). Decorative: the tile's name says what it is. *@
+
+@inject AppIconStore Store
 
 @if (AppTileIcons.BuiltInName(Icon) is { } builtIn)
 {
     <MudIcon Icon="@IconFor(builtIn)" aria-hidden="true" />
 }
-else if (AppTileIcons.IsStoredName(Icon))
+else if (Store.Exists(Icon))
 {
     <img class="ship-app-icon-image" src="@AppIconEndpoints.IconPath(Icon!)" alt="" width="28" height="28" loading="lazy" decoding="async" />
 }

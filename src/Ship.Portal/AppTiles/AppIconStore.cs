@@ -48,6 +48,9 @@ internal sealed class AppIconStore
         return (id, null);
     }
 
+    /// <summary>Whether there's a stored icon by that name (policy.json can name one the data folder no longer has).</summary>
+    public bool Exists(string? id) => AppTileIcons.IsStoredName(id) && File.Exists(Path.Combine(_folder, id!));
+
     /// <summary>A stored icon and its content type, or null when there's none by that name.</summary>
     public (byte[] Bytes, string ContentType)? Read(string id)
     {
