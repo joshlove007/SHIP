@@ -1,5 +1,10 @@
 using System.Net;
 using Ship.Broker.Core.PasswordPolicies;
+using Ship.Channel;
+using Ship.Core.Passwords;
+using Ship.Portal.Broker;
+using Ship.Portal.Components.Admin;
+using Ship.Portal.Components.Pages.Admin;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -51,6 +56,48 @@ public class PasswordPolicyPortalTests
 
         Assert.Contains($"<a href=\"/admin/password-policies/{FakeDirectory.AdminsPasswordPolicyId:D}\">Admins</a>", dana, StringComparison.Ordinal);
         Assert.Contains("Default domain policy", ann, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reviewing_an_edit_leaves_a_description_kept_from_elsewhere_alone_but_checks_a_changed_one()
+    {
+        var settings = new PasswordSettings(14, true, false, 24, TimeSpan.FromDays(1), TimeSpan.FromDays(60), 5, null, TimeSpan.FromMinutes(30));
+        // Written in ADAC, on two lines.
+        var opened = new PasswordSettingsValues(10, "Admins\nand service accounts", settings);
+
+        var settingsOnly = PasswordSettingsUi.ReviewProblems(opened, null, new PasswordSettingsDraft(opened) { MinimumLength = 20 }.ToValues());
+        var newDescription = PasswordSettingsUi.ReviewProblems(opened, null, opened with { Description = "Admins\nonly" });
+        var newPolicy = PasswordSettingsUi.ReviewProblems(null, "Admins", opened);
+
+        Assert.Empty(settingsOnly);
+        Assert.Equal([PasswordSettingsRules.Description], newDescription.Select(problem => problem.Key));
+        Assert.Equal([PasswordSettingsRules.Description], newPolicy.Select(problem => problem.Key));
+    }
+
+    [Fact]
+    public async Task Applying_a_policy_to_more_than_the_broker_takes_at_once_goes_in_batches_and_stops_at_the_first_refusal()
+    {
+        var picked = Enumerable.Range(1, 120).Select(_ => Guid.NewGuid()).ToList();
+        var policy = new PasswordSettingsDetails(new PasswordSettingsSummary(Guid.NewGuid(), "Staff", null, 20, null, 0, false), "CN=Staff", null, null, [], false, null, true);
+        var sent = new List<int>();
+        Task<BrokerResult<PasswordSettingsDetails>> Send(IReadOnlyList<Guid> batch, bool refuseSecond)
+        {
+            sent.Add(batch.Count);
+            return Task.FromResult(refuseSecond && sent.Count == 2
+                ? new BrokerResult<PasswordSettingsDetails>(null, PasswordPolicyErrorCodes.NotApplicable, "Not a user or a global security group.")
+                : new BrokerResult<PasswordSettingsDetails>(policy, null, null));
+        }
+
+        var all = await PasswordPolicyDetail.InBatchesAsync(picked, batch => Send(batch, false));
+        var allSent = sent.ToList();
+        sent.Clear();
+        var stopped = await PasswordPolicyDetail.InBatchesAsync(picked, batch => Send(batch, true));
+
+        Assert.Equal([50, 50, 20], allSent);
+        Assert.Equal((120, true), (all.Done, all.Failed is null && all.Last is not null));
+        Assert.Equal([50, 50], sent);
+        Assert.Equal((50, PasswordPolicyErrorCodes.NotApplicable), (stopped.Done, stopped.Failed?.ErrorCode));
+        Assert.NotNull(stopped.Last);
     }
 
     [Fact]

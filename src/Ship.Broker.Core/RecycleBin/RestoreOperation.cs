@@ -156,7 +156,18 @@ public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans pla
         }
 
         outcomes.Add(new AdminLifecycleOutcome(target.Item.Id, name, true));
-        var now = await actions.Objects.ReadAsync(admin.Account, AdminTarget.FromGuid(target.Item.Id), cancellationToken);
+        AdminObjectState? now;
+        try
+        {
+            now = await actions.Objects.ReadAsync(admin.Account, AdminTarget.FromGuid(target.Item.Id), cancellationToken);
+        }
+        catch (Exception)
+        {
+            // It's restored either way (even when the request was canceled meanwhile): the audit and the answer still say so,
+            // and the portal reads it again itself.
+            now = null;
+        }
+
         actions.Restored(admin, target.Label, $"to {newDn}" +
             (string.Equals(name, target.Item.Name, StringComparison.Ordinal) ? string.Empty : $" (renamed from {target.Item.Name})") +
             now?.Details.Summary.Enabled switch
