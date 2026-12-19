@@ -20,11 +20,14 @@ namespace Ship.Broker.Core.Helpdesk;
 /// </list>
 /// SHIP's password rules always apply to generated and typed passwords (the helpdesk can't accept a warning), and by default
 /// they have to be changed at the next sign-in. A reset tells the user when <see cref="NotificationsPolicy.PasswordReset"/> is
-/// on; a link tells them when they use it (<see cref="HelpdeskLinkResetOperation"/>).
+/// on; a link tells them when they use it (<see cref="HelpdeskLinkResetOperation"/>). A reset with "must change" is refused
+/// while the user may not change their password, or SHIP can't read whether they may (<see cref="PasswordChangeAllowed"/>,
+/// as in the admin console).
 /// </summary>
 public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskActions actions,
     IAdminDirectory directory,
+    IAdminAccountDirectory accounts,
     HelpdeskPasswordPolicy passwords,
     PasswordQualityChecker quality,
     HelpdeskLinks links,
@@ -137,7 +140,11 @@ public sealed partial class HelpdeskResetPasswordOperation(
                 return SendLink(helpdesk, policy, target, out issued);
             }
 
-            var outcome = await directory.ResetPasswordAsync(helpdesk.Account, target.User.Summary.Id, password!, mustChange, unlock, ct);
+            // As the admin console's reset does, right before the reset (under the directory write lock): a user who may not
+            // change their password couldn't sign in having to.
+            var outcome = mustChange && await PasswordChangeAllowed.MayChangeAsync(accounts, helpdesk.Account, target.User.Summary.Id, ct) != true
+                ? AdminChangeOutcome.MayNotChangePassword
+                : await directory.ResetPasswordAsync(helpdesk.Account, target.User.Summary.Id, password!, mustChange, unlock, ct);
             if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.PartiallyApplied)
             {
                 notices.ByHelpdesk(SecurityEvent.PasswordReset, target.Sid, target.User.Summary.SamAccountName, helpdesk.Account);
