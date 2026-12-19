@@ -62,18 +62,21 @@ internal sealed partial class DomainControllerFinder(
                     : Refuse(client, "SHIP looked a moment ago. Wait a few seconds, then try again.");
             }
 
-            if (Interlocked.Increment(ref _running) > MaxRunning)
-            {
-                Interlocked.Decrement(ref _running);
-                return Refuse(client, "SHIP is already looking for domain controllers. Try again in a few seconds.");
-            }
-
+            // The browser's slot first, then a global one, so a request arriving at this very moment shares this attempt
+            // (whatever its outcome) instead of racing it for the last global slot.
             var mine = new Attempt(now, typed, new TaskCompletionSource<DomainControllerSearch>(TaskCreationOptions.RunContinuationsAsynchronously));
             if (last is null ? !_recent.TryAdd(client, mine) : !_recent.TryUpdate(client, mine, last))
             {
-                // The same browser started one at this very moment: share that one.
-                Interlocked.Decrement(ref _running);
                 continue;
+            }
+
+            if (Interlocked.Increment(ref _running) > MaxRunning)
+            {
+                Interlocked.Decrement(ref _running);
+                _recent.TryRemove(KeyValuePair.Create(client, mine));
+                var busy = Refuse(client, "SHIP is already looking for domain controllers. Try again in a few seconds.");
+                mine.Result.TrySetResult(busy);
+                return busy;
             }
 
             try

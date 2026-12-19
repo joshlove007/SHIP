@@ -331,7 +331,10 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var document = _document.Snapshot();
-            var stored = PolicyJson.FindSection(document, section.Name, out var keys);
+            var stored = PolicyJson.FindSection(document, section.Name, out _);
+
+            // Every name the section has goes, even flattened ones that can't be read as one section (a reset repairs those).
+            var keys = PolicyJson.SectionKeys(document, section.Name);
             if (!string.Equals(PolicyJson.Version(stored), input.Version, StringComparison.Ordinal))
             {
                 RecordRefusal(admin, section.Name, "the settings changed after the admin read them");
@@ -769,7 +772,7 @@ public sealed partial class SettingsService : IDisposable
 
     private SettingsSection DescribeSection(Section section, JsonObject document)
     {
-        var stored = PolicyJson.FindSection(document, section.Name, out var keys);
+        var stored = PolicyJson.FindSection(document, section.Name, out _);
         var policy = BindOrDefault(section, out var problem);
         var defaults = Activator.CreateInstance(section.PolicyType)!;
         return new SettingsSection(
@@ -783,7 +786,7 @@ public sealed partial class SettingsService : IDisposable
             [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
             problem,
             Warning(section.Name),
-            keys.Count == 0 ? null : Written(section, stored as JsonObject));
+            PolicyJson.SectionKeys(document, section.Name).Count == 0 ? null : Written(section, stored as JsonObject));
     }
 
     // The name a section is written back under: the one it has in the file, or its own when it's only flattened names.

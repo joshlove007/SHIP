@@ -662,6 +662,20 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task A_reset_removes_flattened_names_even_when_they_dont_read_as_one_section()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Mail:Host": "mail.example.test", "Mail:Host:X": "bad" }""");
+        var session = await Broker.SignInAsync(_time);
+        var mail = await SectionAsync(session, "Mail");
+        Assert.True(mail.IsWritten);
+
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Mail", mail.Version));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(["Admin"], File(_file).Select(entry => entry.Key));
+    }
+
+    [Fact]
     public async Task Allowed_networks_cant_be_turned_on_while_the_portal_trusts_no_proxy_explicitly()
     {
         var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20", NoTrustedProxies = true };

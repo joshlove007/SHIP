@@ -188,13 +188,14 @@ internal static class PolicyJson
     /// </summary>
     /// <remarks>
     /// Flattened names that can't be folded into one object (<c>"Admin:X": 1</c> next to <c>"Admin:X:Y": 2</c>, or a nested
-    /// section that isn't an object) leave the section as just its nested part, as before flattened names were looked at.
+    /// section that isn't an object) leave the section as just its nested part, as before flattened names were looked at;
+    /// <see cref="SectionKeys"/> still finds them all.
     /// </remarks>
     public static JsonNode? FindSection(JsonObject document, string name, out IReadOnlyList<string> keys)
     {
         var nested = FindKey(document, name);
         var prefix = name + ConfigurationPath.KeyDelimiter;
-        var flattened = document.Select(entry => entry.Key).Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        var flattened = SectionKeys(document, name).Where(key => key != nested).ToList();
         keys = nested is null ? [] : [nested];
         if (flattened.Count == 0 || (nested is not null && document[nested] is not JsonObject))
         {
@@ -220,6 +221,12 @@ internal static class PolicyJson
         keys = nested is null ? flattened : [nested, .. flattened];
         return AsLists(section);
     }
+
+    /// <summary>Every name in the document that holds part of a section: its own and its flattened ones (<c>Admin:Group</c>).</summary>
+    public static List<string> SectionKeys(JsonObject document, string name) =>
+        [.. document.Select(entry => entry.Key).Where(key =>
+            string.Equals(key, name, StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith(name + ConfigurationPath.KeyDelimiter, StringComparison.OrdinalIgnoreCase))];
 
     // Puts value at name in target, merging objects (a list merges by its item numbers, as configuration reads
     // "AllowedOus:1" next to "AllowedOus": [...]), and refuses (false) where two values would land on one name.
