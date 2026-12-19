@@ -150,13 +150,15 @@ public enum AdminCleanupOutcome
     Skipped,
     Failed,
 
-    /// <summary>Over the most changes per run; it waits for the next run.</summary>
+    /// <summary>Over the most changes per run, or SHIP was busy with another directory change; it waits for the next run.</summary>
     Left,
 }
 
 /// <param name="Found">Stale accounts the run found (after exclusions).</param>
 /// <param name="Changed">Accounts disabled or moved.</param>
-/// <param name="Left">Accounts left for the next run (the most changes per run was reached).</param>
+/// <param name="Left">Accounts left for the next run (the most changes per run was reached, or SHIP was busy with another change).</param>
+/// <param name="Truncated">More objects matched than a run looks at.</param>
+/// <param name="Unlisted">Accounts the run found that its report doesn't list (a report keeps at most 1,000).</param>
 public sealed record AdminCleanupRunSummary(
     Guid Id,
     DateTimeOffset Started,
@@ -168,7 +170,8 @@ public sealed record AdminCleanupRunSummary(
     int Skipped,
     int Failed,
     int Left,
-    bool Truncated);
+    bool Truncated,
+    int Unlisted = 0);
 
 public sealed record AdminCleanupEntry(
     Guid Id,

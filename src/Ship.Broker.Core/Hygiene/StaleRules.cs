@@ -1,9 +1,9 @@
 using System.Globalization;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.DirectoryText;
-using Ship.Broker.Core.People;
 using Ship.Broker.Core.Queries;
 using Ship.Channel;
+using Ship.Core.Directory;
 
 namespace Ship.Broker.Core.Hygiene;
 
@@ -178,7 +178,8 @@ public sealed record StaleRules(
     {
         ArgumentNullException.ThrowIfNull(entry);
         var dn = AdminObjectText.ParseLink(entry.DistinguishedName).DistinguishedName;
-        if (ExcludedOus.Any(ou => PeopleDirectoryText.IsWithin(dn, ou)))
+        // Compared the way LDAP does, so OU=Break\2Cglass in the policy is the directory's OU=Break\,glass.
+        if (ExcludedOus.Any(ou => LdapDn.IsWithin(dn, ou)))
         {
             return true;
         }

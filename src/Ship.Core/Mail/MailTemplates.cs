@@ -226,9 +226,9 @@ public static class MailTemplates
             [PasswordLink]),
         new(
             MailTemplateKind.StaleAccountWarning,
-            "Account about to be disabled",
+            "Account about to be disabled or moved",
             "Sent to someone whose account nobody has signed in to for a long time, before a scheduled stale account cleanup disables or moves it. Signing in before then keeps it.",
-            "Your account {Username} will be disabled soon",
+            "Your account {Username} will be {Action} soon",
             "Hi {DisplayName},\n\n" +
             "Nobody has signed in to the account {Username} {LastSignIn}. Accounts nobody uses are easy to take over unnoticed, so it will be {Action} on {ActsOn}.\n\n" +
             "If you still need it, just sign in before then and nothing changes. If you don't, there's nothing to do.\n\n" +
