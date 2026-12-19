@@ -6,10 +6,10 @@ namespace Ship.Core.AppTiles;
 
 /// <summary>
 /// Where an app tile may point. Tiles are links people open in their own browser, so the rule is about not sending them to
-/// a plain http page on the internet: https anywhere, and plain http only to a home or office address (a private IP
-/// address, or a name that only works at home such as <c>nas.local</c> or <c>jellyfin</c>), and only when the admin turned
-/// that on. Links never carry a username or password, and are always handed to the browser in .NET's own canonical form, so
-/// what the browser opens is what was checked.
+/// a plain http page on the internet, nor at the device they open it on: https anywhere but localhost or loopback, and plain
+/// http only to a home or office address (a private IP address, or a name that only works at home such as <c>nas.local</c>
+/// or <c>jellyfin</c>), and only when the admin turned that on. Links never carry a username or password, and are always
+/// handed to the browser in .NET's own canonical form, so what the browser opens is what was checked.
 /// </summary>
 public static class AppTileUrl
 {
@@ -40,6 +40,11 @@ public static class AppTileUrl
         if (Parse(url) is not { } uri)
         {
             return "Enter the app's address, for example https://jellyfin.example.com.";
+        }
+
+        if (IsLoopback(uri))
+        {
+            return "This address points at the device the link is opened on, not at the app. Use the app's own address.";
         }
 
         if (uri.Scheme == Uri.UriSchemeHttps)
@@ -82,6 +87,16 @@ public static class AppTileUrl
 
         return !host.Contains('.', StringComparison.Ordinal) ||
                LocalSuffixes.Any(suffix => host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // localhost, *.localhost or a loopback address: wherever the link is opened, it would point at that device itself.
+    private static bool IsLoopback(Uri uri)
+    {
+        var host = uri.IdnHost.Trim('[', ']');
+        return IPAddress.TryParse(host, out var literal)
+            ? IPAddress.IsLoopback(NetworkRanges.Normalize(literal))
+            : string.Equals(host.TrimEnd('.'), "localhost", StringComparison.OrdinalIgnoreCase) ||
+              host.TrimEnd('.').EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsPrivateAddress(IPAddress address)

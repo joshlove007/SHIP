@@ -2203,7 +2203,7 @@ Each tile:
 | Setting | Default | Meaning |
 |---|---|---|
 | `Name` | (required) | What the tile is called, at most 40 characters |
-| `Url` | (required) | Where it opens: `https://` anywhere, or `http://` to a home address when `AllowPrivateNetwork` is on. Home addresses are private IPv4 addresses (10/8, 172.16/12, 192.168/16, and 100.64/10 as Tailscale uses), IPv6 unique local addresses, single-label names and names ending in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal` or `.localdomain`; never loopback or link-local. Never with a user name or password in it, at most 500 characters |
+| `Url` | (required) | Where it opens: `https://` anywhere but `localhost`, `*.localhost` or a loopback address (those would open on the user's own device), or `http://` to a home address when `AllowPrivateNetwork` is on. Home addresses are private IPv4 addresses (10/8, 172.16/12, 192.168/16, and 100.64/10 as Tailscale uses), IPv6 unique local addresses, single-label names and names ending in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal` or `.localdomain`; never loopback or link-local. Never with a user name or password in it, at most 500 characters |
 | `Description` | none | A short line under the name, at most 120 characters |
 | `Category` | none | Tiles with the same category are shown together under it. Without any category, Home shows one list; tiles without one go under "Other" when others have one |
 | `Icon` | none (the name's first letter) | `builtin:` and one of SHIP's icons (`movie`, `photo`, `music`, `password`, `cloud`, `home`, `wifi`, `router`, `server` and more; Settings offers the list), or the name of an image the portal stored: an upload or the site's own icon (a SHA-256 and an extension, for example `3f…9a.png`) |
@@ -2233,20 +2233,23 @@ Who sees what, and what can't go wrong:
   checked. Tiles open in a new tab with `rel="noopener noreferrer"`. A section that breaks its rules (a hand edit) shows no
   tiles (event 8200) and never breaks Home, sign-in or password changes.
 - **Icons never load from elsewhere.** Built-in icons are drawn by the portal. Uploads (PNG, SVG, ICO, JPEG or WebP, at most
-  128 KB, PNGs at most 1024×1024 and with nothing after their end) and site icons are kept in the portal's data folder
+  128 KB, PNGs at most 1024×1024 and with nothing after their end, JPEGs read whole from their start to their end
+  marker, WebPs with an image chunk) and site icons are kept in the portal's data folder
   (`app-icons`, named by the SHA-256 of their content, at most 500) and served only to signed-in users, with a
   Content-Security-Policy that sandboxes them and loads nothing. SVGs are rebuilt from an allow-list of drawing elements and
   attributes: no scripts, event handlers, styles, links, embedded images or HTML, and references only to the image's own
-  parts. DTDs and entities are refused.
+  parts. DTDs and entities are refused. A tile naming a stored icon the data folder no longer has (policy.json restored
+  without the portal's data) shows the name's first letter.
 - **"Use the site's icon" is fetched once, by the portal, safely.** Only an admin who signed in recently can ask, and the
   portal reads `AllowPrivateNetwork` as saved (not what's on screen). It fetches over https (plain http only to a home address
   with the setting on), checks every address a name resolves to when it connects (never loopback, link-local such as cloud
-  metadata, the cloud metadata addresses that look private (`fd00:ec2::254`, `100.100.100.200`), or reserved addresses;
+  metadata, the cloud metadata addresses that look private (`fd00:ec2::254`, `100.100.100.200`, also in its NAT64 and 6to4 forms), or
+  reserved addresses;
   private ones only with the setting on, and on connections of their own), follows at most 3 redirects by hand and checks
   each, uses no proxy or cookies, reads at most 512 KB of the page and 128 KB per icon, tries at most 4 icons (those the page
   names, then `/favicon.ico`), gives up after 15 seconds, and runs at most two fetches at once (events 8212, 8213).
 - **The password change never waits on tiles for long.** The list of apps that use the password is worked out after the
-  change succeeded, with at most 3 seconds for the group checks; if that fails, the change is still reported as done and the
+  change succeeded, with at most 3 seconds for the group checks (they stop when the time is up); if that fails, the change is still reported as done and the
   list is left out (event 8202).
 - Icons uploaded or fetched but never saved in a tile stay in the data folder until removed by hand (the 500 limit bounds
   them).

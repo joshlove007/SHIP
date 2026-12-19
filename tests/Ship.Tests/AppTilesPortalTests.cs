@@ -58,6 +58,30 @@ public class AppTilesPortalTests
     }
 
     [Fact]
+    public async Task A_stored_icon_whose_file_is_gone_shows_the_first_letter()
+    {
+        var png = TestPng.Gradient(16, (0, 0, 0), (255, 255, 255));
+        var kept = $"{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(png))}.png";
+        var gone = $"{new string('a', 64)}.png";
+        var policy = new Dictionary<string, string?>(TilesPolicy)
+        {
+            ["AppTiles:Tiles:0:Icon"] = kept,
+            ["AppTiles:Tiles:2:Name"] = "Photos",
+            ["AppTiles:Tiles:2:Url"] = "https://photos.example.com",
+            ["AppTiles:Tiles:2:Icon"] = gone,
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        Assert.Equal(kept, portal.Factory.Services.GetRequiredService<AppIconStore>().Save(png).Id);
+        using var browser = await SignInAsync(portal);
+
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.Contains($"src=\"{AppIconEndpoints.IconPath(kept)}\"", home, StringComparison.Ordinal);
+        Assert.DoesNotContain(gone, home, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"ship-app-icon-letter\" aria-hidden=\"true\">P</span>", home, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Svg_icons_keep_their_drawing_and_lose_everything_that_could_run_or_load()
     {
         var clean = Sanitized(
@@ -108,6 +132,53 @@ public class AppTilesPortalTests
         Assert.Equal("ico", AppIconImage.Check(ico).Extension);
         byte[] lyingIco = [0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0, .. BitConverter.GetBytes(int.MaxValue), .. BitConverter.GetBytes(22), .. png];
         Assert.NotNull(AppIconImage.Check(lyingIco).Problem);
+    }
+
+    [Fact]
+    public void Jpeg_and_webp_icons_need_a_readable_image_not_just_their_signature()
+    {
+        var jpeg = TestJpeg.Thumbnail();
+        Assert.Equal("jpg", AppIconImage.Check(jpeg).Extension);
+        Assert.NotNull(AppIconImage.Check([0xFF, 0xD8, 0xFF, .. "<svg onload=alert(1)>"u8.ToArray()]).Problem);
+        Assert.NotNull(AppIconImage.Check(jpeg[..^2]).Problem);
+        Assert.NotNull(AppIconImage.Check([.. jpeg, 0x00]).Problem);
+
+        static byte[] WebP(params byte[][] chunks)
+        {
+            byte[] body = [.. "WEBP"u8, .. chunks.SelectMany(chunk => chunk)];
+            return [.. "RIFF"u8, .. BitConverter.GetBytes(body.Length), .. body];
+        }
+
+        static byte[] Chunk(string type, byte[] payload) =>
+            [.. Encoding.ASCII.GetBytes(type), .. BitConverter.GetBytes(payload.Length), .. payload, .. payload.Length % 2 == 1 ? new byte[1] : []];
+
+        // Real 2x2 images, as libwebp writes them.
+        var lossyFile = Convert.FromHexString(
+            "524946463a00000057454250565038202e000000b001009d012a0200020001402625a00274ba0004300000fef1dc8ff80dd7c5b4cbffbd82ffdd82ffdd82ff5b0000");
+        var losslessFile = Convert.FromHexString("524946461e000000574542505650384c110000002f0140000007508f22d7a3ff8188e87f0000");
+        var lossy = lossyFile[12..];
+        var lossless = losslessFile[12..];
+        var extended = Chunk("VP8X", new byte[10]);
+        Assert.Equal("webp", AppIconImage.Check(lossyFile).Extension);
+        Assert.Equal("webp", AppIconImage.Check(losslessFile).Extension);
+        // A key frame header whose first partition isn't there, or a lossless header with nothing after it.
+        Assert.NotNull(AppIconImage.Check(WebP(Chunk("VP8 ", lossy[8..18]))).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(Chunk("VP8L", lossless[8..13]))).Problem);
+        Assert.Equal("webp", AppIconImage.Check(WebP(extended, Chunk("ALPH", [0]), lossy)).Extension);
+        Assert.NotNull(AppIconImage.Check(WebP()).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(extended)).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(Chunk("EXIF", [1, 2]))).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(Chunk("VP8 ", new byte[10]))).Problem);
+        Assert.NotNull(AppIconImage.Check([.. WebP(lossless), 0x00]).Problem);
+        // Every chunk must be whole and padded, and the chunks must fill the file exactly.
+        Assert.NotNull(AppIconImage.Check(WebP(lossless[..^1])).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(lossless, [.. "EXIF"u8, .. BitConverter.GetBytes(100)])).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(extended, lossy, [.. "EXIF"u8, .. BitConverter.GetBytes(100)])).Problem);
+        // An animation frame counts only with an image inside it.
+        var animation = Chunk("ANIM", new byte[6]);
+        Assert.NotNull(AppIconImage.Check(WebP(extended, animation, Chunk("ANMF", []))).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(extended, animation, Chunk("ANMF", new byte[16]))).Problem);
+        Assert.Equal("webp", AppIconImage.Check(WebP(extended, animation, Chunk("ANMF", [.. new byte[16], .. lossy]))).Extension);
     }
 
     [Fact]
@@ -218,6 +289,8 @@ public class AppTilesPortalTests
     [InlineData("https://[::ffff:127.0.0.1]/", true)]
     [InlineData("http://[fd00:ec2::254]/latest/meta-data/", true)]
     [InlineData("https://100.100.100.200/latest/meta-data/", true)]
+    [InlineData("https://[64:ff9b::6464:64c8]/latest/meta-data/", true)]
+    [InlineData("https://[2002:6464:64c8::1]/latest/meta-data/", true)]
     public async Task The_icon_fetcher_never_asks_loopback_link_local_or_private_addresses_unless_allowed(string url, bool allowPrivateNetwork)
     {
         var handler = new FakeSite();
@@ -237,6 +310,9 @@ public class AppTilesPortalTests
         Assert.Contains("doesn't fetch from that address", refused.Message, StringComparison.Ordinal);
         // Cloud metadata on an address that otherwise counts as private: never, even with private networks allowed.
         await Assert.ThrowsAsync<FaviconRefusedException>(() => FaviconFetcher.AllowedAddressesAsync("fd00:ec2::254", allowPrivateNetwork: true, https: false, Ct));
+        await Assert.ThrowsAsync<FaviconRefusedException>(() => FaviconFetcher.AllowedAddressesAsync("64:ff9b::6464:64c8", allowPrivateNetwork: true, https: true, Ct));
+        // Other private addresses in those forms stay allowed with the setting on.
+        Assert.NotEmpty(await FaviconFetcher.AllowedAddressesAsync("64:ff9b::c0a8:0114", allowPrivateNetwork: true, https: true, Ct));
     }
 
     [Fact]
