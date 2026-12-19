@@ -50,11 +50,13 @@ public class AdminLockoutTests
         var names = LockoutQuery.Names("Bob.Locked", "Bob.Locked@example.test");
         var xpath = LockoutQuery.XPath(names, "S-1-5-21-100-200-300-2002", new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero));
 
-        Assert.Equal(["Bob.Locked", "bob.locked", "BOB.LOCKED", "Bob.Locked@example.test", "bob.locked@example.test"], names);
+        Assert.Equal(["Bob.Locked", "bob.locked", "BOB.LOCKED", "Bob.Locked@example.test", "bob.locked@example.test", "BOB.LOCKED@EXAMPLE.TEST"], names);
         Assert.Equal(
             "*[System[(EventID=4740 or EventID=4771 or EventID=4776 or EventID=4625) and TimeCreated[@SystemTime>='2026-12-16T12:00:00.000Z']]] and " +
             "*[EventData[Data[@Name='TargetUserName']='Bob.Locked' or Data[@Name='TargetUserName']='bob.locked' or Data[@Name='TargetUserName']='BOB.LOCKED' or " +
-            "Data[@Name='TargetUserName']='Bob.Locked@example.test' or Data[@Name='TargetUserName']='bob.locked@example.test' or Data[@Name='TargetSid']='S-1-5-21-100-200-300-2002']]",
+            "Data[@Name='TargetUserName']='Bob.Locked@example.test' or Data[@Name='TargetUserName']='bob.locked@example.test' or " +
+            "Data[@Name='TargetUserName']='BOB.LOCKED@EXAMPLE.TEST' or Data[@Name='TargetSid']='S-1-5-21-100-200-300-2002' or " +
+            "Data[@Name='TargetUserSid']='S-1-5-21-100-200-300-2002']]",
             xpath);
         Assert.DoesNotContain("TargetSid", LockoutQuery.XPath(names, "S-1-5-21-1') or (1=1", Now), StringComparison.Ordinal);
     }
@@ -312,19 +314,51 @@ public class AdminLockoutTests
         for (var i = 0; i < 60; i++)
         {
             Failure(FakeDirectory.Pdc, 4776, i, ("Workstation", "PC1"), ("Status", "0xC000006A"));
+            Failure(FakeDirectory.OtherDc, 4771, i, ("IpAddress", "192.168.1.50"), ("Status", "0x18"));
         }
-
-        Failure(FakeDirectory.OtherDc, 4771, 3, ("IpAddress", "192.168.1.50"), ("Status", "0x18"));
 
         var report = await SearchAsync();
 
-        Assert.Equal([(FakeDirectory.Pdc.Name, 51), (FakeDirectory.OtherDc.Name, 51)], _directory.SecurityLogReads.OrderBy(read => read.Dc).Select(read => (read.Dc, read.MaxEvents)));
+        // Every DC fills its share, and the shares add up to MaxEvents exactly: the PDC emulator gets the one left over.
+        Assert.Equal([(FakeDirectory.Pdc.Name, 51), (FakeDirectory.OtherDc.Name, 50)], _directory.SecurityLogReads.OrderBy(read => read.Dc).Select(read => (read.Dc, read.MaxEvents)));
         Assert.All(_directory.SecurityLogReads, read => Assert.True(read.TimeLimit <= AdminLockoutSourcesOperation.TimeLimit));
-        Assert.Equal([(FakeDirectory.Pdc.Name, 51, true), (FakeDirectory.OtherDc.Name, 1, false)], report.Logs.Select(log => (log.Name, log.Events, log.Truncated)));
+        Assert.Equal([(FakeDirectory.Pdc.Name, 51, true), (FakeDirectory.OtherDc.Name, 50, true)], report.Logs.Select(log => (log.Name, log.Events, log.Truncated)));
         Assert.True(report.Truncated);
-        Assert.Equal(52, report.EventsRead);
+        Assert.False(report.MoreDomainControllers);
+        Assert.Equal(101, report.EventsRead);
         Assert.Equal(["PC1", "192.168.1.50"], report.Sources.Select(source => source.Source));
-        Assert.Single(Events(7622));
+        Assert.Equal(2, Events(7622).Count());
+    }
+
+    [Theory]
+    [InlineData(101, 50)]
+    [InlineData(5000, 3)]
+    [InlineData(100, 1)]
+    public void The_shares_of_the_most_events_add_up_to_it_exactly(int maxEvents, int count)
+    {
+        var shares = AdminLockoutSourcesOperation.Shares(maxEvents, count);
+
+        Assert.Equal(count, shares.Length);
+        Assert.Equal(maxEvents, shares.Sum());
+        Assert.True(shares.Max() - shares.Min() <= 1);
+        Assert.Equal(shares.Max(), shares[0]);
+    }
+
+    [Fact]
+    public async Task A_search_of_every_dc_says_when_the_domain_has_more_than_it_reads()
+    {
+        _policy["AdminLockout:AllDomainControllers"] = "true";
+        _directory.DomainControllers.AddRange(Enumerable.Range(3, AdminLockoutActions.MaxDomainControllers - 1)
+            .Select(i => new DomainController(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"dc{i:D2}.example.test"), false, false)));
+
+        var all = await SearchAsync();
+        _policy["AdminLockout:AllDomainControllers"] = "false";
+        _broker = null;
+        var pdcOnly = await SearchAsync();
+
+        Assert.Equal(AdminLockoutActions.MaxDomainControllers, all.Logs.Count);
+        Assert.True(all.MoreDomainControllers);
+        Assert.False(pdcOnly.MoreDomainControllers);
     }
 
     [Fact]

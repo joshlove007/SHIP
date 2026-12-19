@@ -10,6 +10,7 @@ using Ship.Portal.Components.Common;
 using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
+using SignInActivityCard = Ship.Portal.Components.Admin.SignInActivityCard;
 
 namespace Ship.Tests;
 
@@ -669,5 +670,38 @@ public class AdminPortalTests
         Assert.Equal("EXAMPLE.TEST", selected);
         Assert.Equal(["old.example", "example.test"], added);
         Assert.Equal("old.example", picked);
+    }
+
+    [Fact]
+    public void The_sign_ins_card_says_hidden_for_what_the_policy_hides_and_shows_an_old_lockout_as_history()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var hidden = new AdminSignInActivity(Guid.NewGuid(), null, null, null, [], false, ["lastLogon", "badPasswordTime", "lockoutTime"], 24);
+        var shown = hidden with { Hidden = [] };
+
+        Assert.Equal(SignInActivityCard.HiddenByPolicy, SignInActivityCard.NoLastSignIn(hidden, unanswered: 0));
+        Assert.Equal("Never, on any domain controller", SignInActivityCard.NoLastSignIn(shown, unanswered: 0));
+        Assert.Equal("None on the domain controllers that answered", SignInActivityCard.NoLastSignIn(shown with { MoreDomainControllers = true }, unanswered: 0));
+        Assert.True(SignInActivityCard.IsHidden(hidden, "LockoutTime"));
+        Assert.Equal(SignInActivityCard.HiddenByPolicy, SignInActivityCard.TimeCell(null, hidden: true, "Never", now));
+        Assert.Equal("Never", SignInActivityCard.TimeCell(null, hidden: false, "Never", now));
+        Assert.Equal(StatusTone.Neutral, SignInActivityCard.LockoutTone(lockedOut: false));
+        Assert.Equal(StatusTone.Error, SignInActivityCard.LockoutTone(lockedOut: true));
+    }
+
+    [Fact]
+    public void A_lockout_search_that_skipped_dcs_only_speaks_for_the_logs_it_read()
+    {
+        var report = new AdminLockoutReport(Guid.NewGuid(), 24, DateTimeOffset.UtcNow.AddHours(-24), DateTimeOffset.UtcNow, [], 0,
+            [new AdminLockoutLogRead("dc1.example.test", true, 0, false, null)], 0, false, 5000);
+
+        var unreachable = new AdminLockoutLogRead("dc2.example.test", false, 0, false, "It couldn't be reached.");
+
+        Assert.Equal("SHIP found no lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.", SignInActivityCard.NoSources(report));
+        Assert.Equal("SHIP found no lockouts or failed sign-ins for this account in the Security log of DC1 in the last 24 hours.",
+            SignInActivityCard.NoSources(report with { Logs = [.. report.Logs, unreachable], MoreDomainControllers = true }));
+        Assert.Equal("SHIP found no lockouts or failed sign-ins for this account among the events SHIP read from the Security log of DC1 in the last 24 hours.",
+            SignInActivityCard.NoSources(report with { Truncated = true }));
+        Assert.StartsWith("SHIP couldn't read any", SignInActivityCard.NoSources(report with { Logs = [unreachable] }), StringComparison.Ordinal);
     }
 }
