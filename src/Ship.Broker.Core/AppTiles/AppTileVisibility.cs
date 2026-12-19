@@ -49,6 +49,8 @@ public sealed partial class AppTileVisibility(IAdminDirectory directory, ILogger
         {
             if (!memberships.TryGetValue(group, out var member))
             {
+                // A directory that ignores cancellation still never gets asked about the next group.
+                cancellationToken.ThrowIfCancellationRequested();
                 // Bounded work per request, whatever the policy says (Settings refuses more).
                 member = memberships.Count < AppTilesPolicy.MaxDistinctGroups && await IsMemberAsync(account, group, cancellationToken);
                 memberships[group] = member;

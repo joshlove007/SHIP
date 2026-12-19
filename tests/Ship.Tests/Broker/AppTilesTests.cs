@@ -126,8 +126,15 @@ public class AppTilesTests
     [InlineData("http://192.168.1.20:8096", false, "Turn on")]
     [InlineData("http://jellyfin.example.com", true, "Use an https address")]
     [InlineData("http://8.8.8.8", true, "Use an https address")]
-    [InlineData("http://127.0.0.1", true, "Use an https address")]
-    [InlineData("http://localhost:8096", true, "Use an https address")]
+    [InlineData("http://127.0.0.1", true, "device the link is opened on")]
+    [InlineData("http://localhost:8096", true, "device the link is opened on")]
+    [InlineData("https://localhost", true, "device the link is opened on")]
+    [InlineData("https://LocalHost.:8443/", true, "device the link is opened on")]
+    [InlineData("https://app.localhost/", true, "device the link is opened on")]
+    [InlineData("https://127.0.0.1/", true, "device the link is opened on")]
+    [InlineData("https://127.1/", true, "device the link is opened on")]
+    [InlineData("https://[::1]/", true, "device the link is opened on")]
+    [InlineData("https://[::ffff:127.0.0.1]/", true, "device the link is opened on")]
     [InlineData("http://169.254.169.254", true, "Use an https address")]
     [InlineData("javascript:alert(1)", true, "Enter the app's address")]
     [InlineData("data:text/html,hi", true, "Enter the app's address")]
@@ -204,5 +211,26 @@ public class AppTilesTests
         Assert.True((await change).Success);
         Assert.Empty((await change).PayloadAs<PasswordChangeResult>()!.PasswordApps!);
         Assert.Contains(_logs.GetSnapshot(), log => log.Id.Id == 8202);
+    }
+
+    [Fact]
+    public async Task A_slow_membership_check_stops_checking_once_the_password_change_answered()
+    {
+        _policy["AppTiles:Tiles:3:Name"] = "Wi-Fi";
+        _policy["AppTiles:Tiles:3:Url"] = "https://wifi.example.com";
+        _policy["AppTiles:Tiles:3:Groups:0"] = Family;
+        _policy["AppTiles:Tiles:3:UsesPassword"] = "true";
+        var slow = new TaskCompletionSource();
+        var checks = 0;
+        _directory.BeforeMembershipCheck = () => Interlocked.Increment(ref checks) == 1 ? slow.Task : Task.CompletedTask;
+
+        var change = ChangePasswordAsync();
+        await TestBroker.AdvanceUntilDoneAsync(_time, TimeSpan.FromSeconds(10), change);
+        Assert.True((await change).Success);
+
+        // The directory answers Parents late; Family must never be asked after the answer went out.
+        slow.SetResult();
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(1, Volatile.Read(ref checks));
     }
 }
