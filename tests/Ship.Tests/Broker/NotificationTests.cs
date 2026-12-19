@@ -159,6 +159,25 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task Helpdesk_notices_name_the_helpdesk_user_and_a_used_link_says_where_from()
+    {
+        var at = _time.GetUtcNow();
+
+        await Service<SecurityNoticeSender>().SendAsync(
+            new SecurityNotice(SecurityEvent.PasswordReset, FakeDirectory.Josh.Sid, "josh.lovelace", at, Admin: "Kim Helpdesk", ByHelpdesk: true), TestContext.Current.CancellationToken);
+        await Service<SecurityNoticeSender>().SendAsync(
+            new SecurityNotice(SecurityEvent.PasswordSetWithLink, FakeDirectory.Josh.Sid, "josh.lovelace", at, Ip, "Kim Helpdesk", ByHelpdesk: true), TestContext.Current.CancellationToken);
+
+        var sent = _mailer.Sent.ToList();
+        var (reset, linked) = (sent[0], sent[1]);
+        Assert.Equal("Your password was reset", reset.Subject);
+        Assert.Contains("josh.lovelace was reset on 2026-12-17 12:00 UTC by the helpdesk (Kim Helpdesk).", reset.TextBody, StringComparison.Ordinal);
+        Assert.Contains("contact your administrator", reset.TextBody, StringComparison.Ordinal);
+        Assert.Equal("Your password was set", linked.Subject);
+        Assert.Contains($"josh.lovelace was set on 2026-12-17 12:00 UTC from {Ip} with a set-password link the helpdesk (Kim Helpdesk) sent.", linked.TextBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_sign_in_from_a_new_browser_names_only_the_browser_and_system()
     {
         _policy["Notifications:NewSignIn"] = "true";

@@ -340,7 +340,7 @@ How Settings is protected:
 A few rules apply to every section:
 
 - The file and every section in it are optional. Anything you leave out keeps its default, and the optional features
-  (registration, recovery, the admin console, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
+  (registration, recovery, the admin console, the helpdesk, people search, Entra sign-in, authenticator apps) stay off until you turn them on.
 - A list you set replaces the default list completely, and `[]` means an empty list. Write lists as JSON arrays: anything
   else where a list belongs (a string, even `""`, `null`, `{}`, or a `null`, `[]`, `{}` or blank text inside the array) is refused
   rather than guessed at, because an empty list sometimes means "no restriction" (for example `AllowedOus`). In a list of
@@ -522,6 +522,16 @@ Here is a complete example with every section. Copy the parts you need:
   "PasswordPolicies": {
     "AllowChanges": true,
     "ShowOwnPolicy": true
+  },
+  "Helpdesk": {
+    "Enabled": true,
+    "Groups": [ "Helpdesk" ],
+    "ScopeOus": [ "OU=People,DC=example,DC=com" ],
+    "ProfileFields": [ "title", "department", "mail", "telephoneNumber" ],
+    "UnlockVerification": "AnyMethod",
+    "ResetAuthenticatorVerification": "CodeOrAuthenticator",
+    "SetPasswordLinkAddress": "https://passwords.example.com",
+    "AllowTypedPassword": false
   },
   "People": {
     "Enabled": true,
@@ -1026,9 +1036,10 @@ administrator, plus `ContactText`).
 | `ContactText` | none | One line added to every security notice, for example "Call the help desk on 555-0100." |
 | `PasswordChanged` | `true` | The owner changed the password with the current one (Change password, also when it had expired) |
 | `ContactChanged` | `true` | The recovery email or mobile phone was changed or removed in My profile. Not sent to a recovery email that was just set; the old one is told by `Profile:NotifyPreviousRecoveryEmail` |
-| `AuthenticatorChanged` | `true` | An authenticator app was set up (in My profile or while signing in) or removed, an admin reset it, or new recovery codes were made |
-| `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin cleared them |
-| `AccountUnlocked` | `true` | An admin unlocked the account (in the console, or with a bulk action) |
+| `AuthenticatorChanged` | `true` | An authenticator app was set up (in My profile or while signing in) or removed, an admin or the helpdesk reset it, or new recovery codes were made |
+| `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin or the helpdesk cleared them |
+| `AccountUnlocked` | `true` | An admin (in the console, or with a bulk action) or the helpdesk unlocked the account |
+| `PasswordReset` | `true` | The helpdesk reset the password (generated or typed), or the owner set one with a set-password link the helpdesk sent; the notice names the helpdesk user |
 | `NewSignIn` | `false` | Someone signed in with a browser the portal hasn't seen the account in before. The portal remembers, in an encrypted cookie that lasts 400 days, hashes of the accounts that signed in with each browser (up to 20); clearing cookies makes a browser new again |
 | `RemindersEnabled` | `false` | Sends password expiry reminders once a day. Needs `PortalAddress` and `ReminderOus` |
 | `ReminderDays` | `[ "14", "7", "3", "1" ]` | How many days before expiry reminders go out (1 to 90, up to 10 of them). Each person gets each one at most once per password |
@@ -1047,7 +1058,9 @@ rights by the account's SID. Each account and each address gets at most 10 secur
 can't flood a mailbox. A notice the mail server refuses is tried again after 1 and 5 minutes, then dropped (event 6202).
 Anonymous flows tell nothing to whoever asked: the only notice they lead to is the one after a password reset through
 recovery (`Recovery:NotifyOnReset`), which goes to the account's own recovery email and now also says which IP address the
-reset came from. A reset by an admin is announced when the admin ticks "Notify the user" in the reset dialog. While the
+reset came from. A reset by an admin is announced when the admin ticks "Notify the user" in the reset dialog; a reset by
+the helpdesk follows `PasswordReset`, and a set-password link from the helpdesk tells the account's owner once it was
+used, never whoever used it. While the
 `Notifications` section can't be used, no security notices go out (event 6204); the changes themselves still work.
 
 **Reminders** run once a day after `ReminderTime`, or when an admin chooses **Send reminders now** in Settings; **Preview
@@ -1123,7 +1136,7 @@ The console is off until you name the AD group whose members may use it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
-| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
+| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console, the helpdesk and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
@@ -1299,7 +1312,9 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
 deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
-password policies), bulk actions, registration, and saving or resetting any Settings section. Each one
+password policies), the helpdesk's changes (password resets, including one made with a set-password link, unlocks,
+clearing security answers and authenticator resets), bulk actions, registration, and saving or resetting any Settings
+section. Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
 into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
 other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
@@ -1308,9 +1323,9 @@ directory. Try again in a moment." Reading (browsing, searching, previews) never
 account (password, profile, security questions, authenticator) don't wait either. Changes made outside SHIP (ADUC,
 scripts) aren't ordered with SHIP's, but they're seen by every check that runs after them.
 
-**Only from your network.** With `AllowedNetworks` set, the directory admin console, Settings (and the portal's own settings
+**Only from your network.** With `AllowedNetworks` set, the directory admin console, the helpdesk, Settings (and the portal's own settings
 pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
-forgotten passwords, registration, My profile and People keep working from anywhere. It needs the portal's
+forgotten passwords, registration, My profile, People and the helpdesk's set-password links keep working from anywhere. It needs the portal's
 `Ship__Hosting__TrustedProxyNetworks` set explicitly to your reverse proxy's exact address, and it's checked twice:
 
 - The portal only vouches for a browser's address when it can be sure of it. Without an explicit
@@ -1320,10 +1335,10 @@ forgotten passwords, registration, My profile and People keep working from anywh
   listed proxy that forwarded exactly one address. The connection's own address is recorded before the forwarded headers
   are read, so a header from anywhere else never counts. In a Blazor connection the address is the one seen when it
   connected, and again on every reconnect. Pages of the console and Settings show "The admin console is only available
-  from your network" and nothing else.
-- The broker checks what the portal sends with every admin and Settings request (`SessionRequest.ClientAddress`, and
+  from your network" and nothing else, and helpdesk pages "The helpdesk is only available from your network".
+- The broker checks what the portal sends with every admin, helpdesk and Settings request (`SessionRequest.ClientAddress`, and
   `NoTrustedProxies` when the portal has no explicit list) and refuses with `admin_outside_allowed_networks` when the
-  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin (so other
+  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin or on the helpdesk (so other
   people's errors don't change). It can only check what the portal reports: a portal someone took over could claim any
   address, so this narrows who can reach the console through a working portal rather than replacing the admin group and a
   recent sign-in. Refusals are event 7600, with the reason.
@@ -1674,7 +1689,7 @@ note, and a change Active Directory refuses says so.
 | Setting | Default | Meaning |
 |---|---|---|
 | `AllowChanges` | `true` | Lets admins create, change and delete PSOs and choose who they apply to. When `false`, the page only shows them |
-| `ShowOwnPolicy` | `true` | When someone signed in changes their password, the checklist shows the rules of the PSO that applies to them (`msDS-ResultantPSO`), read with the broker's rights since people can't read PSOs themselves, and without the policy's name. When `false`, everyone sees the domain's rules. The domain controller checks the real ones either way |
+| `ShowOwnPolicy` | `true` | When someone signed in changes their password, the checklist shows the rules of the PSO that applies to them (`msDS-ResultantPSO`), read with the broker's rights since people can't read PSOs themselves, and without the policy's name. The helpdesk's generated passwords and typed-password checklist follow the PSO of the user being helped, read the same way. When `false`, everyone sees the domain's rules. The domain controller checks the real ones either way |
 
 - **Create and edit** check Active Directory's own rules first, so the message names the setting: precedence 1 or more,
   minimum length 0 to 255, history 0 to 1024, lockout threshold 0 to 65535, a minimum age shorter than the maximum age
@@ -1709,6 +1724,80 @@ note, and a change Active Directory refuses says so.
   the page shows policies without offering changes, every change is refused (event 2006), and the change-password
   checklist shows the domain's rules; changing a password itself never depends on it.
 
+### Helpdesk: helping callers
+
+Members of a helpdesk group get a **Helpdesk** page: they find the person who called, check it's really them, and then
+reset their password, unlock their account, or clear their security questions or authenticator app. It replaces PWM's
+Helpdesk, with the caller check built in. Every change runs as the helpdesk user (S4U), so what Active Directory
+delegated to them decides; these settings only narrow it, never widen it. Delegate "Reset password" and "Read and write
+lockoutTime" on the helpdesk's OUs to the helpdesk group (and write access to the answers or authenticator attribute when
+SHIP keeps them in an attribute), and nothing more. Like the admin console, the helpdesk only works from
+`Admin:AllowedNetworks` when that's set (see "Only from your network"); while the `Admin` section can't be used, it
+refuses every network. The set-password links it sends work from anywhere.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns the helpdesk on |
+| `Groups` | `[]` | Groups (sAMAccountName or distinguished name) whose members, nested ones included, may use the helpdesk. At least one is needed while it's on; a group that can't be found lets nobody in |
+| `ScopeOus` | `[]` | OUs (sub-OUs included) whose users the helpdesk finds and helps. At least one is needed while it's on; nobody outside them is shown or changed, and OUs outside the domain's own partition are never searched |
+| `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused |
+| `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
+| `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
+| `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
+| `VerifyByEmailCode` | `true` | Check callers with a code SHIP emails to their recovery email, which they read back. The code only works for the helpdesk user who sent it |
+| `VerifyByAuthenticator` | `true` | Check callers with a current code from their authenticator app (recovery codes aren't taken). Wrong codes count against the account's recovery budget |
+| `VerifyBySecurityQuestions` | `true` | Check callers with their security questions: the helpdesk sees the questions (the same ones password recovery asks) and types the answers; all of them must be right. Wrong answers count against the account's own limit, shared with recovery |
+| `PasswordResetVerification`, `UnlockVerification` | `AnyMethod` | How the caller must be checked first: `AnyMethod` (any check that's on) or `CodeOrAuthenticator` (a code by email or from the app; answers alone aren't enough). Unlocking alone may also be `NotNeeded`, leaving it to Active Directory's delegation; every other action is refused without a check |
+| `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app. An action needing a check that's turned off is refused when saving |
+| `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
+| `SetPasswordLinkAddress` | none | The address people open SHIP at (`https://...`), for set-password links. Empty turns links off. Plain `http://` is only accepted for this machine, for testing |
+| `SetPasswordLinkLifetime` | `01:00:00` | How long a set-password link works (10 minutes to 1 day) |
+| `AllowGeneratedPassword` | `true` | The broker generates a random password (from the user's fine-grained password policy, or the domain's rules, and SHIP's), shown to the helpdesk once |
+| `AllowTypedPassword` | `false` | The helpdesk types the new password |
+| `RequireMustChange` | `true` | A generated or typed password always has to be changed at the next sign-in |
+| `MaxActionsPerHour` | `30` | The most actions one helpdesk user may take per hour (1 to 1000) |
+| `MaxVerificationsPerHour` | `30` | The most caller checks (codes sent, codes and answers checked) one helpdesk user may make per hour (1 to 1000) |
+
+How it works:
+
+- **Who may help whom.** The broker checks the helpdesk group on every request. The helpdesk searches only under
+  `ScopeOus`, as the helpdesk user, and never changes its own account, the built-in Administrator, Guest and krbtgt,
+  accounts with `adminCount=1` or in a protected group (Domain Admins and the like), members of the admin group
+  (`Admin:Group`), or members of a helpdesk group. Search results leave out its own account, built-in accounts and
+  accounts with `adminCount=1`; group membership is only read when a card is opened, so the others can show up in a
+  search, but their card says the helpdesk can't change them and offers nothing. Membership is read from the account's
+  token groups with the broker's rights, which works for locked-out accounts too; when it can't be read, or one of those
+  groups can't be found, the account counts as protected. While the `Admin` section can't be used, nobody can be shown
+  not to be an admin, so the helpdesk changes nothing.
+- **Checking the caller first.** Every action needs the check its setting asks for, done by the same helpdesk user for
+  the same account within `VerificationLifetime`. The event log records which method was used for every action (7560).
+  A manager's approval is reserved as a later method and isn't offered yet. Phone numbers wait for a text-message
+  channel (TODO B18): codes go to the recovery email only.
+- **Password resets.** The preferred way is a **set-password link**: SHIP emails the user a link that works once, until
+  `SetPasswordLinkLifetime`, and their password doesn't change until they use it, so the helpdesk never knows it. The
+  token is in the part of the link after `#`, which browsers never send to a server; the broker keeps only a hash of it,
+  in memory (restarting the broker ends every link), and a new link for the same account ends the earlier one. When the
+  user opens it, everything is checked again (the helpdesk is still on with links, the helpdesk user who sent it is still
+  enabled and on the helpdesk, the account is the same one, in scope and not protected, and its password hasn't changed
+  since the link was sent, by anyone; so no link goes to an account that must already change its password at the next sign-in,
+  whose pwdLastSet is 0 and couldn't tell a later reset apart) and the password is set as the helpdesk user who sent it, so Active Directory's
+  delegation still decides; it unlocks the account only when the caller check done before it was sent also met
+  `UnlockVerification`. Any link that doesn't work gets the same answer, after the failure floor, which it waits out
+  without holding the directory write lock. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
+  must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy
+  that applies to the user (`msDS-ResultantPSO`, read with the broker's rights like their own change-password checklist,
+  when `PasswordPolicies:ShowOwnPolicy` is on, and never named), or the domain's rules; if it can't be read, the domain's
+  rules are used (event 7580) and the domain controller still checks the real ones.
+- **Telling the user.** A reset, an unlock, cleared security questions and a reset authenticator app send the user the
+  matching [security notice](#notifications-security-notices-and-password-expiry-reminders), naming the helpdesk user
+  (never the password): `Notifications:PasswordReset`, `AccountUnlocked`, `SecurityQuestionsChanged` and
+  `AuthenticatorChanged` turn them off. A link sends nothing extra when it goes out (the link itself is the email); once
+  the user sets a password with it, they get a notice saying so, from which address, and which helpdesk user sent the
+  link.
+- **Limits.** Each helpdesk user has hourly limits for actions and for caller checks; an account gets at most five codes
+  or links per hour from the helpdesk, and a code can be sent again after a minute.
+- If this section can't be used (it breaks its rules), every helpdesk request is refused (event 2006), and links stop
+  working until it's fixed; nothing else depends on it.
 
 ### AdminLockout: sign-ins and lockouts
 
@@ -1868,6 +1957,7 @@ reading the file. It adds no settings to `policy.json`.
 | `otp.secret.readPreference`, `otp.secret.writePreference`, `otp.secret.encrypt`, `otp.secret.ldap.attribute` | `Authenticator`: `Storage` (`DirectoryAttribute`) and `Attribute`, only when PWM kept unencrypted secrets in LDAP, and never picked for you (see below) |
 | `email.smtp.address`, `email.smtp.port`, `email.smtp.type`, `email.smtp.username`, `email.default.fromAddress` | `Mail`: `Host`, `Port`, `Security`, `Username`, `From` and `FromName` |
 | Display text `Title_Application`, a background color and a `data:` image in `display.css.customStyle` | General: site name, accent color and logo |
+| `pwm.selfURL` (Site URL; `pwm.siteURL` in some files) | `Notifications:PortalAddress` and `Helpdesk:SetPasswordLinkAddress`: the same site without PWM's path (SHIP runs at the root of its site), picked only while SHIP has no address yet |
 
 The preview also says what doesn't carry over and why: password rules (SHIP uses the domain's password policy), the idle
 timeout (SHIP's is 30 minutes), code length and lifetime (SHIP's codes are 8 digits for 15 minutes), registration form
@@ -1893,8 +1983,8 @@ How it's protected:
   PWM did (a recovery method SHIP can't check was required, which also leaves recovery itself unpicked; mail without
   encryption; registration where PWM checked phone numbers or asked an outside service first; profile
   editing PWM only allowed for some people; question counts when some of PWM's questions aren't imported or it used its own
-  sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain,
-  when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
+  sample questions, which also leaves recovery unpicked when it uses questions), when it's a guess (the sign-in domain, or
+  PWM's address for emails and helpdesk links, when SHIP already has one), when it would open recovery to the whole domain while SHIP is limited to some OUs, or when the
   save would refuse it (the reason is shown). Recovery isn't offered at all when PWM limited it to a group or an LDAP filter
   that `AllowedOus` can't express.
 - **Only the first PWM profile.** For each kind of PWM profile (recovery, challenge, new user, update profile, email), only
@@ -2227,8 +2317,30 @@ an object's history or activity doesn't name it as a target.
 | 7503 | Warning | Looking at attribute history or SHIP activity was refused, with the reason (turned off, direct LDAP mode, filters that can't be used, no such object, the log busy with other searches) |
 | 7504 | Error | The broker couldn't read its own event log for the Activity page, including the exception |
 | 7505 | Warning | Replication metadata values of an object weren't in the format Active Directory writes, so they were left out of its history, with how many |
+| **7560 to 7599** | | **Helpdesk** |
+| 7560 | Information | A helpdesk user did something for a caller (reset a password, sent a set-password link, unlocked, cleared security questions, reset an authenticator app), with how the caller was checked |
+| 7561 | Warning | A helpdesk action was refused, with the reason (not allowed, outside the helpdesk's OUs, protected, caller not checked, no recent sign-in, hourly limit, Active Directory denied it) |
+| 7562 | Warning | Someone was refused the helpdesk: it's off, not allowed in direct LDAP mode, or they aren't in a helpdesk group |
+| 7563 | Information | A helpdesk user checked a caller, with the method (a code by email, the authenticator app or the security questions) |
+| 7564 | Warning | Checking a caller failed or was refused, with the method and the reason (wrong code or answers, not set up, paused, hourly limit) |
+| 7565 | Information | A code to check a caller was sent to the user's recovery email |
+| 7566 | Error | Sending that code failed; the code was dropped |
+| 7567 | Information | A set-password link was sent to the user's recovery email, with when it stops working |
+| 7568 | Error | Sending that link failed; the link was ended |
+| 7569 | Information | A user set their password with a set-password link, as the helpdesk user who sent it |
+| 7570 | Warning | A set-password link was checked but doesn't work (unknown, expired, used, or links turned off) |
+| 7571 | Warning | A helpdesk password reset only partly applied: the password was set, "must change" or the unlock wasn't |
+| 7572 | Information | A helpdesk user opened someone's card |
+| 7573 | Warning | Clearing a user's security answers for the helpdesk failed: the store refused it |
+| 7574 | Error | Whether an account is protected couldn't be read, so the helpdesk may not change it |
+| 7575 | Error | Whether a user has security answers or an authenticator app couldn't be read for their card, so it can't be used to check the caller |
+| 7576 | Error | A user's security answers couldn't be read to check a caller |
+| 7577 | Warning | Resetting a user's authenticator app for the helpdesk failed: the store refused it |
+| 7578 | Warning | Setting a password with a set-password link was refused, with the reason (the link doesn't work, the helpdesk user who sent it left the helpdesk, the account is protected or out of scope now, the password breaks a rule) |
+| 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
+| 7580 | Warning | The fine-grained password policy of a user the helpdesk is resetting couldn't be read, so the generated password and the checklist followed the domain's rules |
 | **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
-| 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
+| 7600 | Warning | An admin's request to the console or Settings, or a helpdesk user's request to the helpdesk, was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | 7603 | Warning | (Portal log) Requests with X-Forwarded-For arrive from an address that isn't in an explicit `Ship__Hosting__TrustedProxyNetworks`, so the admin console can't use what they forward; written once per address, to find the proxy's address |
