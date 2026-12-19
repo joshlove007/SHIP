@@ -34,11 +34,6 @@ else
         <Actions>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
                        Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset password</MudButton>
-            @if (user.Summary.LockedOut)
-            {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
-                           Disabled="@(!CanAct || _busy)" OnClick="UnlockAsync">Unlock</MudButton>
-            }
             @if (user.Summary.Enabled)
             {
                 <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block"
@@ -62,6 +57,50 @@ else
             <LifecycleMenu Target="AsObject(user)" User="user" IsCritical="user.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
         </Actions>
         <Notes>
+            @if (user.Summary.LockedOut)
+            {
+                @* What a locked account needs next: the state in words, what SHIP can show against what caused it, and the ways on. *@
+                <section class="ship-lockout-panel mt-3" aria-labelledby="ship-lockout-heading">
+                    <div class="ship-lockout-panel-head">
+                        <MudIcon Icon="@Icons.Material.Outlined.Lock" Color="Color.Error" aria-hidden="true" />
+                        <MudText Typo="Typo.subtitle1" HtmlTag="h2" id="ship-lockout-heading">@LockoutHeadline(user)</MudText>
+                    </div>
+                    <MudText Typo="Typo.body2" Class="mt-1">
+                        @(user.Summary.Enabled
+                            ? "They can't sign in until the lockout ends or someone unlocks the account."
+                            : "They couldn't sign in even when unlocked: the account is disabled too.")
+                    </MudText>
+                    <dl class="ship-lockout-facts mt-2">
+                        <dt>What SHIP can show</dt>
+                        <dd>
+                            When it happened and the wrong passwords each domain controller counted@(ObjectsOffered ? ", under Sign-ins and lockouts" : null).
+                            That's the evidence, not the cause.
+                        </dd>
+                        <dt>What caused it</dt>
+                        <dd>
+                            Usually a phone, mapped drive, scheduled task or service still using an old password.
+                            @(ObjectsOffered
+                                ? "The lockout finder reads the domain controllers' Security log for the computer or address it came from."
+                                : "The domain controllers' Security log records where it came from; ask a directory administrator to check it.")
+                            Unlocking without fixing that locks them out again.
+                        </dd>
+                    </dl>
+                    <div class="ship-lockout-actions mt-2">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockOpen"
+                                   Disabled="@(!CanAct || _busy)" OnClick="UnlockAsync">Unlock</MudButton>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.LockReset"
+                                   Disabled="@(!CanAct || _busy)" OnClick="ResetPasswordAsync">Reset and unlock…</MudButton>
+                        @if (ObjectsOffered)
+                        {
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.TravelExplore"
+                                       Href="@($"/admin/users/{user.Summary.Id:D}#sign-ins")">Find where the lockouts come from</MudButton>
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.History"
+                                       Href="@Ship.Portal.History.ActivityEndpoints.Url(new ActivityFilter(Target: user.Summary.Id))">SHIP activity for them</MudButton>
+                        }
+                    </div>
+                </section>
+            }
+
             @if (AuthenticatorLost(user))
             {
                 <MudAlert Severity="Severity.Error" Class="mt-3" Icon="@Icons.Material.Outlined.PhonelinkLock">
@@ -383,56 +422,64 @@ else
 
     private async Task ResetPasswordAsync()
     {
-        if (User is not { } user || !await EnsureRecentSignInAsync(required: true))
+        if (User is not { } user)
         {
             return;
         }
 
         _policy ??= (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
-        var principal = await GetUserAsync();
-        var dialog = await Dialogs.ShowAsync<ResetPasswordDialog>(
-            "Reset password",
-            new DialogParameters<ResetPasswordDialog>
-            {
-                { x => x.User, user },
-                { x => x.Policy, _policy },
-                { x => x.Principal, principal },
-            },
-            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
-        if (await dialog.Result is { Canceled: false, Data: BrokerResult<AdminUserDetails> result })
-        {
-            await ApplyAsync(principal, user.Summary.Id, result, $"The password for {user.Summary.DisplayName} has been reset.");
-        }
-    }
-
-    private async Task UnlockAsync()
-    {
-        if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
-            await Dialogs.ShowMessageBoxAsync("Unlock account?", $"{user.Summary.DisplayName} will be able to sign in again right away.", yesText: "Unlock", cancelText: "Cancel") != true)
+        if (await ShowResetPasswordAsync(user, _policy) is not { } outcome)
         {
             return;
         }
 
-        await RunAsync(user.Summary.Id, principal => Admin.UnlockAsync(principal, user.Summary.Id, CancellationToken.None), $"{user.Summary.DisplayName} is unlocked.");
+        var principal = await GetUserAsync();
+        if (!outcome.Receipt)
+        {
+            await ApplyAsync(principal, user.Summary.Id, outcome.Result, $"The password for {user.Summary.DisplayName} has been reset.");
+            return;
+        }
+
+        // The dialog said what was applied; the page shows the account as it is now.
+        if (user.Summary.Id != Id)
+        {
+            return;
+        }
+
+        if (outcome.Now is { } now && now.Summary.Id == Id)
+        {
+            User = now;
+        }
+        else
+        {
+            await ReloadAsync();
+        }
+    }
+
+    /// <summary>"Locked out since 5:12 PM · Account enabled": whether they can sign in, in one line.</summary>
+    private static string LockoutHeadline(AdminUserDetails user) =>
+        $"{(user.LockedOutSince is { } since ? $"Locked out since {ShipText.DateTime(since)}" : "Locked out")} · Account {(user.Summary.Enabled ? "enabled" : "disabled")}";
+
+    private async Task UnlockAsync()
+    {
+        if (User is not { } user || !await ConfirmUserCommandAsync(user.Summary, AdminUserCommand.Unlock))
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => RunUserCommandAsync(principal, user.Summary.Id, AdminUserCommand.Unlock),
+            UserCommandDone(user.Summary.DisplayName, AdminUserCommand.Unlock));
     }
 
     private async Task SetEnabledAsync(bool enabled)
     {
-        if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected))
+        var command = enabled ? AdminUserCommand.Enable : AdminUserCommand.Disable;
+        if (User is not { } user || !await ConfirmUserCommandAsync(user.Summary, command))
         {
             return;
         }
 
-        var (title, message, yes) = enabled
-            ? ("Enable account?", $"{user.Summary.DisplayName} will be able to sign in again.", "Enable")
-            : ("Disable account?", $"{user.Summary.DisplayName} won't be able to sign in until the account is enabled again. Anything already signed in keeps working until its session ends.", "Disable");
-        if (await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") != true)
-        {
-            return;
-        }
-
-        await RunAsync(user.Summary.Id, principal => Admin.SetEnabledAsync(principal, user.Summary.Id, enabled, CancellationToken.None),
-            enabled ? $"{user.Summary.DisplayName} is enabled." : $"{user.Summary.DisplayName} is disabled.");
+        await RunAsync(user.Summary.Id, principal => RunUserCommandAsync(principal, user.Summary.Id, command), UserCommandDone(user.Summary.DisplayName, command));
     }
 
     private async Task ClearQuestionsAsync()

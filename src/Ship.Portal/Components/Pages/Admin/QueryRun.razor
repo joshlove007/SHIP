@@ -64,6 +64,20 @@ else
                 <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayArrow">Run</MudButton>
             </form>
         </MudPaper>
+
+        @if (Spec is { } shownSpec && PendingChanges(withParameters.Parameters, _values, shownSpec) is { Count: > 0 } pending)
+        {
+            @* The results below are still the last run's: say so, and pause acting on them until the new values run. *@
+            <MudAlert Severity="Severity.Info" Class="mb-4" Icon="@Icons.Material.Outlined.EditNote">
+                <span role="status">
+                    The results below are for @string.Join(", ", pending.Select(change => $"{change.Label}: {change.Shown}")).
+                    Run to apply @string.Join(", ", pending.Select(change => change.Pending)).
+                    Until then, selecting, changing and exporting are paused.
+                </span>
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="Run">Run</MudButton>
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="Revert">Revert</MudButton>
+            </MudAlert>
+        }
     }
     else if (Saved is { } saved)
     {
@@ -77,7 +91,8 @@ else
 
     @if (Spec is { } spec)
     {
-        <QueryResults Spec="spec" Catalog="Catalog" Page="@Math.Max(PageQuery ?? 0, 0)" PageChanged="GoToPage" RunCount="_runCount" />
+        <QueryResults Spec="spec" Catalog="Catalog" Page="@Math.Max(PageQuery ?? 0, 0)" PageChanged="GoToPage" RunCount="_runCount"
+                      Paused="@(Definition is { } shown && PendingChanges(shown.Parameters, _values, spec).Count > 0)" />
     }
 }
 
@@ -137,11 +152,7 @@ else
         if (key != _shownKey)
         {
             _shownKey = key;
-            _values.Clear();
-            foreach (var parameter in Definition?.Parameters ?? [])
-            {
-                _values[parameter.Name] = FromUrl(parameter) ?? parameter.Default;
-            }
+            Revert();
         }
 
         if (Catalog is not null && _error is null && Spec is null)
@@ -173,6 +184,37 @@ else
             _canRetry = true;
             _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
         }
+    }
+
+    /// <summary>Puts the form back to the values the results were run with.</summary>
+    private void Revert()
+    {
+        _values.Clear();
+        foreach (var parameter in Definition?.Parameters ?? [])
+        {
+            _values[parameter.Name] = FromUrl(parameter) ?? parameter.Default;
+        }
+    }
+
+    /// <summary>
+    /// The parameters changed in the form but not run yet, with the value the results on screen were run with and the one
+    /// Run would apply (an empty field runs with the default, as <see cref="Run"/> does).
+    /// </summary>
+    internal static IReadOnlyList<(string Label, string Shown, string Pending)> PendingChanges(
+        IReadOnlyList<AdminQueryParameter> parameters, IReadOnlyDictionary<string, string> values, QuerySpec spec)
+    {
+        var changes = new List<(string Label, string Shown, string Pending)>();
+        foreach (var parameter in parameters)
+        {
+            var shown = spec.Parameters?.GetValueOrDefault(parameter.Name) is { Length: > 0 } ran ? ran.Trim() : parameter.Default;
+            var pending = values.GetValueOrDefault(parameter.Name) is { } typed && !string.IsNullOrWhiteSpace(typed) ? typed.Trim() : parameter.Default;
+            if (!string.Equals(shown, pending, StringComparison.Ordinal))
+            {
+                changes.Add((parameter.Label, shown, pending));
+            }
+        }
+
+        return changes;
     }
 
     private string? FromUrl(AdminQueryParameter parameter) => parameter.Name switch

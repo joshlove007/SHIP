@@ -1,10 +1,9 @@
-@* Under an action on the helpdesk card: what it still needs before it can be done. *@
+@* Under an action on the helpdesk card: what it still needs before it can be done, naming only the ways of checking the
+   caller that can be used for them. When none of the accepted ways can, it says to escalate instead. *@
 
-@if (Missing.Count > 0)
+@if (Text is { } text)
 {
-    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">
-        Check it's them first with @Ways(Missing).
-    </MudText>
+    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">@text</MudText>
 }
 
 @code {
@@ -15,8 +14,44 @@
     [Parameter]
     public HelpdeskActionState? Unlock { get; set; }
 
-    private IReadOnlyList<HelpdeskVerificationMethod> Missing =>
-        [.. new[] { State, Unlock }.OfType<HelpdeskActionState>().Where(state => !state.Verified).SelectMany(state => state.AcceptedMethods).Distinct()];
+    /// <summary>The ways that can be used for this user; null names every accepted way.</summary>
+    [Parameter]
+    public IReadOnlyCollection<HelpdeskVerificationMethod>? Usable { get; set; }
+
+    private string? Text => Describe(State, Unlock, Usable);
+
+    /// <summary>
+    /// "Check it's them first with a code by email", with a second clause when unlocking along with it needs a different
+    /// check; null when nothing's missing.
+    /// </summary>
+    internal static string? Describe(HelpdeskActionState state, HelpdeskActionState? unlock, IReadOnlyCollection<HelpdeskVerificationMethod>? usable)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var first = Missing(state, usable);
+        var second = unlock is null ? null : Missing(unlock, usable);
+        if (first is null && second is null)
+        {
+            return null;
+        }
+
+        if (first is { Count: 0 } || second is { Count: 0 })
+        {
+            return "None of the ways of checking them that count for this can be used here. Escalate to a directory administrator.";
+        }
+
+        if (first is null)
+        {
+            return $"Check it's them first with {Ways(second!)}.";
+        }
+
+        return second is null || second.ToHashSet().SetEquals(first)
+            ? $"Check it's them first with {Ways(first)}."
+            : $"Check it's them first with {Ways(first)}; unlocking too needs {Ways(second)}.";
+    }
+
+    /// <summary>The usable ways that would satisfy <paramref name="state"/>, or null when it needs no check (any more).</summary>
+    private static IReadOnlyList<HelpdeskVerificationMethod>? Missing(HelpdeskActionState state, IReadOnlyCollection<HelpdeskVerificationMethod>? usable) =>
+        state.Verified || state.AcceptedMethods.Count == 0 ? null : [.. state.AcceptedMethods.Where(method => usable is null || usable.Contains(method)).Distinct()];
 
     private static string Ways(IReadOnlyList<HelpdeskVerificationMethod> methods)
     {
