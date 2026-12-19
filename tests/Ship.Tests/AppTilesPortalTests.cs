@@ -181,6 +181,32 @@ public class AppTilesPortalTests
         return await browser.PostAsync(new Uri(AppIconEndpoints.UploadPath, UriKind.Relative), form, Ct);
     }
 
+    [Fact]
+    public void An_svg_naming_a_part_both_ways_keeps_one_reference()
+    {
+        var clean = Encoding.UTF8.GetString(SvgSanitizer.Sanitize(Encoding.UTF8.GetBytes(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><defs><circle id=\"c\" r=\"4\"/></defs>" +
+            "<use href=\"#c\" xlink:href=\"#c\"/></svg>"))!);
+
+        Assert.Contains("<use href=\"#c\" />", clean, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_fetch_without_the_private_network_setting_never_reuses_a_connection_made_with_it()
+    {
+        var png = TestPng.Gradient(16, (0, 0, 0), (255, 255, 255));
+        var whileAllowed = new FakeSite { ["https://nas.example.com/favicon.ico"] = () => Image(png) };
+        var afterwards = new FakeSite { ["https://nas.example.com/favicon.ico"] = () => Image(png) };
+        using var fetcher = new FaviconFetcher(allowPrivate => allowPrivate ? whileAllowed : afterwards, new FaviconLimits());
+
+        Assert.NotNull((await fetcher.FetchAsync("https://nas.example.com", allowPrivateNetwork: true, Ct)).Icon);
+        var asked = whileAllowed.Requests.Count;
+        Assert.NotNull((await fetcher.FetchAsync("https://nas.example.com", allowPrivateNetwork: false, Ct)).Icon);
+
+        Assert.Equal(asked, whileAllowed.Requests.Count);
+        Assert.Contains("https://nas.example.com/favicon.ico", afterwards.Requests);
+    }
+
     [Theory]
     [InlineData("http://jellyfin.example.com", false)]
     [InlineData("http://192.168.1.20", false)]

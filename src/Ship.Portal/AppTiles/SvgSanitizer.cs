@@ -99,8 +99,9 @@ internal static partial class SvgSanitizer
                 continue;
             }
 
-            if (CleanAttribute(source.Name.LocalName, attribute) is { } kept)
+            if (CleanAttribute(source.Name.LocalName, attribute) is { } kept && copy.Attribute(kept.Name) is null)
             {
+                // href and xlink:href both become href; the first one written wins.
                 copy.Add(kept);
             }
         }

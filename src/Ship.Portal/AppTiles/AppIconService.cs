@@ -28,14 +28,20 @@ internal sealed partial class AppIconService(
         }
 
         var allowPrivateNetwork = await AllowPrivateNetworkAsync(user, cancellationToken);
-        var result = await fetcher.FetchAsync(url ?? string.Empty, allowPrivateNetwork, cancellationToken);
-        if (result.Icon is not { } icon)
+        string? id;
+        string? problem;
+        try
         {
-            LogFetchFailed(logger, account, host, result.Problem ?? "no icon");
-            return (null, result.Problem);
+            var result = await fetcher.FetchAsync(url ?? string.Empty, allowPrivateNetwork, cancellationToken);
+            (id, problem) = result.Icon is { } fetched ? store.Save(fetched) : (null, result.Problem ?? "no icon");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Whatever a site sends must never take the Settings page down with it.
+            LogFetchFailed(logger, account, host, ex.GetType().Name);
+            return (null, "The site's icon couldn't be used. Upload one or pick a built-in icon.");
         }
 
-        var (id, problem) = store.Save(icon);
         if (id is null)
         {
             LogFetchFailed(logger, account, host, problem ?? "not stored");

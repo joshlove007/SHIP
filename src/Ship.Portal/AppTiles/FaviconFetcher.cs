@@ -40,25 +40,38 @@ internal sealed partial class FaviconFetcher : IDisposable
 {
     private static readonly HttpRequestOptionsKey<bool> AllowPrivateNetwork = new("Ship.AppIcons.AllowPrivateNetwork");
 
-    private readonly HttpMessageInvoker _http;
+    // One connection pool per permission: a pooled connection skips the address check made when connecting, so one opened
+    // to a private address while that was allowed must never serve a fetch made after it was turned off.
+    private readonly HttpMessageInvoker _publicOnly;
+    private readonly HttpMessageInvoker _privateAllowed;
     private readonly FaviconLimits _limits;
     private readonly SemaphoreSlim _slots = new(2);
 
     public FaviconFetcher()
-        : this(null, new FaviconLimits())
+        : this((Func<bool, HttpMessageHandler>?)null, new FaviconLimits())
     {
     }
 
-    /// <param name="handler">Replaces the network, for tests; null uses SHIP's own checked connections.</param>
-    internal FaviconFetcher(HttpMessageHandler? handler, FaviconLimits limits)
+    /// <summary>For tests: one pretend network for every fetch.</summary>
+    internal FaviconFetcher(HttpMessageHandler handler, FaviconLimits limits)
+        : this(_ => handler, limits)
+    {
+    }
+
+    /// <param name="handlers">
+    /// Replaces the network for tests, given whether private addresses are allowed; null uses SHIP's own checked connections.
+    /// </param>
+    internal FaviconFetcher(Func<bool, HttpMessageHandler>? handlers, FaviconLimits limits)
     {
         _limits = limits;
-        _http = new HttpMessageInvoker(handler ?? CreateHandler(limits), disposeHandler: true);
+        _publicOnly = new HttpMessageInvoker(handlers?.Invoke(false) ?? CreateHandler(limits), disposeHandler: true);
+        _privateAllowed = new HttpMessageInvoker(handlers?.Invoke(true) ?? CreateHandler(limits), disposeHandler: true);
     }
 
     public void Dispose()
     {
-        _http.Dispose();
+        _publicOnly.Dispose();
+        _privateAllowed.Dispose();
         _slots.Dispose();
     }
 
@@ -193,7 +206,7 @@ internal sealed partial class FaviconFetcher : IDisposable
             HttpResponseMessage response;
             try
             {
-                response = await _http.SendAsync(request, cancellationToken);
+                response = await (allowPrivateNetwork ? _privateAllowed : _publicOnly).SendAsync(request, cancellationToken);
             }
             catch (HttpRequestException ex) when (FindRefusal(ex) is { } refusal)
             {
