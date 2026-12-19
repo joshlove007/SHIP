@@ -1,83 +1,68 @@
-using System.Globalization;
-using System.Net;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
+using Ship.Broker.Core.Recovery;
+using Ship.Core.Mail;
 
 namespace Ship.Broker.Core.ContactVerification;
 
-/// <summary>The messages sent when someone confirms a new recovery email, and the notice to the address it replaced.</summary>
+/// <summary>
+/// The messages sent when someone confirms a new recovery email, and the notice to the address it replaced, in the wording
+/// set in Settings (Emails).
+/// </summary>
 public static class ContactMail
 {
-    private const string Style = "font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;color:#0f172a;max-width:520px";
-    private const string CodeStyle = "font-size:28px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;margin:24px 0";
-    private const string IgnoreText = "Never share this code with anyone; nobody from IT will ask for it.";
-
     /// <summary>A code for a signed-in user who wants <paramref name="address"/> as their recovery email.</summary>
-    public static BrokerMail ProfileCode(DirectoryAccount account, string address, IssuedCode code)
+    public static BrokerMail ProfileCode(MailComposer composer, DirectoryAccount account, string address, IssuedCode code)
     {
+        ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(code);
-        var minutes = (int)OneTimeCodeService.Lifetime.TotalMinutes;
-        var text =
-            $"Hi {account.DisplayName},\n\n" +
-            $"You asked to use this address as the recovery email of the account {account.SamAccountName}. To confirm it, enter this code in My profile:\n\n" +
-            $"    {code.Code}\n\n" +
-            $"The code works once and expires in {minutes} minutes.\n\n" +
-            $"If you didn't ask for this, you can ignore this email: nothing changes until the code is entered. {IgnoreText}\n";
-        var html =
-            $"<div style=\"{Style}\">" +
-            $"<p>Hi {WebUtility.HtmlEncode(account.DisplayName)},</p>" +
-            $"<p>You asked to use this address as the recovery email of the account <strong>{WebUtility.HtmlEncode(account.SamAccountName)}</strong>. To confirm it, enter this code in My profile:</p>" +
-            $"<p style=\"{CodeStyle}\">{code.Code}</p>" +
-            $"<p>The code works once and expires in {minutes} minutes.</p>" +
-            $"<p style=\"color:#475569\">If you didn't ask for this, you can ignore this email: nothing changes until the code is entered. {IgnoreText}</p>" +
-            "</div>";
-        return new BrokerMail(address, "Confirm your new recovery email", text, html);
+        return composer.Compose(MailTemplateKind.RecoveryEmailCode, address, new Dictionary<string, string?>
+        {
+            [MailTemplates.DisplayName] = account.DisplayName,
+            [MailTemplates.Username] = account.SamAccountName,
+            [MailTemplates.Code] = code.Code,
+            [MailTemplates.ExpiresIn] = RecoveryMail.Minutes(OneTimeCodeService.Lifetime),
+        });
     }
 
     /// <summary>A code for someone creating an account with <paramref name="address"/> as its recovery email.</summary>
-    public static BrokerMail RegistrationCode(string address, IssuedCode code)
+    public static BrokerMail RegistrationCode(MailComposer composer, string address, IssuedCode code)
     {
+        ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(code);
-        var minutes = (int)OneTimeCodeService.Lifetime.TotalMinutes;
-        var text =
-            "Hi,\n\n" +
-            "Someone is creating an account and gave this address as its recovery email. If that was you, enter this code on the Create an account page:\n\n" +
-            $"    {code.Code}\n\n" +
-            $"The code works once and expires in {minutes} minutes.\n\n" +
-            $"If it wasn't you, you can ignore this email: no account is created and this address isn't used. {IgnoreText}\n";
-        var html =
-            $"<div style=\"{Style}\">" +
-            "<p>Hi,</p>" +
-            "<p>Someone is creating an account and gave this address as its recovery email. If that was you, enter this code on the Create an account page:</p>" +
-            $"<p style=\"{CodeStyle}\">{code.Code}</p>" +
-            $"<p>The code works once and expires in {minutes} minutes.</p>" +
-            $"<p style=\"color:#475569\">If it wasn't you, you can ignore this email: no account is created and this address isn't used. {IgnoreText}</p>" +
-            "</div>";
-        return new BrokerMail(address, "Your code to create an account", text, html);
+        return composer.Compose(MailTemplateKind.RegistrationCode, address, new Dictionary<string, string?>
+        {
+            [MailTemplates.Code] = code.Code,
+            [MailTemplates.ExpiresIn] = RecoveryMail.Minutes(OneTimeCodeService.Lifetime),
+        });
     }
 
     /// <summary>Tells <paramref name="previous"/> that it's no longer the account's recovery email.</summary>
     /// <param name="current">The new address (shown partly hidden), null when it was removed.</param>
     /// <param name="currentKnown">False when the change only partly went through and the new value couldn't be read back.</param>
-    public static BrokerMail RecoveryEmailChanged(DirectoryAccount account, string previous, string? current, bool currentKnown, DateTimeOffset changedAt)
+    public static BrokerMail RecoveryEmailChanged(MailComposer composer, DirectoryAccount account, string previous, string? current, bool currentKnown, DateTimeOffset changedAt)
     {
+        ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(account);
-        var when = changedAt.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        var when = RecoveryMail.When(changedAt);
         var removed = currentKnown && string.IsNullOrWhiteSpace(current);
         var what = !currentKnown
             ? $"The recovery email of the account {account.SamAccountName} may have been changed on {when}."
             : removed
                 ? $"The recovery email of the account {account.SamAccountName} was removed on {when}. Password reset codes won't be sent to this address any more."
                 : $"The recovery email of the account {account.SamAccountName} was changed on {when}. Password reset codes now go to {Mask(current!)} instead of this address.";
-        const string advice = "If that was you, there's nothing else to do. If it wasn't, someone may be using your account: change your password and contact your administrator right away.";
-        var text = $"Hi {account.DisplayName},\n\n{what}\n\n{advice}\n";
-        var html =
-            $"<div style=\"{Style}\">" +
-            $"<p>Hi {WebUtility.HtmlEncode(account.DisplayName)},</p>" +
-            $"<p>{WebUtility.HtmlEncode(what)}</p>" +
-            "<p>If that was you, there's nothing else to do. If it wasn't, someone may be using your account: <strong>change your password and contact your administrator right away</strong>.</p>" +
-            "</div>";
-        return new BrokerMail(previous, removed ? "Your recovery email was removed" : "Your recovery email was changed", text, html);
+        return composer.Compose(
+            MailTemplateKind.RecoveryEmailChanged,
+            previous,
+            new Dictionary<string, string?>
+            {
+                [MailTemplates.DisplayName] = account.DisplayName,
+                [MailTemplates.Username] = account.SamAccountName,
+                [MailTemplates.When] = when,
+                [MailTemplates.Change] = what,
+            },
+            removed ? "Your recovery email was removed" : null);
     }
 
     /// <summary>"j***@example.net": enough for the owner to recognize, not enough to hand the address to whoever reads the old mailbox.</summary>

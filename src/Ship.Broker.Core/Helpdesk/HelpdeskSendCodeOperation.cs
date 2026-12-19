@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
@@ -12,7 +13,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// the helpdesk user's hourly checks and the account's own hourly mail budget.
 /// </summary>
 public sealed partial class HelpdeskSendCodeOperation(
-    HelpdeskCallers callers, OneTimeCodeService codes, HelpdeskThrottle throttle, IBrokerMailer mailer, ILogger<HelpdeskSendCodeOperation> logger) : IBrokerOperation
+    HelpdeskCallers callers, OneTimeCodeService codes, HelpdeskThrottle throttle, IBrokerMailer mailer, MailComposer composer, ILogger<HelpdeskSendCodeOperation> logger) : IBrokerOperation
 {
     public const string CodePurpose = "helpdesk-caller";
 
@@ -70,7 +71,7 @@ public sealed partial class HelpdeskSendCodeOperation(
                 "A code went out less than a minute ago. Give it a moment to arrive before sending another.", "a code was sent less than a minute ago");
         }
 
-        var mail = HelpdeskMail.Code(target.Account, address, code, helpdesk.Account.DisplayName);
+        var mail = HelpdeskMail.Code(composer, target.Account, address, code, helpdesk.Account.DisplayName);
         var name = helpdesk.Account.SamAccountName;
         var label = target.Label;
         _ = Task.Run(async () =>

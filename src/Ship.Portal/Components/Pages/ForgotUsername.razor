@@ -1,0 +1,100 @@
+@page "/forgot-username"
+@inject RecoveryClient Recovery
+@inject ClientAddress Client
+
+<ShipPageTitle Text="Forgot username" />
+
+<AuthShell Title="@(_sent is null ? "Forgot your username?" : "Check your email")" Subtitle="@Subtitle" Footer="@Footer">
+    @if (_sent is { } message)
+    {
+        <div class="ship-auth-alert ship-auth-alert-success" role="status">@message</div>
+        <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Back to sign in</MudButton>
+    }
+    else
+    {
+        <form @onsubmit="SendAsync" novalidate>
+            <MudStack Spacing="3">
+                <MudTextField @bind-Value="_email" Label="Recovery email" Variant="Variant.Outlined" Immediate="true" InputType="InputType.Email"
+                              HelperText="The personal address you reset your password with, for example jane@example.com" MaxLength="@RecoveryUsernameRequest.MaxEmailLength"
+                              Error="@(EmailError is not null)" ErrorText="@EmailError"
+                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "email", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                @if (_error is not null)
+                {
+                    <div class="ship-auth-alert" role="alert">@_error</div>
+                }
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">
+                    @if (_busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                        <span>Sending…</span>
+                    }
+                    else
+                    {
+                        <span>Email my username</span>
+                    }
+                </MudButton>
+            </MudStack>
+        </form>
+
+        @* Sending may mail the address, so it needs the bot check; it runs while the address is typed. *@
+        <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Recovery" />
+    }
+</AuthShell>
+
+@code {
+    private string? _email;
+    private string? _sent;
+    private string? _error;
+    private bool _busy;
+    private bool _submitted;
+    private BotCheckStatus? _botCheck;
+
+    private RenderFragment Subtitle => _sent is null
+        ? @<span>Enter the recovery email you gave SHIP. If it belongs to an account, we'll email you its username.</span>
+        : @<span>Look for an email with your username.</span>;
+
+    private RenderFragment? Footer => _sent is null
+        ? @<span class="ship-auth-footer-links"><a href="/forgot">Forgot your password?</a><a href="/signin">Back to sign in</a></span>
+        : null;
+
+    private bool LooksLikeEmail => _email?.Trim() is { Length: > 2 and <= RecoveryUsernameRequest.MaxEmailLength } email && email.IndexOf('@', StringComparison.Ordinal) > 0;
+
+    private string? EmailError => _submitted && !LooksLikeEmail ? "Enter your recovery email, for example jane@example.com." : null;
+
+    private async Task SendAsync()
+    {
+        _submitted = true;
+        if (_busy || !LooksLikeEmail)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            // The broker answers every address the same way, after the same time; only problems with the form, the client's
+            // own limit, the bot check or the broker's settings come back as errors.
+            var proof = _botCheck is null ? null : await _botCheck.TakeProofAsync();
+            var result = await Recovery.UsernameAsync(Client.Value, _email!.Trim(), proof, CancellationToken.None);
+            if (result.Value is { } answer)
+            {
+                _sent = answer.Message;
+                _email = null;
+                return;
+            }
+
+            _error = result.ErrorCode switch
+            {
+                BrokerErrorCodes.InvalidRequest => "Enter your recovery email, for example jane@example.com.",
+                BrokerErrorCodes.Throttled or BrokerErrorCodes.Denied => result.ErrorMessage ?? ShipText.SomethingWentWrong,
+                RecoveryErrorCodes.Unavailable => "Username reminders aren't available right now. Ask your administrator for your username.",
+                _ => ShipText.Describe(result.ErrorCode),
+            };
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

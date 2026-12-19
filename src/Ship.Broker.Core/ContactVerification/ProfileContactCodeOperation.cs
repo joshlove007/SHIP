@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Profile;
@@ -19,6 +20,7 @@ public sealed partial class ProfileContactCodeOperation(
     OneTimeCodeService codes,
     ContactCodeThrottle throttle,
     IBrokerMailer mailer,
+    MailComposer composer,
     ILogger<ProfileContactCodeOperation> logger) : IBrokerOperation
 {
     public string Name => ContactVerificationOperations.SendProfileCode;
@@ -72,7 +74,7 @@ public sealed partial class ProfileContactCodeOperation(
 
         try
         {
-            await mailer.SendAsync(ContactMail.ProfileCode(account, address, code), cancellationToken);
+            await mailer.SendAsync(ContactMail.ProfileCode(composer, account, address, code), cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -27,6 +27,7 @@ internal static class RecoveryServices
         services.AddSingleton<IBrokerOperation, RecoveryAnswerOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryAuthenticatorOperation>();
         services.AddSingleton<IBrokerOperation, RecoveryResetOperation>();
+        services.AddSingleton<IBrokerOperation, RecoveryUsernameOperation>();
         services.AddSingleton<ISettingsAction, RecoveryProfileCheckAction>();
         services.AddSingleton<ISettingsCheck, RecoveryProfileGroupCheck>();
         return services;

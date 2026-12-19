@@ -3761,3 +3761,72 @@ html .ship-hours-toggle:focus-visible {
     width: 100%;
   }
 }
+
+/* Settings, Emails: the wording on one side, the preview on the other (stacked on narrower screens). */
+.ship-mail-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+@media (min-width: 1280px) {
+  .ship-mail-editor {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.ship-mail-placeholders {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: .875rem;
+}
+
+.ship-mail-placeholders dd {
+  margin: 0;
+}
+
+.ship-mail-preview {
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 8px;
+  padding: 16px;
+  align-self: start;
+}
+
+.ship-mail-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.ship-mail-preview-subject {
+  margin: 12px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Like a mail app: the message on white, in both themes, since the email's own colors are for white. */
+.ship-mail-preview-body {
+  background: #fff;
+  color: #0f172a;
+  border-radius: 6px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.ship-mail-preview-body p {
+  margin: 0 0 1em;
+}
+
+.ship-mail-preview-body p:last-child {
+  margin-bottom: 0;
+}
+
+.ship-mail-preview-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+  margin: 0;
+}

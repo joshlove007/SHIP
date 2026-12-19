@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.ContactVerification;
+using Ship.Broker.Core.Mail;
 
 namespace Ship.Broker.Core.Notifications;
 
@@ -14,6 +15,7 @@ public sealed partial class SecurityNoticeSender(
     IBrokerMailer mailer,
     ContactCodeThrottle throttle,
     IOptionsMonitor<NotificationsPolicy> policy,
+    MailComposer composer,
     TimeProvider timeProvider,
     ILogger<SecurityNoticeSender> logger)
 {
@@ -80,7 +82,7 @@ public sealed partial class SecurityNoticeSender(
                 continue;
             }
 
-            var mail = NotificationMail.Security(notice, contact, address, current);
+            var mail = NotificationMail.Security(composer, notice, contact, address, current);
             if (await TrySendAsync(mailer, mail, RetryDelays, timeProvider, cancellationToken) is { } failure)
             {
                 LogSendFailed(logger, failure, notice.Kind, notice.SamAccountName, RetryDelays.Count + 1);

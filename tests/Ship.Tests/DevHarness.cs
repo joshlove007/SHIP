@@ -76,6 +76,10 @@ public class DevHarness
             ["Mail:Host"] = "mail.example.test",
             ["Mail:From"] = "ship@example.test",
             ["Mail:Username"] = "ship@example.test",
+        // Settings, Emails: one email with its own wording. "Forgot your username?" with josh@personal.example sends it.
+        ["MailTemplates:PortalAddress"] = "https://ship.example.test",
+        ["MailTemplates:Templates:0:Mail"] = "UsernameReminder",
+        ["MailTemplates:Templates:0:Subject"] = "Your username for the family network",
             ["Profile:EditableAttributes:0"] = "otherMailbox",
             ["Profile:EditableAttributes:1"] = "mobile",
             ["Profile:VerifyRecoveryEmail"] = "Required",

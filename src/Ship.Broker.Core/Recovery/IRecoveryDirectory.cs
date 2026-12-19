@@ -16,6 +16,14 @@ public interface IRecoveryDirectory
 
     Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Users with <paramref name="address"/> among their recovery email values (an exact, case-insensitive match), at most
+    /// <paramref name="limit"/> of them, and whether the directory had more entries than that (counted before any are left
+    /// out). A list cut short holds no accounts, so nothing more is read for it. For "Forgot your username?"; the caller
+    /// decides who may get a reminder.
+    /// </summary>
+    Task<RecoveryEmailMatches> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken);
+
     /// <summary>Sets a new password without knowing the old one. The domain's length, complexity and history rules still apply.</summary>
     Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken);
 
