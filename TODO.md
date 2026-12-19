@@ -215,12 +215,6 @@ Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-bl
 
 Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
 
-- Taking back delegated permissions refuses entries for the admin, the admin group or a group in it, and also entries
-  whose account SHIP can't follow (deleted accounts, other domains, memberOf hidden): those need ADUC. The Permissions tab
-  still shows them as removable and only the removal says no.
-- A delegation write whose read-back doesn't match (Active Directory rewrote an entry) is retried from a fresh read, which
-  then looks like someone else's change: the apply logs the entries as already there, a removal is refused as "isn't there
-  anymore" although it was made.
 - Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
   (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
 - The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
@@ -373,7 +367,8 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       real forest (with and without the Windows LAPS and legacy LAPS schemas), each common task compared with what ADUC's wizard
       writes (then a helpdesk account resetting a password, unlocking, joining a computer, reading LAPS and BitLocker keys), the DACL
       written with only the DACL SD flag (owner and SACL unchanged), a concurrent ADUC change between read and write, a
-      non-canonical DACL, an OU with a DC moved into it, removing delegations, tokenGroups as a delegated admin, events 7530 to 7535
+      non-canonical DACL, an OU with a DC moved into it, removing delegations, tokenGroups as a delegated admin, events 7530 to 7536,
+      turning inheritance off in ADUC between preview and apply (kept), and whether AD rewrites any entry SHIP writes (event 7536)
 - [ ] Helpdesk with the rest of wave 5: the Helpdesk preset applied to a helpdesk group on a user OU, then as a member of it (S4U)
       a search, a code by email, a generated, a typed and a link reset (must change at next sign-in honored, AD's own refusal of a
       weak typed password), an unlock, clearing answers kept in pwmResponseSet and resetting an authenticator kept in an attribute;

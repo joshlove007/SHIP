@@ -14,7 +14,7 @@ public sealed class AdminDelegationPlanner(AdminDelegationActions actions)
     /// <summary>Everything a delegation needs, once every rule passed.</summary>
     /// <param name="Planned">Every entry the choices make, whether or not it's there already.</param>
     /// <param name="ToAdd">The planned entries that aren't there yet, in the order they're written.</param>
-    /// <param name="Token">Names <see cref="Planned"/> for this OU (<see cref="AdminDelegationActions.PlanToken"/>).</param>
+    /// <param name="Token">Names <see cref="Planned"/> and <see cref="ToAdd"/> for this OU (<see cref="AdminDelegationActions.PlanToken"/>).</param>
     public sealed record Plan(
         AdminSession Admin,
         AdminObjectState State,
@@ -168,7 +168,7 @@ public sealed class AdminDelegationPlanner(AdminDelegationActions actions)
 
         var own = descriptor.Entries.Where(entry => !entry.IsInherited).ToList();
         var toAdd = planned.Select(item => item.Entry).Where(entry => !own.Any(existing => existing.SameAs(entry))).ToList();
-        var token = AdminDelegationActions.PlanToken(state.Id, planned.Select(item => item.Entry));
+        var token = AdminDelegationActions.PlanToken(state.Id, [.. planned.Select(item => item.Entry)], toAdd);
         return (new Plan(admin, state, descriptor, policy, trustees, planned, toAdd, [.. warnings.Distinct(StringComparer.Ordinal)], token, catalog), null);
     }
 

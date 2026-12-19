@@ -16,6 +16,9 @@ public sealed class SecurityDescriptorData
     public const ushort DaclProtected = 0x1000;
     public const ushort SelfRelative = 0x8000;
 
+    /// <summary>The control flags that belong to the DACL (inheritance blocked, auto-inherited), kept with it when it's written.</summary>
+    public const ushort DaclFlags = DaclProtected | DaclAutoInherited | DaclAutoInheritRequired;
+
     private const int HeaderLength = 20;
     private const byte AclRevisionDs = 4;
 
@@ -109,15 +112,22 @@ public sealed class SecurityDescriptorData
         return new SecurityDescriptorData(control, owner, dacl, ReadEntries(dacl));
     }
 
-    /// <summary>Just the DACL bytes of a descriptor, for comparing it with an earlier read.</summary>
-    public static byte[] DaclOf(byte[] descriptor) => Parse(descriptor).Dacl;
+    /// <summary>
+    /// Whether <paramref name="other"/> has exactly this DACL and the same DACL flags: a write built from this read must not
+    /// undo inheritance being turned on or off meanwhile, which can change the flags alone.
+    /// </summary>
+    public bool SameDacl(SecurityDescriptorData other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return (Control & DaclFlags) == (other.Control & DaclFlags) && Dacl.AsSpan().SequenceEqual(other.Dacl);
+    }
 
     /// <summary>
     /// A self-relative descriptor holding only a DACL with <paramref name="entries"/> (and the owner, when given), with this
     /// descriptor's DACL flags (protected, auto-inherited). Written with the SD flags control set to the DACL, so the owner,
     /// group and auditing on the object stay as they are.
     /// </summary>
-    public byte[] WithEntries(IReadOnlyList<AccessEntry> entries) => Build((ushort)(Control & (DaclProtected | DaclAutoInherited | DaclAutoInheritRequired)), null, entries);
+    public byte[] WithEntries(IReadOnlyList<AccessEntry> entries) => Build((ushort)(Control & DaclFlags), null, entries);
 
     /// <summary>A self-relative descriptor with an optional owner and a DACL of <paramref name="entries"/>.</summary>
     public static byte[] Build(ushort control, string? owner, IReadOnlyList<AccessEntry> entries)

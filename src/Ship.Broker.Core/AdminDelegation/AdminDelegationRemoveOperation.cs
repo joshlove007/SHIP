@@ -9,10 +9,10 @@ namespace Ship.Broker.Core.AdminDelegation;
 /// sign-in. Only entries the wizard could have added are removed (the OU's own allow entries that what's below inherits,
 /// for accounts that aren't admins, the system or part of how Windows works), each matched exactly, and only from the
 /// permissions the admin looked at. Entries for the admin, the admin group or a group in it (an admin's route into the
-/// console, see <see cref="AdminGroupRoutes.IsRouteAsync"/>) stay. The DACL is written back only if it's still what was
+/// console, see <see cref="AdminDelegationActions.RoutesAsync"/>) stay, and so do entries for accounts SHIP can't follow. The DACL is written back only if it's still what was
 /// read; otherwise everything is read and checked again.
 /// </summary>
-public sealed class AdminDelegationRemoveOperation(AdminDelegationActions actions, AdminGroupRoutes routes) : IDirectoryWriteOperation
+public sealed class AdminDelegationRemoveOperation(AdminDelegationActions actions) : IDirectoryWriteOperation
 {
     private const string Action = "remove delegated permissions";
 
@@ -34,9 +34,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
         }
 
         specs = [.. specs.Distinct()];
-        List<AccessEntry> removed = [];
         AdminObjectState? state = null;
-        var routeChecks = new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
         for (var attempt = 1; attempt <= AdminDelegationActions.MaxAttempts; attempt++)
         {
             // Read on every attempt, before anything else: a retry checks the settings as they are now, and a section that
@@ -84,7 +82,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
                     "These permissions changed since you opened them. Reload them and choose again.", "the permissions changed since the admin read them");
             }
 
-            removed = [];
+            List<AccessEntry> removed = [];
             foreach (var spec in specs)
             {
                 var matches = descriptor.Entries.Where(entry => Matches(entry, spec)).ToList();
@@ -104,23 +102,46 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
                 removed.AddRange(matches.Where(entry => !removed.Any(known => ReferenceEquals(known, entry))));
             }
 
-            // Entries for the admin, the admin group or a group in it could be what lets an admin change this OU, its
-            // permissions or the groups in it (their route into the console), so taking those back is left to ADUC.
-            if (await RouteAsync(admin, removed, routeChecks, cancellationToken) is { } route)
+            // One choice can match several identical entries, all removed, so the limit counts what would go.
+            if (removed.Count > policy.MaxEntriesPerChange)
             {
+                return actions.Refuse(request, admin, Action, state, AdminDelegationErrorCodes.TooMany,
+                    $"That's more permission entries than one change may remove here ({policy.MaxEntriesPerChange}). Remove fewer at once.",
+                    $"{removed.Count} entries, more than AdminDelegation:MaxEntriesPerChange");
+            }
+
+            // Entries for the admin, the admin group or a group in it could be what lets an admin change this OU, its
+            // permissions or the groups in it (their route into the console), so taking those back is left to ADUC. Checked
+            // again on every attempt: a group added to the admin group meanwhile counts.
+            var routeChecks = await actions.RoutesAsync(admin, removed.Select(entry => entry.Sid), cancellationToken);
+            if (routeChecks.Values.Any(isRoute => isRoute != false))
+            {
+                var unknown = !routeChecks.Values.Any(isRoute => isRoute == true);
                 return actions.Refuse(request, admin, Action, state, AdminErrorCodes.SelfAction,
-                    route == RouteCheck.Unknown
+                    unknown
                         ? "SHIP can't tell whether a permission you chose is given to an admin's route into the admin console, so it leaves it. Change it in ADUC."
                         : "A permission you chose is given to you, the admin group or a group in it, so taking it back could take away an admin's own access. Change it in ADUC.",
-                    route == RouteCheck.Unknown
+                    unknown
                         ? "whether an entry's account is the admin group or in it couldn't be told"
                         : "an entry to remove is the admin's own, the admin group's or a group's in it");
             }
 
+            // Named before writing, so the audit never depends on directory reads after the change was made.
+            var catalog = await actions.NamesAsync(admin, cancellationToken);
+            var trustees = await actions.NameAsync(admin, removed.Select(entry => entry.Sid), cancellationToken);
+            var described = removed.Select(entry => AdminDelegationActions.Describe(entry, trustees[entry.Sid], catalog, isDomain: false)).ToList();
             var kept = descriptor.Entries.Where(entry => !removed.Any(known => ReferenceEquals(known, entry))).ToList();
-            var outcome = await actions.Directory.WriteDaclAsync(admin.Account, state.Id, descriptor.Dacl, descriptor.WithEntries(kept), cancellationToken);
-            if (outcome == AdminChangeOutcome.Done)
+            var outcome = await actions.Directory.WriteDaclAsync(admin.Account, state.Id, descriptor, descriptor.WithEntries(kept), cancellationToken);
+            if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
             {
+                // Written either way: a write whose read-back differs is recorded as made, never tried again (its entries
+                // would then look like they were gone before).
+                actions.Removed(admin, state, described);
+                if (outcome == AdminChangeOutcome.Unverified)
+                {
+                    actions.Unverified(admin, state, Action);
+                }
+
                 break;
             }
 
@@ -130,45 +151,8 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
             }
         }
 
-        var catalog = await actions.NamesAsync(admin, cancellationToken);
-        var trustees = await actions.NameAsync(admin, removed.Select(entry => entry.Sid), cancellationToken);
-        actions.Removed(admin, state!, [.. removed.Select(entry => AdminDelegationActions.Describe(entry, trustees[entry.Sid], catalog, isDomain: false))]);
         var (after, unreadable2) = await actions.ReadSecurityAsync(request, admin, state!, Action, cancellationToken);
         return after is null ? unreadable2! : BrokerResponse.Ok(request.Id, await actions.PermissionsAsync(admin, state!, after, cancellationToken));
-    }
-
-    private enum RouteCheck
-    {
-        Route,
-        Unknown,
-    }
-
-    /// <summary>
-    /// Whether an entry to remove is the admin's own, or given to the admin group or a security group in it (directly or
-    /// through other groups, as <see cref="AdminGroupRoutes"/> follows them); null when none is, <see cref="RouteCheck.Unknown"/>
-    /// when that can't be told for one. Each account is checked once per request.
-    /// </summary>
-    private async Task<RouteCheck?> RouteAsync(AdminSession admin, IEnumerable<AccessEntry> removed, Dictionary<string, bool?> checks, CancellationToken cancellationToken)
-    {
-        foreach (var sid in removed.Select(entry => entry.Sid).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (string.Equals(sid, SecurityIdentifiers.Canonical(admin.Account.Sid), StringComparison.OrdinalIgnoreCase))
-            {
-                return RouteCheck.Route;
-            }
-
-            if (!checks.TryGetValue(sid, out var isRoute))
-            {
-                checks[sid] = isRoute = await routes.IsRouteAsync(admin, sid, cancellationToken);
-            }
-
-            if (isRoute != false)
-            {
-                return isRoute is null ? RouteCheck.Unknown : RouteCheck.Route;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>The entry exactly as the portal named it (an explicit or inherited one; whether it may go is checked separately).</summary>
