@@ -225,7 +225,7 @@ public class EntraSignInTests
         var response = await SignInAsync(claims);
 
         Assert.Equal(EntraErrorCodes.NoAccount, response.ErrorCode);
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1102 && record.Message.Contains("onprem_sid", StringComparison.Ordinal));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1102 && record.Message.Contains("token has no on-premises SID", StringComparison.Ordinal));
     }
 
     [Fact]
