@@ -39,7 +39,7 @@ public sealed partial class FamilyKids(
     private static readonly string[] BaseAttributes =
     [
         "objectGUID", "objectSid", "objectClass", "sAMAccountName", "displayName", "userAccountControl", "adminCount", "isCriticalSystemObject",
-        "logonHours", "lastLogonTimestamp", "lockoutTime",
+        "logonHours", "lastLogonTimestamp", "lockoutTime", "msDS-User-Account-Control-Computed", "givenName", "sn",
     ];
 
     public IFamilyDirectory Directory => directory;
@@ -60,8 +60,9 @@ public sealed partial class FamilyKids(
     }
 
     /// <summary>
-    /// The users in the kids' OUs (only those naming <paramref name="parent"/> as a parent, when given), at most
-    /// <see cref="MaxKids"/>, and whether there were more. Nothing is checked here beyond the search: callers check each one.
+    /// The users in the kids' OUs (only those naming <paramref name="parent"/> as a parent, when given), each once, at most
+    /// <see cref="MaxKids"/>, and whether there were more. An OU inside another listed one isn't searched again. Nothing is
+    /// checked here beyond the search: callers check each one.
     /// </summary>
     public async Task<(IReadOnlyList<FamilyKidEntry> Kids, bool Truncated)> SearchAsync(FamilyPolicy policy, DirectoryAccount? parent, CancellationToken cancellationToken)
     {
@@ -69,10 +70,14 @@ public sealed partial class FamilyKids(
         var filter = parent is null
             ? UserFilter
             : $"(&{UserFilter}({policy.ParentAttributeName}={LdapFilter.Escape(parent.DistinguishedName)}))";
-        var page = await directory.SearchAsync(policy.Ous, filter, Attributes(policy), MaxKids, cancellationToken);
-        var kids = page.Entries.Select(entry => ToKid(entry, policy)).OfType<FamilyKidEntry>().ToList();
+        var page = await directory.SearchAsync(Outermost(policy.Ous), filter, Attributes(policy), MaxKids, cancellationToken);
+        var kids = page.Entries.Select(entry => ToKid(entry, policy)).OfType<FamilyKidEntry>().DistinctBy(kid => kid.Id).ToList();
         return (kids, page.More);
     }
+
+    // The OUs that aren't inside another one listed (the first of two that are the same), so no account is found twice.
+    private static List<string> Outermost(IReadOnlyList<string> ous) =>
+        [.. ous.Where((ou, i) => !ous.Where((other, j) => j != i && LdapDn.IsWithin(ou, other) && (j < i || !LdapDn.IsWithin(other, ou))).Any())];
 
     /// <summary>The kids' fine-grained password policy's objectGUID, when one with <see cref="FamilyPolicy.PasswordPolicy"/>'s name exists.</summary>
     public async Task<Guid?> PasswordPolicyAsync(FamilyPolicy policy, CancellationToken cancellationToken)
@@ -102,12 +107,16 @@ public sealed partial class FamilyKids(
             : AdminDirectoryText.SameDn(link.DistinguishedName, parent.DistinguishedName));
     }
 
-    /// <summary>Whether <paramref name="distinguishedName"/> is inside one of the kids' OUs.</summary>
+    /// <summary>
+    /// Whether <paramref name="distinguishedName"/> (plain or extended) is inside one of the kids' OUs, compared the way LDAP
+    /// does, so <c>OU=Kids\2C Home</c> in the settings is the directory's <c>OU=Kids\, Home</c>.
+    /// </summary>
     public static bool InKidOus(string distinguishedName, FamilyPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(distinguishedName);
         ArgumentNullException.ThrowIfNull(policy);
-        return policy.Ous.Any(ou => PeopleDirectoryText.IsWithin(distinguishedName, ou));
+        var plain = AdminObjectText.ParseLink(distinguishedName).DistinguishedName;
+        return policy.Ous.Any(ou => LdapDn.IsWithin(plain, ou));
     }
 
     /// <summary>

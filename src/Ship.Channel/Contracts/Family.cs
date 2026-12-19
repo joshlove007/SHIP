@@ -92,6 +92,7 @@ public enum FamilyHoursMode
 /// <param name="NextChangeText"><paramref name="NextChange"/> in the schedules' time zone, such as "21:00" today or "Mon 07:00".</param>
 /// <param name="ExtensionUntilText"><paramref name="ExtensionUntil"/> the same way.</param>
 /// <param name="PasswordRules">The rules a new password for this kid must meet (their fine-grained policy's or the domain's, and SHIP's), in My family.</param>
+/// <param name="HoursSetElsewhere">SHIP doesn't manage the hours (<see cref="FamilyHoursMode.NotManaged"/>), but logonHours limits them anyway (set in ADUC, say), so it isn't "any time".</param>
 public sealed record FamilyKid(
     Guid Id,
     string DisplayName,
@@ -112,7 +113,8 @@ public sealed record FamilyKid(
     string? Problem = null,
     PasswordPolicy? PasswordRules = null,
     string? NextChangeText = null,
-    string? ExtensionUntilText = null);
+    string? ExtensionUntilText = null,
+    bool HoursSetElsewhere = false);
 
 /// <summary>A parent's kids.</summary>
 /// <param name="MaxExtension">The longest extension a parent may grant at once.</param>
@@ -155,7 +157,8 @@ public sealed record FamilyExtendRequest(SessionRequest Session, string Kid, int
 public sealed record FamilyScheduleRequest(
     SessionRequest Session, string Kid, FamilyHoursMode Mode, IReadOnlyList<string>? Schedules = null, string? LogonHours = null, bool Bedtime = false)
 {
-    public const int MaxSchedules = 10;
+    /// <summary>As many as the Family settings can hold, so applying every schedule is never refused.</summary>
+    public const int MaxSchedules = 20;
 }
 
 /// <summary>Payload of <see cref="FamilyOperations.SetParents"/>: the parents' objectGUIDs (an empty list unlinks them all).</summary>

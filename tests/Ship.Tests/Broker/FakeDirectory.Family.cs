@@ -36,6 +36,11 @@ internal sealed partial class FakeDirectory : IFamilyDirectory
         return (id, account);
     }
 
+    /// <summary>
+    /// Searches with several bases search each in turn, like the broker does, so an object inside two of them is found twice.
+    /// </summary>
+    public bool SearchesEachBase { get; set; }
+
     /// <summary>False acts like direct LDAP mode.</summary>
     public bool FamilyAvailable { get; set; } = true;
 

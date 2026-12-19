@@ -25,6 +25,9 @@ public class FamilyPortalTests
         portal.Directory.Add("1602", "sam.someone", null);
         portal.Directory.AddKid(1, "Emma Parent", "emma", pam.DistinguishedName);
         portal.Directory.AddKid(2, "Cousin Other", "cousin", olly.DistinguishedName);
+        // Hours set in ADUC, not by SHIP: not "any time".
+        var limited = portal.Directory.AddKid(3, "Lily Parent", "lily", pam.DistinguishedName).Id;
+        portal.Directory.Object(limited).Values["logonHours"] = [new string('F', 40) + "00"];
         var ct = TestContext.Current.CancellationToken;
 
         var parent = portal.CreateBrowser();
@@ -36,6 +39,8 @@ public class FamilyPortalTests
         Assert.Contains("Emma Parent", family, StringComparison.Ordinal);
         Assert.Contains("Username: emma", family, StringComparison.Ordinal);
         Assert.DoesNotContain("Cousin Other", family, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(family, "Any time"));
+        Assert.Contains("Limited by hours an administrator set outside SHIP", family, StringComparison.Ordinal);
 
         var someone = portal.CreateBrowser();
         (await PortalWithBroker.PostSignInAsync(someone, "sam.someone", FakeDirectory.Password)).Dispose();

@@ -1,4 +1,5 @@
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Channel;
 using Ship.Core.Directory;
 
@@ -16,6 +17,9 @@ public sealed record FamilyKidEntry(
     IReadOnlyList<AdminObjectLink> Parents,
     bool ParentsTruncated)
 {
+    // UF_LOCKOUT in msDS-User-Account-Control-Computed.
+    private const int LockedOutFlag = 0x10;
+
     /// <summary>Disabled, or a userAccountControl that can't be read (which counts as disabled).</summary>
     public bool Disabled => UserAccountControl is not { } flags || (flags & 0x2) != 0;
 
@@ -26,6 +30,14 @@ public sealed record FamilyKidEntry(
 
     /// <summary>logonHours has a value SHIP can't read as 21 bytes.</summary>
     public bool LogonHoursUnreadable => Entry.Bytes("logonHours") is { } raw && raw.Length != AccountRestrictions.LogonHoursBytes;
+
+    /// <summary>
+    /// Locked out now: the lockout bit of msDS-User-Account-Control-Computed, which knows when an automatic lockout has run
+    /// out (lockoutTime stays set until the next sign-in), or lockoutTime when that can't be read.
+    /// </summary>
+    public bool LockedOut => AccountAttributeText.ComputedFlags(Entry.Text("msDS-User-Account-Control-Computed")) is { } computed
+        ? (computed & LockedOutFlag) != 0
+        : AccountAttributeText.LockoutTimeSaysLocked(Entry.Text("lockoutTime"));
 
     /// <summary>How the event log names the account: "emma (guid)".</summary>
     public string Label => $"{SamAccountName} ({Id:D})";
