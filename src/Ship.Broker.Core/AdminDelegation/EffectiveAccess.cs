@@ -1,14 +1,17 @@
+using Ship.Broker.Core.Admin;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.AdminDelegation;
 
 /// <summary>
 /// An estimate of what someone may do on an object, from its permissions and the SIDs that would be in their token: their
-/// own, their groups' (tokenGroups), Everyone, Authenticated Users and, on their own object, SELF. Entries are evaluated in
+/// own, their groups' (tokenGroups), Everyone, Authenticated Users and SELF when the object is them or one of their groups
+/// (AD puts the object's SID in place of SELF). Entries are evaluated in
 /// order (the object's own deny entries, its own allow entries, then inherited ones), and the first entry that decides a
-/// right wins, as Windows does. The owner may always read and change the permissions, unless an OWNER RIGHTS entry says
-/// otherwise. Privileges (such as Backup or Take ownership), claims, how they sign in and conditional entries aren't known
-/// here, so it's labelled an estimate.
+/// right wins, as Windows does. A right on everything (such as Write all properties) counts as denied when an entry denying it
+/// for one attribute, class or extended right comes before the entry that allows it. The owner may always read and change
+/// the permissions, unless an OWNER RIGHTS entry says otherwise. Privileges (such as Backup or Take ownership), claims, how
+/// they sign in and conditional entries aren't known here, so it's labelled an estimate.
 /// </summary>
 public static class EffectiveAccess
 {
@@ -16,7 +19,6 @@ public static class EffectiveAccess
     private sealed record Check(string Name, IReadOnlyList<(int Right, Guid? Type)> Parts);
 
     private static readonly Guid ResetPassword = new("00299570-246d-11d0-a768-00aa006e0529");
-    private static readonly Guid ChangePassword = new("ab721a53-1e2f-11d0-9819-00aa0040529f");
 
     /// <summary>The rights estimated for an object of <paramref name="kind"/>, and the decision for each.</summary>
     public static IReadOnlyList<(string Name, AdminEffectiveDecision Decision, AccessEntry? Because, bool ByOwnership)> Evaluate(
@@ -56,6 +58,7 @@ public static class EffectiveAccess
         }
 
         var propertySet = type is { } attribute ? names.Attribute(attribute)?.PropertySet : null;
+        AccessEntry? specificDeny = null;
         foreach (var entry in descriptor.Entries)
         {
             if (entry.IsInheritOnly || !entry.IsKnownType || !sids.Contains(entry.Sid) || (AccessRights.Map(entry.Mask) & right) == 0)
@@ -66,7 +69,18 @@ public static class EffectiveAccess
             // An entry limited to an object type only counts for that type (or the property set the attribute is in).
             if (entry.ObjectType is { } limited && (type is null || (limited != type && limited != propertySet)))
             {
+                // A right on every attribute, class or extended right isn't whole when one of them was denied before it was allowed.
+                if (type is null && entry.IsDeny)
+                {
+                    specificDeny ??= entry;
+                }
+
                 continue;
+            }
+
+            if (entry.IsAllow && specificDeny is not null)
+            {
+                return (AdminEffectiveDecision.Denied, specificDeny, false);
             }
 
             return (entry.IsDeny ? AdminEffectiveDecision.Denied : AdminEffectiveDecision.Allowed, entry, false);
@@ -105,7 +119,7 @@ public static class EffectiveAccess
         if (kind is AdminObjectKind.User or AdminObjectKind.Computer or AdminObjectKind.ServiceAccount)
         {
             yield return new Check("Reset password", [(AccessRights.ControlAccess, ResetPassword)]);
-            yield return new Check("Change password", [(AccessRights.ControlAccess, ChangePassword)]);
+            yield return new Check("Change password", [(AccessRights.ControlAccess, ChangePasswordRights.ChangePassword)]);
             foreach (var (name, label) in new[]
                      {
                          ("pwdLastSet", "Write pwdLastSet (must change password)"), ("lockoutTime", "Write lockoutTime (unlock)"),

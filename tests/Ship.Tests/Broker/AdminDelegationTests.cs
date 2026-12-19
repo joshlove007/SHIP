@@ -1,6 +1,10 @@
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Time.Testing;
+using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminDelegation;
+using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
 namespace Ship.Tests.Broker;
@@ -175,6 +179,33 @@ public class AdminDelegationTests
         Assert.NotNull((await OkAsync<AdminDelegationOptions>(AdminDelegationOperations.Options, new AdminObjectRequest(session, Id(GroupsOu)))).Tasks[0].Unavailable);
         Assert.Equal(AdminDelegationErrorCodes.TaskUnavailable,
             (await SendAsync(AdminDelegationOperations.Preview, Delegate(session, GroupsOu, [staff], [DelegationTasks.HelpdeskKey]))).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(true, true, false, true, true)]
+    [InlineData(false, true, true, true, true)]
+    [InlineData(true, false, true, false, false)]
+    [InlineData(false, true, true, false, false)]
+    public void Without_password_resets_the_helpdesk_preset_writes_pwdLastSet_only_for_secrets_SHIP_keeps_in_files(
+        bool clearAnswers, bool answersInFiles, bool resetAuthenticator, bool authenticatorInFiles, bool writesPwdLastSet)
+    {
+        var helpdesk = new HelpdeskPolicy { AllowPasswordReset = false, AllowUnlock = false, AllowClearQuestions = clearAnswers, AllowResetAuthenticator = resetAuthenticator };
+        var questions = new SecurityQuestionsPolicy { Enabled = true, Storage = answersInFiles ? ResponseStorage.BrokerFiles : ResponseStorage.DirectoryAttribute };
+        var authenticator = new AuthenticatorPolicy { Enabled = true, Storage = authenticatorInFiles ? AuthenticatorStorage.BrokerFiles : AuthenticatorStorage.DirectoryAttribute };
+
+        var (task, unavailable) = DelegationTasks.Helpdesk(helpdesk, questions, authenticator);
+
+        Assert.Null(unavailable);
+        Assert.DoesNotContain(task!.Entries, entry => entry.ObjectType == "right:User-Force-Change-Password");
+        Assert.Equal(writesPwdLastSet, task.Entries.Any(entry => entry.ObjectType == "attribute:pwdLastSet" && entry.Mask == (AccessRights.ReadProperty | AccessRights.WriteProperty)));
+    }
+
+    [Fact]
+    public void The_helpdesk_preset_reads_profile_fields_with_spaces_around_them_like_the_card()
+    {
+        var (task, _) = DelegationTasks.Helpdesk(new HelpdeskPolicy { ProfileFields = [" telephoneNumber ", "description"] }, null, null);
+
+        Assert.Contains(task!.Entries, entry => entry.ObjectType == "attribute:telephoneNumber" && entry.Mask == AccessRights.ReadProperty);
     }
 
     [Fact]
@@ -487,6 +518,54 @@ public class AdminDelegationTests
         Assert.Equal(AdminErrorCodes.WrongKind,
             (await SendAsync(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(GroupsOu)))).ErrorCode);
     }
+
+    [Fact]
+    public async Task The_estimate_names_change_password_and_counts_specific_denies_and_SELF_on_a_group()
+    {
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var ann = FakeDirectory.Ann.Summary;
+        _directory.SetPermissions(bob, DomainAdminsSid,
+            FakeDirectory.Deny(StaffSid, AccessRights.WriteProperty, 0, FakeDirectory.PwdLastSetAttribute),
+            AccessEntry.Allow(ann.Sid, AccessRights.ControlAccess, 0, ChangePasswordRights.ChangePassword),
+            AccessEntry.Allow(ann.Sid, AccessRights.FullControl, 0));
+        _directory.SetPermissions(FakeDirectory.StaffGroupId, DomainAdminsSid,
+            AccessEntry.Allow(SecurityIdentifiers.PrincipalSelf, AccessRights.WriteProperty, 0, FakeDirectory.MemberAttribute));
+        var session = await SignInAsync();
+
+        var estimate = await OkAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(ann.Id)));
+        var rights = estimate.Rights.ToDictionary(right => right.Name);
+
+        Assert.Equal((AdminEffectiveDecision.Allowed, "Allowed for ann.example: Change Password."), (rights["Change password"].Decision, rights["Change password"].Because));
+        // Full control for Ann doesn't reach pwdLastSet, denied to her group first, so the rights on everything aren't whole.
+        Assert.Equal((AdminEffectiveDecision.Denied, "Denied for Staff: Write pwdLastSet."), (rights["Write all properties"].Decision, rights["Write all properties"].Because));
+        Assert.Equal(AdminEffectiveDecision.Denied, rights["Full control"].Decision);
+        Assert.Equal(AdminEffectiveDecision.Denied, rights["Write pwdLastSet (must change password)"].Decision);
+        Assert.Equal(AdminEffectiveDecision.Allowed, rights["Read all properties"].Decision);
+
+        // A specific deny that comes after the allow doesn't take anything away, as in Windows.
+        _directory.SetPermissions(bob, DomainAdminsSid,
+            AccessEntry.Allow(ann.Sid, AccessRights.FullControl, 0),
+            FakeDirectory.Inherited(FakeDirectory.Deny(StaffSid, AccessRights.WriteProperty, AccessEntry.ContainerInherit, FakeDirectory.PwdLastSetAttribute)));
+        rights = (await OkAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess, new AdminEffectiveAccessRequest(session, Id(bob), Id(ann.Id))))
+            .Rights.ToDictionary(right => right.Name);
+        Assert.Equal(AdminEffectiveDecision.Allowed, rights["Write all properties"].Decision);
+        Assert.Equal(AdminEffectiveDecision.Allowed, rights["Full control"].Decision);
+
+        // SELF on a group is its members: Ann is in Staff, SHIP Admins isn't.
+        var member = await OkAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess,
+            new AdminEffectiveAccessRequest(session, Id(FakeDirectory.StaffGroupId), Id(ann.Id)));
+        var outsider = await OkAsync<AdminEffectiveAccess>(AdminDelegationOperations.EffectiveAccess,
+            new AdminEffectiveAccessRequest(session, Id(FakeDirectory.StaffGroupId), Id(FakeDirectory.ShipAdminsGroupId)));
+        Assert.Equal(AdminEffectiveDecision.Allowed, member.Rights.Single(right => right.Name == "Write member (change membership)").Decision);
+        Assert.Equal(AdminEffectiveDecision.NotGranted, outsider.Rights.Single(right => right.Name == "Write member (change membership)").Decision);
+    }
+
+    [Theory]
+    [InlineData(498)]
+    [InlineData(521)]
+    [InlineData(522)]
+    public void Entries_for_the_read_only_and_cloneable_domain_controllers_groups_are_never_taken_back(int rid) =>
+        Assert.False(AdminDelegationActions.IsRemovable(AccessEntry.Allow($"{DomainSid}-{rid}", AccessRights.ReadProperty, AccessEntry.ContainerInherit)));
 
     [Fact]
     public async Task Limits_and_a_broken_section_refuse_changes_but_not_reading()
