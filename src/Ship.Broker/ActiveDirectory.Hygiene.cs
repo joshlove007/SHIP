@@ -15,14 +15,16 @@ internal sealed partial class ActiveDirectory : ICleanupDirectory
         {
             var found = new List<AdminEntry>();
             var more = false;
-            foreach (var baseDn in baseDns.Count == 0 ? [_baseDn.Value] : baseDns)
+            IReadOnlyList<string> bases = baseDns.Count == 0 ? [_baseDn.Value] : baseDns;
+            for (var i = 0; i < bases.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = SearchEntries(connection, baseDn, ldapFilter, SearchScope.Subtree, [.. attributes], maxEntries - found.Count);
+                var page = SearchEntries(connection, bases[i], ldapFilter, SearchScope.Subtree, [.. attributes], maxEntries - found.Count);
                 found.AddRange(page.Entries);
                 if (page.More || found.Count >= maxEntries)
                 {
-                    more |= page.More;
+                    // OUs not searched yet may hold more: the scan is incomplete either way.
+                    more = page.More || i < bases.Count - 1;
                     break;
                 }
             }

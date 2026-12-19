@@ -34,7 +34,7 @@ public static class StaleScanner
             var value = LdapFilter.Escape(name);
             var found = await search($"(&(objectCategory=group)(|(sAMAccountName={value})(distinguishedName={value})))");
             var matches = found.Entries
-                .Where(entry => AdminPolicy.Names(name, entry.Text("sAMAccountName"), entry.DistinguishedName))
+                .Where(entry => AdminPolicy.Names(name, entry.Text("sAMAccountName"), AdminObjectText.ParseLink(entry.DistinguishedName).DistinguishedName))
                 .Select(entry => (DistinguishedName: AdminObjectText.ParseLink(entry.DistinguishedName).DistinguishedName, Sid: AdminObjectText.SidText(entry.Bytes("objectSid"))))
                 .ToList();
             if (matches is not [{ Sid: { } sid } only])

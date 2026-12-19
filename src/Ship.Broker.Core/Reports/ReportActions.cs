@@ -73,7 +73,10 @@ public sealed partial class ReportActions(
             if (summary.Kind == AdminObjectKind.Group)
             {
                 scopeName = $"Members of {summary.Name}";
-                inGroup = $"(memberOf:{QueryText.InChain}:={DirectoryText.LdapFilter.Escape(AdminObjectText.ParseLink(scope.Entry.DistinguishedName).DistinguishedName)})";
+                // Members through their primary group (Domain Users, say) aren't in memberOf.
+                var rid = scope.Details.Sid is { } sid && sid.LastIndexOf('-') is var dash and > 0 ? sid[(dash + 1)..] : null;
+                inGroup = $"(|(memberOf:{QueryText.InChain}:={DirectoryText.LdapFilter.Escape(AdminObjectText.ParseLink(scope.Entry.DistinguishedName).DistinguishedName)})" +
+                          (rid is null ? string.Empty : $"(primaryGroupID={rid})") + ")";
             }
             else
             {

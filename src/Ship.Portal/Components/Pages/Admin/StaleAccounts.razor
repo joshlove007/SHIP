@@ -344,7 +344,7 @@ else
         }
     }
 
-    private void Show()
+    private async Task Show()
     {
         if (_loading)
         {
@@ -367,7 +367,7 @@ else
         var target = HygieneEndpoints.StaleUrl(new StaleFilter(_inactive, _never, _expired, _users, _computers, _disabled));
         if (string.Equals(Navigation.ToAbsoluteUri(target).PathAndQuery, new Uri(Navigation.Uri).PathAndQuery, StringComparison.Ordinal))
         {
-            _ = ReloadAsync();
+            await ReloadAsync();
         }
         else
         {

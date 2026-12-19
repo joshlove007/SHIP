@@ -149,7 +149,8 @@ public class HygieneTests
         _directory.AddStale(6, "OLD-PC", "old-pc", Now.AddDays(-400), Now.AddDays(-150), container: "OU=Computers," + FakeDirectory.DomainDn, computer: true);
         var services = _directory.AddGroup(7001, "Service Accounts", service.DistinguishedName);
         var nested = _directory.AddGroup(7002, "Excluded Parent", _directory.Object(services).DistinguishedName);
-        _policy["Cleanup:ExcludeGroups:0"] = "Excluded Parent";
+        // Named by DN, as Settings allows.
+        _policy["Cleanup:ExcludeGroups:0"] = _directory.Object(nested).DistinguishedName;
         var session = await SignInAsync();
 
         var result = await StaleAsync(session);
@@ -160,7 +161,6 @@ public class HygieneTests
         Assert.Null(result.ExactNote);
         Assert.Equal(["Never Used"], Names(await StaleAsync(session, inactive: 3650)));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7640);
-        _ = nested;
     }
 
     [Fact]

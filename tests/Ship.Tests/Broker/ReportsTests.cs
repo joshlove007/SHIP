@@ -73,6 +73,9 @@ public sealed class ReportsTests : IDisposable
         Assert.Contains("Authenticator app", domain.NotInUse);
         Assert.Equal(3, staff.Total.Users);
         Assert.Equal("Members of Staff", staff.ScopeName);
+        // Everyone is in Domain Users through their primary group, which memberOf leaves out.
+        var everyone = await OkAsync<AdminEnrollmentReport>(AdminReportOperations.Enrollment, new AdminEnrollmentRequest(session, FakeDirectory.DomainUsersGroupId.ToString("D")));
+        Assert.Equal(domain.Total.Users, everyone.Total.Users);
         Assert.Equal(AdminReportErrorCodes.ScopeNotFound,
             (await Broker.SendAsync(_time, AdminReportOperations.Enrollment, new AdminEnrollmentRequest(session, FakeDirectory.Ann.Summary.Id.ToString("D")))).ErrorCode);
     }

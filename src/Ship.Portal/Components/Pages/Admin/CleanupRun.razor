@@ -216,6 +216,35 @@ else
                 return;
             }
 
+            // A report can be weeks old: only accounts that are still stale now go on (someone who came back is left alone).
+            var live = await Hygiene.StaleAsync(user, new StaleFilter(IncludeDisabled: true), CancellationToken.None);
+            if (live.Value is not { } now)
+            {
+                if (!TryHandleSessionError(user, live.ErrorCode))
+                {
+                    Snackbar.Add(ShipText.Describe(live.ErrorCode, live.ErrorMessage), Severity.Error);
+                }
+
+                return;
+            }
+
+            var stillStale = now.Accounts.Select(account => account.Item.Id).ToHashSet();
+            var gone = _selected.Keys.Where(id => !stillStale.Contains(id)).ToList();
+            foreach (var id in gone)
+            {
+                _selected.Remove(id);
+            }
+
+            if (gone.Count > 0)
+            {
+                Snackbar.Add($"{gone.Count} of the selected {(gone.Count == 1 ? "account isn't" : "accounts aren't")} stale any more (or can't be seen), so {(gone.Count == 1 ? "it was" : "they were")} left out.", Severity.Info);
+            }
+
+            if (_selected.Count == 0)
+            {
+                return;
+            }
+
             var allowed = new List<AdminBulkAction> { AdminBulkAction.Disable, AdminBulkAction.Move };
             if (current.Actions.CanAddNote)
             {
