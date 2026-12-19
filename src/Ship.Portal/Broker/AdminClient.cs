@@ -214,6 +214,25 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
 
+    /// <summary>Whether the AD Recycle Bin is on, and for how long deleted objects can be restored.</summary>
+    public Task<BrokerResult<AdminRecycleBinStatus>> GetRecycleBinStatusAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminRecycleBinStatus>(RecycleBinOperations.Status, Session(user), cancellationToken);
+
+    public Task<BrokerResult<AdminDeletedObjectList>> SearchDeletedAsync(ClaimsPrincipal user, string? query, AdminDeletedFilter filter, int page, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminDeletedObjectList>(RecycleBinOperations.Search, new AdminDeletedSearchRequest(Session(user), query, filter, page), cancellationToken);
+
+    public Task<BrokerResult<AdminRestorePreview>> GetRestorePreviewAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminRestorePreview>(RecycleBinOperations.RestorePreview, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
+
+    /// <param name="destination">An OU or container to restore into; null for where it was.</param>
+    /// <param name="newName">A new name; null keeps the one it had.</param>
+    /// <param name="restoreParents">The deleted OUs it was in, as the preview showed them, to restore first; null when there are none to restore.</param>
+    public Task<BrokerResult<AdminRestoreResult>> RestoreAsync(
+        ClaimsPrincipal user, Guid id, Guid? destination, string? newName, IReadOnlyList<Guid>? restoreParents, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminRestoreResult>(RecycleBinOperations.Restore,
+            new AdminRestoreRequest(Session(user), Target(id), destination is { } chosen ? Target(chosen) : null, newName,
+                restoreParents?.Select(Target).ToList()), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     /// <summary>The session to send, with the browser's address when the portal is sure of it.</summary>

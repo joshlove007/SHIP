@@ -55,7 +55,7 @@
 
                 @if (preview.RecycleBinEnabled == true)
                 {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">The AD Recycle Bin is on, so it can be restored with its attributes and memberships for a while.</MudAlert>
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">The AD Recycle Bin is on, so it can be restored from Deleted objects with its attributes and memberships for a while.</MudAlert>
                 }
                 else
                 {
@@ -151,6 +151,10 @@
     [Parameter, EditorRequired]
     public AdminObjectSummary Target { get; set; } = default!;
 
+    /// <summary>Called when something was deleted while the AD Recycle Bin was on, so it can be restored from Deleted objects.</summary>
+    [Parameter]
+    public Action? Restorable { get; set; }
+
     private AdminDeletePreview? _preview;
     private string? _confirm;
     private string? _count;
@@ -234,6 +238,11 @@
             var result = await Admin.DeleteAsync(Principal, Target.Id, _confirm!.Trim(), HasChildren && _subtree, HasChildren ? preview.ChildCount : null, CancellationToken.None);
             if (result.Value is not null || PageErrors.Contains(result.ErrorCode ?? string.Empty))
             {
+                if (result.Value?.Objects.Any(item => item.Done) == true && preview.RecycleBinEnabled == true)
+                {
+                    Restorable?.Invoke();
+                }
+
                 Dialog.Close(DialogResult.Ok(result));
                 return;
             }
