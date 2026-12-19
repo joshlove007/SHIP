@@ -18,8 +18,11 @@ internal sealed class SessionStore(string path)
 
     public string Path { get; } = path;
 
-    /// <summary>The saved sessions; empty when there is no file. Throws when the file can't be read or isn't one SHIP wrote.</summary>
-    public IReadOnlyList<SessionRecord> Load()
+    /// <summary>
+    /// The saved sessions, and when each account's sessions were last all ended; empty when there is no file. Throws when the
+    /// file can't be read or isn't one SHIP wrote.
+    /// </summary>
+    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended) Load()
     {
         try
         {
@@ -30,21 +33,23 @@ internal sealed class SessionStore(string path)
             }
 
             var file = JsonSerializer.Deserialize<StoredSessions>(stream);
-            return file is { Version: 1, Sessions: { } sessions } ? sessions : throw new InvalidDataException("The file isn't a SHIP session list.");
+            return file is { Version: 1, Sessions: { } sessions }
+                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>())
+                : throw new InvalidDataException("The file isn't a SHIP session list.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return [];
+            return ([], new Dictionary<string, DateTimeOffset>());
         }
     }
 
-    public void Save(IReadOnlyCollection<SessionRecord> sessions) =>
-        StagedFile.Write(Path, JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions])), PrivateFile.Create, PrivateFile.Secure);
+    public void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended) =>
+        StagedFile.Write(Path, JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended))), PrivateFile.Create, PrivateFile.Secure);
 
     /// <summary>Removes the file, so a restart signs everyone out rather than bring back sessions that were ended.</summary>
     public void Delete() => File.Delete(Path);
 
-    private sealed record StoredSessions(int Version, List<SessionRecord>? Sessions);
+    private sealed record StoredSessions(int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null);
 }
 
 /// <summary>One signed-in session, as the portal remembers it.</summary>
@@ -58,4 +63,6 @@ public sealed record SessionRecord(
     string Id, string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset SignedInAt, DateTimeOffset LastSeen, DateTimeOffset ExpiresAt);
 
 /// <summary>What the portal learns about a session when it signs in.</summary>
-internal sealed record SessionDetails(string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset ExpiresAt);
+/// <param name="ProvedAt">When the sign-in's first step started; null skips the check against ended sessions (tests only).</param>
+internal sealed record SessionDetails(
+    string Sid, string Account, string Device, string? Address, string Method, DateTimeOffset ExpiresAt, DateTimeOffset? ProvedAt = null);

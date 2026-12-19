@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Authenticator;
 using Ship.Channel;
+using Ship.Portal.Auth;
 using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -67,6 +68,26 @@ public partial class AuthenticatorPortalTests
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Contains("Authenticator app", profile, StringComparison.Ordinal);
         Assert.Contains("On: signing in asks for a code", profile, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_waiting_for_its_code_cant_finish_once_the_accounts_sessions_were_ended()
+    {
+        await using var portal = await StartAsync();
+        var secret = Enroll();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        // Meanwhile the owner used a "Wasn't me" link (a password reset or an admin would do the same).
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(FakeDirectory.Josh.Sid, "josh.lovelace");
+        using var code = await PostCodeAsync(browser, "/signin/code", CurrentCode(secret));
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+
+        Assert.Equal("/signin/code", signIn.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+        Assert.Empty(portal.Factory.Services.GetRequiredService<SessionActivity>().ListFor(FakeDirectory.Josh.Sid));
     }
 
     [Fact]

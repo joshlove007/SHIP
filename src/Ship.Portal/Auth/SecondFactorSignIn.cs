@@ -26,7 +26,11 @@ internal static class SecondFactorSignIn
 
     /// <summary>A sign-in waiting for its second step, as the portal remembers it between pages.</summary>
     /// <param name="Method">How the first step was done (<see cref="SignInMethods"/>), for the sessions list.</param>
-    internal sealed record Pending(string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null)
+    /// <param name="ProvedAt">
+    /// When the first step started: sessions of the account ended after that (a password reset, "Wasn't me") stop this
+    /// sign-in from finishing (<see cref="SessionActivity.Start"/>). Unknown counts as long ago.
+    /// </param>
+    internal sealed record Pending(string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null)
     {
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
@@ -37,7 +41,9 @@ internal static class SecondFactorSignIn
     /// Ends a sign-in the broker answered: a finished one creates the session (and shows new recovery codes once), one that
     /// needs a code goes to the code or set-up page.
     /// </summary>
-    public static async Task<IResult> FinishAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string returnUrl, string method)
+    /// <param name="provedAt">When the first step (password or Microsoft) started, before the broker was asked.</param>
+    public static async Task<IResult> FinishAsync(
+        HttpContext context, Channel.SignInResult signIn, string portalSessionId, string returnUrl, string method, DateTimeOffset provedAt)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(signIn);
@@ -51,7 +57,7 @@ internal static class SecondFactorSignIn
 
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
-            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method);
+            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt);
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
@@ -64,7 +70,12 @@ internal static class SecondFactorSignIn
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.BrokerError, returnUrl));
         }
 
-        await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId, method);
+        if (!await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId, method, provedAt))
+        {
+            // The account's sessions were ended (password reset, "Wasn't me") while this sign-in was under way.
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, returnUrl));
+        }
+
         if (signIn.RecoveryCodes is { Count: > 0 } codes)
         {
             context.RequestServices.GetRequiredService<RecoveryCodeHandoff>().Hold(portalSessionId, codes);
@@ -119,7 +130,7 @@ internal static class SecondFactorSignIn
         var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
         if (result.Value is { } signIn)
         {
-            return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method));
+            return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method), pending.ProvedAt ?? DateTimeOffset.MinValue);
         }
 
         if (result.ErrorCode is AuthenticatorErrorCodes.ChallengeExpired or AuthenticatorErrorCodes.Unavailable)

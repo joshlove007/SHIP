@@ -1139,6 +1139,10 @@ sessions ended the file is removed rather than left to bring them back.
 - **My profile** shows the user's sessions with "This device" marked, a **Sign out** button for each other one and **Sign
   out everywhere else**.
 - **Ending a session takes effect at once**, also in pages already open: their live connection sees it and goes to sign-in.
+  When all of an account's sessions end (a password change or reset, an admin, "Wasn't me", signing out everywhere else),
+  a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either: the
+  portal remembers that moment for an hour, in the same file, and refuses sign-ins that started before it. A session list
+  that can't be read refuses every sign-in that started before the portal did.
 - **A password change** (My profile, or the change password page before signing in) ends every other session of the
   account; **a reset with Forgot password** or **by an admin** ends all of them (an admin resetting their own keeps the
   one they're using). This covers changes made through SHIP: one made in ADUC isn't seen until the broker refuses the

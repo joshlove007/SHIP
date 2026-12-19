@@ -156,13 +156,14 @@ internal static partial class EntraSignInEndpoints
             return Results.LocalRedirect(ShipAuthentication.SignInPage(EntraPortalErrors.Failed, flow.ReturnUrl));
         }
 
+        var provedAt = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
         var result = await entra.SignInAsync(idToken, flow.PortalSessionId, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, flow.ReturnUrl));
         }
 
-        return await SecondFactorSignIn.FinishAsync(context, signIn, flow.PortalSessionId, flow.ReturnUrl, SignInMethods.Microsoft);
+        return await SecondFactorSignIn.FinishAsync(context, signIn, flow.PortalSessionId, flow.ReturnUrl, SignInMethods.Microsoft, provedAt);
     }
 
     private static async Task<IResult> DownloadCertificateAsync(HttpContext context, AdminClient admin, EntraClientCertificate certificate)

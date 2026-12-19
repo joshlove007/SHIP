@@ -137,6 +137,30 @@ public class SessionActivityTests
     }
 
     [Fact]
+    public void A_sign_in_under_way_when_the_accounts_sessions_end_cant_finish_afterwards_even_after_a_restart()
+    {
+        using var folder = new TempDirectory();
+        var path = Path.Combine(folder.Path, SessionStore.FileName);
+        var activity = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+        var started = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        new SessionRevocations(activity, NullLogger<SessionRevocations>.Instance).SecureAccount(JoshSid, "josh.lovelace");
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var restarted = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+
+        Assert.False(activity.Start("under-way", Josh() with { ProvedAt = started }));
+        Assert.False(restarted.Start("under-way", Josh() with { ProvedAt = started }));
+        Assert.False(restarted.IsActive("under-way"));
+        Assert.True(restarted.Start("signed-in-since", Josh() with { ProvedAt = _time.GetUtcNow() }));
+        Assert.True(restarted.Start("ann", Ann() with { ProvedAt = started }));
+
+        // A list that can't be read can't say whose sessions ended, so nothing under way before then finishes.
+        File.WriteAllText(path, "{");
+        var damaged = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+        Assert.False(damaged.Start("ann-again", Ann() with { ProvedAt = started }));
+    }
+
+    [Fact]
     public void An_account_keeps_at_most_its_limit_of_sessions_and_the_least_recently_used_goes()
     {
         var activity = new SessionActivity(_time);

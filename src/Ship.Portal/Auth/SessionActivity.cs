@@ -28,6 +28,15 @@ internal sealed partial class SessionActivity
     /// <summary>The most sessions one account keeps; signing in again past it signs out its least recently used one.</summary>
     public const int MaxPerAccount = 20;
 
+    /// <summary>
+    /// How long it's remembered that an account's sessions were all ended, so a sign-in that was under way then (waiting for an
+    /// authenticator code, at most 10 minutes) can't finish afterwards. Longer than any sign-in takes.
+    /// </summary>
+    public static readonly TimeSpan EndedMarkLifetime = TimeSpan.FromHours(1);
+
+    /// <summary>The most accounts remembered that way; past it the oldest go, and sign-ins started before them are refused.</summary>
+    public const int MaxEndedMarks = 10_000;
+
     /// <summary>How often activity alone is written to the file. Activity lost in a restart only makes a session look idle sooner.</summary>
     private static readonly TimeSpan SaveActivityEvery = TimeSpan.FromMinutes(1);
 
@@ -36,6 +45,8 @@ internal sealed partial class SessionActivity
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _endedAt = new(StringComparer.Ordinal);
+    private DateTimeOffset _everythingEndedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSave;
     private bool _unsaved;
 
@@ -56,20 +67,31 @@ internal sealed partial class SessionActivity
             return;
         }
 
+        var now = timeProvider.GetUtcNow();
         try
         {
-            var now = timeProvider.GetUtcNow();
-            foreach (var session in store.Load())
+            var (sessions, ended) = store.Load();
+            foreach (var session in sessions)
             {
                 if (session is { Id.Length: > 0 } && IsLive(session, now))
                 {
                     _sessions[session.Id] = session;
                 }
             }
+
+            foreach (var (key, at) in ended)
+            {
+                if (now - at < EndedMarkLifetime)
+                {
+                    _endedAt[key] = at;
+                }
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
-            // Unknown sessions are never active, so starting empty signs everyone out: never more than that.
+            // Unknown sessions are never active, so starting empty signs everyone out: never more than that. Which accounts
+            // were ended is unknown too, so no sign-in that started before now may finish.
+            _everythingEndedAt = now;
             LogUnreadable(_logger, ex, store.Path);
         }
     }
@@ -98,8 +120,11 @@ internal sealed partial class SessionActivity
         }
     }
 
-    /// <summary>Starts tracking a session that just signed in.</summary>
-    public void Start(string portalSessionId, SessionDetails? details = null)
+    /// <summary>
+    /// Starts tracking a session that just signed in. False, and nothing tracked, when the account's sessions were all ended
+    /// (a password change or reset, an admin, "Wasn't me") since the sign-in started (<see cref="SessionDetails.ProvedAt"/>).
+    /// </summary>
+    public bool Start(string portalSessionId, SessionDetails? details = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
         var now = _timeProvider.GetUtcNow();
@@ -108,6 +133,11 @@ internal sealed partial class SessionActivity
         lock (_gate)
         {
             Prune(now, ended);
+            if (details?.ProvedAt is { } proved && EndedSince(details, proved))
+            {
+                return false;
+            }
+
             var session = new SessionRecord(
                 id, details?.Sid ?? string.Empty, details?.Account ?? string.Empty, details?.Device ?? "Unknown browser", details?.Address,
                 details?.Method ?? SignInMethods.Password, now, now, details?.ExpiresAt ?? DateTimeOffset.MaxValue);
@@ -136,6 +166,7 @@ internal sealed partial class SessionActivity
         }
 
         Notify(ended);
+        return true;
     }
 
     /// <summary>Records activity on a known, live session. Unknown or ended sessions are left alone.</summary>
@@ -220,6 +251,7 @@ internal sealed partial class SessionActivity
 
         var keep = string.IsNullOrEmpty(keepPortalSessionId) ? null : IdOf(keepPortalSessionId);
         var ended = new HashSet<string>(StringComparer.Ordinal);
+        var now = _timeProvider.GetUtcNow();
         lock (_gate)
         {
             foreach (var session in _sessions.Values.Where(session => session.Id != keep && SameAccount(session, sid, account)).ToList())
@@ -228,10 +260,9 @@ internal sealed partial class SessionActivity
                 ended.Add(session.Id);
             }
 
-            if (ended.Count > 0)
-            {
-                Save(_timeProvider.GetUtcNow(), removed: true);
-            }
+            // Sign-ins to the account that are still under way can't finish now, even with nothing to end yet.
+            MarkEnded(EndedKey(sid, account), now);
+            Save(now, removed: true);
         }
 
         Notify(ended);
@@ -254,6 +285,29 @@ internal sealed partial class SessionActivity
         return true;
     }
 
+    private static string EndedKey(string? sid, string? account) =>
+        !string.IsNullOrEmpty(sid) ? "sid:" + sid.ToUpperInvariant() : "name:" + account!.ToLowerInvariant();
+
+    // Under the lock.
+    private bool EndedSince(SessionDetails details, DateTimeOffset proved) =>
+        proved <= _everythingEndedAt ||
+        (details.Sid.Length > 0 && _endedAt.TryGetValue(EndedKey(details.Sid, null), out var bySid) && proved <= bySid) ||
+        (details.Account.Length > 0 && _endedAt.TryGetValue(EndedKey(null, details.Account), out var byName) && proved <= byName);
+
+    // Under the lock. Past the limit the oldest marks go, and everything started before them counts as ended: never laxer.
+    private void MarkEnded(string key, DateTimeOffset now)
+    {
+        _endedAt[key] = now;
+        if (_endedAt.Count > MaxEndedMarks)
+        {
+            foreach (var (oldest, at) in _endedAt.OrderBy(mark => mark.Value).Take(_endedAt.Count - MaxEndedMarks).ToList())
+            {
+                _endedAt.Remove(oldest);
+                _everythingEndedAt = at > _everythingEndedAt ? at : _everythingEndedAt;
+            }
+        }
+    }
+
     private static bool IsLive(SessionRecord session, DateTimeOffset now) => now - session.LastSeen < IdleTimeout && now < session.ExpiresAt;
 
     private static bool SameAccount(SessionRecord session, string? sid, string? account) =>
@@ -263,6 +317,11 @@ internal sealed partial class SessionActivity
 
     private void Prune(DateTimeOffset now, HashSet<string> ended)
     {
+        foreach (var key in _endedAt.Where(mark => now - mark.Value >= EndedMarkLifetime).Select(mark => mark.Key).ToList())
+        {
+            _endedAt.Remove(key);
+        }
+
         foreach (var session in _sessions.Values.Where(session => !IsLive(session, now)).ToList())
         {
             _sessions.Remove(session.Id);
@@ -281,7 +340,7 @@ internal sealed partial class SessionActivity
 
         try
         {
-            _store.Save([.. _sessions.Values]);
+            _store.Save([.. _sessions.Values], _endedAt);
             _unsaved = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
