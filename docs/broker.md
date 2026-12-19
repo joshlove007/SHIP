@@ -1818,7 +1818,7 @@ delegated to them decides; these settings only narrow it, never widen it. On eac
 control** with the **Helpdesk** preset for the helpdesk group: it grants exactly what the actions turned on here need, on
 user accounts (Reset Password and pwdLastSet for resets, lockoutTime for unlocking, reading `userAccountControl` and the
 `ProfileFields`, and writing the answers or authenticator attribute only when SHIP keeps them in one and the helpdesk
-may clear or reset them), and nothing more. Like the admin console, the helpdesk only works from `Admin:AllowedNetworks`
+may clear or reset them; pwdLastSet also when SHIP keeps them in its own files), and nothing more. Like the admin console, the helpdesk only works from `Admin:AllowedNetworks`
 when that's set (see "Only from your network"); while the `Admin` section can't be used, it refuses every network. The
 set-password links it sends work from anywhere.
 
@@ -1874,7 +1874,15 @@ How it works:
   must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy
   that applies to the user (`msDS-ResultantPSO`, read with the broker's rights like their own change-password checklist,
   when `PasswordPolicies:ShowOwnPolicy` is on, and never named), or the domain's rules; if it can't be read, the domain's
-  rules are used (event 7580) and the domain controller still checks the real ones.
+  rules are used (event 7580) and the domain controller still checks the real ones. A reset with "must change" is
+  refused, as in the admin console, while the user may not change their password ("User cannot change password" is on)
+  or SHIP can't read whether they may: they couldn't sign in. Send a link instead, or have an administrator turn it off.
+- **Security answers and authenticators in SHIP's files.** Kept in an attribute, clearing them is a write as the helpdesk
+  user and Active Directory decides. With `SecurityQuestions:Storage` or `Authenticator:Storage` set to `BrokerFiles`, the
+  file changes with the broker's rights, so the helpdesk first reads, as the helpdesk user, whether Active Directory lets
+  them write `pwdLastSet` on the user (`allowedAttributesEffective`; the "force a password change" part of a delegated
+  password reset) and refuses when it doesn't or can't be read (event 7561). The Helpdesk preset grants it for that
+  too. In direct LDAP mode nothing runs as the helpdesk user, so the helpdesk's OUs decide, as for resets.
 - **Telling the user.** A reset, an unlock, cleared security questions and a reset authenticator app send the user the
   matching [security notice](#notifications-security-notices-and-password-expiry-reminders), naming the helpdesk user
   (never the password): `Notifications:PasswordReset`, `AccountUnlocked`, `SecurityQuestionsChanged` and

@@ -9,19 +9,19 @@ namespace Ship.Broker.Core.Helpdesk;
 
 /// <summary>
 /// <see cref="HelpdeskOperations.ClearQuestions"/>: removes a user's security answers so they can set new ones. In the
-/// directory it runs with the helpdesk user's own rights. The user is told when <see cref="NotificationsPolicy.SecurityQuestionsChanged"/> is on.
+/// directory it runs with the helpdesk user's own rights; in SHIP's files, only where the helpdesk user's rights in the directory reach (<see cref="HelpdeskFileSecrets"/>). The user is told when <see cref="NotificationsPolicy.SecurityQuestionsChanged"/> is on.
 /// </summary>
 public sealed partial class HelpdeskClearQuestionsOperation(
-    HelpdeskActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<HelpdeskClearQuestionsOperation> logger) : IDirectoryWriteOperation
+    HelpdeskActions actions, SecurityQuestions questions, HelpdeskFileSecrets files, QuestionsThrottle throttle, SecurityNotices notices, ILogger<HelpdeskClearQuestionsOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => HelpdeskOperations.ClearQuestions;
 
     public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>
         BrokerRequests.TryRead<HelpdeskUserRequest>(request, out var input)
             ? actions.RunAsync(request, input.Session, input.Target, [HelpdeskAction.ClearQuestions], "clear security questions",
-                (_, _, _, _) => Task.FromResult(questions.PolicyOrNull is { Enabled: true }
-                    ? null
-                    : new HelpdeskActions.Refusal(
+                (helpdesk, _, target, ct) => questions.PolicyOrNull is { Enabled: true } current
+                    ? files.CheckAsync(helpdesk, target, current.Storage != ResponseStorage.DirectoryAttribute, "security answers", ct)
+                    : Task.FromResult<HelpdeskActions.Refusal?>(new HelpdeskActions.Refusal(
                         r => BrokerResponse.Fail(r.Id, QuestionsErrorCodes.Disabled, "Security questions aren't turned on here."), "security questions are turned off")),
                 ClearAsync, respond: null, cancellationToken)
             : Task.FromResult(BrokerRequests.InvalidRequest(request));
