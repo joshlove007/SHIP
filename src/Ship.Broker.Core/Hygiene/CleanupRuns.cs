@@ -8,6 +8,7 @@ using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.People;
 using Ship.Channel;
+using Ship.Core.Directory;
 using Ship.Core.Mail;
 
 namespace Ship.Broker.Core.Hygiene;
@@ -22,7 +23,8 @@ namespace Ship.Broker.Core.Hygiene;
 /// in <see cref="CleanupPolicy.Ous"/> only; never protected (adminCount=1), critical or built-in accounts, the admin group's
 /// members (nested and primary group too) or anything excluded; only after every DC confirmed the account isn't used (or its
 /// expiry passed); only after warning a user <see cref="CleanupPolicy.WarnDays"/> days earlier; at most
-/// <see cref="CleanupPolicy.MaxChangesPerRun"/> a run; each object read and checked again right before the change, and the
+/// <see cref="CleanupPolicy.MaxChangesPerRun"/> a run; each object read and checked again right before the change, under the
+/// <see cref="DirectoryWriteLock"/> every SHIP change takes, and the
 /// disabled flag set with an exact swap. It never deletes. Anything it can't establish for sure (a group that can't be
 /// found, state it can't read) stops the run.
 /// </para>
@@ -38,6 +40,7 @@ public sealed partial class CleanupRuns(
     IOptionsMonitor<CleanupPolicy> policy,
     IOptionsMonitor<AdminPolicy> adminPolicy,
     IOptionsMonitor<NotificationsPolicy> notifications,
+    DirectoryWriteLock writes,
     TimeProvider timeProvider,
     ILogger<CleanupRuns> logger)
 {
@@ -48,6 +51,8 @@ public sealed partial class CleanupRuns(
     public const int ExactBudget = 2000;
 
     private const long AccountDisabled = 0x2;
+
+    private const string BusyDetail = "SHIP was busy with another change to the directory; it waits for the next run.";
 
     private static readonly string[] Attributes = [.. StaleRules.Attributes, ProfileAttributes.RecoveryEmail, "mail"];
 
@@ -151,7 +156,7 @@ public sealed partial class CleanupRuns(
             state.LastRun = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
-        var (plan, refusal) = await PlanAsync(current, now, cancellationToken);
+        var (plan, refusal) = await PlanAsync(current, state, now, cancellationToken);
         if (plan is null)
         {
             LogRefused(logger, trigger, refusal!);
@@ -164,6 +169,7 @@ public sealed partial class CleanupRuns(
         var entries = new List<AdminCleanupEntry>();
         var (warned, changed, skipped, failed, left) = (0, 0, 0, 0, 0);
         var stillStale = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var saved = false;
         try
         {
             foreach (var candidate in plan.Scan.Stale)
@@ -220,19 +226,21 @@ public sealed partial class CleanupRuns(
         finally
         {
             // Also when the host stops in the middle: who was warned (and what changed) must be on record.
-            var summary = new AdminCleanupRunSummary(Guid.NewGuid(), now, trigger, mode, plan.Scan.Stale.Count, warned, changed, skipped, failed, left, plan.Scan.Truncated);
+            var summary = new AdminCleanupRunSummary(Guid.NewGuid(), now, trigger, mode, plan.Scan.Stale.Count, warned, changed, skipped, failed, left, plan.Scan.Truncated,
+                // Whatever the report doesn't list: past the most it keeps, or not reached when the run stopped early.
+                plan.Scan.Stale.Count - entries.Count);
             state.Add(new CleanupReport(summary, plan.Rules.Describe(), entries));
-            TrySave(state);
+            saved = TrySave(state);
         }
 
         var report = state.Reports[0];
         LogFinished(logger, trigger, mode, report.Summary.Found, warned, changed, skipped, failed, left, plan.Scan.Excluded, report.Summary.Id);
-        await EmailReportAsync(current, report, cancellationToken);
+        await EmailReportAsync(current, report, saved, cancellationToken);
         return report;
     }
 
     /// <summary>The rules and what the run found, or why it can't run.</summary>
-    private async Task<(Plan? Plan, string? Refusal)> PlanAsync(CleanupPolicy current, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<(Plan? Plan, string? Refusal)> PlanAsync(CleanupPolicy current, CleanupState state, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var ous = current.ActOus;
         if (current.Acts && ous.Count == 0)
@@ -281,8 +289,9 @@ public sealed partial class CleanupRuns(
             exact,
             lastLogonRead: true,
             ExactBudget,
-            // Changes need every DC's word, so at least the ones a run could change are asked about.
-            current.Acts ? ordered => [.. ordered.Take(current.MaxChangesPerRun * 2)] : null,
+            // Changes need every DC's word, so at least the ones a run could change are asked about: what it would skip anyway
+            // (outside its OUs, protected, or a user it can't warn) isn't, so it can't use up the questions and keep the rest waiting.
+            current.Acts ? ordered => [.. ordered.Where(candidate => MayChange(current, ous, state, candidate, now)).Take(current.MaxChangesPerRun * 2)] : null,
             cancellationToken);
         return (new Plan(rules, scan, ous, moveTo, names), null);
     }
@@ -305,7 +314,12 @@ public sealed partial class CleanupRuns(
             return (AdminCleanupOutcome.Left, "The most changes per run was reached; it waits for the next run.");
         }
 
-        if (!plan.Ous.Any(ou => PeopleDirectoryText.IsWithin(PlainDn(candidate.Entry), ou)))
+        if (plan.WritesBusy)
+        {
+            return (AdminCleanupOutcome.Left, BusyDetail);
+        }
+
+        if (!InOus(plan.Ous, candidate.Entry))
         {
             return Skip("It isn't in the OUs scheduled runs act in.", "outside Cleanup:Ous");
         }
@@ -322,10 +336,12 @@ public sealed partial class CleanupRuns(
         }
 
         var sid = candidate.Sid;
-        // People are told first, unless their account already expired (they can't sign in to keep it anyway).
+        // People are told first, unless their account already expired (they can't sign in to keep it anyway). A warning counts
+        // only while nobody signed in since it was sent (and it isn't too old): otherwise they're warned again.
+        CleanupWarning? warning = null;
         if (current.WarnDays > 0 && item.Kind == AdminObjectKind.User && signInBased)
         {
-            if (!state.Warned.TryGetValue(sid, out var warning) || warning.Id != item.Id)
+            if (!state.Warned.TryGetValue(sid, out warning) || !warning.Holds(item.Id, candidate.LastSignIn, now))
             {
                 return await WarnAsync(current, state, candidate, label, now, cancellationToken);
             }
@@ -335,6 +351,17 @@ public sealed partial class CleanupRuns(
             {
                 return (AdminCleanupOutcome.WaitingForWarning, $"Warned on {Day(warning.At)}; it changes from {Day(actsOn)}.");
             }
+        }
+
+        // The final read and the change happen under the lock every SHIP change to the directory takes, so an admin's change
+        // (a tree delete that checked what's inside, a group the account joins) can't land between them. When it's busy, the
+        // account waits for the next run, and so do the rest (not warned either): the run doesn't wait again for each of them.
+        using var held = await writes.TryEnterAsync(writes.Wait, cancellationToken);
+        if (held is null)
+        {
+            plan.WritesBusy = true;
+            LogSkipped(logger, label, "SHIP was busy with another change to the directory");
+            return (AdminCleanupOutcome.Left, BusyDetail);
         }
 
         // Read and checked again right before the change, all of it: the cleanup filter itself (so a group the account joined
@@ -365,22 +392,29 @@ public sealed partial class CleanupRuns(
                 : again.Reasons.Contains(AdminStaleReason.Expired) ? (verdict, again with { Reasons = [AdminStaleReason.Expired] }) : (StaleVerdict.NotStale, null);
         }
 
-        if (verdict != StaleVerdict.Stale || again!.Item.IsProtected || !plan.Ous.Any(ou => PeopleDirectoryText.IsWithin(PlainDn(fresh!), ou)))
+        if (fresh is null || verdict != StaleVerdict.Stale || again!.Item.IsProtected || !InOus(plan.Ous, fresh))
         {
             return Skip("It changed since the search (it signed in, became protected, moved or was excluded), or not every domain controller confirmed it's unused, so it was left alone.",
                 "it changed since the search, or its last sign-in couldn't be confirmed again on every domain controller");
         }
 
+        // A sign-in the final read found (still long enough ago to leave it stale) is newer than the warning too.
+        if (warning is not null && again!.Reasons.Any(reason => reason != AdminStaleReason.Expired) && !warning.Holds(item.Id, again.LastSignIn, now))
+        {
+            return Skip("It was signed in to since its owner was warned, so it was left alone; they're warned again if it stays unused.",
+                "it was signed in to since the warning");
+        }
+
         AdminChangeOutcome outcome;
         if (current.ScheduledAction == AdminCleanupMode.Disable)
         {
-            var flags = fresh!.Number("userAccountControl")!.Value;
+            var flags = fresh.Number("userAccountControl")!.Value;
             outcome = await directory.DisableAsync(item.Id, flags, cancellationToken);
         }
-        else if (AdminLifecycle.AdminLifecycleText.RdnType(PlainDn(fresh!)) is { } type)
+        else if (AdminLifecycle.AdminLifecycleText.RdnType(PlainDn(fresh)) is not null)
         {
-            var rdn = AdminLifecycle.AdminLifecycleText.Rdn(type, AdminObjectText.ParseLink(fresh!.DistinguishedName).Name);
-            outcome = await directory.MoveAsync(item.Id, rdn, plan.MoveTo!, cancellationToken);
+            // Its own RDN as the DN escapes it, so a name such as "CN=\ Alice\ " keeps the spaces a decoded one would lose.
+            outcome = await directory.MoveAsync(item.Id, LdapDn.Split(PlainDn(fresh))[0], plan.MoveTo!, cancellationToken);
         }
         else
         {
@@ -414,9 +448,7 @@ public sealed partial class CleanupRuns(
         CleanupPolicy current, CleanupState state, StaleCandidate candidate, string label, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var entry = candidate.Entry;
-        var addresses = notifications.CurrentOrNull() is { } notify && mailer.IsConfigured
-            ? NotificationAddresses.For(notify.SendTo, entry.Texts(ProfileAttributes.RecoveryEmail).FirstOrDefault(address => address.Contains('@', StringComparison.Ordinal)), entry.Text("mail"))
-            : [];
+        var addresses = WarningAddresses(entry);
         if (addresses.Count == 0)
         {
             LogSkipped(logger, label, "it couldn't be warned (no address to send to, or mail or the Notifications settings aren't usable)");
@@ -439,7 +471,7 @@ public sealed partial class CleanupRuns(
             failure = await SecurityNoticeSender.TrySendAsync(mailer, composer.Compose(MailTemplateKind.StaleAccountWarning, address, values), [], timeProvider, cancellationToken);
             if (failure is null)
             {
-                state.Warned[candidate.Sid] = new CleanupWarning(now, candidate.Item.Id);
+                state.Warned[candidate.Sid] = new CleanupWarning(now, candidate.Item.Id, candidate.LastSignIn, LastSignInKept: true);
                 var day = Day(actsOn);
                 LogWarned(logger, label, day);
                 return (AdminCleanupOutcome.Warned, $"Its owner was told it changes from {day} unless they sign in.");
@@ -450,7 +482,7 @@ public sealed partial class CleanupRuns(
         return (AdminCleanupOutcome.Skipped, "The warning email couldn't be sent, so it was left alone. It's tried again on the next run.");
     }
 
-    private async Task EmailReportAsync(CleanupPolicy current, CleanupReport report, CancellationToken cancellationToken)
+    private async Task EmailReportAsync(CleanupPolicy current, CleanupReport report, bool saved, CancellationToken cancellationToken)
     {
         var to = current.ReportTo.Select(NotificationAddresses.Usable).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (to.Count == 0 || !mailer.IsConfigured)
@@ -459,15 +491,19 @@ public sealed partial class CleanupRuns(
         }
 
         var summary = report.Summary;
-        var link = portal.Current is { } site ? new Uri(site, $"admin/stale/runs/{summary.Id:D}").AbsoluteUri : null;
+        // A report that wasn't kept can't be opened: no link to it.
+        var link = saved && portal.Current is { } site ? new Uri(site, $"admin/stale/runs/{summary.Id:D}").AbsoluteUri : null;
         var did = summary.Mode == AdminCleanupMode.ReportOnly
             ? "Nothing was changed: scheduled runs only report here, so review them and act from the report."
             : $"{summary.Changed} were {(summary.Mode == AdminCleanupMode.Disable ? "disabled" : "moved")}, {summary.Warned} warned first, {summary.Skipped} left alone and {summary.Failed} failed; {summary.Left} wait for the next run.";
+        var incomplete = (summary.Truncated ? " More objects matched than a run looks at, so the list is incomplete." : string.Empty) +
+            (summary.Unlisted > 0 ? $" The report lists {summary.Found - summary.Unlisted:N0} of them (it keeps at most {CleanupState.MaxEntries:N0}); the other {summary.Unlisted:N0} aren't in it." : string.Empty) +
+            (saved ? string.Empty : " The report couldn't be saved on the broker, so there's none to open (event 7653 in the broker's event log says why).");
         var values = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             [MailTemplates.When] = summary.Started.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture),
             [MailTemplates.Found] = summary.Found == 1 ? "1 stale account" : $"{summary.Found:N0} stale accounts",
-            [MailTemplates.Summary] = did + (summary.Truncated ? " More objects matched than a run looks at, so the list is incomplete." : string.Empty),
+            [MailTemplates.Summary] = did + incomplete,
             [MailTemplates.ReviewLink] = link,
         };
         foreach (var address in to)
@@ -480,6 +516,26 @@ public sealed partial class CleanupRuns(
     }
 
     private static string PlainDn(AdminEntry entry) => AdminObjectText.ParseLink(entry.DistinguishedName).DistinguishedName;
+
+    // Compared the way LDAP does, so OU=Staff\2C East in the policy is the directory's OU=Staff\, East.
+    private static bool InOus(IReadOnlyList<string> ous, AdminEntry entry) => ous.Any(ou => LdapDn.IsWithin(PlainDn(entry), ou));
+
+    /// <summary>
+    /// Whether a run could change this account at all, before every DC is asked about it: inside its OUs, not protected, and
+    /// (for a user who must be warned first and has no warning that still counts) with an address to warn. An expired user
+    /// needs no warning once every DC rules out a recent sign-in, so it's asked about either way. <see cref="ActAsync"/> checks
+    /// it all again.
+    /// </summary>
+    private bool MayChange(CleanupPolicy current, IReadOnlyList<string> ous, CleanupState state, StaleCandidate candidate, DateTimeOffset now) =>
+        InOus(ous, candidate.Entry) && !candidate.Item.IsProtected &&
+        (current.WarnDays == 0 || candidate.Item.Kind != AdminObjectKind.User || candidate.Reasons.Contains(AdminStaleReason.Expired) ||
+         (state.Warned.TryGetValue(candidate.Sid, out var warning) && warning.Holds(candidate.Item.Id, candidate.LastSignIn, now)) ||
+         WarningAddresses(candidate.Entry).Count > 0);
+
+    private IReadOnlyList<string> WarningAddresses(AdminEntry entry) =>
+        notifications.CurrentOrNull() is { } notify && mailer.IsConfigured
+            ? NotificationAddresses.For(notify.SendTo, entry.Texts(ProfileAttributes.RecoveryEmail).FirstOrDefault(address => address.Contains('@', StringComparison.Ordinal)), entry.Text("mail"))
+            : [];
 
     private static string Day(DateTimeOffset when) => when.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -530,7 +586,11 @@ public sealed partial class CleanupRuns(
         }
     }
 
-    private sealed record Plan(StaleRules Rules, StaleScan Scan, IReadOnlyList<string> Ous, string? MoveTo, IReadOnlyList<string> GroupNames);
+    private sealed record Plan(StaleRules Rules, StaleScan Scan, IReadOnlyList<string> Ous, string? MoveTo, IReadOnlyList<string> GroupNames)
+    {
+        /// <summary>The directory write lock was busy once this run: the remaining accounts wait for the next one.</summary>
+        public bool WritesBusy { get; set; }
+    }
 
     [LoggerMessage(EventId = 7642, Level = LogLevel.Information, Message = "Stale account cleanup ({Trigger}, {Mode}): {Count} stale accounts found.")]
     private static partial void LogStarted(ILogger logger, AdminCleanupTrigger trigger, AdminCleanupMode mode, int count);

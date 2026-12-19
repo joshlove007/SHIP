@@ -50,6 +50,15 @@ else
         </dl>
     </MudPaper>
 
+    @if (summary.Unlisted > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+            This report lists @((summary.Found - summary.Unlisted).ToString("N0", System.Globalization.CultureInfo.CurrentCulture)) of the
+            @summary.Found.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) stale accounts the run found: a report keeps at most 1,000,
+            and a run that stopped early lists only the ones it got to. Find the other @summary.Unlisted.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) on the Stale accounts page.
+        </MudAlert>
+    }
+
     @if (run.Hidden > 0)
     {
         <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
