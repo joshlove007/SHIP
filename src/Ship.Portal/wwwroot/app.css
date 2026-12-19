@@ -3360,6 +3360,14 @@ html .ship-hours-toggle:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.ship-mail-preview-body p {
+  margin: 0 0 1em;
+}
+
+.ship-mail-preview-body p:last-child {
+  margin-bottom: 0;
+}
+
 .ship-mail-preview-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
