@@ -42,4 +42,11 @@ public enum AdminChangeOutcome
     /// couldn't read whether they are), which would lock them out. Nothing was changed.
     /// </summary>
     SelfLockout,
+
+    /// <summary>
+    /// The change was written, but reading it back showed something else or nothing (Active Directory rewrote an entry, or
+    /// someone wrote at the same moment). Only the permissions writes that ask for it (<see cref="DaclWrite.Apply"/>) report
+    /// it, so the caller records what it wrote instead of retrying a change that's already made.
+    /// </summary>
+    Unverified,
 }

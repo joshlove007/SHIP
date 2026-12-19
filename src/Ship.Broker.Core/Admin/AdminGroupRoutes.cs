@@ -60,21 +60,29 @@ public sealed class AdminGroupRoutes(AdminObjects objects, IOptionsMonitor<Admin
     }
 
     /// <summary>
-    /// True when the account with <paramref name="sid"/> is the admin group or a security group in it, directly or through
-    /// other security groups (so it can be an admin's route into the console); false when it's something else (a user, a
-    /// computer, a distribution group, or a group that doesn't lead there); null when that can't be told.
+    /// For each account by SID: true when it's the admin group or a security group in it, directly or through other
+    /// security groups (so it can be an admin's route into the console); false when it's something else (a user, a computer,
+    /// a distribution group, or a group that doesn't lead there); null when that can't be told. The accounts share one
+    /// walk's reads (and its limit of <see cref="MaxLookups"/>, after which the rest are unknown); keyed by the SIDs as given.
     /// </summary>
-    public async Task<bool?> IsRouteAsync(AdminSession admin, string sid, CancellationToken cancellationToken)
+    public async Task<IReadOnlyDictionary<string, bool?>> AreRoutesAsync(AdminSession admin, IEnumerable<string> sids, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        ArgumentException.ThrowIfNullOrEmpty(sid);
+        ArgumentNullException.ThrowIfNull(sids);
+        var answers = new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
         var group = policy.CurrentValue.Group?.Trim();
-        if (string.IsNullOrEmpty(group) || objects.Rules.NeverRead.Contains("memberOf"))
+        var known = !string.IsNullOrEmpty(group) && !objects.Rules.NeverRead.Contains("memberOf");
+        var graph = new Graph(objects, admin);
+        foreach (var sid in sids)
         {
-            return null;
+            ArgumentException.ThrowIfNullOrEmpty(sid);
+            if (!answers.ContainsKey(sid))
+            {
+                answers[sid] = known ? await graph.FromGroupAsync(sid, group!, cancellationToken) : null;
+            }
         }
 
-        return await new Graph(objects, admin).FromGroupAsync(sid, group, cancellationToken);
+        return answers;
     }
 
     /// <summary>The admin's groups as read during one check, each read once.</summary>
