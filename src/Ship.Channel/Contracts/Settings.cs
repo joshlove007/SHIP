@@ -279,7 +279,8 @@ public sealed record SettingsActionRequest(SessionRequest Session, string Sectio
 }
 
 /// <summary>How an action went, in words for the admin (for a failed test email, the mail server's error).</summary>
-public sealed record SettingsActionResult(bool Succeeded, string Message);
+/// <param name="Details">More lines to show under the message as a list, for example who a preview found.</param>
+public sealed record SettingsActionResult(bool Succeeded, string Message, IReadOnlyList<string>? Details = null);
 
 /// <summary>What a directory picker looks for.</summary>
 public enum SettingsDirectoryKind

@@ -38,8 +38,8 @@ public class ContactVerificationPortalTests
 
         var sent = await profiles.SendRecoveryEmailCodeAsync(user, "josh@new.example", ct);
         var code = FakeMailer.CodeIn(await mailer.NextAsync());
-        var wrong = await profiles.ConfirmRecoveryEmailAsync(user, "josh@new.example", code == "00000000" ? "11111111" : "00000000", ct);
-        var confirmed = await profiles.ConfirmRecoveryEmailAsync(user, "josh@new.example", code, ct);
+        var wrong = await profiles.ConfirmRecoveryEmailAsync(user, "josh@new.example", code == "00000000" ? "11111111" : "00000000", null, ct);
+        var confirmed = await profiles.ConfirmRecoveryEmailAsync(user, "josh@new.example", code, null, ct);
         var profile = (await broker.GetMyProfileAsync(user, ct)).Value!;
 
         Assert.Equal("josh@new.example", sent.Value?.Address);

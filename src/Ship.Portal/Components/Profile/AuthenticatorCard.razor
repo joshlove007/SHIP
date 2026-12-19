@@ -2,6 +2,7 @@
 @using System.Security.Claims
 @using Ship.Portal.Profile
 @inject AuthenticatorClient Authenticators
+@inject ClientAddress Client
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
@@ -191,7 +192,7 @@
 
         await RunAsync(async () =>
         {
-            var result = await Authenticators.ConfirmSetupAsync(User, _code.Trim(), CancellationToken.None);
+            var result = await Authenticators.ConfirmSetupAsync(User, _code.Trim(), Client.Value, CancellationToken.None);
             _code = null;
             if (result.Value is { } saved)
             {
@@ -216,7 +217,7 @@
 
         await RunAsync(async () =>
         {
-            var result = await Authenticators.NewRecoveryCodesAsync(User, CancellationToken.None);
+            var result = await Authenticators.NewRecoveryCodesAsync(User, Client.Value, CancellationToken.None);
             if (result.Value is { } saved)
             {
                 await ShowCodesAsync(saved);
@@ -238,7 +239,7 @@
 
         await RunAsync(async () =>
         {
-            var result = await Authenticators.RemoveAsync(User, CancellationToken.None);
+            var result = await Authenticators.RemoveAsync(User, Client.Value, CancellationToken.None);
             if (result.Value is { } status)
             {
                 await StatusChanged.InvokeAsync(status);

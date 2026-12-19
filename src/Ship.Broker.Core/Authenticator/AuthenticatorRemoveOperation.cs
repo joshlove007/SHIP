@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -9,7 +10,7 @@ namespace Ship.Broker.Core.Authenticator;
 /// the policy requires one for them; they can set up a new one instead, which replaces it.
 /// </summary>
 public sealed partial class AuthenticatorRemoveOperation(
-    AuthenticatorGate gate, Authenticators authenticators, AuthenticatorRequirement requirement, ILogger<AuthenticatorRemoveOperation> logger) : IBrokerOperation
+    AuthenticatorGate gate, Authenticators authenticators, AuthenticatorRequirement requirement, SecurityNotices notices, ILogger<AuthenticatorRemoveOperation> logger) : IBrokerOperation
 {
     public string Name => AuthenticatorOperations.Remove;
 
@@ -41,6 +42,7 @@ public sealed partial class AuthenticatorRemoveOperation(
         }
 
         LogRemoved(logger, account.SamAccountName);
+        notices.ByOwner(SecurityEvent.AuthenticatorRemoved, account, request);
         return BrokerResponse.Ok(request.Id, await gate.StatusAsync(session, cancellationToken));
     }
 
