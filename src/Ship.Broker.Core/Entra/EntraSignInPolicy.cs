@@ -22,7 +22,7 @@ namespace Ship.Broker.Core.Entra;
 /// </example>
 [SettingsSection("Sign in with Microsoft",
     Description = "Let people sign in with their Microsoft Entra ID account. The broker checks every sign-in token itself and matches it to an AD account.",
-    Order = 15)]
+    Order = 25)]
 public sealed class EntraSignInPolicy : IValidatableObject
 {
     public const string SectionName = "EntraSignIn";
