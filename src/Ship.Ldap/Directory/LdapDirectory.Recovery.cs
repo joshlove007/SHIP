@@ -37,13 +37,19 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
                 // One more than asked for, counted before the service account is left out, says whether the list is complete.
                 var entries = await session.SearchAsync(
                     BaseDn, LdapScope.Subtree, $"(&{UsersFilter}({attribute}={LdapFilter.Escape(address)}))", RecoveryAttributes, limit + 1, cancellationToken);
+                // A list cut short is refused whatever it holds, so its accounts' groups aren't read (anonymous requests ask for this).
+                if (entries.Count > limit)
+                {
+                    return new RecoveryEmailMatches([], Truncated: true);
+                }
+
                 var found = new List<RecoveryAccount>();
-                foreach (var entry in entries.Take(limit).Where(entry => !IsServiceAccount(entry)))
+                foreach (var entry in entries.Where(entry => !IsServiceAccount(entry)))
                 {
                     found.Add(await ToRecoveryAccountAsync(session, entry, cancellationToken));
                 }
 
-                return new RecoveryEmailMatches(found, entries.Count > limit);
+                return new RecoveryEmailMatches(found, Truncated: false);
             }, cancellationToken);
 
     public async Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)

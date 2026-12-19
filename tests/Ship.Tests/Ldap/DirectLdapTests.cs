@@ -263,6 +263,7 @@ public class DirectLdapTests
         var whole = await broker.Directory.FindRecoveryAccountsByEmailAsync("shared@personal.example", 3, ct);
 
         Assert.True(cut.Truncated);
+        Assert.Empty(cut.Accounts);
         Assert.False(whole.Truncated);
         Assert.Equal(["ann.other", "jane.doe"], whole.Accounts.Select(account => account.Account.SamAccountName).Order());
     }

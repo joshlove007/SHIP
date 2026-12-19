@@ -67,7 +67,9 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
             throw new InvalidOperationException("The group lookup failed.");
         }
 
-        return Task.FromResult(new RecoveryEmailMatches([.. matches.Take(limit).Select(account => ToRecovery(account)!)], matches.Count > limit));
+        return Task.FromResult(matches.Count > limit
+            ? new RecoveryEmailMatches([], Truncated: true)
+            : new RecoveryEmailMatches([.. matches.Select(account => ToRecovery(account)!)], Truncated: false));
     }
 
     /// <summary>When set, a reset is applied but then fails the way a lost LDAP response would.</summary>

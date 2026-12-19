@@ -50,8 +50,11 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
                 return new RecoveryEmailMatches([], Truncated: true);
             }
 
+            // A list cut short is refused whatever it holds, so its accounts' groups aren't read (anonymous requests ask for this).
             var entries = response.Entries.Cast<SearchResultEntry>().ToList();
-            return new RecoveryEmailMatches([.. entries.Take(limit).Select(entry => ToRecoveryAccount(connection, entry))], entries.Count > limit);
+            return entries.Count > limit
+                ? new RecoveryEmailMatches([], Truncated: true)
+                : new RecoveryEmailMatches([.. entries.Select(entry => ToRecoveryAccount(connection, entry))], Truncated: false);
         }), cancellationToken);
 
     public Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken) =>
