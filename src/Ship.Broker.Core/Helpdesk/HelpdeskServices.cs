@@ -19,6 +19,7 @@ internal static class HelpdeskServices
         services.AddSingleton<HelpdeskActions>();
         services.AddSingleton<HelpdeskCallers>();
         services.AddSingleton<HelpdeskPasswordPolicy>();
+        services.AddSingleton<HelpdeskFileSecrets>();
         services.AddSingleton<IBrokerOperation, HelpdeskCapabilitiesOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskSearchOperation>();
         services.AddSingleton<IBrokerOperation, HelpdeskGetOperation>();

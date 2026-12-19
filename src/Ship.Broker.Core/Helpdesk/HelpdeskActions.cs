@@ -180,6 +180,10 @@ public sealed partial class HelpdeskActions(
                 return Refuse(AdminErrorCodes.MustChangeNotPossible,
                     "This account's password is set never to expire, so it can't be made to change it at next sign-in. Send a link instead, or ask an administrator.",
                     "the password never expires, so must change at next sign-in can't apply");
+            case AdminChangeOutcome.MayNotChangePassword:
+                return Refuse(AdminErrorCodes.MustChangeNotPossible,
+                    "This user may not be allowed to change their password (\"User cannot change password\" is on, or SHIP couldn't read their permissions), so they can't be made to change it at next sign-in and couldn't sign in. Nothing was changed. Send a set-password link instead, or ask an administrator to turn off \"User cannot change password\".",
+                    "the user may not be allowed to change their password, so must change at next sign-in can't apply");
             case AdminChangeOutcome.Conflict:
                 return Refuse(AdminErrorCodes.ChangedMeanwhile, "It changed since you opened it. Reload and try again.", "the user changed meanwhile");
             default:
