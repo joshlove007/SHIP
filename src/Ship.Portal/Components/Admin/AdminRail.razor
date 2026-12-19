@@ -10,7 +10,11 @@
 <div class="ship-admin-menubar">
     <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Menu" OnClick="Open" id="@OpenerId"
                aria-controls="ship-admin-side" aria-expanded="@(_open ? "true" : "false")" Class="ship-admin-menubar-button">
-        Admin menu<span class="ship-admin-menubar-here">@CurrentLabel</span>
+        Admin menu
+        @if (CurrentLabel is { } here)
+        {
+            <span class="ship-admin-menubar-here">@here</span>
+        }
     </MudButton>
 </div>
 
@@ -84,7 +88,7 @@
 
     private string SideClass => $"ship-admin-side{(ShowTree ? " browsing" : null)}{(_open ? " open" : null)}";
 
-    private string? CurrentLabel => Sections.FirstOrDefault(section => section.Href == Shell.Section) is { } section ? $" · {section.Label}" : null;
+    private string? CurrentLabel => Sections.FirstOrDefault(section => section.Href == Shell.Section) is { } section ? section.Label : null;
 
     protected override void OnInitialized()
     {

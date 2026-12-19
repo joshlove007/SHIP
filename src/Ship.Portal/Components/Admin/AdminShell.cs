@@ -230,7 +230,8 @@ public sealed class AdminShell : IDisposable
             return parts is ["admin"] ? PageKind.List : PageKind.Outside;
         }
 
-        if (parts[1].Equals("new", StringComparison.OrdinalIgnoreCase) || (parts.Length == 4 && parts[3].Equals("copy", StringComparison.OrdinalIgnoreCase)))
+        // The New, Copy and Delegate control wizards (/admin/new/user, /admin/users/{id}/copy, /admin/objects/{id}/delegate).
+        if (parts[1].Equals("new", StringComparison.OrdinalIgnoreCase) || (parts.Length == 4 && Guid.TryParse(parts[2], out _)))
         {
             return PageKind.Transient;
         }
@@ -253,7 +254,7 @@ public sealed class AdminShell : IDisposable
         var parts = path.Trim('/').Split('/');
         if (parts.Length == 4)
         {
-            return "/admin/users";
+            return parts[1].Equals("users", StringComparison.OrdinalIgnoreCase) ? "/admin/users" : BrowseSection;
         }
 
         return parts.Length > 2 ? parts[2].ToLowerInvariant() switch

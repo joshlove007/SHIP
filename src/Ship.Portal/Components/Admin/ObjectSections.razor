@@ -13,7 +13,7 @@
                @onclick="() => Go(key)" @onclick:preventDefault="true">@label</a>
         }
     </nav>
-    <SectionPicker Label="@Label" Class="ship-object-section-picker" Items="@(Items.Select(item => (Href(item.Key), item.Label)).ToList())" Current="@Href(Current)" />
+    <SectionPicker Label="Section" Class="ship-object-section-picker" Items="@(Items.Select(item => (Href(item.Key), item.Label)).ToList())" Current="@Href(Current)" />
 </div>
 
 @code {
@@ -25,8 +25,9 @@
     [Parameter, EditorRequired]
     public string Current { get; set; } = default!;
 
+    /// <summary>The accessible name of the row of links ("Ann Example: sections").</summary>
     [Parameter]
-    public string Label { get; set; } = "Section";
+    public string Label { get; set; } = "Sections";
 
     private string Href(string key)
     {
