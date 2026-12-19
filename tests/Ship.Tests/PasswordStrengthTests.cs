@@ -51,12 +51,31 @@ public class PasswordStrengthTests
     public void Very_long_passwords_are_scored_quickly_and_never_printed()
     {
         var password = string.Concat(Enumerable.Repeat("p4ss|w0rd1!", 40));
-        var started = System.Diagnostics.Stopwatch.StartNew();
+        var examined = password[..PasswordStrength.MaxScoredLength];
+        // The first estimate loads the word lists; that isn't what's measured.
+        _ = PasswordStrength.Estimate(examined);
 
         var result = PasswordStrength.Estimate(password);
 
-        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2), $"took {started.Elapsed}");
+        // Measured against the characters that are examined anyway (the fastest of a few tries each, so a busy machine
+        // doesn't decide): scoring every character instead would take many times longer.
+        var longest = Fastest(password);
+        var baseline = Fastest(examined);
+        Assert.True(longest < (baseline * 3) + TimeSpan.FromMilliseconds(200), $"took {longest} against {baseline}");
         Assert.DoesNotContain("w0rd", result.ToString(), StringComparison.Ordinal);
+
+        static TimeSpan Fastest(string password)
+        {
+            var fastest = TimeSpan.MaxValue;
+            for (var i = 0; i < 5; i++)
+            {
+                var started = System.Diagnostics.Stopwatch.StartNew();
+                _ = PasswordStrength.Estimate(password);
+                fastest = started.Elapsed < fastest ? started.Elapsed : fastest;
+            }
+
+            return fastest;
+        }
     }
 
     [Fact]

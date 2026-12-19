@@ -45,9 +45,9 @@ internal static partial class SettingValidation
             var failed = false;
             foreach (var validator in setting.Validators)
             {
-                if (validator.GetValidationResult(value, context) is { } result && result != ValidationResult.Success)
+                if (Check(validator, value, context) is { } result && result != ValidationResult.Success)
                 {
-                    errors.Add(new SettingFieldError(path, Message(validator, setting, result)));
+                    errors.Add(new SettingFieldError(path, ReferenceEquals(result, TookTooLong) ? result.ErrorMessage! : Message(validator, setting, result)));
                     failed = true;
                     break;
                 }
@@ -93,6 +93,21 @@ internal static partial class SettingValidation
 
                 errors.AddRange(members.Select(member => new SettingFieldError(SettingValues.Path(prefix, member), message)));
             }
+        }
+    }
+
+    private static readonly ValidationResult TookTooLong = new("This took too long to check. Try again.");
+
+    // A pattern that runs out of time refuses the value rather than failing the whole check (or the broker's start).
+    private static ValidationResult? Check(ValidationAttribute validator, object? value, ValidationContext context)
+    {
+        try
+        {
+            return validator.GetValidationResult(value, context);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return TookTooLong;
         }
     }
 

@@ -39,7 +39,7 @@ public sealed class NotificationPortalTests : IDisposable
         Assert.Contains("(Firefox on macOS)", first.TextBody, StringComparison.Ordinal);
         Assert.Equal(1, again);
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, second.To);
-        Assert.Equal(2, await mailer.CountAfterSettlingAsync());
+        Assert.Equal(2, await mailer.CountAfterSettlingAsync(2));
     }
 
     [Fact]

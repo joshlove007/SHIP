@@ -153,7 +153,7 @@ public class RecoveryTests
 
         Assert.True(response.Success);
         Assert.Equal(eligible.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
     }
@@ -229,7 +229,7 @@ public class RecoveryTests
         var first = await CodeForAsync("josh.lovelace");
 
         Assert.True((await StartAsync("josh.lovelace")).Success);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
 
         _time.Advance(OneTimeCodeService.ResendCooldown);
         var second = await CodeForAsync("josh.lovelace");
@@ -350,7 +350,7 @@ public class RecoveryTests
         Assert.True((await ResetAsync(verified.ResetToken)).Success);
 
         Assert.Empty(_directory.Unlocked);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Fact]
@@ -442,7 +442,7 @@ public class RecoveryTests
         Assert.Contains("\n\n    josh.lovelace\n\n", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains("You can sign in with josh.lovelace or josh.lovelace@example.test.", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains(">josh.lovelace</p>", mail.HtmlBody, StringComparison.Ordinal);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6300 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
     }
 
@@ -456,7 +456,7 @@ public class RecoveryTests
 
         Assert.True(response.Success);
         Assert.Equal(eligible.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.All(_mailer.Sent, mail => Assert.Equal(FakeDirectory.JoshRecoveryEmail, mail.To));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301);
     }
@@ -478,7 +478,7 @@ public class RecoveryTests
         _time.Advance(TimeSpan.FromHours(1));
         Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
 
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("not the recovery email codes go to", StringComparison.Ordinal));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("more than one account", StringComparison.Ordinal));
     }
@@ -518,7 +518,7 @@ public class RecoveryTests
         else
         {
             Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
-            Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+            Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         }
 
         Assert.Equal(0, _directory.FailNextGroupLookups);
@@ -544,7 +544,7 @@ public class RecoveryTests
         Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
 
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Fact]
@@ -563,7 +563,7 @@ public class RecoveryTests
         Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
 
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Theory]
@@ -593,7 +593,7 @@ public class RecoveryTests
         Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
 
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Theory]
@@ -677,12 +677,12 @@ public class RecoveryTests
         }
 
         Assert.Single(answers.Distinct());
-        Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour, await _mailer.CountAfterSettlingAsync(RecoveryUsernameOperation.PerAddressPerHour));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("reminders in the last hour", StringComparison.Ordinal));
 
         _time.Advance(TimeSpan.FromHours(1));
         await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
-        Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour + 1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour + 1, await _mailer.CountAfterSettlingAsync(RecoveryUsernameOperation.PerAddressPerHour + 1));
     }
 
     [Fact]
@@ -695,8 +695,7 @@ public class RecoveryTests
 
         Assert.True((await StartAsync("josh.lovelace")).Success);
 
-        await _mailer.CountAfterSettlingAsync();
-        Assert.Contains(_mailer.Sent, mail => mail.Subject == "Your password reset code");
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(mail => mail.Subject == "Your password reset code", 1));
     }
 
     [Fact]

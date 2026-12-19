@@ -143,7 +143,8 @@ internal sealed partial class FaviconFetcher : IDisposable
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                return new FaviconResult(null, $"The site took longer than {_limits.TotalTimeout.TotalSeconds:0} seconds to answer.");
+                var seconds = (int)Math.Ceiling(_limits.TotalTimeout.TotalSeconds);
+                return new FaviconResult(null, $"The site took longer than {seconds} {(seconds == 1 ? "second" : "seconds")} to answer.");
             }
         }
         finally

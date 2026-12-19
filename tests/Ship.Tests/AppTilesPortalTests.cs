@@ -346,7 +346,9 @@ public class AppTilesPortalTests
             ["https://slow.example.com/"] = () => throw new InvalidOperationException("never reached"),
         };
         handler.Delay["https://slow.example.com/"] = Timeout.InfiniteTimeSpan;
-        using var fetcher = new FaviconFetcher(handler, new FaviconLimits { TotalTimeout = TimeSpan.FromMilliseconds(300) });
+        // Only the slow site gets the short time limit: on a busy machine the large downloads can take longer than that.
+        using var fetcher = new FaviconFetcher(handler, new FaviconLimits());
+        using var impatient = new FaviconFetcher(handler, new FaviconLimits { TotalTimeout = TimeSpan.FromMilliseconds(300) });
 
         Assert.Contains("too large", (await fetcher.FetchAsync("https://big.example.com", false, Ct)).Problem, StringComparison.Ordinal);
         Assert.Contains("redirects too many times", (await fetcher.FetchAsync("https://loop.example.com", false, Ct)).Problem, StringComparison.Ordinal);
@@ -354,7 +356,7 @@ public class AppTilesPortalTests
         Assert.Contains("https", (await fetcher.FetchAsync("https://outside.example.com", false, Ct)).Problem, StringComparison.Ordinal);
         Assert.Contains("doesn't fetch from that address", (await fetcher.FetchAsync("https://inside.example.com", false, Ct)).Problem, StringComparison.Ordinal);
         Assert.DoesNotContain(handler.Requests, request => request.Contains("8.8.8.8", StringComparison.Ordinal) || request.Contains("10.0.0.1", StringComparison.Ordinal));
-        Assert.Contains("took longer", (await fetcher.FetchAsync("https://slow.example.com", false, Ct)).Problem, StringComparison.Ordinal);
+        Assert.Equal("The site took longer than 1 second to answer.", (await impatient.FetchAsync("https://slow.example.com", false, Ct)).Problem);
     }
 
     private static Func<HttpResponseMessage> Page(string html) =>
