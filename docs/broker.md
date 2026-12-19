@@ -1223,19 +1223,29 @@ never expires or must be changed at the next sign-in anyway, whose dates can't b
 `ReminderGroups` (or whose groups can't be read). Someone whose password expires in 5 days gets the 7-day reminder, then
 the 3-day one, then the 1-day one; a new password starts over. Each reminder is tried 3 times (after 30 seconds and 2
 minutes), and a run stops after 3 people in a row couldn't be sent one (event 6218); they're tried again on the next run.
+`RemindersPerMinute` counts every email, retries and both addresses with `SendTo = Both` included. Each email is written
+when it goes out, so `{When}` is current, and a password that expired while the run was waiting gets none. With
+`SendTo = Both`, each address is on record separately: when only one got it, the other is tried again on the next run
+(event 6221).
 
 Which reminders went out is kept in `reminders.json` in the broker's data folder (SYSTEM and Administrators only; in
-direct LDAP mode in `/config/keys`): account SIDs, when the password was set and the number of days, nothing else. Entries
-are dropped 100 days after their reminder. If that file can't be read, no reminders go out until it's fixed or deleted
-(event 6213), rather than sending everyone every reminder again; deleting it means each person may get the reminder they
-already had once more.
+direct LDAP mode in `/config/keys`): account SIDs, when the password was set, the number of days and a short hash of each
+address that got it, nothing else. Entries are dropped 100 days after their reminder. If that file can't be read, or isn't
+one SHIP wrote (`sent` missing, for example), no reminders go out until it's fixed or deleted (event 6213), rather than
+sending everyone every reminder again; deleting it means each person may get the reminder they already had once more. If it
+can't be saved (event 6219), the broker keeps the record in memory and sends nothing more until it can save it, so a
+failed save doesn't send the same reminders again.
 
 Templates use these placeholders, and anything else in braces is refused: `{Name}` (display name), `{Account}`
 (sAMAccountName), `{When}` ("in 3 days", or "within a day"), `{Days}`, `{ExpiresOn}` (for example `2026-12-20 08:00 UTC`),
 `{ChangePasswordUrl}` and `{PortalUrl}`. The HTML version may only use simple formatting (`p`, `br`, `strong`, `b`, `em`,
 `i`, `u`, `a`, `ul`, `ol`, `li`, `div`, `span`, `h1` to `h3`, `hr`, `small`, `blockquote` and tables) with `href` (https,
-mailto, or a link placeholder) and `style` (without `url()`, `@import` or expressions); no scripts, images, forms or
-comments. Values put into it are HTML-encoded.
+mailto, or a link placeholder) and `style`; no scripts, images, forms or comments. Styles may only use simple formatting
+(`color`, `background-color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`,
+`letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `vertical-align`, `white-space`, `margin`, `padding` and
+`border` with their sides, `border-radius`, `border-collapse`, `border-spacing`, `width`, `min-width`, `max-width`, `height`
+and `display`) with plain values: words, numbers, sizes, `#` colors and `rgb()`/`hsl()`, so nothing can load. Placeholders
+can't be used inside a style. Values put into the HTML are HTML-encoded.
 
 In direct LDAP mode the portal runs the same background work. Active Directory and Samba give the expiry with fine-grained
 policies counted; with OpenLDAP it comes from ppolicy (`pwdChangedTime` and the policy's `pwdMaxAge`), there's no smart card
@@ -2667,7 +2677,7 @@ an object's history or activity doesn't name it as a target.
 | 6205 | Error | Looking up the account for a security notice failed, so it wasn't sent |
 | 6206 | Error | The notifications background work failed (sending a notice, or checking whether reminders are due), including the exception; it carries on |
 | 6210 | Information | A run of password expiry reminders started (daily, or from Settings), with how many it will send |
-| 6211 | Information | A run finished: how many were sent, failed, already reminded, without an address, left for the next run, and accounts read |
+| 6211 | Information | A run finished: how many were sent, sent to only some of their addresses, failed, skipped because the password expired meanwhile, already reminded, without an address, left for the next run, and accounts read |
 | 6212 | Warning | A run was refused, with the reason (turned off, mail isn't set up, the section can't be used, a group in `ReminderGroups` wasn't found, a run is already going) |
 | 6213 | Error | `reminders.json` can't be read, so no reminders go out until it's fixed or deleted |
 | 6214 | Error | A reminder to an account failed 3 times; it's tried again on the next run |
@@ -2675,8 +2685,9 @@ an object's history or activity doesn't name it as a target.
 | 6216 | Error | A run failed (for example an OU in `ReminderOus` doesn't exist), including the exception |
 | 6217 | Information | An admin previewed reminders in Settings |
 | 6218 | Error | A run stopped after several reminders in a row failed (is mail working?) |
-| 6219 | Error | `reminders.json` couldn't be saved, so the run stopped rather than risk sending reminders twice |
+| 6219 | Error | `reminders.json` couldn't be saved, so nothing more goes out until it is (the broker keeps the record in memory and tries again on the next run) rather than risk sending reminders twice |
 | 6220 | Information | An admin chose Send reminders now in Settings, with whether it started or why not |
+| 6221 | Warning | With `SendTo = Both`, a reminder reached only some of an account's addresses; the others failed 3 times and are tried again on the next run |
 | **6400s** | | **Push channels** (6400 to 6429; never the destination, the token or the code) |
 | 6400 | Information | A code to confirm a new push destination was sent, with the channel |
 | 6401 | Warning | A code to confirm a new push destination was refused, with the reason (channel off or not set up, an old sign-in, a destination of the wrong shape, too soon, the hourly limit) |
