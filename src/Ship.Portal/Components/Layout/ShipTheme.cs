@@ -54,7 +54,7 @@ internal static class ShipTheme
                 Primary = lightPrimary,
                 PrimaryContrastText = lightText,
                 // The primary gradient ends in teal: a shade the primary's text color is readable on too.
-                Secondary = lightText == White ? "#0f766e" : "#0d9488",
+                Secondary = GradientEnd(lightPrimary, lightText, lightText == White ? "#0f766e" : "#0d9488"),
                 SecondaryContrastText = lightText,
                 Tertiary = "#7c3aed",
                 Success = "#15803d",
@@ -80,7 +80,7 @@ internal static class ShipTheme
             {
                 Primary = darkPrimary,
                 PrimaryContrastText = darkText,
-                Secondary = darkText == White ? "#0f766e" : "#2dd4bf",
+                Secondary = GradientEnd(darkPrimary, darkText, darkText == White ? "#0f766e" : "#2dd4bf"),
                 SecondaryContrastText = darkText,
                 Tertiary = "#a78bfa",
                 TertiaryContrastText = Navy,
@@ -138,6 +138,21 @@ internal static class ShipTheme
         return Contrast(color, text) < MinimumTextContrast && Contrast(color, Black) > Contrast(color, text) ? Black : text;
     }
 
+    // Primary buttons run from the primary to the secondary (app.css). The teal end is used when the text reads on every
+    // color along the way; otherwise the button is plain primary, which the text was chosen for.
+    private static string GradientEnd(string primary, string text, string teal)
+    {
+        for (var step = 0; step <= 20; step++)
+        {
+            if (Contrast(Blend(primary, teal, step / 20.0), text) < MinimumTextContrast)
+            {
+                return primary;
+            }
+        }
+
+        return teal;
+    }
+
     /// <summary>Whether an accent shows against the light page: focus rings, links and highlights are drawn in it.</summary>
     internal static bool IsVisibleAccent(string color) => Contrast(color, LightBackground) >= MinimumAccentContrast;
 
@@ -173,14 +188,20 @@ internal static class ShipTheme
     }
 
     /// <summary>Mixes a #rrggbb color with white, so an accent chosen for light mode stays readable on dark backgrounds.</summary>
-    private static string Lighten(string color, double amount) => Mix(color, 255, amount);
+    private static string Lighten(string color, double amount) => Blend(color, White, amount);
 
-    private static string Darken(string color, double amount) => Mix(color, 0, amount);
+    private static string Darken(string color, double amount) => Blend(color, Black, amount);
 
-    private static string Mix(string color, int target, double amount)
+    /// <summary>The #rrggbb color part of the way from one color to another, the way a CSS gradient mixes them.</summary>
+    private static string Blend(string from, string to, double amount)
     {
-        var rgb = Convert.ToInt32(color[1..], 16);
-        int Channel(int channel) => (int)Math.Round(channel + ((target - channel) * amount));
-        return string.Create(CultureInfo.InvariantCulture, $"#{Channel((rgb >> 16) & 0xff):x2}{Channel((rgb >> 8) & 0xff):x2}{Channel(rgb & 0xff):x2}");
+        var (a, b) = (Convert.ToInt32(from[1..], 16), Convert.ToInt32(to[1..], 16));
+        int Channel(int shift)
+        {
+            var start = (a >> shift) & 0xff;
+            return (int)Math.Round(start + ((((b >> shift) & 0xff) - start) * amount));
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"#{Channel(16):x2}{Channel(8):x2}{Channel(0):x2}");
     }
 }

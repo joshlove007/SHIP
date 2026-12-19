@@ -141,6 +141,33 @@ public class ThemeAndSafetyTests
         Assert.Equal("Lovelace Family", new BrandingStore(folder.Path).Current.SiteName);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("#f50000")]
+    [InlineData("#7c7c7c")]
+    [InlineData("#888888")]
+    [InlineData("#1d4ed8")]
+    [InlineData("#ffffff")]
+    [InlineData("#000000")]
+    public void Primary_button_text_stays_readable_along_the_whole_gradient(string? accent)
+    {
+        var theme = ShipTheme.For(accent);
+
+        foreach (var palette in new Palette[] { theme.PaletteLight, theme.PaletteDark })
+        {
+            var (from, to, text) = (palette.Primary, palette.Secondary, Hex(palette.PrimaryContrastText));
+            for (var step = 0; step <= 10; step++)
+            {
+                var along = new MudBlazor.Utilities.MudColor(
+                    (byte)Math.Round(from.R + ((to.R - from.R) * step / 10.0)),
+                    (byte)Math.Round(from.G + ((to.G - from.G) * step / 10.0)),
+                    (byte)Math.Round(from.B + ((to.B - from.B) * step / 10.0)),
+                    (byte)255);
+                Assert.True(ShipTheme.Contrast(Hex(along), text) >= 4.5, $"{Hex(along)} under {text}");
+            }
+        }
+    }
+
     private static string Hex(MudBlazor.Utilities.MudColor color) => color.ToString(MudBlazor.Utilities.MudColorOutputFormats.Hex);
 
     [Fact]
