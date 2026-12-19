@@ -72,6 +72,8 @@ public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans pla
                 "That deleted object doesn't exist anymore, or you can't see it.", "no such deleted object, or not visible to the admin");
         }
 
+        // Named first in every event, ahead of the deleted OUs it was in and where it goes.
+        Operations.AuditScope.AddPrimaryTarget(target.Item.Id, AdminObjectText.SidText(target.Entry.Bytes("objectSid")));
         var plan = await plans.PlanAsync(admin, target, cancellationToken);
         target = plan.Target;
         if (plan.Blocker is { } blocked)
