@@ -272,6 +272,7 @@ public class ShipScriptTests
             };
             const formDocument = Object.assign({}, document, { querySelectorAll: (selector) => selector === 'input[data-ship-bot-check]' ? [answer] : [] });
             // The page was asked for 3 seconds before the script ran; its challenge's 10 minutes count from then.
+            const scriptStart = clock;
             const performance = { timeOrigin: clock - 3500, getEntriesByType: (type) => type === 'navigation' ? [{ requestStart: 500 }] : [] };
             const formContext = { window: { addEventListener: () => {}, performance }, document: formDocument, MutationObserver, HTMLImageElement: class {},
               setTimeout: () => {}, Number, Worker, fetch: fetchFresh, Date: { now: () => clock } };
@@ -294,8 +295,9 @@ public class ShipScriptTests
               assert.deepStrictEqual(submitted, [['first-token', '42']]);
               assert.deepStrictEqual(fetched, []);
 
-              // Back on the page much later: the answer ran out, so a fresh challenge is fetched and solved first.
-              clock += 11 * 60000;
+              // Sent again with 4 seconds left by the page's request (7 by when the script started): too close to expiry, so
+              // a fresh challenge is fetched and solved first.
+              clock = scriptStart + 600000 - 7000;
               assert.ok(submit());
               await settle();
               assert.deepStrictEqual(fetched, ['/signin/bot-check']);
@@ -319,6 +321,48 @@ public class ShipScriptTests
             """, reportsItself: true);
     }
 
+    [Fact]
+    public void A_sign_in_form_swapped_in_by_enhanced_navigation_times_its_challenge_from_that_request()
+    {
+        RunInNode(Page + """
+            // An old tab: its document was asked for 20 minutes ago, then Blazor swaps the sign-in page in without a full load.
+            let clock = 1000000000;
+            const workers = [];
+            class Worker { constructor(url) { this.url = url; workers.push(this); } postMessage(message) { this.message = message; } terminate() {} }
+            const fetched = [];
+            const challengeField = { value: 'page-token' };
+            const status = { hidden: true, classList: { toggle: () => {} },
+              querySelector: (selector) => selector === '[data-ship-bot-check-text]' ? { textContent: '' } : selector === 'progress' ? { hidden: false, value: 0 } : null };
+            const answer = { value: '', dataset: { validFor: '600000', refresh: '/signin/bot-check', worker: '/js/bot-check-worker.js', shipBotCheck: '11'.repeat(16), difficulty: '10' } };
+            answer.form = {
+              querySelector: (selector) => ({ 'input[name="botCheck"]': challengeField, '[data-ship-bot-check-status]': status })[selector] || null,
+              addEventListener: () => {},
+              submit: () => {},
+            };
+            let swapped = false;
+            const formDocument = Object.assign({}, document, { querySelectorAll: (selector) => swapped && selector === 'input[data-ship-bot-check]' ? [answer] : [] });
+            const performance = { timeOrigin: clock - 20 * 60000, getEntriesByType: (type) => type === 'navigation' ? [{ requestStart: 500 }] : [] };
+            const blazor = {};
+            const formContext = {
+              window: { addEventListener: () => {}, performance, Blazor: { addEventListener: (type, handler) => { blazor[type] = handler; } } },
+              document: formDocument, MutationObserver, HTMLImageElement: class {}, setTimeout: () => {}, Number, Worker,
+              fetch: async (url) => { fetched.push(url); throw new Error('no fetch expected'); }, Date: { now: () => clock },
+            };
+            vm.createContext(formContext);
+            vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), formContext);
+            assert.strictEqual(workers.length, 0);
+
+            blazor.enhancednavigationstart();
+            clock += 1500;
+            swapped = true;
+            blazor.enhancedload();
+
+            // Solved with the challenge the swapped-in page carries: no extra one is fetched.
+            assert.deepStrictEqual(fetched, []);
+            assert.strictEqual(workers.length, 1);
+            assert.strictEqual(workers[0].message.nonce[0], 0x11);
+            """);
+    }
     [Fact]
     public void The_bot_check_worker_finds_the_first_counter_node_s_own_sha256_accepts()
     {

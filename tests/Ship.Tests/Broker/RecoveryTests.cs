@@ -483,24 +483,45 @@ public class RecoveryTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("more than one account", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task An_account_on_the_address_whose_profile_group_is_missing_stops_the_reminder()
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task An_undecided_account_on_the_address_stops_the_reminder_only_when_it_might_get_email_codes(bool lookupFails, bool kidsUseEmail)
     {
-        // Josh matches the first profile; the other account would be decided by one whose group isn't in the directory.
+        // Josh matches the first profile; the kid, listed first, would be decided by one whose group isn't in the directory,
+        // or by any profile when looking the groups up fails for the kid only (Josh's lookup works).
         _policy["Recovery:AllowedOus:1"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:EmailCode"] = kidsUseEmail ? "Required" : "Off";
+        _policy["Recovery:SecurityQuestions"] = "Required";
         _policy["Recovery:Profiles:0:Name"] = "Staff";
+        _policy["Recovery:Profiles:0:Groups:0"] = "Domain Users";
         _policy["Recovery:Profiles:0:Ous:0"] = "CN=Users,DC=example,DC=test";
         _policy["Recovery:Profiles:0:EmailCode"] = "Required";
         _policy["Recovery:Profiles:1:Name"] = "Kids";
         _policy["Recovery:Profiles:1:Groups:0"] = "No Such Group";
-        _policy["Recovery:Profiles:1:EmailCode"] = "Required";
-        _directory.Add("1213", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _policy["Recovery:Profiles:1:Ous:0"] = "OU=Kids,DC=example,DC=test";
+        _policy["Recovery:Profiles:1:EmailCode"] = kidsUseEmail ? "Required" : "Off";
+        _policy["Recovery:Profiles:1:SecurityQuestions"] = "Required";
+        _directory.Add("1099", "kid", FakeDirectory.JoshRecoveryEmail, container: "OU=Kids,DC=example,DC=test");
+        _directory.FailNextGroupLookups = lookupFails ? 1 : 0;
 
         Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
 
-        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
-        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("kid has that recovery email too", StringComparison.Ordinal) &&
-            record.Message.Contains("No Such Group", StringComparison.Ordinal));
+        if (kidsUseEmail)
+        {
+            Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+            Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("kid has that recovery email too", StringComparison.Ordinal) &&
+                record.Message.Contains(lookupFails ? "groups failed" : "No Such Group", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
+            Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        }
+
+        Assert.Equal(0, _directory.FailNextGroupLookups);
     }
 
     [Fact]

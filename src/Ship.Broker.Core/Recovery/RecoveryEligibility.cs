@@ -101,6 +101,79 @@ public static class RecoveryEligibility
             .FirstOrDefault(group => !groupSids.TryGetValue(group, out var sid) || sid is null);
     }
 
+    /// <summary>
+    /// Every profile <see cref="Match"/> might pick for <paramref name="candidate"/> once what couldn't be read is known: the
+    /// account's groups (null <see cref="RecoveryAccount.GroupSids"/>, so only adminCount and the groups' own SIDs can say
+    /// it's protected) and the profiles' groups (missing ones, or all of them when <paramref name="groupSids"/> is null because
+    /// the lookup failed). Profiles it surely doesn't match are left out; the list stops at the first one it surely gets, and
+    /// ends with the default profile when it might be unprotected and nothing before it surely applies. Empty when the
+    /// account can't use recovery whatever its groups are.
+    /// </summary>
+    public static IReadOnlyList<RecoveryProfile> PossibleProfiles(
+        RecoveryAccount candidate, RecoveryPolicy policy, IReadOnlyDictionary<string, string?>? groupSids)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(policy);
+        var dn = candidate.Account.DistinguishedName;
+        if (!AccountPolicy.CanSignIn(candidate.Account) || !IsInAllowedOus(dn, policy.AllowedOus))
+        {
+            return [];
+        }
+
+        var maybeUnprotected = candidate.AdminCount == 0 && (candidate.GroupSids is null || !candidate.GroupSids.Any(IsProtectedGroup));
+        var surelyUnprotected = maybeUnprotected && candidate.GroupSids is not null;
+        var possible = new List<RecoveryProfile>();
+        foreach (var profile in policy.Profiles.Where(profile => profile is not null))
+        {
+            var allowsProtected = profile is { AllowProtectedAccounts: true, IsExplicit: true };
+            var member = MightBeIn(profile, candidate, groupSids);
+            if ((!maybeUnprotected && !allowsProtected) || !IsInAllowedOus(dn, profile.Ous) || member == false)
+            {
+                continue;
+            }
+
+            possible.Add(profile);
+            if (member == true && (surelyUnprotected || allowsProtected))
+            {
+                return possible;
+            }
+        }
+
+        if (maybeUnprotected)
+        {
+            possible.Add(policy.DefaultProfile);
+        }
+
+        return possible;
+    }
+
+    /// <summary>
+    /// <see cref="Matches"/>'s group test with unknowns: true when the account is surely in one of the profile's groups (or it
+    /// names none), false when surely in none, null when a group it might be in couldn't be read.
+    /// </summary>
+    private static bool? MightBeIn(RecoveryProfile profile, RecoveryAccount candidate, IReadOnlyDictionary<string, string?>? groupSids)
+    {
+        if (profile.Groups.Count == 0)
+        {
+            return true;
+        }
+
+        var unknown = false;
+        foreach (var group in profile.Groups.Where(group => !string.IsNullOrWhiteSpace(group)).Select(group => group.Trim()))
+        {
+            if (candidate.GroupSids is null || groupSids is null || !groupSids.TryGetValue(group, out var sid) || sid is null)
+            {
+                unknown = true;
+            }
+            else if (candidate.GroupSids.Contains(sid, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return unknown ? null : false;
+    }
+
     public static bool IsProtected(RecoveryAccount candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);
