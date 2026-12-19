@@ -389,6 +389,10 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxBulkMove": 100,
     "CopyAttributes": [ "company", "department", "title", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "c", "co", "countryCode", "manager", "profilePath", "homeDirectory", "homeDrive", "scriptPath" ]
   },
+  "PasswordPolicies": {
+    "AllowChanges": true,
+    "ShowOwnPolicy": true
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
@@ -1065,7 +1069,8 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 **One change at a time.** The broker makes the changes that SHIP makes to the directory one at a time, whoever asks for
 them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
-deleting and clearing protection), bulk actions, registration, and saving or resetting any Settings section. Each one
+deleting and clearing protection, creating, changing, deleting and applying fine-grained password policies), bulk
+actions, registration, and saving or resetting any Settings section. Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
 into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
 other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
@@ -1332,6 +1337,56 @@ own permissions decide; these settings and the rules below only narrow them. Non
 - Events 7201 to 7204 record every action and refusal with the object's name, objectGUID and DN, never attribute values or
   passwords. If this section can't be used (it breaks its rules), Copy, Move and Delete are refused (event 2006); Rename
   and the rest of the console don't depend on it.
+### PasswordPolicies: fine-grained password policies
+
+The console's **Password policies** page shows the domain's own password and lockout settings (read-only, from the domain
+object, where the Default Domain Policy writes them: `minPwdLength`, `pwdProperties` for complexity and reversible
+encryption, `pwdHistoryLength`, `minPwdAge`, `maxPwdAge`, `lockoutThreshold`, `lockoutDuration`,
+`lockOutObservationWindow`) and every fine-grained password policy (Password Settings Object, PSO) in
+`CN=Password Settings Container,CN=System,<domain>`, lowest precedence first, with every setting decoded (ages and
+durations from Active Directory's negative 100 ns intervals, "never" from its most negative value or 0) and who it applies
+to (`msDS-PSOAppliesTo`, users and groups as links). Everything is read and changed as the signed-in admin (S4U); by
+default Active Directory only lets Domain Admins read or change PSOs, so a delegated admin sees the domain's settings and a
+note, and a change Active Directory refuses says so.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowChanges` | `true` | Lets admins create, change and delete PSOs and choose who they apply to. When `false`, the page only shows them |
+| `ShowOwnPolicy` | `true` | When someone signed in changes their password, the checklist shows the rules of the PSO that applies to them (`msDS-ResultantPSO`), read with the broker's rights since people can't read PSOs themselves, and without the policy's name. When `false`, everyone sees the domain's rules. The domain controller checks the real ones either way |
+
+- **Create and edit** check Active Directory's own rules first, so the message names the setting: precedence 1 or more,
+  minimum length 0 to 255, history 0 to 1024, lockout threshold 0 to 65535, a minimum age shorter than the maximum age
+  (unless passwords never expire), a lockout reset time of at least a second, and a lockout duration at least as long as
+  the reset time (or until an admin unlocks the account); ages and durations up to 100 years. A new PSO is created with all
+  its settings in one LDAP add (event 7480) and applies to nobody until users or groups are added. An edit is reviewed old
+  against new, then only what the admin changed is written, each value by deleting the exact value read and adding the new
+  one in one modify, which Active Directory refuses if it changed meanwhile; SHIP then reads the policy again, runs every
+  check again and retries (up to three times). A setting someone else changed that the admin didn't touch is kept, and one
+  they both changed is refused with "reload". The name is chosen at creation (rename it with ADAC). Event 7481 names the
+  settings that changed, and 7485 warns when one made passwords easier to attack (reversible encryption on, complexity off,
+  a shorter minimum length or history, lockout off or later, passwords expiring later or never).
+- **Apply and unapply** adds or removes users and global security groups (the only objects Active Directory applies a PSO
+  to; computers, contacts, other group scopes and distribution groups are refused) in one modify of `msDS-PSOAppliesTo`,
+  with the DNs SHIP read itself by objectGUID (event 7483). Critical objects such as `krbtgt` are refused.
+- **Delete** needs the policy's name typed (event 7482). A PSO protected from accidental deletion (ADAC protects new ones
+  by default) isn't deleted; clear that in ADAC first.
+- Every change needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`). A PSO that applies to a protected account or
+  group (`adminCount=1`, such as Domain Admins), or to anything SHIP can't check (more values than it reads, objects the
+  admin can't see, or `msDS-PSOAppliesTo` hidden by `Admin:HiddenAttributes`), and adding or removing protected accounts
+  or groups, follow `Admin:AllowProtectedAccounts`. SHIP looks at the users and groups a PSO is applied to directly
+  (`adminCount`), not at the members of those groups. Settings `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes`
+  name aren't changed.
+- A user's page shows the policy that applies to them (`msDS-ResultantPSO`, read as the admin) with a link, or the domain's
+  rules; the reset dialog uses the same rules, as before.
+- Only PSOs in the domain's own Password Settings Container count; an objectGUID that names anything else reads as not
+  found.
+- **Direct LDAP mode** doesn't offer the page (it can't act as the admin, and by default a service account can't read
+  PSOs). On Active Directory and Samba the change-password checklist still reads a user's own resultant PSO with the
+  service account when it can; otherwise it shows the domain's rules.
+- Events 7480 to 7486 record every change and refusal, naming settings but never values. If this section can't be used,
+  the page shows policies without offering changes, every change is refused (event 2006), and the change-password
+  checklist shows the domain's rules; changing a password itself never depends on it.
+
 
 ### People: finding colleagues
 
@@ -1741,6 +1796,14 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7406 | Warning | The recovery email for that notice couldn't be looked up |
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
+| **7480s** | | **Fine-grained password policies (7480 to 7499)** |
+| 7480 | Information | An admin created a fine-grained password policy (PSO), with its precedence |
+| 7481 | Information | An admin changed a PSO, naming the settings that changed (never values) |
+| 7482 | Information | An admin deleted a PSO |
+| 7483 | Information | An admin applied a PSO to users or groups, or stopped applying it, naming them |
+| 7484 | Warning | A PSO change was refused, with the reason (changes turned off, no recent sign-in, settings that break Active Directory's rules, a name in use, not a user or global security group, a protected account while they're turned off, protected from accidental deletion, Active Directory denied access, changed meanwhile) |
+| 7485 | Warning | A PSO change made passwords easier to attack: reversible encryption on, complexity off, a shorter minimum length or history, lockout off or later, passwords expiring later or never. The change itself is in 7480 or 7481 |
+| 7486 | Warning | The fine-grained password policy of someone changing their password couldn't be read, so the checklist showed the domain's rules (with the exception, if any) |
 | 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |

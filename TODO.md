@@ -65,7 +65,10 @@ ADUC replacement:
 - [~] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
 - [~] A34 Bulk actions with dry-run preview (M), including expiring LAPS passwords (A26's Expire now)
 - [ ] A36 AD Recycle Bin browse and restore (M)
-- [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
+- [~] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M): Password
+      policies page (the domain's settings and every PSO decoded), create, edit (reviewed, swapping exact values with a
+      recheck on conflict), delete, apply to users and global security groups, the resultant PSO on user pages and in the
+      change-password checklist
 - [ ] A39 Per-attribute change history from replication metadata (M)
 - [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
 
@@ -129,6 +132,13 @@ non-blockers under the beta triage rule, not filed yet:
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
+
+Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
+
+- Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
+  (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
+- The Password policies dialogs don't treat "only available from your network" as
+  lost access the way the wave 4 dialogs do; they show it as an error message.
 
 ## Backlog
 
@@ -221,6 +231,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
       Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
       and by AdminLifecycle:MaxBulkMove
+- [ ] Password policies: the page as a Domain Admin and as a delegated admin (container unreadable: the note), a PSO
+      created, edited and deleted as the admin (S4U), AD's own refusal of inconsistent settings (min age above max age,
+      lockout duration below the reset time) matching SHIP's, never/until-unlocked values written as the most negative
+      interval, msDS-PSOAppliesTo add/remove for a user and a global security group (and AD refusing a universal group),
+      one protected from accidental deletion by ADAC, a concurrent edit in ADAC between read and write, msDS-ResultantPSO
+      for the change-password checklist read as the broker (and with direct LDAP's service account on AD and Samba)
 - [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
       Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
       confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required

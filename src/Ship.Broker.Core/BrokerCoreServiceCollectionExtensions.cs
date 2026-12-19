@@ -10,6 +10,7 @@ using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.PasswordQuality;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
@@ -91,6 +92,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddAdminCreate(policy);
         services.AddQueries(policy);
         services.AddAdminLifecycle(policy);
+        services.AddPasswordPolicies(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddPwmImport();

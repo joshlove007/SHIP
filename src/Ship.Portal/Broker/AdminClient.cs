@@ -214,6 +214,29 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminDeletePreview>> ClearDeletionProtectionAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminDeletePreview>(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
 
+    public Task<BrokerResult<PasswordPolicyOverview>> GetPasswordPoliciesAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordPolicyOverview>(PasswordPolicyOperations.List, Session(user), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> GetPasswordPolicyAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.Get, new AdminObjectRequest(Session(user), Target(id)), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsCreated>> CreatePasswordPolicyAsync(ClaimsPrincipal user, string name, PasswordSettingsValues values, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsCreated>(PasswordPolicyOperations.Create, new PasswordSettingsCreateRequest(Session(user), name, values), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> ChangePasswordPolicyAsync(
+        ClaimsPrincipal user, Guid id, PasswordSettingsValues seen, PasswordSettingsValues wanted, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.Change,
+            new PasswordSettingsChangeRequest(Session(user), Target(id), seen, wanted), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDeleted>> DeletePasswordPolicyAsync(ClaimsPrincipal user, Guid id, string confirmName, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDeleted>(PasswordPolicyOperations.Delete,
+            new PasswordSettingsDeleteRequest(Session(user), Target(id), confirmName), cancellationToken);
+
+    public Task<BrokerResult<PasswordSettingsDetails>> ChangePasswordPolicyAppliesToAsync(
+        ClaimsPrincipal user, Guid id, IEnumerable<Guid> principals, bool add, CancellationToken cancellationToken) =>
+        broker.CallAsync<PasswordSettingsDetails>(PasswordPolicyOperations.ChangeAppliesTo,
+            new PasswordSettingsAppliesToRequest(Session(user), Target(id), [.. principals.Select(Target)], add), cancellationToken);
+
     private static string Target(Guid id) => id.ToString("D");
 
     /// <summary>The session to send, with the browser's address when the portal is sure of it.</summary>
