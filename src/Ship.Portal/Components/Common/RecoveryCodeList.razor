@@ -1,27 +1,31 @@
-@* Recovery codes, shown once: a numbered list that reads well aloud, plus a download as a text file. *@
+@* Recovery codes, shown once: a numbered list that reads well aloud, and ways to keep them that work on a phone too:
+   copy them (into a password manager), print them, or download them as a text file. The copy and print buttons are
+   plain markup run by ship.js, so they work on the static sign-in pages as well. *@
+@inject BrandingStore Branding
 
-<ol class="ship-recovery-codes" aria-label="Recovery codes">
-    @foreach (var recoveryCode in Codes)
-    {
-        <li><code>@recoveryCode</code></li>
-    }
-</ol>
-<div class="ship-form-actions">
+<div class="ship-print-area">
+    <p class="ship-print-only">
+        Recovery codes for @Branding.Current.SiteName. Each one signs you in once, instead of a code from your authenticator app.
+    </p>
+    <ol id="ship-recovery-codes" class="ship-recovery-codes" aria-label="Recovery codes">
+        @foreach (var recoveryCode in Codes)
+        {
+            <li><code>@recoveryCode</code></li>
+        }
+    </ol>
+</div>
+<div class="ship-recovery-keep">
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ContentCopy"
+               UserAttributes="@(new Dictionary<string, object?> { ["data-ship-copy"] = "ship-recovery-codes" })"><span data-ship-copy-label>Copy all</span></MudButton>
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Print"
+               UserAttributes="@(new Dictionary<string, object?> { ["data-ship-print"] = "" })">Print</MudButton>
     <MudButton Href="@DownloadUrl" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
                UserAttributes="@(new Dictionary<string, object?> { ["download"] = "recovery-codes.txt" })">Download</MudButton>
-    @if (OnCopy.HasDelegate)
-    {
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="() => OnCopy.InvokeAsync(Text)">Copy</MudButton>
-    }
 </div>
 
 @code {
     [Parameter, EditorRequired]
     public IReadOnlyList<string> Codes { get; set; } = [];
-
-    /// <summary>Shown only where a copy button can work (an interactive page).</summary>
-    [Parameter]
-    public EventCallback<string> OnCopy { get; set; }
 
     private string Text => "Recovery codes. Each one works once, instead of a code from your authenticator app.\n\n" + string.Join("\n", Codes) + "\n";
 

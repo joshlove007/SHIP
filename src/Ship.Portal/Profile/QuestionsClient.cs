@@ -21,10 +21,9 @@ internal sealed class QuestionsClient(BrokerClient broker)
         ArgumentNullException.ThrowIfNull(result);
         return result.ErrorCode switch
         {
-            BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before security questions can be set up.",
             QuestionsErrorCodes.InvalidAnswers or QuestionsErrorCodes.Disabled or QuestionsErrorCodes.NotSaved
                 when result.ErrorMessage is { Length: > 0 } message => message,
-            _ => Components.Common.ShipText.Describe(result.ErrorCode, "Your security questions couldn't be saved. Try again in a moment."),
+            _ => Components.Common.ShipText.DescribeForEveryone(result.ErrorCode, "Your security questions couldn't be saved. Try again in a moment."),
         };
     }
 }

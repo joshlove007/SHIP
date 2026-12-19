@@ -201,7 +201,15 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   the feature's Home tile; put forms in `<MudPaper Class="pa-6" Outlined="true">` inside `ship-narrow` (or a wider container
   for dashboards and tables); put secondary links in `<div class="ship-page-footer">`. Success states are an outlined
   `MudAlert` plus one full-width filled button with an arrow.
+- **Public and sign-in pages** (sign in, the code and set-up steps, recovery codes, forgot password, change password,
+  create an account) all use `<AuthShell Title=... Subtitle=... Footer=...>` instead: one card with the logo, labels above
+  the fields, alerts as `ship-auth-alert` (`-info`, `-success`), and the other ways in (sign in, forgot, change) in the
+  footer. The static ones use plain HTML fields in `ship-auth-form`; the interactive ones use MudBlazor fields, which the
+  card styles the same way.
 - **Shared pieces** (`Components/Common`): `PasswordChecklist` with a `PasswordCheck` for every new-password field;
+  `FormProblems` for what a form says when something's missing; `AuthenticatorSetupSteps` and `RecoveryCodeList` for adding
+  an authenticator app and keeping recovery codes (their copy and print buttons are plain `data-ship-copy` /
+  `data-ship-print` markup run by `ship.js`, so they work on static pages too);
   `ShipText` for dates (`Date`, `DateTime`, `Relative`), initials and the standard error messages (`Describe`,
   `Unavailable`, `TooManyAttempts`); the scoped `ClientAddress` for per-client limits (never `HttpContext` in a component).
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
@@ -221,11 +229,18 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   visible replacement.
 - **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
   rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
-- **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
-  friendly, plain sentences; no em dashes.
-- **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
-  ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
-  Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
+- **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone",
+  "authenticator app"; friendly, plain sentences; no em dashes. One name per idea: "sign in" (never "log on" or "logon"),
+  "username". On the pages everyone uses (sign in and its steps, forgot password, create an account, change password,
+  Home, My profile, People) never say "domain", "domain controller", "directory", "broker", "UPN", "OU" or "network
+  account": use `ShipText.DescribeForEveryone` rather than `Describe` for errors there. Error codes and logged events keep
+  their technical names; only what people read changes.
+- **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons are never disabled just because
+  the form isn't complete (only while busy): pressing one with something missing sends nothing, shows what each field needs
+  next to it, names the fields in one line by the button (`FormProblems.Summary`) and moves focus to the first; server
+  errors show right above the button. Buttons show progress text while busy ("Saving…"); anything that can't load says so
+  and offers "Try again"; large payloads go over HTTP endpoints, not the Blazor connection (32 KB limit). Mark state read
+  during prerender `[PersistentState]` so the broker is asked once.
 - **Phones (390 px first, then 360 and 768):** below 600 px the app bar is the logo and one account menu (`AccountMenu`), and
   dialogs fill the screen with their actions pinned at the bottom (`app.css`, nothing to do per dialog). Admin lists are
   `MudTable`s with `Breakpoint="Breakpoint.Xs"` and `Class="ship-card-table"`: mark the name cell `ship-card-main`, cells a

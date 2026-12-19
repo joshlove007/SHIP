@@ -82,15 +82,29 @@ public class PasswordRulesTests
     }
 
     [Fact]
-    public void A_longer_minimum_replaces_the_domains_unless_the_rules_only_warn()
+    public void A_longer_minimum_replaces_the_domains_and_when_it_only_warns_the_domains_still_blocks()
     {
         var enforced = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "josh.lovelace", "Josh Lovelace");
         var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Rivers", "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
+        var tooShort = PasswordRules.Evaluate(Policy with { Quality = Quality }, "Quiet-Riv", "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
 
         Assert.Equal(["At least 14 characters"], enforced.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
-        Assert.Equal(["At least 10 characters", "At least 14 characters"], warned.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
+        Assert.Equal(["At least 14 characters (10 required)"], warned.Where(result => result.Description.StartsWith("At least 1", StringComparison.Ordinal)).Select(result => result.Description));
         Assert.False(PasswordRules.AllMet(enforced));
         Assert.True(PasswordRules.AllMet(warned));
+        Assert.False(PasswordRules.AllMet(tooShort));
+    }
+
+    [Theory]
+    [InlineData("Quiet-Rivers-Glow-7x", true)]
+    [InlineData("L0v3lace-Garden-Party", true)]
+    [InlineData("Lovelace-Garden-Party", false)]
+    public void When_SHIPs_names_rule_only_warns_one_names_rule_still_blocks_what_the_domain_refuses(string password, bool canSubmit)
+    {
+        var warned = PasswordRules.Evaluate(Policy with { Quality = Quality }, password, "josh.lovelace", "Josh Lovelace", qualityWarnsOnly: true);
+
+        Assert.Single(warned, result => result.Description.Contains("name", StringComparison.Ordinal));
+        Assert.Equal(canSubmit, PasswordRules.AllMet(warned));
     }
 
     [Fact]

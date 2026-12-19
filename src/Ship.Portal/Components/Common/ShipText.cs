@@ -18,6 +18,10 @@ internal static class ShipText
     public const string OutsideAllowedNetworksDetail =
         "Your administrator has limited the directory admin console, the helpdesk and Settings to certain networks, and this connection isn't from one of them. Sign-in, password changes, My profile and People still work from here.";
 
+    public const string UnavailableForEveryone = "This isn't working right now. Try again in a few minutes.";
+    public const string BusyForEveryone = "Things are busy right now. Try again in a moment.";
+    public const string NeedsUpdateForEveryone = "This isn't available yet. Ask your administrator to update SHIP.";
+
     /// <summary>What to say when the broker didn't take a new password: choose another, or only try again later.</summary>
     public static string PasswordRefusedMessage(IEnumerable<PasswordProblem> problems) =>
         problems.Any(PasswordCheck.Blocks) ? PasswordNotAllowed : PasswordNotChecked;
@@ -31,6 +35,19 @@ internal static class ShipText
         AdminErrorCodes.OutsideAllowedNetworks => OutsideAllowedNetworks,
         _ => string.IsNullOrWhiteSpace(fallback) ? SomethingWentWrong : fallback,
     };
+
+    /// <summary>
+    /// <see cref="Describe"/> for the pages everyone uses (signing in, recovery, registration, My profile): no "domain
+    /// controller" or "broker", which only mean something to an administrator.
+    /// </summary>
+    public static string DescribeForEveryone(string? errorCode, string? fallback = null) => errorCode switch
+    {
+        BrokerErrorCodes.Unavailable => UnavailableForEveryone,
+        BrokerErrorCodes.Busy => BusyForEveryone,
+        BrokerErrorCodes.UnknownOperation => NeedsUpdateForEveryone,
+        _ => Describe(errorCode, fallback),
+    };
+
 
     /// <summary>"Dec 7, 2026".</summary>
     public static string Date(DateTimeOffset? time, string none = "Never") =>

@@ -32,17 +32,18 @@ public static class PasswordRules
         var quality = policy.Quality;
         var namesKnown = !string.IsNullOrEmpty(samAccountName) || !string.IsNullOrEmpty(displayName);
 
-        // One length rule when SHIP's minimum is the stricter one and blocks; both when it only warns.
+        // One length rule, the stricter minimum. When SHIP's longer minimum only warns, the line also says what's required,
+        // and it blocks only below the domain's minimum.
         var shipLength = quality?.MinimumLength ?? 0;
-        var merged = shipLength > policy.MinimumLength && !qualityWarnsOnly;
-        if (policy.MinimumLength > 0 && !merged)
-        {
-            results.Add(new($"At least {policy.MinimumLength} characters", password.Length >= policy.MinimumLength));
-        }
-
         if (shipLength > policy.MinimumLength)
         {
-            results.Add(new($"At least {shipLength} characters", password.Length >= shipLength, PasswordProblemCodes.TooShort, !qualityWarnsOnly));
+            results.Add(new(
+                qualityWarnsOnly && policy.MinimumLength > 0 ? $"At least {shipLength} characters ({policy.MinimumLength} required)" : $"At least {shipLength} characters",
+                password.Length >= shipLength, PasswordProblemCodes.TooShort, !qualityWarnsOnly || password.Length < policy.MinimumLength));
+        }
+        else if (policy.MinimumLength > 0)
+        {
+            results.Add(new($"At least {policy.MinimumLength} characters", password.Length >= policy.MinimumLength));
         }
 
         var windowsNames = namesKnown && !ContainsAccountName(password, samAccountName, displayName);
@@ -53,7 +54,8 @@ public static class PasswordRules
             var categories = CountCategories(password);
             results.Add(new("At least 3 of: uppercase, lowercase, digit, symbol", categories >= 3));
             // Only judge this when the real account names are known (signed in); otherwise the DC checks it on submit.
-            if (namesKnown && !(shipNamesRule && !qualityWarnsOnly))
+            // SHIP's names rule, when on, covers it too and takes its place, so the list has one names rule.
+            if (namesKnown && !shipNamesRule)
             {
                 results.Add(new("Doesn't contain your username or parts of your name", windowsNames));
             }
@@ -61,10 +63,11 @@ public static class PasswordRules
 
         if (shipNamesRule)
         {
-            var isMet = shipNames && (qualityWarnsOnly || !policy.ComplexityRequired || windowsNames);
+            // When SHIP's rule only warns, the line still blocks for what the domain itself refuses.
+            var windowsMet = !policy.ComplexityRequired || windowsNames;
             results.Add(qualityWarnsOnly
-                ? new("Doesn't contain your username or name, even with look-alikes like 0 for o", isMet, PasswordProblemCodes.AccountName, Blocking: false)
-                : new("Doesn't contain your username or parts of your name", isMet, PasswordProblemCodes.AccountName));
+                ? new("Doesn't contain your username or name, even with look-alikes like 0 for o", shipNames && windowsMet, PasswordProblemCodes.AccountName, Blocking: !windowsMet)
+                : new("Doesn't contain your username or parts of your name", shipNames && windowsMet, PasswordProblemCodes.AccountName));
         }
 
         if (quality is null)

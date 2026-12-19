@@ -73,6 +73,11 @@ public class QuestionsPortalTests
         Assert.Contains("Security questions", profile, StringComparison.Ordinal);
         Assert.Contains("Not set up", profile, StringComparison.Ordinal);
         Assert.Contains("Set up your security questions", home, StringComparison.Ordinal);
+
+        // "Can I get back in?": what's set up (a recovery email), and what the policy asks for that's missing.
+        var recovery = System.Net.WebUtility.HtmlDecode(profile);
+        Assert.Contains("You've set up 1 way to prove it's you", recovery, StringComparison.Ordinal);
+        Assert.Contains("Your organization asks you to finish setting up what's marked below.", recovery, StringComparison.Ordinal);
         Assert.Contains("href=\"/me#questions\"", home, StringComparison.Ordinal);
     }
 

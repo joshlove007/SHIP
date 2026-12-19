@@ -230,6 +230,64 @@ window.ship = {
   },
 };
 
+// Copy and print buttons that work on every page, the static sign-in pages included (no live connection there):
+// <button data-ship-copy="id"> copies that element's text (a list one item a line; data-ship-copy-compact on the element
+// drops the spaces), and <button data-ship-print> prints the page (print CSS keeps only .ship-print-area when there is one).
+// The button's [data-ship-copy-label] (or the button) says "Copied" for a moment, and screen readers hear it.
+const announce = (text) => {
+  let status = document.getElementById('ship-copy-status');
+  if (!status) {
+    status = document.createElement('div');
+    status.id = 'ship-copy-status';
+    status.className = 'ship-sr-only';
+    status.setAttribute('role', 'status');
+    document.body.appendChild(status);
+  }
+
+  status.textContent = '';
+  setTimeout(() => { status.textContent = text; }, 50);
+};
+const flash = (element, text) => {
+  if (element.dataset.shipLabel === undefined) {
+    element.dataset.shipLabel = element.textContent;
+  }
+
+  element.textContent = text;
+  clearTimeout(element.shipFlash);
+  element.shipFlash = setTimeout(() => { element.textContent = element.dataset.shipLabel; }, 2000);
+};
+const copyableText = (source) => {
+  const items = source.querySelectorAll('li');
+  const text = items.length ? Array.from(items, (item) => item.textContent.trim()).join('\n') : source.textContent.trim();
+  return source.hasAttribute('data-ship-copy-compact') ? text.replace(/\s+/g, '') : text;
+};
+document.addEventListener('click', async (event) => {
+  const button = event.target instanceof Element ? event.target.closest('[data-ship-copy], [data-ship-print]') : null;
+  if (!button) {
+    return;
+  }
+
+  if (button.hasAttribute('data-ship-print')) {
+    window.print();
+    return;
+  }
+
+  const source = document.getElementById(button.dataset.shipCopy);
+  if (!source) {
+    return;
+  }
+
+  const label = button.querySelector('[data-ship-copy-label]') || button;
+  try {
+    await navigator.clipboard.writeText(copyableText(source));
+    flash(label, 'Copied');
+    announce('Copied.');
+  } catch {
+    flash(label, "Couldn't copy");
+    announce("Copying didn't work here. Select the text and copy it yourself.");
+  }
+});
+
 // People photos sit on top of the person's initials. When someone has no photo (or it can't be read), the image is hidden
 // so the initials show. Error events don't bubble, so this listens while they travel down instead.
 document.addEventListener('error', (event) => {

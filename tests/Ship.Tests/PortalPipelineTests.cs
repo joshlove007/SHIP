@@ -5,16 +5,17 @@ namespace Ship.Tests.Hosting;
 public class PortalPipelineTests
 {
     [Fact]
-    public async Task Change_password_says_so_and_stays_disabled_when_the_rules_cannot_be_loaded()
+    public async Task Change_password_says_so_when_the_rules_cannot_be_loaded()
     {
         using var factory = new PortalFactory();
         using var client = factory.CreateClient();
 
-        var page = await client.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken);
+        var page = System.Net.WebUtility.HtmlDecode(await client.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken));
 
-        Assert.Contains("password rules, so it can", page, StringComparison.Ordinal);
+        Assert.Contains("We can't check new passwords right now, so you can't choose one yet.", page, StringComparison.Ordinal);
         Assert.Contains("Try again", page, StringComparison.Ordinal);
-        Assert.Matches("<button[^>]*\\bdisabled\\b[^>]*>(\\s*<span[^>]*>)*\\s*Change password", page);
+        // The button stays usable; pressing it says what's missing instead of sending anything.
+        Assert.DoesNotMatch("<button[^>]*\\bdisabled\\b[^>]*>(\\s*<span[^>]*>)*\\s*Change password", page);
     }
 
     [Fact]
