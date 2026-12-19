@@ -566,6 +566,12 @@ Here is a complete example with every section. Copy the parts you need:
       { "Attribute": "mail", "Label": "Email" }
     ]
   },
+  "AppTiles": {
+    "Tiles": [
+      { "Name": "Jellyfin", "Url": "https://jellyfin.example.com", "Category": "Media", "Icon": "builtin:movie", "UsesPassword": true },
+      { "Name": "Vaultwarden", "Url": "https://vault.example.com", "Groups": [ "Family" ] }
+    ]
+  },
   "EntraSignIn": {
     "Enabled": true,
     "TenantId": "00000000-0000-0000-0000-000000000000",
@@ -2153,6 +2159,70 @@ What people can and can't see:
 - Excluding a group relies on users being able to read `memberOf`, which Authenticated Users can by default. Photos are
   only sent to the signed-in user who asked, and the browser is told not to keep them.
 
+### AppTiles: app tiles on Home
+
+Links to the household's or office's other apps (Jellyfin, Immich, Vaultwarden, the router...) shown on everyone's Home
+page under SHIP's own tiles, grouped by category, each opening in a new tab. Like PWM's shortcuts, but per group. Admins
+edit them in Settings, App tiles.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Tiles` | `[]` | The tiles, in the order Home shows them (at most 60), each written as below |
+| `AllowPrivateNetwork` | `false` | Allows plain http links to apps on the home network (a private address such as `http://192.168.1.20:8096`, or a home-only name such as `http://nas.local` or `http://jellyfin:8096`), and lets the portal fetch a site's icon from a private address. Links to the internet always need https |
+
+Each tile:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Name` | (required) | What the tile is called, at most 40 characters |
+| `Url` | (required) | Where it opens: `https://` anywhere, or `http://` to a home address when `AllowPrivateNetwork` is on. Home addresses are private IPv4 addresses (10/8, 172.16/12, 192.168/16, and 100.64/10 as Tailscale uses), IPv6 unique local addresses, single-label names and names ending in `.local`, `.lan`, `.home`, `.home.arpa`, `.internal` or `.localdomain`; never loopback or link-local. Never with a user name or password in it, at most 500 characters |
+| `Description` | none | A short line under the name, at most 120 characters |
+| `Category` | none | Tiles with the same category are shown together under it. Without any category, Home shows one list; tiles without one go under "Other" when others have one |
+| `Icon` | none (the name's first letter) | `builtin:` and one of SHIP's icons (`movie`, `photo`, `music`, `password`, `cloud`, `home`, `wifi`, `router`, `server` and more; Settings offers the list), or the name of an image the portal stored: an upload or the site's own icon (a SHA-256 and an extension, for example `3f…9a.png`) |
+| `Groups` | `[]` (everyone) | Groups (sAMAccountName or distinguished name) whose members see the tile, nested membership included, at most 20 per tile and 30 different ones across all tiles (each is a membership check when someone opens Home). Empty shows it to everyone who signs in |
+| `UsesPassword` | `false` | The app signs in with the same password (it uses the directory, like Jellyfin's LDAP plugin, DSM or Nextcloud). After a password change, the page lists these apps: "You may need to sign in again to: Jellyfin, Wi-Fi." |
+
+```json
+"AppTiles": {
+  "AllowPrivateNetwork": true,
+  "Tiles": [
+    { "Name": "Jellyfin", "Url": "https://jellyfin.example.com", "Description": "Movies and TV", "Category": "Media",
+      "Icon": "builtin:movie", "UsesPassword": true },
+    { "Name": "Vaultwarden", "Url": "https://vault.example.com", "Category": "Tools", "Groups": [ "Family" ] },
+    { "Name": "Router", "Url": "http://192.168.1.1", "Category": "Tools", "Groups": [ "Domain Admins" ] }
+  ]
+}
+```
+
+Who sees what, and what can't go wrong:
+
+- **The broker decides.** Home asks the broker for the signed-in user's tiles (`apptiles.mine`), and the broker checks each
+  group the same way as the admin and helpdesk groups (the user's S4U token on a DC, so nested groups count). A group that
+  can't be found, or a check that fails (event 8201), counts as one the user isn't in, so a tile is never shown to the wrong
+  people by mistake. Each group is checked once per request. Settings shows admins every tile.
+- **Links are checked twice.** Settings refuses a link that isn't https (or http to a home address with the setting on), and
+  the broker passes on only links that follow the rules, in .NET's canonical form, so what the browser opens is what was
+  checked. Tiles open in a new tab with `rel="noopener noreferrer"`. A section that breaks its rules (a hand edit) shows no
+  tiles (event 8200) and never breaks Home, sign-in or password changes.
+- **Icons never load from elsewhere.** Built-in icons are drawn by the portal. Uploads (PNG, SVG, ICO, JPEG or WebP, at most
+  128 KB, PNGs at most 1024×1024 and with nothing after their end) and site icons are kept in the portal's data folder
+  (`app-icons`, named by the SHA-256 of their content, at most 500) and served only to signed-in users, with a
+  Content-Security-Policy that sandboxes them and loads nothing. SVGs are rebuilt from an allow-list of drawing elements and
+  attributes: no scripts, event handlers, styles, links, embedded images or HTML, and references only to the image's own
+  parts. DTDs and entities are refused.
+- **"Use the site's icon" is fetched once, by the portal, safely.** Only an admin who signed in recently can ask, and the
+  portal reads `AllowPrivateNetwork` as saved (not what's on screen). It fetches over https (plain http only to a home address
+  with the setting on), checks every address a name resolves to when it connects (never loopback, link-local such as cloud
+  metadata, the cloud metadata addresses that look private (`fd00:ec2::254`, `100.100.100.200`), or reserved addresses;
+  private ones only with the setting on, and on connections of their own), follows at most 3 redirects by hand and checks
+  each, uses no proxy or cookies, reads at most 512 KB of the page and 128 KB per icon, tries at most 4 icons (those the page
+  names, then `/favicon.ico`), gives up after 15 seconds, and runs at most two fetches at once (events 8212, 8213).
+- **The password change never waits on tiles for long.** The list of apps that use the password is worked out after the
+  change succeeded, with at most 3 seconds for the group checks; if that fails, the change is still reported as done and the
+  list is left out (event 8202).
+- Icons uploaded or fetched but never saved in a tile stay in the data folder until removed by hand (the 500 limit bounds
+  them).
+
 ### EntraSignIn: sign in with Microsoft
 
 Adds **Sign in with Microsoft** to the sign-in page, for users synced to Entra ID with Entra Connect. It needs an app
@@ -2686,6 +2756,14 @@ an object's history or activity doesn't name it as a target.
 | **8100s** | | **Importing settings from PWM** |
 | 8101 | Information | An admin uploaded a PWM configuration in Settings (Import from PWM): how many SHIP settings it can set and how many PWM settings it can't import. Nothing is saved until the admin imports (event 8001) |
 | 8102 | Warning | A PWM import was refused, with the reason (not a PWM configuration, a DTD, sign-in too old) |
+| **8200s** | | **App tiles** (8200 to 8219; 8210 to 8219 are written by the portal to its own log, `docker logs ship`) |
+| 8200 | Warning | A user's app tiles weren't shown because the `AppTiles` section can't be used (event 3006 or 8007 says why); Home carries on without them |
+| 8201 | Warning | A group membership for a tile's `Groups` couldn't be checked, so that group's tiles were hidden from the user |
+| 8202 | Warning | After a password change, the apps that use the same password couldn't be worked out in time (3 seconds) or at all, so none were listed. The change itself went through |
+| 8210 | Information | An admin uploaded an app tile icon in Settings, with its stored name (portal) |
+| 8211 | Warning | An app tile icon upload was refused, with the reason (not an admin, sign-in too old, not an image, too large, the icon limit) (portal) |
+| 8212 | Information | An admin fetched a site's own icon for an app tile, with the site's host name and the stored name (portal) |
+| 8213 | Warning | Fetching a site's icon failed or was refused, with the host name and the reason (an address SHIP doesn't fetch from, too large, too slow, no icon) (portal) |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

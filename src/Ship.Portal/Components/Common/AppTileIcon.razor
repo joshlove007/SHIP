@@ -1,0 +1,55 @@
+@* An app tile's icon: a built-in one, a stored image, or the name's first letter. Decorative: the tile's name says what it is. *@
+
+@if (AppTileIcons.BuiltInName(Icon) is { } builtIn)
+{
+    <MudIcon Icon="@IconFor(builtIn)" aria-hidden="true" />
+}
+else if (AppTileIcons.IsStoredName(Icon))
+{
+    <img class="ship-app-icon-image" src="@AppIconEndpoints.IconPath(Icon!)" alt="" width="28" height="28" loading="lazy" decoding="async" />
+}
+else
+{
+    <span class="ship-app-icon-letter" aria-hidden="true">@Letter</span>
+}
+
+@code {
+    private static readonly Dictionary<string, string> BuiltIn = new(StringComparer.Ordinal)
+    {
+        ["apps"] = Icons.Material.Outlined.Apps,
+        ["dashboard"] = Icons.Material.Outlined.Dashboard,
+        ["movie"] = Icons.Material.Outlined.Movie,
+        ["music"] = Icons.Material.Outlined.MusicNote,
+        ["photo"] = Icons.Material.Outlined.PhotoLibrary,
+        ["book"] = Icons.Material.Outlined.MenuBook,
+        ["password"] = Icons.Material.Outlined.Password,
+        ["shield"] = Icons.Material.Outlined.Shield,
+        ["cloud"] = Icons.Material.Outlined.Cloud,
+        ["storage"] = Icons.Material.Outlined.Storage,
+        ["home"] = Icons.Material.Outlined.Home,
+        ["wifi"] = Icons.Material.Outlined.Wifi,
+        ["router"] = Icons.Material.Outlined.Router,
+        ["server"] = Icons.Material.Outlined.Dns,
+        ["mail"] = Icons.Material.Outlined.Mail,
+        ["chat"] = Icons.Material.Outlined.Chat,
+        ["calendar"] = Icons.Material.Outlined.CalendarMonth,
+        ["download"] = Icons.Material.Outlined.Download,
+        ["game"] = Icons.Material.Outlined.SportsEsports,
+        ["code"] = Icons.Material.Outlined.Code,
+        ["print"] = Icons.Material.Outlined.Print,
+        ["camera"] = Icons.Material.Outlined.Videocam,
+        ["school"] = Icons.Material.Outlined.School,
+        ["link"] = Icons.Material.Outlined.Link,
+    };
+
+    [Parameter]
+    public string? Icon { get; set; }
+
+    [Parameter]
+    public string? Name { get; set; }
+
+    /// <summary>The MudBlazor icon for a built-in icon's name.</summary>
+    public static string IconFor(string name) => BuiltIn.GetValueOrDefault(name, Icons.Material.Outlined.Apps);
+
+    private string Letter => Name?.Trim() is { Length: > 0 } name ? char.ToUpperInvariant(name[0]).ToString() : "?";
+}

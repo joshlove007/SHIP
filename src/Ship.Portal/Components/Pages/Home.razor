@@ -8,6 +8,7 @@
 @inject Ship.Portal.People.PeopleClient PeopleSearch
 @inject SettingsClient SettingsApi
 @inject IJSRuntime JS
+@inject AppTilesClient AppTiles
 
 <ShipPageTitle />
 
@@ -106,6 +107,44 @@
     }
 </ul>
 
+@if (View?.Apps is { Count: > 0 } apps)
+{
+    var groups = AppGroups(apps);
+    var hasCategories = groups.Any(group => group.Category is not null);
+    @* The admin's links to the household's other apps, grouped by category. Each opens in a new tab. *@
+    <section class="ship-apps" aria-labelledby="ship-apps-heading">
+        <MudText Typo="Typo.h5" HtmlTag="h2" id="ship-apps-heading" Class="ship-apps-heading">Your apps</MudText>
+        @foreach (var group in groups)
+        {
+            @if (group.Category is { } category)
+            {
+                <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="ship-apps-category">@category</MudText>
+            }
+
+            <ul class="ship-tiles ship-app-tiles" aria-label="@(group.Category ?? "Apps")">
+                @foreach (var (tile, index) in group.Tiles)
+                {
+                    var descriptionId = $"ship-app-{index}";
+                    <li class="ship-tile ship-app-tile">
+                        <span class="ship-tile-icon" aria-hidden="true"><AppTileIcon Icon="@tile.Icon" Name="@tile.Name" /></span>
+                        <span class="ship-tile-text">
+                            <MudText Typo="Typo.h6" HtmlTag="@(hasCategories ? "h4" : "h3")" Class="ship-tile-title">
+                                <a class="ship-tile-link" href="@tile.Url" target="_blank" rel="noopener noreferrer"
+                                   aria-describedby="@(tile.Description is null ? null : descriptionId)">@tile.Name<span class="ship-sr-only"> (opens in a new tab)</span></a>
+                            </MudText>
+                            @if (tile.Description is { } description)
+                            {
+                                <span class="ship-tile-description" id="@descriptionId">@description</span>
+                            }
+                        </span>
+                        <MudIcon Icon="@Icons.Material.Outlined.OpenInNew" Class="ship-tile-chevron" aria-hidden="true" />
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
 @code {
     // Each feature keeps the icon its own page header uses. Signed-out visitors land on the sign-in page,
     // which links to forgot password, change password and registration.
@@ -168,7 +207,7 @@
         var authenticator = (await Authenticators.GetMineAsync(user, CancellationToken.None)).Value;
         var authenticatorDue = authenticator is { Enabled: true, Required: true, IsSet: false };
         View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null,
-            isHelpdesk, isAdmin ? await SetupDoneAsync(user) : null);
+            isHelpdesk, isAdmin ? await SetupDoneAsync(user) : null, (await AppTiles.GetMineAsync(user, CancellationToken.None)).Value?.Tiles);
     }
 
     /// <summary>
@@ -202,7 +241,31 @@
 
     public sealed record HomeView(
         string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null,
-        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null);
+        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null, IReadOnlyList<AppTileView>? Apps = null);
+
+    /// <summary>
+    /// Tiles by category, in the order the admin listed them; tiles without one come first when no tile has a category, and
+    /// last (under "Other") when some do.
+    /// </summary>
+    internal static List<(string? Category, List<(AppTileView Tile, int Index)> Tiles)> AppGroups(IReadOnlyList<AppTileView> apps)
+    {
+        var numbered = apps.Select((tile, index) => (Tile: tile, Index: index)).ToList();
+        if (numbered.All(entry => entry.Tile.Category is null))
+        {
+            return [(null, numbered)];
+        }
+
+        var groups = numbered.Where(entry => entry.Tile.Category is not null)
+            .GroupBy(entry => entry.Tile.Category!, StringComparer.OrdinalIgnoreCase)
+            .Select(group => ((string?)group.First().Tile.Category, group.ToList()))
+            .ToList();
+        if (numbered.Where(entry => entry.Tile.Category is null).ToList() is { Count: > 0 } other)
+        {
+            groups.Add(("Other", other));
+        }
+
+        return groups;
+    }
 
     private sealed record Feature(string Title, string Description, string Icon, string? Href = null);
 }

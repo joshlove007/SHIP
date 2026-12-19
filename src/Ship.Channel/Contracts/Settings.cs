@@ -109,6 +109,9 @@ public enum SettingEditorKind
 
     /// <summary>Write-only, see <see cref="SettingKind.Secret"/>.</summary>
     Secret,
+
+    /// <summary>An app tile's icon (see <c>Ship.Core.AppTiles.AppTileIcons</c>). The portal offers built-in icons, an upload and the site's own icon.</summary>
+    AppIcon,
 }
 
 /// <summary>Payload of <see cref="SettingsOperations.Get"/>.</summary>

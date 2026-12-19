@@ -53,6 +53,7 @@ Ship.Broker.Core/
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  AppTiles/        app tiles on Home (links to other apps, per group) and the apps that use the same password after a change
   Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
   Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
   SecureAccount/   "Wasn't me" links in security emails (issued and checked here), and the policy for them
@@ -160,7 +161,7 @@ it's about.
 | 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails; 6400 to 6429: push channels) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
-| 8000s | Settings (policy changes) |
+| 8000s | Settings (policy changes; 8100 to 8199: the PWM import; 8200 to 8219: app tiles on Home, 8210 and up written by the portal) |
 | 9000s | People search |
 
 Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
