@@ -22,16 +22,23 @@ internal sealed partial class SetupCodeService
     private readonly DirectLdap.LdapModeStore? _ldap;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SetupCodeService> _logger;
+    private readonly Hosting.ProxyTrust? _proxyTrust;
+    private readonly SetupOptions _options;
     private byte[] _codeHash;
     private long _generation;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, FailureCount> _failures = new(StringComparer.Ordinal);
     private bool _shownInWebsite;
 
-    public SetupCodeService(BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger, DirectLdap.LdapModeStore? ldap = null)
+    /// <param name="proxyTrust">Decides which browsers are on the home network, which need no code (none without it).</param>
+    public SetupCodeService(
+        BrokerTrustStore trustStore, TimeProvider timeProvider, ILogger<SetupCodeService> logger, DirectLdap.LdapModeStore? ldap = null,
+        Hosting.ProxyTrust? proxyTrust = null, SetupOptions? options = null)
     {
         _trustStore = trustStore;
         _ldap = ldap;
+        _proxyTrust = proxyTrust;
+        _options = options ?? new SetupOptions();
         _timeProvider = timeProvider;
         _logger = logger;
         var code = NewCode();
@@ -140,12 +147,46 @@ internal sealed partial class SetupCodeService
         return null;
     }
 
+    // Marks a generation handed out without the code (UnlockFromHomeNetwork), so what only the code may do can tell.
+    private const long HomeNetworkFlag = 1L << 62;
+
+    /// <summary>
+    /// Unlocks setup without the code for a browser on the home network: its address is a private one SHIP can vouch for
+    /// (<see cref="Hosting.ProxyTrust.PrivateClient"/>), unless <c>Ship__Setup__RequireCode</c> is <c>Always</c>. The code
+    /// keeps strangers on the internet from claiming an unconfigured portal; on the LAN it adds nothing. The request must name
+    /// the portal by an IP address, localhost or one of its configured host names (<see cref="SetupOptions.IsTrustedHost"/>), so
+    /// a stranger's name rebound to the portal's LAN address can't use a LAN browser to skip the code. Like
+    /// <see cref="Unlock"/>, returns the code's generation (null when the code is needed); it can pair a broker (by hand or
+    /// with Install it for me) but not turn on direct LDAP (<see cref="IsHomeNetworkUnlock"/>).
+    /// </summary>
+    public long? UnlockFromHomeNetwork(HttpContext? context)
+    {
+        if (!IsSetupOpen || _options.RequireCode != SetupCodeRequirement.Auto || !_options.IsTrustedHost(context?.Request.Host.Host) ||
+            _proxyTrust?.PrivateClient(context) is not { } client)
+        {
+            return null;
+        }
+
+        long generation;
+        lock (_gate)
+        {
+            generation = _generation;
+        }
+
+        var address = client.ToString();
+        LogHomeNetwork(_logger, address);
+        return generation | HomeNetworkFlag;
+    }
+
+    /// <summary>Whether <paramref name="generation"/> came from <see cref="UnlockFromHomeNetwork"/> rather than the code.</summary>
+    public static bool IsHomeNetworkUnlock(long? generation) => generation is { } value && (value & HomeNetworkFlag) != 0;
+
     /// <summary>Whether setup is open and <paramref name="generation"/> (from <see cref="Unlock"/>) is still the current code's.</summary>
     public bool IsUnlocked(long? generation)
     {
         lock (_gate)
         {
-            return generation == _generation && IsSetupOpen;
+            return generation is { } value && (value & ~HomeNetworkFlag) == _generation && IsSetupOpen;
         }
     }
 
@@ -195,6 +236,9 @@ internal sealed partial class SetupCodeService
     private static byte[] Hash(string code) => SHA256.HashData(Encoding.UTF8.GetBytes(code));
 
     private sealed record FailureCount(int Count, DateTimeOffset WindowStart);
+
+    [LoggerMessage(EventId = 3410, Level = LogLevel.Information, Message = "Setup opened without the setup code for {Client}, a home network address SHIP can vouch for (Ship__Setup__RequireCode=Auto).")]
+    private static partial void LogHomeNetwork(ILogger logger, string client);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SHIP isn't set up yet. Open /setup and enter this setup code: {SetupCode} (it changes when the container restarts)")]
     private static partial void LogSetupCode(ILogger logger, string setupCode);

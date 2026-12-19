@@ -1,0 +1,387 @@
+@using System.Security.Claims
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@* One setup wizard step that edits a Settings section: the same draft, editors, checks and save (settings.update, with the
+   broker's checks, recent sign-in and audit) as the section's page in Settings, with only what the step asks about shown. *@
+@implements IDisposable
+@inject SettingsClient SettingsApi
+@inject AdminClient Admin
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+
+@Intro
+
+@if (Details.Problem is { } problem)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Icon="@Icons.Material.Outlined.ErrorOutline">
+        <MudText Typo="Typo.subtitle1" HtmlTag="h3">These settings can't be read from policy.json</MudText>
+        <MudText Class="mt-1">@problem</MudText>
+        <MudText Class="mt-2">
+            Fix policy.json on the domain controller, or reset this section in
+            <MudLink Href="@($"/settings/{Uri.EscapeDataString(Details.Key)}")">Settings, @Details.Title</MudLink>. Until then this step can only be skipped.
+        </MudText>
+    </MudAlert>
+}
+else
+{
+    @if (!HasRecentSignIn)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" ContentAlignment="HorizontalAlignment.Start">
+            For your security, saving settings needs a recent sign-in.
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Href="@AdminText.SignInAgainUrl(Navigation)" data-enhance-nav="false">Sign in again</MudButton>
+        </MudAlert>
+    }
+
+    @if (_conflict)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+            Someone else changed these settings after you opened them. Reload to see their changes, then make yours again.
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="ReloadAsync">Reload</MudButton>
+        </MudAlert>
+    }
+}
+
+<form @onsubmit="SubmitAsync">
+    @if (Details.CanSave && _draft is not null)
+    {
+        <CascadingValue Value="_state" IsFixed="true">
+            <MudPaper Class="pa-6 ship-wizard-body" Outlined="true">
+                @ChildContent(_draft)
+
+                @if (_checkProblem is { } checkProblem)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-4">@checkProblem</MudAlert>
+                }
+
+                @if (OtherErrors.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-4">
+                        @foreach (var error in OtherErrors)
+                        {
+                            <div>@error</div>
+                        }
+                        <div class="mt-1">
+                            Fix these in <MudLink Href="@($"/settings/{Uri.EscapeDataString(Details.Key)}")">Settings, @Details.Title</MudLink>.
+                        </div>
+                    </MudAlert>
+                }
+            </MudPaper>
+        </CascadingValue>
+
+        @foreach (var panel in _panels)
+        {
+            <SettingsPanelView Content="panel" Context="PanelContext" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn" />
+        }
+    }
+
+    <div class="ship-wizard-actions">
+        @if (Back is { } back)
+        {
+            <MudButton Href="@back" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_saving">Back</MudButton>
+        }
+        <span class="ship-wizard-spacer"></span>
+        <MudButton Href="@Next" Variant="Variant.Text" Disabled="_saving">@(Details.IsWritten ? "Skip" : "Do this later")</MudButton>
+        @if (Details.CanSave)
+        {
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" Disabled="_saving">
+                @(_saving ? "Saving…" : NeedsWrite ? "Save and continue" : "Continue")
+            </MudButton>
+        }
+    </div>
+</form>
+
+<NavigationLock ConfirmExternalNavigation="IsDirty" OnBeforeInternalNavigation="ConfirmLeavingAsync" />
+
+@code {
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    /// <summary>The section as the broker described it.</summary>
+    [Parameter, EditorRequired]
+    public SettingsSection Details { get; set; } = default!;
+
+    /// <summary>The settings this step shows; errors on the others are listed underneath.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Shown { get; set; } = [];
+
+    /// <summary>Settings to write even at their default, so the choice counts as made (the section itself is always kept).</summary>
+    [Parameter]
+    public IReadOnlyList<string> KeepWritten { get; set; } = [];
+
+    [Parameter]
+    public DateTimeOffset? RecentSignInUntil { get; set; }
+
+    [Parameter]
+    public string? Back { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Next { get; set; } = default!;
+
+    /// <summary>Shows the section's actions (such as Send test email) under it.</summary>
+    [Parameter]
+    public bool ShowActions { get; set; }
+
+    [Parameter]
+    public EventCallback<SettingsSection> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnReload { get; set; }
+
+    /// <summary>A rule of the step's own, checked before anything is saved: a message stops the save.</summary>
+    [Parameter]
+    public Func<WizardDraft, string?>? Check { get; set; }
+
+    private string? _checkProblem;
+
+    /// <summary>What the step is about, above the settings.</summary>
+    [Parameter]
+    public RenderFragment? Intro { get; set; }
+
+    [Parameter, EditorRequired]
+    public RenderFragment<WizardDraft> ChildContent { get; set; } = default!;
+
+    private SettingsEditState _state = default!;
+    private JsonObject? _original;
+    private WizardDraft? _draft;
+    private string? _draftFor;
+    private List<SettingsPanelContent> _panels = [];
+    private bool _saving;
+    private bool _conflict;
+    private bool _disposed;
+
+    private bool HasRecentSignIn => RecentSignInUntil is { } until && until > Time.GetUtcNow();
+
+    private bool IsDirty => _draft is not null && _original is not null && (!JsonNode.DeepEquals(_draft.Values, _original) || _state.Secrets.Count > 0);
+
+    /// <summary>Whether continuing writes anything: a change, or a choice policy.json doesn't have yet.</summary>
+    private bool NeedsWrite => IsDirty || !Details.IsWritten || KeepWritten.Any(key => !Details.IsSettingWritten(key));
+
+    private SettingsPanelContext PanelContext => new(User, new Uri(Navigation.BaseUri));
+
+    private IReadOnlyList<string> OtherErrors =>
+        [.. _state.ServerErrors.Where(error => !Shown.Any(key => error.Key == key || error.Key.StartsWith(key + "[", StringComparison.Ordinal) || error.Key.StartsWith(key + ".", StringComparison.Ordinal)))
+            .Select(error => error.Key.Length == 0 || error.Key == Details.Key ? error.Value : $"{Label(error.Key)}: {error.Value}")];
+
+    protected override void OnInitialized()
+    {
+        _state = new SettingsEditState { SearchAsync = SearchDirectoryAsync };
+        _state.Changed += OnChanged;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_draftFor == $"{Details.Key}:{Details.Version}" || _saving)
+        {
+            _state.Disabled = Locked;
+            return;
+        }
+
+        _original = SettingValueText.ToDraft(Details.Fields);
+        _draft = new WizardDraft(Details, (JsonObject)_original.DeepClone(), _state);
+        _draftFor = $"{Details.Key}:{Details.Version}";
+        _state.Secrets.Clear();
+        _state.ServerErrors.Clear();
+        _state.Disabled = Locked;
+        _conflict = false;
+        _panels = ShowActions && Details.Actions.Count > 0
+            ? [new SettingsPanelContent("Check these settings", Actions: [.. Details.Actions.Select(action => new SettingsPanelAction(
+                action.Label,
+                (context, input, cancellationToken) => RunActionAsync(Details.Key, action.Key, input, cancellationToken),
+                action.Description,
+                action.InputLabel,
+                action.InputType))])]
+            : [];
+    }
+
+    private bool Locked => _saving || !HasRecentSignIn;
+
+    private string Label(string path) => Details.Fields.FirstOrDefault(field => path == field.Key || path.StartsWith(field.Key + "[", StringComparison.Ordinal) || path.StartsWith(field.Key + ".", StringComparison.Ordinal))?.Label ?? path;
+
+    private async Task<IReadOnlyList<SettingsDirectoryEntry>> SearchDirectoryAsync(SettingsDirectoryKind kind, string? query, CancellationToken cancellationToken)
+    {
+        var result = await SettingsApi.SearchDirectoryAsync(User, kind, query?.Trim(), cancellationToken);
+        return result.Value?.Entries ?? throw new InvalidOperationException(ShipText.Describe(result.ErrorCode, "The directory couldn't be searched. Type the value instead."));
+    }
+
+    private async Task<SettingsActionResult> RunActionAsync(string section, string action, string? input, CancellationToken cancellationToken)
+    {
+        var result = await SettingsApi.RunActionAsync(User, section, action, input, cancellationToken);
+        if (result.Value is { } value)
+        {
+            return value;
+        }
+
+        await TryHandleSessionErrorAsync(result.ErrorCode);
+        return new SettingsActionResult(false, ShipText.Describe(result.ErrorCode, result.ErrorMessage));
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_state.IsSubmitSuppressed || _saving || _draft is null || !Details.CanSave)
+        {
+            return;
+        }
+
+        if (Check?.Invoke(_draft) is { } problem)
+        {
+            _checkProblem = problem;
+            Snackbar.Add(problem, Severity.Warning);
+            return;
+        }
+
+        _checkProblem = null;
+
+        if (!NeedsWrite)
+        {
+            await OnSaved.InvokeAsync(Details);
+            return;
+        }
+
+        var problems = new Dictionary<string, string>(StringComparer.Ordinal);
+        SettingValueText.CollectErrors(Details.Fields, _draft.Values, string.Empty, problems);
+        if (problems.Count > 0)
+        {
+            foreach (var (path, message) in problems)
+            {
+                _state.ServerErrors[path] = message;
+            }
+
+            Snackbar.Add("Some settings need attention before you can continue.", Severity.Warning);
+            return;
+        }
+
+        if (!HasRecentSignIn)
+        {
+            await AskToSignInAgainAsync();
+            return;
+        }
+
+        await SaveAsync();
+    }
+
+    /// <summary>Sends the draft; the editors are locked meanwhile, and an answer that lands after the step was left is dropped.</summary>
+    private async Task SaveAsync()
+    {
+        var details = Details;
+        _saving = true;
+        _state.Disabled = true;
+        try
+        {
+            var secrets = _state.Secrets.Select(entry => new SettingSecretChange(entry.Key, entry.Value)).ToList();
+            var result = await SettingsApi.UpdateAsync(User, details.Key, details.Version, JsonSerializer.SerializeToElement(_draft!.Values), secrets,
+                CancellationToken.None, KeepWritten);
+            if (_disposed || !ReferenceEquals(details, Details))
+            {
+                return;
+            }
+
+            switch (result.Value)
+            {
+                case { Saved: true, Section: { } saved }:
+                    _state.Secrets.Clear();
+                    _original = (JsonObject)_draft.Values.DeepClone();
+                    Snackbar.Add("Saved. The changes apply right away.", Severity.Success);
+                    // Saved, so moving on to the next step mustn't be held back as if the save were still running.
+                    _saving = false;
+                    await OnSaved.InvokeAsync(saved);
+                    break;
+                case { Errors: { Count: > 0 } errors }:
+                    foreach (var error in errors)
+                    {
+                        _state.ServerErrors[error.Field.Length == 0 ? details.Key : error.Field] = error.Message;
+                    }
+
+                    Snackbar.Add("Some settings need attention. Nothing was saved.", Severity.Warning);
+                    break;
+                default:
+                    if (result.ErrorCode == SettingsErrorCodes.Conflict)
+                    {
+                        _conflict = true;
+                    }
+                    else if (result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
+                    {
+                        await AskToSignInAgainAsync();
+                    }
+                    else if (!await TryHandleSessionErrorAsync(result.ErrorCode))
+                    {
+                        Snackbar.Add(ShipText.Describe(result.ErrorCode, result.ErrorMessage), Severity.Error);
+                    }
+
+                    break;
+            }
+        }
+        finally
+        {
+            _saving = false;
+            _state.Disabled = Locked;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _draftFor = null;
+        await OnReload.InvokeAsync();
+    }
+
+    private async Task ConfirmLeavingAsync(LocationChangingContext context)
+    {
+        if (_saving)
+        {
+            context.PreventNavigation();
+            Snackbar.Add("Wait until the change is saved, then try again.", Severity.Info);
+            return;
+        }
+
+        if (IsDirty && await Dialogs.ShowMessageBoxAsync("Discard your changes?", "You have changes on this step that aren't saved yet.",
+                yesText: "Discard", cancelText: "Keep editing") != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+
+    private async Task AskToSignInAgainAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync("Confirm it's you", "For your security, saving settings needs a recent sign-in. Your changes on this step will be lost, so you can make them again after signing in.",
+                yesText: "Sign in again", cancelText: "Cancel") == true)
+        {
+            _state.Secrets.Clear();
+            _original = _draft?.Values;
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+    }
+
+    private Task<bool> TryHandleSessionErrorAsync(string? errorCode)
+    {
+        switch (errorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                return Task.FromResult(true);
+            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks:
+                Admin.Forget(User);
+                _original = _draft?.Values;
+                Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+                return Task.FromResult(true);
+            default:
+                return Task.FromResult(false);
+        }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        _checkProblem = null;
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        _disposed = true;
+        if (_state is not null)
+        {
+            _state.Changed -= OnChanged;
+        }
+    }
+}

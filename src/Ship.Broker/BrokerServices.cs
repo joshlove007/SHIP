@@ -49,6 +49,7 @@ internal static class BrokerServices
         services.AddSingleton<ISignInActivityDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<Ship.Broker.Core.Setup.ISetupDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();
