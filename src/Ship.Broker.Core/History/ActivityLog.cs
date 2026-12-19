@@ -49,8 +49,10 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         var now = timeProvider.GetUtcNow();
         var earliest = now.AddDays(-policy.ActivityDays);
         var tooOld = $"SHIP looks back at most {policy.ActivityDays} days. Choose a later start.";
-        // Before any arithmetic on them: a time from the request may be anything DateTimeOffset holds.
-        if ((input.To is { } requestedEnd && requestedEnd < earliest) || (input.From is { } requestedStart && requestedStart < earliest))
+        // Before any arithmetic on them: a time from the request may be anything DateTimeOffset holds. A later page of a search
+        // (with Through) repeats the start its first page used, which may since have slipped past what SHIP looks back at:
+        // it starts there instead.
+        if ((input.To is { } requestedEnd && requestedEnd < earliest) || (input.From is { } requestedStart && requestedStart < earliest && input.Through is null))
         {
             return (null, tooOld);
         }
@@ -59,7 +61,7 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         var latest = now.AddMinutes(1);
         var to = input.To is { } end && end < latest ? end : latest;
         // An object's activity goes back as far as SHIP looks; a search of everything covers a week unless asked for more.
-        var from = input.From ?? Later(to.AddDays(input.Target is null ? -AdminActivityRequest.DefaultDays : -policy.ActivityDays), earliest);
+        var from = input.From is { } start ? Later(start, earliest) : Later(to.AddDays(input.Target is null ? -AdminActivityRequest.DefaultDays : -policy.ActivityDays), earliest);
         if (from >= to)
         {
             return (null, "The start has to be before the end.");

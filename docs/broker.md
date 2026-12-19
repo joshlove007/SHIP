@@ -1754,8 +1754,9 @@ newest 20 events about that object or done by it, as far back as `ActivityDays`.
   characters. When an event is too long for one entry, the event log keeps the rest in entries of their own that start with
   `...`; those are listed with a note that the event log has the rest, never their text, since they can start inside the
   error details.
-- The next pages of a search hold the same events as its first page: the portal passes on the newest record the first page
-  read, and the broker leaves out anything logged since (such as the search's own event 7500).
+- Every page of a search holds the same events as its first page: the portal passes on the first page's time range and the
+  newest record it read, and the broker leaves out anything logged since (such as the search's own event 7500). A start that
+  has since slipped past `ActivityDays` is moved up to it. Searching again starts afresh.
 - At most two searches read the log at once; others wait a few seconds and are then told to try again.
 - Each search and download is recorded (events 7500 and 7501), with the filters, so the log shows who looked at it.
 - In direct LDAP mode there's no broker and the portal keeps no log of its own to browse (its events go to the container's

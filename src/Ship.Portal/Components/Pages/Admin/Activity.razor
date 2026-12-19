@@ -153,10 +153,10 @@ else
     private int _version;
     private string? _loadingKey;
 
-    // The newest event the first page of a search read, so its other pages (forward or back) hold the same events, however
-    // many were logged since (each search logs one itself). Only a new search or searching again starts afresh.
-    private string? _throughKey;
-    private long? _through;
+    // The time range and newest event the first page of a search used, so its other pages (forward or back) hold the same
+    // events, however many were logged since (each search logs one itself). Only a new search starts afresh.
+    private string? _snapshotKey;
+    private AdminActivityPage? _snapshot;
 
     private string CountText => Result switch
     {
@@ -205,7 +205,7 @@ else
             _version++;
             _loading = false;
             SetTargetName(Result);
-            KeepThrough(Result, Filter.Key);
+            KeepSnapshot(Result, Filter.Key);
             return;
         }
 
@@ -230,14 +230,14 @@ else
         var key = Key;
         var filter = Filter;
         var page = PageNumber;
-        var through = _throughKey == filter.Key ? _through : null;
+        var earlier = _snapshotKey == filter.Key ? _snapshot : null;
         _loadingKey = key;
         _loading = true;
         _error = null;
         try
         {
             var user = await GetUserAsync();
-            var result = await History.SearchAsync(user, filter, page, AdminActivityRequest.DefaultPageSize, CancellationToken.None, through);
+            var result = await History.SearchAsync(user, filter, page, AdminActivityRequest.DefaultPageSize, CancellationToken.None, earlier);
             if (version != _version || key != Key)
             {
                 return;
@@ -248,7 +248,7 @@ else
                 Result = value;
                 ResultKey = key;
                 SetTargetName(value);
-                KeepThrough(value, filter.Key);
+                KeepSnapshot(value, filter.Key);
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
@@ -267,10 +267,10 @@ else
         }
     }
 
-    private void KeepThrough(AdminActivityPage page, string filterKey)
+    private void KeepSnapshot(AdminActivityPage page, string filterKey)
     {
-        _throughKey = filterKey;
-        _through = page.Through;
+        _snapshotKey = filterKey;
+        _snapshot = page;
     }
 
     private void SetTargetName(AdminActivityPage page)
@@ -293,7 +293,7 @@ else
             Blank(_text?.Trim()));
         var url = ActivityEndpoints.Url(filter);
         // A search starts afresh, even for the filters already shown.
-        _throughKey = null;
+        _snapshotKey = null;
         if (!_invalidAddress && filter.Key == Filter.Key && PageNumber == 0)
         {
             // The same search again: read the log again for what happened since.

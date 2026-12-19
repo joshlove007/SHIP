@@ -357,7 +357,10 @@ public sealed class HistoryTests : IDisposable
     [Fact]
     public async Task Next_pages_hold_the_events_the_first_page_read_however_many_are_logged_since()
     {
-        for (var i = 0; i < 3; i++)
+        // The oldest just inside the week a search covers by default.
+        _log.Add(1001, AuditLogLevel.Information, "Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1001\n\nSign-in succeeded for old.user.",
+            Now.AddDays(-AdminActivityRequest.DefaultDays).AddSeconds(90));
+        for (var i = 0; i < 2; i++)
         {
             _log.Add(1001, AuditLogLevel.Information, $"Category: Ship.Broker.Core.Passwords.PasswordSignInOperation\nEventId: 1001\n\nSign-in succeeded for user{i}.", Now.AddMinutes(-10 + i));
         }
@@ -365,17 +368,36 @@ public sealed class HistoryTests : IDisposable
         var session = await Broker.SignInAsync(_time);
         var request = new AdminActivityRequest(session, Feature: "signin", PageSize: 2);
         var first = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request);
-        // Signing in again (and the search itself, event 7500) logs events newer than what the first page read.
+        // Signing in again (and the search itself, event 7500) logs events newer than what the first page read, and the week
+        // the first page covered has moved on.
+        _time.Advance(TimeSpan.FromMinutes(2));
         await Broker.SignInAsync(_time);
-        var next = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request with { Page = 1, Through = first.Through });
+        var next = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity,
+            request with { Page = 1, From = first.From, To = first.To, Through = first.Through });
 
         Assert.NotNull(first.Through);
         Assert.Equal(first.Through, _log.Queries[^1].MaxRecordId);
-        Assert.Equal(first.Through, next.Through);
-        Assert.Equal(first.Total, next.Total);
+        Assert.Equal((first.Through, first.From, first.To, first.Total), (next.Through, next.From, next.To, next.Total));
         Assert.Empty(first.Events.Select(item => item.RecordId).Intersect(next.Events.Select(item => item.RecordId)));
         Assert.Equal(4, first.Events.Count + next.Events.Count);
+        Assert.Contains(next.Events, item => item.Message.Contains("old.user", StringComparison.Ordinal));
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await SendAsync(AdminHistoryOperations.Activity, request with { Through = 0 })).ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_later_page_of_an_objects_activity_starts_where_SHIP_looks_back_to_now()
+    {
+        var session = await Broker.SignInAsync(_time);
+        var request = new AdminActivityRequest(session, Target: AnnId.ToString("D"));
+        var first = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request);
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        var next = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, request with { From = first.From, To = first.To, Through = first.Through ?? 1 });
+        var fresh = await SendAsync(AdminHistoryOperations.Activity, request with { From = first.From, To = first.To });
+
+        // Moved up to what SHIP looks back at, never earlier; without a cutoff that start is refused as before.
+        Assert.Equal(Now.AddDays(-90), next.From);
+        Assert.Equal(AdminHistoryErrorCodes.InvalidFilter, fresh.ErrorCode);
     }
 
     [Fact]

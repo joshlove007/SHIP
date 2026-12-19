@@ -165,7 +165,9 @@ public static class AdminActivityFeatures
 /// <param name="Text">Words the event's text contains.</param>
 /// <param name="Through">
 /// The newest event record to include: <see cref="AdminActivityPage.Through"/> from the first page, so the following pages
-/// hold the same events however many were logged since (each search logs one itself).
+/// hold the same events however many were logged since (each search logs one itself). Those pages also repeat the first
+/// page's <see cref="AdminActivityPage.From"/> and <see cref="AdminActivityPage.To"/>; a start that has since slipped past
+/// what the broker looks back at is moved up rather than refused.
 /// </param>
 public sealed record AdminActivityRequest(
     SessionRequest Session,
