@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @implements IDisposable
 @inject BrandingStore Branding
+@inject NavigationManager Navigation
 
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" @bind-IsDarkMode="_isDarkMode" />
 <MudPopoverProvider />
@@ -20,25 +21,29 @@
         <MudSpacer />
         <AuthorizeView>
             <Authorized>
-                <PeopleNavButton />
-                <AdminNavButton />
-                <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
-                           Class="ship-user-button">@ShipClaims.DisplayNameOf(context.User)</MudButton>
-                <form method="post" action="/auth/signout" class="ship-inline-form">
+                @* From 600 px: the links, the name, Sign out and dark mode side by side. On phones: one account menu. *@
+                <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
+                    <PeopleNavButton Path="@CurrentPath" />
+                    <AdminNavButton Path="@CurrentPath" />
+                    <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
+                               Class="ship-user-button" aria-current="@(AppNav.IsCurrent(CurrentPath, "me") ? "page" : null)">
+                        <span class="ship-user-name">@ShipClaims.DisplayNameOf(context.User)</span>
+                    </MudButton>
+                </nav>
+                <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
                     <AntiforgeryToken />
                     <MudTooltip Text="Sign out">
                         <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
                     </MudTooltip>
                 </form>
+                <span class="ship-appbar-wide">@ThemeToggle</span>
+                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkMode" />
             </Authorized>
             <NotAuthorized>
                 <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
+                @ThemeToggle
             </NotAuthorized>
         </AuthorizeView>
-        <MudTooltip Text="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")">
-            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
-                           Color="Color.Inherit" OnClick="ToggleDarkMode" aria-label="Toggle dark mode" />
-        </MudTooltip>
     </MudAppBar>
     <MudMainContent>
         <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
@@ -83,4 +88,11 @@
     }
 
     private void ToggleDarkMode() => _isDarkMode = !_isDarkMode;
+
+    private string CurrentPath => AppNav.PathOf(Navigation);
+
+    private RenderFragment ThemeToggle => @<MudTooltip Text="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")">
+        <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
+                       Color="Color.Inherit" OnClick="ToggleDarkMode" aria-label="Toggle dark mode" />
+    </MudTooltip>;
 }

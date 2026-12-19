@@ -178,6 +178,14 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
   ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
   Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
+- **Phones (390 px first, then 360 and 768):** below 600 px the app bar is the logo and one account menu (`AccountMenu`), and
+  dialogs fill the screen with their actions pinned at the bottom (`app.css`, nothing to do per dialog). Admin lists are
+  `MudTable`s with `Breakpoint="Breakpoint.Xs"` and `Class="ship-card-table"`: mark the name cell `ship-card-main`, cells a
+  phone can do without `ship-card-hide` (and columns only worth showing from 960 px `ship-col-wide`), so each row becomes a
+  compact card instead of label and value lines. A page's sections that don't fit as tabs or a sidebar get a
+  `SectionPicker` on phones. Give `MudTabs` `MinimumTabWidth="0px"` so labels aren't cut. Don't use `AutoFocus` on search
+  boxes (it opens the keyboard over the results): wrap them in `DesktopAutofocus`. Touch targets are at least 24×24 px,
+  44 px where there's room.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
   `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. A second method serves
   it in direct LDAP mode over `FakeLdapServer` (`SHIP_DEV_LDAP_FLAVOR`, and `SHIP_DEV_LDAP_SETUP=1` to click through setup).

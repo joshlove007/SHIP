@@ -58,6 +58,87 @@ window.ship = {
     return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()];
   },
 
+  // Submits a form the way its own submit button would (the phone account menu's Sign out posts the antiforgery form).
+  submitForm: (form) => form.requestSubmit(),
+
+  // Whether a media query matches now, for layouts that change behaviour on a phone (the logon hours grid turns sideways).
+  matchesMedia: (query) => window.matchMedia(query).matches,
+
+  // Focuses the first input in a container, but only with a mouse or trackpad: on a touch screen focusing a search box
+  // opens the keyboard over the list the person came to look at.
+  focusIfFinePointer: (container) => {
+    const input = container && container.querySelector('input, textarea');
+    if (input && window.matchMedia('(pointer: fine)').matches) {
+      input.focus();
+    }
+  },
+
+  // A pane shown as a modal dialog (the directory tree on a phone): everything else in the layout is inert, so Tab and
+  // screen readers stay in the pane; Escape asks the owner (a .NET object with CloseFromScript) to close it, and so does the
+  // window becoming wide enough to show the pane beside the page. close() gives focus back to what opened it.
+  modal: {
+    current: null,
+
+    open: (pane, owner, openerId, wideQuery) => {
+      window.ship.modal.close(false);
+      const state = { pane, owner, opener: document.activeElement, openerId, inert: [] };
+      const boundary = pane.closest('.mud-layout') || document.body;
+      for (let node = pane; node && node !== boundary; node = node.parentElement) {
+        for (const sibling of node.parentElement.children) {
+          if (sibling !== node && !sibling.inert && !sibling.hasAttribute('data-ship-modal-keep')) {
+            sibling.inert = true;
+            state.inert.push(sibling);
+          }
+        }
+      }
+
+      const askToClose = () => owner.invokeMethodAsync('CloseFromScript');
+      state.onKey = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          askToClose();
+        }
+      };
+      document.addEventListener('keydown', state.onKey, true);
+      if (wideQuery) {
+        state.wide = window.matchMedia(wideQuery);
+        state.onWide = (event) => {
+          if (event.matches) {
+            askToClose();
+          }
+        };
+        state.wide.addEventListener('change', state.onWide);
+      }
+
+      window.ship.modal.current = state;
+      const first = pane.querySelector('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      (first || pane).focus();
+    },
+
+    close: (returnFocus) => {
+      const state = window.ship.modal.current;
+      if (!state) {
+        return;
+      }
+
+      window.ship.modal.current = null;
+      state.inert.forEach((element) => { element.inert = false; });
+      document.removeEventListener('keydown', state.onKey, true);
+      if (state.wide) {
+        state.wide.removeEventListener('change', state.onWide);
+      }
+
+      if (returnFocus) {
+        const opener = state.opener && state.opener.isConnected && state.opener !== document.body
+          ? state.opener
+          : document.getElementById(state.openerId);
+        if (opener) {
+          opener.focus();
+        }
+      }
+    },
+  },
+
   // Keeps the keys a grid's cells use (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across
   // cells: touch pointers are captured by the first cell they touch unless released. Only keys pressed on a cell are kept:
   // the day and hour header buttons still need Space (and the rest) to work as buttons.

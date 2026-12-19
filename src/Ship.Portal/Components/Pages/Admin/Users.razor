@@ -13,12 +13,14 @@
     }
 </div>
 
-<MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
-    <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
-                  Placeholder="Search users" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
-                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
-                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search users", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-</MudPaper>
+<DesktopAutofocus>
+    <MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
+        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
+                      Placeholder="Search users" Variant="Variant.Text" Underline="false" Clearable="true"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search users", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+    </MudPaper>
+</DesktopAutofocus>
 
 @if (_error is not null)
 {
@@ -26,27 +28,29 @@
 }
 
 <MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
-          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table ship-card-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>Name</MudTh>
         <MudTh>Username</MudTh>
-        <MudTh>Email</MudTh>
-        <MudTh>Location</MudTh>
+        <MudTh Class="ship-col-wide">Email</MudTh>
+        <MudTh Class="ship-col-wide">Location</MudTh>
         <MudTh>Status</MudTh>
     </HeaderContent>
     <RowTemplate>
-        <MudTd DataLabel="Name">
+        @* On a phone each user is a card: avatar, name, "username · location" and the status chips. *@
+        <MudTd DataLabel="Name" Class="ship-card-main">
             <div class="ship-admin-name">
                 <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@ShipText.Initials(context.DisplayName)</div>
                 <div>
                     <a href="/admin/users/@context.Id.ToString("D")">@context.DisplayName</a>
-                    <div class="ship-admin-sub">@context.UserPrincipalName</div>
+                    <div class="ship-admin-sub ship-card-hide">@context.UserPrincipalName</div>
+                    <div class="ship-admin-sub ship-card-only">@context.SamAccountName · @context.OrganizationalUnit</div>
                 </div>
             </div>
         </MudTd>
-        <MudTd DataLabel="Username">@context.SamAccountName</MudTd>
-        <MudTd DataLabel="Email">@(context.Mail ?? "–")</MudTd>
-        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.OrganizationalUnit</span></MudTd>
+        <MudTd DataLabel="Username" Class="ship-card-hide">@context.SamAccountName</MudTd>
+        <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide">@(context.Mail ?? "–")</MudTd>
+        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide"><span class="ship-admin-sub">@context.OrganizationalUnit</span></MudTd>
         <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
     </RowTemplate>
     <NoRecordsContent>

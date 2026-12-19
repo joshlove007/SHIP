@@ -110,6 +110,81 @@ public class ShipScriptTests
             """);
     }
 
+    [Fact]
+    public void The_tree_pane_as_a_modal_makes_the_rest_of_the_layout_inert_closes_on_escape_and_gives_focus_back()
+    {
+        RunInNode(Page + """
+            const node = (name, parent, attrs = {}) => {
+              const element = { name, inert: false, children: [], parentElement: parent || null, attrs, isConnected: true,
+                hasAttribute: (attr) => attr in element.attrs, closest: () => null, querySelector: () => null,
+                focus: () => { document.activeElement = element; } };
+              if (parent) {
+                parent.children.push(element);
+              }
+              return element;
+            };
+            const layout = node('layout');
+            const appBar = node('appbar', layout);
+            const main = node('main', layout);
+            const header = node('header', main);
+            const opener = node('opener', header);
+            const shell = node('shell', main);
+            const backdrop = node('backdrop', shell, { 'data-ship-modal-keep': '' });
+            const pane = node('pane', shell);
+            const close = node('close', pane);
+            const page = node('page', shell);
+            const alreadyInert = node('dialog', shell);
+            alreadyInert.inert = true;
+            pane.closest = (selector) => selector === '.mud-layout' ? layout : null;
+            pane.querySelector = () => close;
+            document.removeEventListener = (type, handler) => { if (documentHandlers[type] === handler) delete documentHandlers[type]; };
+            document.getElementById = (id) => id === 'opener' ? opener : null;
+            let wide;
+            window.matchMedia = () => ({ matches: false, addEventListener: (type, handler) => { wide = handler; }, removeEventListener: () => { wide = null; } });
+            const asked = [];
+            const owner = { invokeMethodAsync: (method) => asked.push(method) };
+
+            document.activeElement = opener;
+            context.window.ship.modal.open(pane, owner, 'opener', '(min-width: 961px)');
+            assert.deepStrictEqual([appBar, header, page, backdrop, pane, main].map((element) => element.inert), [true, true, true, false, false, false]);
+            assert.strictEqual(document.activeElement, close);
+
+            let prevented = false;
+            documentHandlers.keydown({ key: 'Tab', preventDefault: () => { prevented = true; } });
+            assert.deepStrictEqual(asked, []);
+            documentHandlers.keydown({ key: 'Escape', preventDefault: () => { prevented = true; } });
+            assert.ok(prevented);
+            wide({ matches: true });
+            assert.deepStrictEqual(asked, ['CloseFromScript', 'CloseFromScript']);
+
+            context.window.ship.modal.close(true);
+            assert.deepStrictEqual([appBar, header, page].map((element) => element.inert), [false, false, false]);
+            assert.ok(alreadyInert.inert, 'something inert before stays inert');
+            assert.strictEqual(document.activeElement, opener);
+            assert.strictEqual(documentHandlers.keydown, undefined);
+            assert.strictEqual(wide, null);
+
+            // Closed after following a link: focus stays where the new page put it.
+            context.window.ship.modal.open(pane, owner, 'opener', null);
+            context.window.ship.modal.close(false);
+            assert.strictEqual(document.activeElement, close);
+            """);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void Search_boxes_get_the_cursor_only_with_a_mouse_so_a_phone_keyboard_doesnt_cover_the_list(bool finePointer, bool focused)
+    {
+        RunInNode(Page + $$"""
+            let focused = false;
+            const input = { focus: () => { focused = true; } };
+            window.matchMedia = (query) => ({ matches: query === '(pointer: fine)' && {{(finePointer ? "true" : "false")}} });
+            context.window.ship.focusIfFinePointer({ querySelector: () => input });
+            assert.strictEqual(focused, {{(focused ? "true" : "false")}});
+            """);
+    }
+
     private static void RunInNode(string script)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

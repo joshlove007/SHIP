@@ -112,6 +112,11 @@
     private bool _paint;
     private bool _focus;
 
+    // On a phone the grid is turned sideways (days across, hours down; see .ship-hours in app.css) so each hour is big
+    // enough to tap, and the arrow keys follow what's on screen.
+    private const string PhoneQuery = "(max-width: 600px)";
+    private bool _sideways;
+
     protected override void OnInitialized() =>
         _hours = AccountRestrictions.Shift(AccountRestrictions.Hours(LogonHours), Zone.GridShift);
 
@@ -122,6 +127,7 @@
             try
             {
                 await Browser.InvokeVoidAsync("ship.gridKeys", _grid);
+                _sideways = await Browser.InvokeAsync<bool>("ship.matchesMedia", PhoneQuery);
             }
             catch (JSException)
             {
@@ -186,7 +192,15 @@
     private void KeyDown(int index, KeyboardEventArgs e)
     {
         var (day, hour) = (index / 24, index % 24);
-        var next = e.Key switch
+        var key = !_sideways ? e.Key : e.Key switch
+        {
+            "ArrowLeft" => "ArrowUp",
+            "ArrowRight" => "ArrowDown",
+            "ArrowUp" => "ArrowLeft",
+            "ArrowDown" => "ArrowRight",
+            _ => e.Key,
+        };
+        var next = key switch
         {
             "ArrowLeft" => hour > 0 ? index - 1 : index,
             "ArrowRight" => hour < 23 ? index + 1 : index,
