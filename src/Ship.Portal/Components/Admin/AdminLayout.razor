@@ -41,7 +41,7 @@
                 @if (Sections.Skip(1).Any(section => section.Prefixes.Any(IsActive)))
                 {
                     <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
-                        Groups, computers, OUs and the attribute editor need the SHIP broker on a domain controller, because it makes
+                        Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
                         changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
                     </MudAlert>
                 }
@@ -106,7 +106,9 @@
         ("/admin/groups", "Groups", Icons.Material.Outlined.Groups, ["admin/groups"]),
         ("/admin/computers", "Computers", Icons.Material.Outlined.Computer, ["admin/computers"]),
         ("/admin/queries", "Queries", Icons.Material.Outlined.ManageSearch, ["admin/queries"]),
+        ("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, ["admin/password-policies"]),
         ("/admin/browse", "Browse", Icons.Material.Outlined.AccountTree, ["admin/browse", "admin/objects"]),
+        ("/admin/deleted", "Deleted", Icons.Material.Outlined.RestoreFromTrash, ["admin/deleted"]),
     ];
 
     private bool _treeOpen;

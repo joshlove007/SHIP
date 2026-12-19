@@ -64,8 +64,13 @@ ADUC replacement:
       computer pages, Find a BitLocker recovery key, Expire now; read as the admin, encrypted LAPS decrypted on the DC as the admin
 - [~] A32 Saved queries plus a built-in pack (locked, disabled, expiring, stale, Kerberoastable...) (M)
 - [~] A34 Bulk actions with dry-run preview (M), including expiring LAPS passwords (A26's Expire now)
-- [ ] A36 AD Recycle Bin browse and restore (M)
-- [ ] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M)
+- [~] A36 AD Recycle Bin browse and restore (M): a Deleted page in the console that explains how to turn the Recycle Bin on
+      when it's off, lists deleted objects with where they were, and restores them (OUs deleted too first, or elsewhere,
+      with a new name), as the admin
+- [~] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M): Password
+      policies page (the domain's settings and every PSO decoded), create, edit (reviewed, swapping exact values with a
+      recheck on conflict), delete, apply to users and global security groups, the resultant PSO on user pages and in the
+      change-password checklist
 - [ ] A39 Per-attribute change history from replication metadata (M)
 - [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
 
@@ -141,6 +146,13 @@ non-blockers under the beta triage rule, not filed yet:
   real visitors too (about 15 seconds on a phone at the default ceiling).
 - Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
   easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
+
+Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
+
+- Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
+  (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
+- The Deleted objects and Password policies dialogs don't treat "only available from your network" as
+  lost access the way the wave 4 dialogs do; they show it as an error message.
 
 ## Backlog
 
@@ -228,11 +240,24 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       refused by "Protect from accidental deletion", clearing that flag (DACL-only write keeps owner and SACL; ADUC's deny
       DeleteChild on the parent stays), tree delete of a small OU and of a computer with BitLocker recovery information, the
       broker's subtree read with the DACL flag, `(objectSid=S-1-5-...)` in a filter, msDS-EnabledFeature for the Recycle Bin
+- [ ] AD Recycle Bin: msDS-EnabledFeature on CN=Partitions and msDS-EnabledFeatureBL read as a delegated admin, the
+      lifetimes on CN=Directory Service (set, and unset in an old forest), the Deleted Objects search through the WKGUID base
+      with Show Deleted plus Show Recycled and the server-side sort on whenChanged (newest first across pages, and what a DC does with more deleted objects than it sorts) as a Domain Admin and as a delegated admin without List Contents (event 7451), the
+      extended DN of lastKnownParent for live and deleted parents, a restore (isDeleted removed, distinguishedName replaced) of
+      a user that comes back with its groups, password and enabled state, of an OU and then a user in it, into another OU,
+      with a new name after EntryAlreadyExists, a duplicate sAMAccountName or UPN, a restore without Reanimate Tombstones
+      (event 7452), and a recycled object
 - [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
       msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without
       Set-LapsADResetPasswordPermission, events 7302 and 7361) and a bulk move refused by "Protect from accidental deletion"
       and by AdminLifecycle:MaxBulkMove
+- [ ] Password policies: the page as a Domain Admin and as a delegated admin (container unreadable: the note), a PSO
+      created, edited and deleted as the admin (S4U), AD's own refusal of inconsistent settings (min age above max age,
+      lockout duration below the reset time) matching SHIP's, never/until-unlocked values written as the most negative
+      interval, msDS-PSOAppliesTo add/remove for a user and a global security group (and AD refusing a universal group),
+      one protected from accidental deletion by ADAC, a concurrent edit in ADAC between read and write, msDS-ResultantPSO
+      for the change-password checklist read as the broker (and with direct LDAP's service account on AD and Samba)
 - [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
       Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
       confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required

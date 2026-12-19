@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="@(_dark ? ThemePreference.Dark : ThemePreference.Light)">
 
 <head>
     <meta charset="utf-8" />
@@ -15,7 +15,7 @@
 </head>
 
 <body>
-    <Routes @rendermode="PageRenderMode" />
+    <Routes @rendermode="PageRenderMode" DarkMode="_dark" ThemeChosen="_themeChosen" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
@@ -27,6 +27,16 @@
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
+
+    private bool _dark;
+    private bool _themeChosen;
+
+    // The remembered theme is known before anything renders, so the first paint is already the right one.
+    protected override void OnInitialized()
+    {
+        _dark = ThemePreference.IsDark(HttpContext.Request.Cookies);
+        _themeChosen = ThemePreference.Chosen(HttpContext.Request.Cookies) is not null;
+    }
 
     // Pages marked [ExcludeFromInteractiveRouting] (the error page) render as plain HTML.
     private IComponentRenderMode? PageRenderMode =>

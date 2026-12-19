@@ -2,7 +2,11 @@
 @* A list of text values as chips, with a box (or a directory picker) to add more. Enter adds what's typed. *@
 
 <div class="ship-setting-list">
-    <MudText Typo="Typo.body1" Class="ship-setting-label">@Field.Label</MudText>
+    @* Under a heading with the same name, the heading names it already ("Banned words" twice in a row). *@
+    @if (!string.Equals(GroupHeading, Field.Label, StringComparison.OrdinalIgnoreCase))
+    {
+        <MudText Typo="Typo.body1" Class="ship-setting-label">@Field.Label</MudText>
+    }
     @if (Values.Count == 0)
     {
         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">None yet.</MudText>
@@ -55,6 +59,10 @@
 
     [Parameter, EditorRequired]
     public SettingField Field { get; set; } = default!;
+
+    /// <summary>The heading of the group of settings this one is in, if any.</summary>
+    [CascadingParameter(Name = "ShipSettingsGroup")]
+    private string? GroupHeading { get; set; }
 
     [Parameter]
     public JsonArray? Items { get; set; }
