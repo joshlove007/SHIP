@@ -13,7 +13,7 @@
                @onclick="() => Go(key)" @onclick:preventDefault="true">@label</a>
         }
     </nav>
-    <SectionPicker Label="Section" Class="ship-object-section-picker" Items="@(Items.Select(item => (Href(item.Key), item.Label)).ToList())" Current="@Href(Current)" />
+    <SectionPicker Label="Section" Class="ship-object-section-picker" Replace="true" Items="@(Items.Select(item => (Href(item.Key), item.Label)).ToList())" Current="@Href(Current)" />
 </div>
 
 @code {

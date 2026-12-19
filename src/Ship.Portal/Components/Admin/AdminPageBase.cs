@@ -104,9 +104,9 @@ public abstract class AdminPageBase : ComponentBase
     /// On a list just come back to from an object's page: scrolls that object's row into view and focuses its link, once
     /// the rows are there. Lists mark each row's link with data-ship-row.
     /// </summary>
-    private protected async Task RevealReturnedRowAsync()
+    private protected async Task RevealReturnedRowAsync(IEnumerable<Guid>? shown = null)
     {
-        if (Shell.TakeFocus() is not { } id)
+        if (Shell.TakeFocus(shown) is not { } id)
         {
             return;
         }

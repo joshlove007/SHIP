@@ -112,7 +112,7 @@
         else if (_reveal && !_loading && _list is not null)
         {
             _reveal = false;
-            await RevealReturnedRowAsync();
+            await RevealReturnedRowAsync(_list.Items.Select(item => item.Id));
         }
     }
 

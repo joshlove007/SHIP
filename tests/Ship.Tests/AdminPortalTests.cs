@@ -131,6 +131,17 @@ public class AdminPortalTests
 
         navigation.Go($"/admin/objects/{FakeDirectory.StaffOuId:D}");
         Assert.Equal("/admin/computers", shell.Section);
+        shell.DescribeObject("Staff", FakeDirectory.StaffOuId, AdminObjectKind.OrganizationalUnit);
+        Assert.True(shell.Browsing);
+
+        // An OU from another section's list (Deleted's "Was in") stays in that section but browses by location.
+        navigation.Go("/admin/deleted");
+        Assert.False(shell.Browsing);
+        navigation.Go($"/admin/objects/{FakeDirectory.StaffOuId:D}");
+        shell.DescribeObject("Staff", FakeDirectory.StaffOuId, AdminObjectKind.OrganizationalUnit);
+        Assert.Equal("/admin/deleted", shell.Section);
+        Assert.True(shell.Browsing);
+
         navigation.Go("/admin/new/group");
         Assert.Equal("/admin/groups", shell.Section);
         Assert.Empty(shell.Before);

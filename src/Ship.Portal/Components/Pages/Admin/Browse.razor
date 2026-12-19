@@ -7,7 +7,7 @@
     <Actions>
         @if (_domain is { } top)
         {
-            <MudButton Href="@AdminObjectUi.Href(top.Id)" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Domain">Domain details</MudButton>
+            <MudButton Href="@($"{AdminObjectUi.Href(top.Id)}?tab=overview")" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Domain">Domain details</MudButton>
             <NewObjectMenu Container="top.Id" ContainerName="@top.Location" />
         }
     </Actions>

@@ -56,8 +56,18 @@ public sealed class AdminShell : IDisposable
         }
     }
 
-    /// <summary>Whether the page is browsing the directory by location, the only time the OU tree shows.</summary>
-    public bool Browsing => Section == BrowseSection;
+    /// <summary>
+    /// Whether the page is browsing the directory by location, the only time the OU tree shows: in Browse, or on an OU or
+    /// container (and anything opened from one) whichever section it was opened from.
+    /// </summary>
+    public bool Browsing
+    {
+        get
+        {
+            Sync();
+            return _section == BrowseSection || _trail.Any(place => place.IsContainer);
+        }
+    }
 
     /// <summary>The steps before the page shown now, oldest first (the list it started from, then any objects).</summary>
     public IReadOnlyList<AdminPlace> Before
@@ -98,15 +108,23 @@ public sealed class AdminShell : IDisposable
             _trail[^2].Focus = id;
         }
 
+        var browsing = Browsing;
+        current.IsContainer = AdminObjectUi.IsContainer(kind);
         current.Section ??= SectionFor(kind);
-        SetSection(current.Section);
+        if (!SetSection(current.Section) && browsing != Browsing)
+        {
+            Changed?.Invoke();
+        }
     }
 
-    /// <summary>The object to show again (once) on the list shown now, after coming back to it from that object.</summary>
-    public Guid? TakeFocus()
+    /// <summary>
+    /// The object to show again (once) on the list shown now, after coming back to it from that object. With the rows
+    /// <paramref name="shown"/>, only when it's one of them (a list that starts on its first page keeps it otherwise).
+    /// </summary>
+    public Guid? TakeFocus(IEnumerable<Guid>? shown = null)
     {
         Sync();
-        if (_trail.Count > 0 && _trail[^1].Focus is { } focus)
+        if (_trail.Count > 0 && _trail[^1].Focus is { } focus && (shown is null || shown.Contains(focus)))
         {
             _trail[^1].Focus = null;
             return focus;
@@ -205,13 +223,16 @@ public sealed class AdminShell : IDisposable
         SetSection(from);
     }
 
-    private void SetSection(string? section)
+    private bool SetSection(string? section)
     {
-        if (section != _section)
+        if (section == _section)
         {
-            _section = section;
-            Changed?.Invoke();
+            return false;
         }
+
+        _section = section;
+        Changed?.Invoke();
+        return true;
     }
 
     private enum PageKind
@@ -283,6 +304,9 @@ public sealed class AdminPlace(string url, string path, string? section)
 
     /// <summary>The page's name (a list's heading or an object's name); the section's name until the page says.</summary>
     public string? Title { get; set; }
+
+    /// <summary>Whether it's an OU, container or the domain: browsing by location from here on.</summary>
+    public bool IsContainer { get; set; }
 
     /// <summary>The object last opened from here, to show again on return.</summary>
     public Guid? Focus { get; set; }
