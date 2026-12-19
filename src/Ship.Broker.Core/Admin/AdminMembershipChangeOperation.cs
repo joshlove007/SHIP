@@ -135,7 +135,7 @@ public sealed class AdminMembershipChangeOperation(
             else if (input.Add && outcome == AdminChangeOutcome.Done && TakeOut(group, await watch.StrandedAsync()) is { Count: > 0 } stranded)
             {
                 // Taken out again, strictly: they weren't members before this add.
-                var undo = await objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", Dns(stranded), [])], permissive: false, CancellationToken.None);
+                var undo = await TakeBackAsync(admin, group, new AdminModification("member", Dns(stranded), []), permissive: false);
                 var who = string.Join(", ", stranded.Select(member => member.Details.Summary.Name));
                 var message = undo == AdminChangeOutcome.Done
                     ? $"{who} must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. They were taken out of it again; any others were added."
@@ -148,7 +148,7 @@ public sealed class AdminMembershipChangeOperation(
             else if (!input.Add && removed.Count > 0 && PutBack(removed, await watch.StrandedAsync([.. removed.Select(member => member.Id)])) is { Count: > 0 } restore)
             {
                 // Put back: this removal took them out, and it may have taken away their only allow of changing their password.
-                var back = await objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], Dns(restore))], permissive: true, CancellationToken.None);
+                var back = await TakeBackAsync(admin, group, new AdminModification("member", [], Dns(restore)), permissive: true);
                 var who = string.Join(", ", restore.Select(member => member.Details.Summary.Name));
                 var message = back == AdminChangeOutcome.Done
                     ? $"{who} must change their password at next sign-in, and outside this group might not be allowed to (the group is what allows it, or SHIP couldn't tell), so they couldn't sign in. They were put back in it; any others were removed."
@@ -171,6 +171,22 @@ public sealed class AdminMembershipChangeOperation(
         }
 
         return BrokerResponse.Ok(request.Id, new AdminMembershipChangeResult(outcomes));
+    }
+
+    /// <summary>
+    /// Takes a change back for users it would have left unable to sign in. The change is already made, so this finishes even
+    /// if the portal goes away, and a directory call that throws counts as failed, so what was done is still reported.
+    /// </summary>
+    private async Task<AdminChangeOutcome> TakeBackAsync(AdminSession admin, AdminObjectState group, AdminModification modification, bool permissive)
+    {
+        try
+        {
+            return await objects.Directory.ModifyAsync(admin.Account, group.Id, [modification], permissive, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return AdminChangeOutcome.Failed;
+        }
     }
 
     private static List<byte[]> Dns(IEnumerable<AdminObjectState> members) =>

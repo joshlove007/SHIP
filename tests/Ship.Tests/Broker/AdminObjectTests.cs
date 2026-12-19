@@ -221,6 +221,25 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task A_put_back_that_throws_is_still_reported_with_what_was_removed()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(FakeDirectory.StaffGroupId).Values["member"].Add(carlDn);
+        _directory.GroupAllowsChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => _directory.BeforeNextModify = () => throw new InvalidOperationException("The admin's token couldn't be made.");
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(carl)], false));
+
+        var outcome = Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups);
+        Assert.Equal((false, true, AdminErrorCodes.MustChangeNotPossible), (outcome.Done, outcome.PartlyDone, outcome.ErrorCode));
+        Assert.Contains("couldn't put them back", outcome.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_add_that_denies_changing_the_password_is_noticed_for_a_user_whose_permissions_couldnt_be_read_before()
     {
         var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
