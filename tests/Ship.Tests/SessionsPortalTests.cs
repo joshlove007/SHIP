@@ -21,7 +21,7 @@ public class SessionsPortalTests
     private static readonly Dictionary<string, string?> Policy = new()
     {
         ["Admin:Group"] = FakeDirectory.AdminGroup,
-        ["SecureAccount:PortalAddress"] = "https://passwords.example.test",
+        ["Notifications:PortalAddress"] = "https://passwords.example.test",
     };
 
     private static async Task<HttpClient> SignInAsync(PortalWithBroker portal, string username = "josh.lovelace", string userAgent = Windows)
@@ -83,7 +83,7 @@ public class SessionsPortalTests
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
 
         // As on the change password page before signing in (an expired password, say): nothing here is kept.
-        var changed = await broker.ChangePasswordAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Passw0rd", null, TestContext.Current.CancellationToken);
+        var changed = await broker.ChangePasswordAsync("josh.lovelace", FakeDirectory.Password, "Brand-New-Passw0rd", null, null, TestContext.Current.CancellationToken);
 
         Assert.NotNull(changed.Value);
         Assert.False(await IsSignedInAsync(laptop));
@@ -154,7 +154,9 @@ public class SessionsPortalTests
         Assert.Contains("signed out of SHIP everywhere", done, StringComparison.Ordinal);
         Assert.Contains("href=\"/forgot\"", done, StringComparison.Ordinal);
         Assert.Contains("This link can't be used.", invalid, StringComparison.Ordinal);
-        Assert.DoesNotContain("josh", invalid + done, StringComparison.OrdinalIgnoreCase);
+        // The pages name nobody (tokens on them are random, so look for the names themselves).
+        Assert.DoesNotContain("josh.lovelace", invalid + done, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Josh Lovelace", invalid + done, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<string> PostAsync(HttpClient browser, string token)

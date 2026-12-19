@@ -1,0 +1,15 @@
+@* One setting of a setup wizard step, with Settings' own editor for it (and its checks, default and help). *@
+
+@if (Draft.Field(Setting) is { } field)
+{
+    <SettingFieldEditor @key="field.Key" Field="field" Values="Draft.Values" Path="@field.Key" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public WizardDraft Draft { get; set; } = default!;
+
+    /// <summary>The setting's key in its section, for example <c>CreateIn</c>.</summary>
+    [Parameter, EditorRequired]
+    public string Setting { get; set; } = default!;
+}

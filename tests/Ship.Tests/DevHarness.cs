@@ -21,7 +21,8 @@ namespace Ship.Tests.Hosting;
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
 /// templates). The Queries page has something for most built-in queries to find. The Deleted page lists a deleted user and a
-/// deleted OU with an account in it, to restore (deleting objects in the console adds to it).
+/// deleted OU with an account in it, to restore (deleting objects in the console adds to it). A user's Overview shows their
+/// sign-ins on three domain controllers (one of them down); Bob Locked's has lockouts to trace to a phone.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// My profile lists where you're signed in (sign in from a second browser to see two), and security emails in that file
 /// (a password reset by an admin or with Forgot password, a changed recovery email) carry a "Wasn't me" link.
@@ -30,12 +31,16 @@ namespace Ship.Tests.Hosting;
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
 /// "Password123!" and "Brand-New-Pass-1" as breached. The Activity page lists what the broker logged since it started (as it
 /// would read the Application log on a DC), and the History tabs of Ann Example and the Staff group have replication metadata.
+/// Security notices (a sign-in from a new browser too) and password expiry reminders (pat.expiring and sam.soon) are written
+/// to the mail file; Settings, Notifications previews them.
 /// </summary>
 public class DevHarness
 {
     [Fact(Explicit = true)]
     public async Task Serve_the_portal_for_manual_testing()
     {
+        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
         var policy = new Dictionary<string, string?>
         {
             ["Admin:Group"] = FakeDirectory.AdminGroup,
@@ -96,11 +101,12 @@ public class DevHarness
             ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
             // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
             ["AdminLifecycle:AllowSubtreeDelete"] = "true",
+            // Notifications: security notices (a new browser too) and password expiry reminders go to the mail file.
+            ["Notifications:NewSignIn"] = "true",
+            ["Notifications:RemindersEnabled"] = "true",
+            ["Notifications:ReminderOus:0"] = "OU=Staff,DC=example,DC=test",
+            ["Notifications:PortalAddress"] = $"http://127.0.0.1:{port}",
         };
-        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
-        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
-        // Security emails (in the mail file) carry a "Wasn't me" link back to this harness.
-        policy["SecureAccount:PortalAddress"] = $"http://127.0.0.1:{port}";
         var factory = new PortalFactory(
             ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -119,7 +125,8 @@ public class DevHarness
                 services.AddSingleton<Ship.Broker.Core.PasswordQuality.IPwnedPasswordsRange>(
                     new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));
             },
-            factory: factory);
+            factory: factory,
+            brokerBuilt: provider => _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken));
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
         // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.
@@ -131,6 +138,9 @@ public class DevHarness
             "654321-765432-876543-987654-098765-109876-210987-321098");
         portal.Directory.AddBitLockerKey(FakeDirectory.DomainControllerId, Guid.Parse("0badc0de-0000-4000-8000-000000000001"), now.AddDays(-400),
             "111111-222222-333333-444444-555555-666666-777777-888888");
+        // Two passwords expire soon (Settings, Notifications, Preview reminders).
+        portal.Directory.AddExpiring("3101", "pat.expiring", now.AddDays(3));
+        portal.Directory.AddExpiring("3102", "sam.soon", now.AddHours(20));
         // The Queries page finds a locked-out user, an expiring password, an old Windows, an inactive account and so on.
         portal.Directory.AddQuerySamples(DateTimeOffset.UtcNow);
         // Ann has details a copy takes (Copy on her page), and an empty OU and a small one can be deleted.
@@ -148,12 +158,82 @@ public class DevHarness
         portal.Directory.AddObjectUser("CN=Past Consultant,OU=Closed projects," + FakeDirectory.DomainDn, "past.consultant");
         portal.Directory.MarkDeleted(closed, now.AddDays(-3));
         portal.Directory.MarkDeleted(portal.Directory.AddObjectUser("CN=Leaver Example,OU=Staff," + FakeDirectory.DomainDn, "leaver.example"), now.AddDays(-12));
+        // Sign-ins and lockouts: three DCs, one of them down. Bob Locked was locked out from a phone with an old password, and a
+        // scheduled task on a server and a laptop on Wi-Fi try it too; Ann's newest sign-in is on DC2, days after the replicated one.
+        AddSignInSamples(portal.Directory, now);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // The History tab has replication metadata to show for Ann and the Staff group, including a removed member.
         portal.Directory.AddHistorySamples(now);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
+        await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    private static void AddSignInSamples(FakeDirectory directory, DateTimeOffset now)
+    {
+        var down = new Ship.Broker.Core.AdminLockout.DomainController("dc3.example.test", IsPdc: false, IsLocal: false);
+        directory.DomainControllers.Add(down);
+        directory.FailingDcs.Add(down.Name);
+        var bob = FakeDirectory.LockedBob.Summary;
+        directory.SetSignIn(FakeDirectory.Pdc, bob.Id, lastLogon: now.AddDays(-2), badPwdCount: 5, badPasswordTime: now.AddMinutes(-3), lockoutTime: now.AddMinutes(-3),
+            lastLogonTimestamp: now.AddDays(-9));
+        directory.SetSignIn(FakeDirectory.OtherDc, bob.Id, lastLogon: now.AddHours(-20), badPwdCount: 2, badPasswordTime: now.AddMinutes(-41), lastLogonTimestamp: now.AddDays(-9));
+        var ann = FakeDirectory.Ann.Summary;
+        directory.SetSignIn(FakeDirectory.Pdc, ann.Id, lastLogon: now.AddDays(-6), badPwdCount: 0, lastLogonTimestamp: now.AddDays(-11));
+        directory.SetSignIn(FakeDirectory.OtherDc, ann.Id, lastLogon: now.AddMinutes(-35), badPwdCount: 0, lastLogonTimestamp: now.AddDays(-11));
+
+        void Add(Ship.Broker.Core.AdminLockout.DomainController dc, int id, double minutesAgo, params (string Name, string Value)[] data) =>
+            directory.AddSecurityEvent(dc, id, now.AddMinutes(-minutesAgo), [("TargetUserName", bob.SamAccountName), ("TargetSid", bob.Sid), .. data]);
+
+        Add(FakeDirectory.Pdc, 4740, 3, ("TargetDomainName", "PHONE-BOB"));
+        Add(FakeDirectory.Pdc, 4740, 95, ("TargetDomainName", "PHONE-BOB"));
+        foreach (var minutes in new[] { 3.2, 3.5, 4, 5, 7, 95.1, 95.4, 96, 97, 99 })
+        {
+            Add(FakeDirectory.Pdc, 4776, minutes, ("Workstation", "PHONE-BOB"), ("Status", "0xC000006A"));
+        }
+
+        Add(FakeDirectory.Pdc, 4776, 1, ("Workstation", "PHONE-BOB"), ("Status", "0xC0000234"));
+        foreach (var hours in new[] { 1, 5, 9, 13, 17, 21 })
+        {
+            Add(FakeDirectory.Pdc, 4625, hours * 60, ("TargetUserSid", "S-1-0-0"), ("WorkstationName", "APP01"), ("IpAddress", "192.168.10.20"),
+                ("Status", "0xC000006D"), ("SubStatus", "0xC000006A"), ("LogonType", "4"));
+        }
+
+        Add(FakeDirectory.Pdc, 4771, 41, ("IpAddress", "::ffff:192.168.20.57"), ("Status", "0x18"));
+        Add(FakeDirectory.Pdc, 4771, 43, ("IpAddress", "::ffff:192.168.20.57"), ("Status", "0x18"));
+    }
+
+    /// <summary>
+    /// Not a test: serves a portal whose broker was just paired, with no policy.json yet, on http://127.0.0.1:5400 (or
+    /// $SHIP_DEV_PORT), to click through the setup wizard (/setup, then /setup/wizard). Sign in as josh.lovelace (a domain
+    /// administrator, in Domain Admins) with <see cref="FakeDirectory.Password"/>; jane.doe isn't one. Saved settings stay in
+    /// memory; mail "sends" to %TEMP%\ship-dev-mail.txt, and Import from PWM takes tests/Ship.Tests/Broker/PwmConfiguration.sample.xml.
+    /// The portal trusts an explicit (unused) proxy, so Admin access shows the address SHIP sees. Run it with
+    /// <c>dotnet test --project tests/Ship.Tests -- --filter-method "*setup_wizard_for_manual_testing*" --xunit-info --explicit only</c>.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public async Task Serve_a_freshly_paired_portal_for_the_setup_wizard_for_manual_testing()
+    {
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
+        var factory = new PortalFactory(
+            ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("Ship:Hosting:ListenAddress", "127.0.0.1"),
+            ("Ship:Hosting:TrustedProxyNetworks:0", "10.99.99.1/32"));
+        factory.UseKestrel();
+        await using var portal = await PortalWithBroker.StartAsync(
+            policyFile: new Ship.Broker.Core.Settings.InMemoryPolicyFile(),
+            brokerServices: services =>
+            {
+                services.AddSingleton<IBrokerMailer>(new FileMailer());
+                services.AddMailPasswordStore(new FakeMailPasswordStore());
+                services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
+            },
+            factory: factory);
+        portal.Directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        // Paired, as after the install command: /setup moves on to signing in.
+        portal.Factory.Services.GetRequiredService<Ship.Portal.Broker.BrokerTrustStore>().Trust(new string('a', 64), DateTimeOffset.UtcNow);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
     }
 

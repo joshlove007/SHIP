@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Notifications;
 
 namespace Ship.Broker.Core.SecureAccount;
 
@@ -13,7 +14,12 @@ namespace Ship.Broker.Core.SecureAccount;
 /// to whoever reads the link, works once (<see cref="SecureLinkUses"/>) and only until it expires.
 /// </summary>
 public sealed partial class SecureAccountLinks(
-    ISecureLinkKey key, SecureLinkUses uses, IOptionsMonitor<SecureAccountPolicy> policy, TimeProvider timeProvider, ILogger<SecureAccountLinks> logger)
+    ISecureLinkKey key,
+    SecureLinkUses uses,
+    IOptionsMonitor<SecureAccountPolicy> policy,
+    IOptionsMonitor<NotificationsPolicy> notifications,
+    TimeProvider timeProvider,
+    ILogger<SecureAccountLinks> logger)
 {
     /// <summary>The portal page a link opens, relative to the portal's address.</summary>
     public const string PagePath = "secure-account";
@@ -30,12 +36,13 @@ public sealed partial class SecureAccountLinks(
 
     /// <summary>
     /// The link to put in a security email about <paramref name="account"/>, or null when links are off, no portal address is
-    /// set, the section can't be used, or the key isn't available (the email then goes out without one).
+    /// set (<c>Notifications:PortalAddress</c>), either section can't be used, or the key isn't available (the email then goes
+    /// out without one).
     /// </summary>
     public Uri? LinkFor(DirectoryAccount account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        if (policy.CurrentOrNull() is not { Enabled: true } current || current.PortalBase is not { } portal)
+        if (policy.CurrentOrNull() is not { Enabled: true } current || notifications.CurrentOrNull()?.Portal is not { } portal)
         {
             return null;
         }

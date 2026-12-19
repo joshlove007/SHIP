@@ -66,6 +66,16 @@ window.ship = {
     link.remove();
   },
 
+  // Remembers a choice in this browser (a cookie the server reads when it renders the page), such as hiding a card.
+  rememberChoice: (name, days) => {
+    if (!/^[a-z_]+$/.test(name)) {
+      return;
+    }
+
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${name}=1; Path=/; Max-Age=${Math.floor(days * 86400)}; SameSite=Lax${secure}`;
+  },
+
   // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
   openFilePicker: (input) => input.click(),
 
@@ -79,6 +89,127 @@ window.ship = {
   localParts: (ms) => {
     const date = new Date(ms);
     return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()];
+  },
+
+  // Submits a form the way its own submit button would (the phone account menu's Sign out posts the antiforgery form).
+  submitForm: (form) => form.requestSubmit(),
+
+  // Whether a media query matches now, for layouts that change behaviour on a phone (the logon hours grid turns sideways).
+  matchesMedia: (query) => window.matchMedia(query).matches,
+
+  // Tells a component (a .NET object) when a media query starts or stops matching, by calling the named method with the
+  // new answer. Returns { stop } to remove the listener when the component goes.
+  watchMedia: (query, owner, method) => {
+    const list = window.matchMedia(query);
+    const onChange = (event) => owner.invokeMethodAsync(method, event.matches);
+    list.addEventListener('change', onChange);
+    return { stop: () => list.removeEventListener('change', onChange) };
+  },
+
+  // Focuses the first input in a container, but only with a mouse or trackpad: on a touch screen focusing a search box
+  // opens the keyboard over the list the person came to look at.
+  focusIfFinePointer: (container) => {
+    const input = container && container.querySelector('input, textarea');
+    if (input && window.matchMedia('(pointer: fine)').matches) {
+      input.focus();
+    }
+  },
+
+  // A pane shown as a modal dialog (the directory tree on a phone): everything else in the layout, MudBlazor's popovers
+  // and snackbars, and anything marked data-ship-modal-outside (the skip link) are inert, and Tab goes round inside the
+  // pane, so the keyboard and screen readers stay there. Escape asks the owner (a .NET object with CloseFromScript) to
+  // close it, and so does the window becoming wide enough to show the pane beside the page. close() gives focus back to
+  // the button that opened it.
+  modal: {
+    current: null,
+
+    open: (pane, owner, openerId, wideQuery) => {
+      window.ship.modal.close(false);
+      const state = { pane, owner, opener: document.activeElement, openerId, inert: [] };
+      const boundary = pane.closest('.mud-layout') || document.body;
+      for (let node = pane; node && node !== boundary; node = node.parentElement) {
+        for (const sibling of node.parentElement.children) {
+          if (sibling !== node && !sibling.inert && !sibling.hasAttribute('data-ship-modal-keep')) {
+            sibling.inert = true;
+            state.inert.push(sibling);
+          }
+        }
+      }
+
+      // Outside the layout too: things marked for it (the skip link), and MudBlazor's popovers and snackbars.
+      document.querySelectorAll('[data-ship-modal-outside], .mud-popover-provider, #mud-snackbar-container').forEach((element) => {
+        if (!element.inert) {
+          element.inert = true;
+          state.inert.push(element);
+        }
+      });
+
+      const askToClose = () => owner.invokeMethodAsync('CloseFromScript');
+      // Tab from the last control goes round to the first, and Shift+Tab from the first to the last.
+      const focusable = () => [...pane.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => !element.closest('[inert]') && element.getClientRects().length > 0);
+      state.onKey = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          askToClose();
+        } else if (event.key === 'Tab') {
+          const items = focusable();
+          if (items.length === 0) {
+            return;
+          }
+
+          const [first, last] = [items[0], items[items.length - 1]];
+          const outside = !pane.contains(document.activeElement);
+          if (event.shiftKey && (outside || document.activeElement === first)) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (outside || document.activeElement === last)) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      };
+      document.addEventListener('keydown', state.onKey, true);
+      if (wideQuery) {
+        state.wide = window.matchMedia(wideQuery);
+        state.onWide = (event) => {
+          if (event.matches) {
+            askToClose();
+          }
+        };
+        state.wide.addEventListener('change', state.onWide);
+      }
+
+      window.ship.modal.current = state;
+      const first = pane.querySelector('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      (first || pane).focus();
+    },
+
+    close: (returnFocus) => {
+      const state = window.ship.modal.current;
+      if (!state) {
+        return;
+      }
+
+      window.ship.modal.current = null;
+      state.inert.forEach((element) => { element.inert = false; });
+      document.removeEventListener('keydown', state.onKey, true);
+      if (state.wide) {
+        state.wide.removeEventListener('change', state.onWide);
+      }
+
+      // The button that opens it, when it's still there; otherwise whatever had focus before (a tap doesn't always focus
+      // a button, so that could be the search box, and focusing it would bring up a phone's keyboard).
+      if (returnFocus) {
+        const button = state.openerId && document.getElementById(state.openerId);
+        const opener = button && button.isConnected
+          ? button
+          : (state.opener && state.opener.isConnected && state.opener !== document.body ? state.opener : null);
+        if (opener) {
+          opener.focus();
+        }
+      }
+    },
   },
 
   // Keeps the keys a grid's cells use (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across
@@ -161,6 +292,159 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('pagehide', hideAllSecrets);
+
+// The bot check (BotCheckService on the server): a Web Worker finds the counter, so the page stays responsive. Progress is
+// the chance of having found it by now, which is all anyone can know in advance.
+const solveBotCheck = (workerUrl, nonceHex, difficulty, onProgress) => {
+  let worker;
+  let fail;
+  const done = new Promise((resolve, reject) => {
+    fail = reject;
+    const nonce = [];
+    for (let i = 0; i < 32; i += 2) {
+      nonce.push(parseInt(nonceHex.substring(i, i + 2), 16));
+    }
+
+    worker = new Worker(workerUrl);
+    const expected = Math.pow(2, difficulty);
+    let shown = 0;
+    worker.onmessage = (event) => {
+      const data = event.data || {};
+      if (typeof data.progress === 'number') {
+        const now = Date.now();
+        if (now - shown >= 200) {
+          shown = now;
+          onProgress(Math.min(95, Math.round((1 - Math.exp(-data.progress / expected)) * 100)));
+        }
+
+        return;
+      }
+
+      worker.terminate();
+      if (typeof data.counter === 'string') {
+        resolve(data.counter);
+      } else {
+        reject(new Error('The bot check could not be solved.'));
+      }
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      reject(new Error('The bot check could not run.'));
+    };
+    worker.postMessage({ nonce, difficulty });
+  });
+  return { done, stop: () => { worker?.terminate(); fail(new Error('Stopped.')); } };
+};
+
+const botCheckRuns = new Map();
+window.ship.botCheck = {
+  // For the Blazor forms: resolves with the counter; reports progress (0 to 100) through the component's Progress method.
+  solve: async (id, workerUrl, nonceHex, difficulty, component) => {
+    const run = solveBotCheck(workerUrl, nonceHex, difficulty, (percent) => {
+      component.invokeMethodAsync('Progress', percent).catch(() => {});
+    });
+    botCheckRuns.set(id, run);
+    try {
+      return await run.done;
+    } finally {
+      botCheckRuns.delete(id);
+    }
+  },
+  cancel: (id) => botCheckRuns.get(id)?.stop(),
+};
+
+// For the plain sign-in form: solves the challenge the page carries as soon as it loads, fills in the answer, and holds
+// a submit back until it's ready. A challenge about to expire is swapped for a fresh one first.
+const runFormBotCheck = (answer) => {
+  if (answer.dataset.shipBotCheckStarted) {
+    return;
+  }
+
+  answer.dataset.shipBotCheckStarted = 'true';
+  const form = answer.form;
+  const challenge = form.querySelector('input[name="botCheck"]');
+  const status = form.querySelector('[data-ship-bot-check-status]');
+  const text = status.querySelector('[data-ship-bot-check-text]');
+  const bar = status.querySelector('progress');
+  const button = form.querySelector('button[type="submit"]');
+  let expires = Number(answer.dataset.expires);
+  let running = null;
+  let submitting = false;
+  let solved = false;
+
+  const show = (message, failed) => {
+    text.textContent = message;
+    status.classList.toggle('ship-bot-check-failed', failed);
+  };
+  const run = async () => {
+    solved = false;
+    answer.value = '';
+    show('Checking your browser…', false);
+    bar.hidden = false;
+    bar.value = 0;
+    try {
+      if (Date.now() > expires - 30000) {
+        const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error('No new challenge.');
+        }
+
+        const fresh = await response.json();
+        challenge.value = fresh.token;
+        answer.dataset.shipBotCheck = fresh.nonce;
+        answer.dataset.difficulty = String(fresh.difficulty);
+        expires = fresh.expires;
+      }
+
+      const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
+        bar.value = percent;
+      }).done;
+      answer.value = counter;
+      solved = true;
+      bar.value = 100;
+      bar.hidden = true;
+      show('Your browser is checked.', false);
+      if (submitting) {
+        form.submit();
+      }
+    } catch {
+      submitting = false;
+      bar.hidden = true;
+      if (button) {
+        button.disabled = false;
+      }
+
+      show("Your browser couldn't finish a short check. Reload the page and try again.", true);
+    } finally {
+      running = null;
+    }
+  };
+
+  form.addEventListener('submit', (event) => {
+    if (solved && Date.now() < expires - 5000) {
+      return;
+    }
+
+    event.preventDefault();
+    submitting = true;
+    if (button) {
+      button.disabled = true;
+    }
+
+    running = running || run();
+  });
+  status.hidden = false;
+  running = run();
+};
+const startFormBotChecks = () => document.querySelectorAll('input[data-ship-bot-check]').forEach(runFormBotCheck);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', startFormBotChecks);
+} else {
+  startFormBotChecks();
+}
+
+// Pages Blazor swaps in without a full load (enhanced navigation) don't run this file again.
+window.Blazor?.addEventListener?.('enhancedload', startFormBotChecks);
 
 // Without a choice of their own people get what their device asks for: note it for the next page the server renders.
 if (typeof window.matchMedia === 'function') {

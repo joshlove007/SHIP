@@ -11,7 +11,7 @@
 <SessionWatch />
 
 @* The page's own address with #main: a bare #main would resolve against <base href="/"> and leave the page. *@
-<a href="@MainHref" class="ship-skip">Skip to main content</a>
+<a href="@MainHref" class="ship-skip" data-ship-modal-outside>Skip to main content</a>
 
 <MudLayout>
     <MudAppBar Elevation="0">
@@ -26,41 +26,29 @@
         <MudSpacer />
         <AuthorizeView>
             <Authorized>
-                <PeopleNavButton />
-                <AdminNavButton />
-                <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
-                           Class="ship-user-button">@ShipClaims.DisplayNameOf(context.User)</MudButton>
-                <form method="post" action="/auth/signout" class="ship-inline-form">
+                @* From 600 px: the links, the name, Sign out and dark mode side by side. On phones: one account menu. *@
+                <nav class="ship-appnav ship-appbar-wide" aria-label="Main">
+                    <PeopleNavButton Path="@NavPath" />
+                    <AdminNavButton Path="@NavPath" />
+                    <MudButton Href="/me" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AccountCircle"
+                               Class="ship-user-button" aria-current="@(AppNav.IsCurrent(NavPath, "me") ? "page" : null)">
+                        <span class="ship-user-name">@ShipClaims.DisplayNameOf(context.User)</span>
+                    </MudButton>
+                </nav>
+                <form method="post" action="/auth/signout" class="ship-inline-form ship-appbar-wide">
                     <AntiforgeryToken />
                     <MudTooltip Text="Sign out" Placement="Placement.Bottom">
                         <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
                     </MudTooltip>
                 </form>
+                <span class="ship-appbar-wide">@ThemeToggle</span>
+                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync" ReturnUrl="@CurrentPath" />
             </Authorized>
             <NotAuthorized>
                 <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
+                @ThemeToggle
             </NotAuthorized>
         </AuthorizeView>
-        @if (!RendererInfo.IsInteractive)
-        {
-            @* Plain-HTML pages (sign-in and its steps), and any page until its live connection starts, post the choice instead. *@
-            <form method="post" action="@ThemePreference.PostPath" class="ship-inline-form">
-                <AntiforgeryToken />
-                <input type="hidden" name="mode" value="@(_isDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
-                <input type="hidden" name="returnUrl" value="@CurrentPath" />
-                <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
-                    <MudIconButton ButtonType="ButtonType.Submit" Icon="@ThemeIcon" Color="Color.Inherit" aria-label="Dark mode"
-                                   aria-pressed="@(_isDarkMode ? "true" : "false")" />
-                </MudTooltip>
-            </form>
-        }
-        else
-        {
-            <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
-                <MudIconButton Icon="@ThemeIcon" Color="Color.Inherit" OnClick="ToggleDarkModeAsync" aria-label="Dark mode"
-                               aria-pressed="@(_isDarkMode ? "true" : "false")" />
-            </MudTooltip>
-        }
     </MudAppBar>
     <MudMainContent>
         <main id="main" tabindex="-1">
@@ -152,4 +140,32 @@
         {
         }
     }
+
+    // The path for "you are here" in the app bar (no leading slash, query or fragment).
+    private string NavPath => AppNav.PathOf(Navigation);
+
+    // Interactive pages switch at once and remember it; plain-HTML pages (sign-in and its steps), and any page until its
+    // live connection starts, post the choice instead.
+    private RenderFragment ThemeToggle => __builder =>
+    {
+        if (!RendererInfo.IsInteractive)
+        {
+            <form method="post" action="@ThemePreference.PostPath" class="ship-inline-form">
+                <AntiforgeryToken />
+                <input type="hidden" name="mode" value="@(_isDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
+                <input type="hidden" name="returnUrl" value="@CurrentPath" />
+                <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
+                    <MudIconButton ButtonType="ButtonType.Submit" Icon="@ThemeIcon" Color="Color.Inherit" aria-label="Dark mode"
+                                   aria-pressed="@(_isDarkMode ? "true" : "false")" />
+                </MudTooltip>
+            </form>
+        }
+        else
+        {
+            <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
+                <MudIconButton Icon="@ThemeIcon" Color="Color.Inherit" OnClick="ToggleDarkModeAsync" aria-label="Dark mode"
+                               aria-pressed="@(_isDarkMode ? "true" : "false")" />
+            </MudTooltip>
+        }
+    };
 }

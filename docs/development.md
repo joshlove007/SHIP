@@ -47,10 +47,12 @@ Ship.Broker.Core/
   RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
   PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
   History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
+  AdminLockout/    a user's sign-ins on every DC and the lockout source finder (the Security log)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
   SecureAccount/   "Wasn't me" links in security emails (issued and checked here), and the policy for them
 ```
 
@@ -78,6 +80,13 @@ A feature folder holds everything that belongs to the feature and nothing else:
   empty list (a null value leaves the setting out).
 - **Mail:** broker operations that send mail use `IBrokerMailer` and must cope with `IsConfigured == false` by telling the
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
+- **Security notices:** after a change an account's owner should hear about has succeeded, call `SecurityNotices.ByOwner`
+  (with the request, so the notice can say which IP address it came from) or `ByAdmin` with a `SecurityEvent`, and add a
+  switch for it to `NotificationsPolicy`. It only queues the notice; `NotificationWorker` (run by the host in the
+  background) looks up the addresses and sends it, so a notice can never slow down or fail the change. Portal clients pass
+  the browser's address (`ClientAddress.Value`) with `BrokerClient.CallAsync(..., clientAddress:)` for such requests; it
+  travels as `BrokerRequest.ClientAddress`, which the broker refuses unless it's an IP address and only ever puts in a notice.
+  Tests that check what was sent start the worker themselves (`built:` in `TestBroker.Create`).
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
 - **Security emails:** a message that tells an account's owner about a change to their account (a password reset, a new
@@ -141,14 +150,15 @@ with `AuditScope.Begin` inside its own async method, so it never leaks into the 
 | 3000s | Service |
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
-| 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the broker installer 3100 to 3199, direct LDAP mode
-3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
-its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
+3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399, finishing setup (the setup wizard's admin group, the
+setup code and finding the domain controller) 3400 to 3419 (the portal writes the bot check's, the remote install's, direct LDAP's and
+setup's 3410s to its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
 
@@ -175,11 +185,15 @@ classes, so a feature never builds its own settings page:
   policy.json are validated the same way; one that fails keeps the last good settings, and Settings saves nothing
   (`settings_file_pending`) until the file reads again, so it never writes over the edit. A section that can't be read at all
   is shown as an error with no values and can't be saved, only fixed by hand or reset to its defaults (`settings.reset`).
+- A setting or section written in policy.json stays written when it's saved back to its default, and a save can name
+  settings to write even at their defaults (`KeepWritten`); `SettingsSection.Written` says what's written. The setup wizard
+  counts a step as done from that, so don't drop written settings when changing how sections are saved.
 - When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
   the section's settings. Don't build a separate settings page.
 - Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
-  portal's `/config` folder; everything that decides who may do what stays in broker policy.
+  portal's `/config` folder; everything that decides who may do what stays in broker policy, even when the portal enforces
+  it (the bot check's `ProofOfWork` section: the portal asks the broker for it and uses the defaults when it can't).
 
 ## Portal UI
 
@@ -196,6 +210,9 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
+  An anonymous form that makes the broker work (mail a code, create something) puts a `BotCheckStatus` on the page and
+  passes its `TakeProofAsync()` to its client, which checks it with `BotCheckService` before calling the broker and answers
+  a refusal like any other failure.
 - **Status:** `<StatusBadge Text=... Tone=... Icon=... Hint=...>` (soft tint, readable in both themes) for an object's state,
   and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
   from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);
@@ -212,11 +229,21 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
   ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
   Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
+- **Phones (390 px first, then 360 and 768):** below 600 px the app bar is the logo and one account menu (`AccountMenu`), and
+  dialogs fill the screen with their actions pinned at the bottom (`app.css`, nothing to do per dialog). Admin lists are
+  `MudTable`s with `Breakpoint="Breakpoint.Xs"` and `Class="ship-card-table"`: mark the name cell `ship-card-main`, cells a
+  phone can do without `ship-card-hide` (and columns only worth showing from 960 px `ship-col-wide`), so each row becomes a
+  compact card instead of label and value lines. A page's sections that don't fit as tabs or a sidebar get a
+  `SectionPicker` on phones. Give `MudTabs` `MinimumTabWidth="0px"` so labels aren't cut. Don't use `AutoFocus` on search
+  boxes (it opens the keyboard over the results): wrap them in `DesktopAutofocus`. Touch targets are at least 24×24 px,
+  44 px where there's room.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
   `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. A second method serves
   it in direct LDAP mode over `FakeLdapServer` (`SHIP_DEV_LDAP_FLAVOR`, and `SHIP_DEV_LDAP_SETUP=1` to click through setup).
-  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me". Never
-  listen on anything but 127.0.0.1 during development.
+  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me" and
+  "Find my domain controller" (127.0.0.1 counts as the home network, so no setup code), and
+  `Serve_a_freshly_paired_portal_for_the_setup_wizard_for_manual_testing` a paired one with no policy.json yet, to click
+  through `/setup/wizard`. Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 

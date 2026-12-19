@@ -6,6 +6,7 @@
 @using Ship.Portal.Profile
 @inject BrokerClient Broker
 @inject ProfileEditingClient Profiles
+@inject ClientAddress Client
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
 @inject NavigationManager Navigation
@@ -423,7 +424,7 @@ else
         {
             if (changes.Count > 0)
             {
-                var result = await Profiles.UpdateAsync(_user, changes, CancellationToken.None);
+                var result = await Profiles.UpdateAsync(_user, changes, Client.Value, CancellationToken.None);
                 if (result.Value is null)
                 {
                     if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
@@ -500,7 +501,7 @@ else
         _verifyError = null;
         try
         {
-            var result = await Profiles.ConfirmRecoveryEmailAsync(_user, pending.Address, code, CancellationToken.None);
+            var result = await Profiles.ConfirmRecoveryEmailAsync(_user, pending.Address, code, Client.Value, CancellationToken.None);
             if (result.Value is null)
             {
                 if (result.ErrorCode == BrokerErrorCodes.InvalidSession)

@@ -25,7 +25,7 @@ public class SecureAccountTests
     private readonly Dictionary<string, string?> _policy = new()
     {
         ["Admin:Group"] = FakeDirectory.AdminGroup,
-        ["SecureAccount:PortalAddress"] = PortalAddress,
+        ["Notifications:PortalAddress"] = PortalAddress,
     };
 
     private IBrokerRequestHandler? _broker;
@@ -98,7 +98,7 @@ public class SecureAccountTests
 
         await using var shortened = await PolicyBrokerAsync(new() { ["SecureAccount:LinkLifetime"] = "1.00:00:00" });
         await using var off = await PolicyBrokerAsync(new() { ["SecureAccount:Enabled"] = "false" });
-        await using var noAddress = await PolicyBrokerAsync(new() { ["SecureAccount:PortalAddress"] = null });
+        await using var noAddress = await PolicyBrokerAsync(new() { ["Notifications:PortalAddress"] = null });
 
         Assert.Equal(SessionErrorCodes.InvalidLink, (await shortened.SendAsync(token)).ErrorCode);
         Assert.Equal(SessionErrorCodes.InvalidLink, (await off.SendAsync(another)).ErrorCode);
@@ -146,23 +146,6 @@ public class SecureAccountTests
         var token = mail.TextBody[(mail.TextBody.IndexOf("?t=", StringComparison.Ordinal) + 3)..].Trim();
         var used = await SecureAsync(Uri.UnescapeDataString(token));
         Assert.Equal(FakeDirectory.Ann.Summary.Sid, used.PayloadAs<SecureAccountResult>()?.Sid);
-    }
-
-    [Theory]
-    [InlineData("http://passwords.example.test", false)]
-    [InlineData("https://user@passwords.example.test", false)]
-    [InlineData("https://passwords.example.test/?a=1", false)]
-    [InlineData("passwords.example.test", false)]
-    [InlineData("https://passwords.example.test/ship", true)]
-    [InlineData("http://localhost:5700", true)]
-    public void Only_a_plain_https_portal_address_is_accepted(string address, bool accepted)
-    {
-        var policy = new SecureAccountPolicy { PortalAddress = address };
-
-        var errors = policy.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(policy)).ToList();
-
-        Assert.Equal(accepted, errors.Count == 0);
-        Assert.Equal(accepted, policy.PortalBase is not null);
     }
 
     [Fact]

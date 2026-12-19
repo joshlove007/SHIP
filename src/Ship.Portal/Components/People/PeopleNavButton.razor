@@ -5,8 +5,8 @@
 {
     <MudTooltip Text="People">
         <MudButton Href="/people" Color="Color.Inherit" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Groups"
-                   Class="ship-user-button ship-people-nav" aria-label="People">
-            <span class="ship-hide-sm">People</span>
+                   Class="ship-user-button ship-appnav-link" aria-label="People" aria-current="@(AppNav.IsCurrent(Path, "people") ? "page" : null)">
+            <span class="ship-appnav-label">People</span>
         </MudButton>
     </MudTooltip>
 }
@@ -14,6 +14,10 @@
 @code {
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    /// <summary>The current address (<see cref="AppNav.PathOf"/>), so the link to the section you're in is marked.</summary>
+    [Parameter]
+    public string Path { get; set; } = string.Empty;
 
     private bool _enabled;
 

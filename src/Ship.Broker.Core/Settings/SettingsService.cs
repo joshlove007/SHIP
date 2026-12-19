@@ -204,6 +204,7 @@ public sealed partial class SettingsService : IDisposable
             var errors = new List<SettingFieldError>();
             SettingValues.Apply(section.Settings, policy, input.Values, string.Empty, errors);
             var secrets = ReadSecrets(section, input.Secrets, errors);
+            var keep = ReadKeepWritten(section, input.KeepWritten, errors);
             if (errors.Count == 0)
             {
                 errors.AddRange(SettingValidation.Validate(section.Settings, policy));
@@ -225,8 +226,8 @@ public sealed partial class SettingsService : IDisposable
                 return BrokerResponse.Ok(request.Id, new SettingsUpdateResult(null, errors));
             }
 
-            var updated = WriteSection(section, policy, stored as JsonObject);
-            var changed = !JsonNode.DeepEquals(stored ?? new JsonObject(), updated);
+            var updated = WriteSection(section, policy, stored as JsonObject, keep);
+            var changed = !JsonNode.DeepEquals(stored, updated) && !(stored is null && updated.Count == 0 && input.KeepWritten is null);
             string? text = null;
             if (changed)
             {
@@ -235,7 +236,9 @@ public sealed partial class SettingsService : IDisposable
                     document.Remove(key);
                 }
 
-                if (updated.Count > 0)
+                // A section that was written stays written (as {} when everything is back at its default), and so does one
+                // the admin chose to keep, so it still counts as set up.
+                if (updated.Count > 0 || key is not null || input.KeepWritten is not null)
                 {
                     document[key ?? section.Name] = updated;
                 }
@@ -400,6 +403,137 @@ public sealed partial class SettingsService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(admin);
         LogRefused(_logger, admin.Account.SamAccountName, section, reason);
+    }
+
+    /// <summary>Whether policy.json names an admin group (<c>Admin:Group</c> written at all, whatever its value), as the file is now.</summary>
+    public AdminGroupInPolicy AdminGroupState(out string? problem)
+    {
+        _gate.Wait();
+        try
+        {
+            ReloadLocked();
+            return AdminGroupStateLocked(out problem);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes <c>Admin:Group</c> for setup's first admin, only while policy.json names no admin group (a missing file names
+    /// none). Everything is decided while holding the Settings lock: the file is read again, <paramref name="verify"/> (the
+    /// caller's directory checks) runs, and the file is read once more right before writing, so a save or a hand edit made
+    /// meanwhile wins and nothing is written. Logged as a change (event 8001) once written.
+    /// </summary>
+    /// <param name="verify">Returns null when the caller may choose the group, or the refusal.</param>
+    public async Task<AdminGroupClaim> ClaimAdminGroupAsync(
+        string account, string group, Func<CancellationToken, Task<AdminGroupClaim?>> verify, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        ArgumentNullException.ThrowIfNull(group);
+        ArgumentNullException.ThrowIfNull(verify);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            ReloadLocked();
+            switch (AdminGroupStateLocked(out var problem))
+            {
+                case AdminGroupInPolicy.Written:
+                    return AdminGroupClaim.Refused(SetupErrorCodes.AdminGroupSet,
+                        "SHIP already has an admin group. Change it in Settings, Directory admin.", "policy.json already names an admin group");
+                case AdminGroupInPolicy.Unknown:
+                    return AdminGroupClaim.Refused(SettingsErrorCodes.FilePending,
+                        $"{BrokerPolicy.FileName} on the domain controller can't be read as it is, so nothing was changed: {problem}",
+                        $"{BrokerPolicy.FileName} can't be read: {problem}");
+            }
+
+            if (await verify(cancellationToken) is { } refused)
+            {
+                return refused;
+            }
+
+            string? text;
+            try
+            {
+                text = _document.File.Read();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ReloadLocked();
+                return AdminGroupClaim.Refused(SettingsErrorCodes.FilePending,
+                    $"{BrokerPolicy.FileName} couldn't be read before saving, so nothing was changed. Try again.", $"{BrokerPolicy.FileName} couldn't be read before saving");
+            }
+
+            if (text != _document.Text)
+            {
+                // A hand edit (or another save) landed while the directory was checked: it wins, and the admin starts again.
+                ReloadLocked();
+                return AdminGroupClaim.Refused(SettingsErrorCodes.Conflict,
+                    $"{BrokerPolicy.FileName} was changed while your choice was being checked, so nothing was saved. Reload and try again.",
+                    $"{BrokerPolicy.FileName} was changed while the choice was being checked");
+            }
+
+            var document = _document.Snapshot();
+            var key = PolicyJson.FindKey(document, AdminPolicy.SectionName);
+            var admin = key is null ? [] : (JsonObject)document[key]!.DeepClone();
+            admin[nameof(AdminPolicy.Group)] = group;
+            if (key is not null)
+            {
+                document.Remove(key);
+            }
+
+            document[key ?? AdminPolicy.SectionName] = admin;
+            var section = Find(AdminPolicy.SectionName)!;
+            if (Problems(document, section) is { Count: > 0 } problems)
+            {
+                return AdminGroupClaim.Refused(BrokerErrorCodes.InvalidRequest, "That group name can't be used. Pick the group from the list.", string.Join(" ", problems));
+            }
+
+            text = PolicyJson.Serialize(document);
+            _document.File.Write(text);
+            _document.Apply(document, text);
+            _reportedProblem = null;
+            var change = $"{nameof(AdminPolicy.Group)} = {JsonValue.Create(group).ToJsonString()} (setup)";
+            LogChanged(_logger, account, AdminPolicy.SectionName, change);
+            return AdminGroupClaim.Claimed;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // Anything that isn't clearly "no Admin:Group" (a file or section that can't be read, an Admin that isn't an object) is
+    // unknown, never "none".
+    private AdminGroupInPolicy AdminGroupStateLocked(out string? problem)
+    {
+        problem = _document.Problem ?? Unusable(_document.Configuration);
+        if (problem is not null || _document.IsUnreadable || Find(AdminPolicy.SectionName) is not { } section)
+        {
+            problem ??= $"{BrokerPolicy.FileName} can't be read";
+            return AdminGroupInPolicy.Unknown;
+        }
+
+        BindOrDefault(section, out problem);
+        if (problem is not null)
+        {
+            return AdminGroupInPolicy.Unknown;
+        }
+
+        var document = _document.Snapshot();
+        if (PolicyJson.FindKey(document, AdminPolicy.SectionName) is not { } key)
+        {
+            return AdminGroupInPolicy.None;
+        }
+
+        if (document[key] is not JsonObject admin)
+        {
+            problem = "the Admin section isn't an object";
+            return AdminGroupInPolicy.Unknown;
+        }
+
+        return PolicyJson.FindKey(admin, nameof(AdminPolicy.Group)) is null ? AdminGroupInPolicy.None : AdminGroupInPolicy.Written;
     }
 
     public void Dispose()
@@ -623,18 +757,24 @@ public sealed partial class SettingsService : IDisposable
         var key = PolicyJson.FindKey(document, section.Name);
         var policy = BindOrDefault(section, out var problem);
         var defaults = Activator.CreateInstance(section.PolicyType)!;
+        var stored = key is null ? null : document[key];
         return new SettingsSection(
             section.Name,
             section.Attribute!.Title,
             section.Attribute.Description,
             section.Attribute.Order,
-            PolicyJson.Version(key is null ? null : document[key]),
+            PolicyJson.Version(stored),
             // A section that can't be read shows no values at all, rather than defaults that look like what's in force.
             [.. section.Settings.Select(setting => ToField(section.Name, setting, problem is null ? policy : null, defaults))],
             [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
             problem,
-            Warning(section.Name));
+            Warning(section.Name),
+            key is null ? null : Written(section, stored as JsonObject));
     }
+
+    /// <summary>The section's settings written in policy.json, by their setting names (secrets are never written there).</summary>
+    private static List<string> Written(Section section, JsonObject? stored) =>
+        stored is null ? [] : [.. section.Settings.Where(setting => setting.IsStored && PolicyJson.FindKey(stored, setting.Key) is not null).Select(setting => setting.Key)];
 
     private SettingField ToField(string section, SettingDescriptor setting, object? owner, object defaults)
     {
@@ -667,6 +807,35 @@ public sealed partial class SettingsService : IDisposable
     private ISettingSecret? FindSecret(string section, string setting) =>
         _secrets.FirstOrDefault(secret =>
             string.Equals(secret.Section, section, StringComparison.OrdinalIgnoreCase) && string.Equals(secret.Setting, setting, StringComparison.OrdinalIgnoreCase));
+
+    private static HashSet<string>? ReadKeepWritten(Section section, IReadOnlyList<string>? keys, List<SettingFieldError> errors)
+    {
+        if (keys is null)
+        {
+            return null;
+        }
+
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (keys.Count > SettingsUpdateRequest.MaxKeepWritten)
+        {
+            errors.Add(new SettingFieldError(string.Empty, "Too many settings to keep."));
+            return result;
+        }
+
+        foreach (var key in keys)
+        {
+            if (section.Settings.FirstOrDefault(setting => setting.IsStored && string.Equals(setting.Key, key, StringComparison.OrdinalIgnoreCase)) is { } setting)
+            {
+                result.Add(setting.Key);
+            }
+            else
+            {
+                errors.Add(new SettingFieldError(key ?? string.Empty, "This isn't a setting of this section."));
+            }
+        }
+
+        return result;
+    }
 
     private List<(ISettingSecret Secret, string? Value)> ReadSecrets(Section section, IReadOnlyList<SettingSecretChange>? changes, List<SettingFieldError> errors)
     {
@@ -701,11 +870,13 @@ public sealed partial class SettingsService : IDisposable
     }
 
     /// <summary>
-    /// The section's new content for policy.json: settings that differ from their defaults, plus settings of the policy class
-    /// that Settings doesn't show, but never a secret. Names that aren't settings at all are left out, since policy.json
-    /// refuses them; a null inside a group is left out too (it means "not set", and a null is refused where a value belongs).
+    /// The section's new content for policy.json: settings that differ from their defaults, settings that were already
+    /// written there or that <paramref name="keep"/> names (even at their defaults, so an explicit choice stays visible), plus
+    /// settings of the policy class that Settings doesn't show, but never a secret. Names that aren't settings at all are left
+    /// out, since policy.json refuses them; a null inside a group is left out too (it means "not set", and a null is refused
+    /// where a value belongs).
     /// </summary>
-    private static JsonObject WriteSection(Section section, object policy, JsonObject? stored)
+    private static JsonObject WriteSection(Section section, object policy, JsonObject? stored, HashSet<string>? keep = null)
     {
         var defaults = Activator.CreateInstance(section.PolicyType)!;
         var result = new JsonObject();
@@ -716,6 +887,10 @@ public sealed partial class SettingsService : IDisposable
             {
                 // Cleared text whose default isn't empty is kept as "", because a missing setting means "the default".
                 result[setting.Key] = WithoutNulls(value) ?? (setting.Kind == SettingKind.Text ? JsonValue.Create(string.Empty) : null);
+            }
+            else if (value is not null && (keep?.Contains(setting.Key) == true || (stored is not null && PolicyJson.FindKey(stored, setting.Key) is not null)))
+            {
+                result[setting.Key] = WithoutNulls(value);
             }
         }
 

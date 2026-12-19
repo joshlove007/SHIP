@@ -70,7 +70,8 @@ If you can install the broker, prefer it.
   change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
   Here the service account would decide instead, for any attribute of any object, so they aren't offered: the console
   hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes. Copying
-  users and renaming, moving and deleting objects build on the same pages and aren't offered either.
+  users and renaming, moving and deleting objects build on the same pages and aren't offered either, nor are a user's sign-ins
+  on every DC and the lockout search, which need the broker on a DC.
 - **No History tab and no activity log.** Attribute history is Active Directory's replication metadata, which SHIP reads as
   the admin through the broker, so user pages have no History tab and the in-process broker refuses it (event 7503). The
   activity log is the broker's event log on a domain controller; the portal keeps no log of its own to browse (its events go
@@ -218,7 +219,8 @@ keys and bound to the mail server, as on a DC; the security answer key is `/conf
 authenticator key and files are `/config/keys/authenticator-key.bin` and `/config/keys/authenticators/`. With
 `SecurityQuestions:Storage` set to `BrokerFiles`, each user's answers are a file in `/config/keys/responses/`, encrypted
 with the portal's data protection keys around SHIP's peppered answer hashes, as the broker keeps them in its data folder on a
-DC; an admin can clear them only in `DirectLdap:AdminOus`. All are readable only by the container's user, and Settings'
+DC; an admin can clear them only in `DirectLdap:AdminOus`. Which password expiry reminders went out is in
+`/config/keys/reminders.json`, and the portal sends notices and reminders in the background as the broker does on a DC. All are readable only by the container's user, and Settings'
 **Check the answer key** and **Check the authenticator key** say they're in the portal's key folder.
 
 ## Turning it off
