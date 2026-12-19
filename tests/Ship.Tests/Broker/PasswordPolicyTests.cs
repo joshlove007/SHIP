@@ -315,6 +315,56 @@ public class PasswordPolicyTests
     }
 
     [Fact]
+    public async Task A_policy_that_would_expire_your_own_password_at_once_is_refused_while_you_cannot_change_it()
+    {
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        var staff = _directory.AddPasswordSettings(960, "Staff", 20);
+        _directory.CannotChangePassword.Add(josh);
+        // Josh is in Domain Admins (which Admins applies to) and in Staff; his password was set about a year ago.
+        _directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers["Staff"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+        var seen = (await GetAsync(session, Admins)).Summary;
+        var before = new PasswordSettingsValues(seen.Precedence!.Value, seen.Description, seen.Settings!);
+        var shorter = before with { Settings = before.Settings with { MaximumAge = TimeSpan.FromDays(20) } };
+
+        var change = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"), before, shorter));
+        var precedence = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"), before, before with { Precedence = 1 }));
+        var applyToSelf = await SendAsync(PasswordPolicyOperations.ChangeAppliesTo, new PasswordSettingsAppliesToRequest(session, staff.Id.ToString("D"), [josh.ToString("D")], true));
+        var applyToGroup = await SendAsync(PasswordPolicyOperations.ChangeAppliesTo,
+            new PasswordSettingsAppliesToRequest(session, staff.Id.ToString("D"), [FakeDirectory.StaffGroupId.ToString("D")], true));
+        var applyToAnn = await SendAsync(PasswordPolicyOperations.ChangeAppliesTo, new PasswordSettingsAppliesToRequest(session, staff.Id.ToString("D"), [Ann.ToString("D")], true));
+        _directory.CannotChangePassword.Remove(josh);
+        var allowed = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"), before, shorter));
+
+        Assert.All([change, precedence, applyToSelf, applyToGroup], response => Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode));
+        Assert.Contains("your password would expire right away", change.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(applyToAnn.Success, applyToAnn.ErrorMessage);
+        Assert.True(allowed.Success, allowed.ErrorMessage);
+        Assert.Equal("-17280000000000", Value(Admins, PasswordSettingsText.MaximumAge));
+        Assert.Equal([FakeDirectory.Ann.DistinguishedName], _directory.Object(staff.Id).Values[PasswordSettingsText.AppliesTo]);
+    }
+
+    [Fact]
+    public async Task A_policy_whose_maximum_age_leaves_your_password_valid_or_never_expires_is_not_held_up()
+    {
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        _directory.CannotChangePassword.Add(josh);
+        _directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+        var seen = (await GetAsync(session, Admins)).Summary;
+        var before = new PasswordSettingsValues(seen.Precedence!.Value, seen.Description, seen.Settings!);
+
+        var longer = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"),
+            before, before with { Settings = before.Settings with { MaximumAge = TimeSpan.FromDays(800) } }));
+        var never = await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, Admins.ToString("D"),
+            before with { Settings = before.Settings with { MaximumAge = TimeSpan.FromDays(800) } }, before with { Settings = before.Settings with { MaximumAge = null } }));
+
+        Assert.True(longer.Success, longer.ErrorMessage);
+        Assert.True(never.Success, never.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Who_a_policy_applies_to_counts_as_protected_when_the_broker_policy_hides_it()
     {
         _policy["Admin:AllowProtectedAccounts"] = "false";

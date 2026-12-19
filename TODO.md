@@ -221,10 +221,6 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
 - A delegation write whose read-back doesn't match (Active Directory rewrote an entry) is retried from a fresh read, which
   then looks like someone else's change: the apply logs the entries as already there, a removal is refused as "isn't there
   anymore" although it was made.
-- Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
-  (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
-- The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
-  lost access the way the wave 4 dialogs do; they show it as an error message.
 
 From the sessions and "Wasn't me" review (feature/sessions), non-blockers:
 

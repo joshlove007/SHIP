@@ -8,7 +8,7 @@
     <TitleContent>
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudIcon Icon="@Icons.Material.Outlined.SettingsBackupRestore" Color="Color.Primary" />
-            <MudText Typo="Typo.h6">@(_done is null ? $"Restore {Target.Name}" : $"{Target.Name} is back")</MudText>
+            <MudText Typo="Typo.h6">@Heading(Target, _done)</MudText>
         </MudStack>
     </TitleContent>
     <DialogContent>
@@ -156,6 +156,7 @@
         AdminErrorCodes.ReauthenticationRequired,
         AdminErrorCodes.NotAdmin,
         AdminErrorCodes.ConsoleDisabled,
+        AdminErrorCodes.OutsideAllowedNetworks,
         AdminErrorCodes.ObjectsUnavailable,
         RecycleBinErrorCodes.RecycleBinOff,
     ];
@@ -310,4 +311,12 @@
     }
 
     private static string Path(AdminObjectSummary item) => item.Kind == AdminObjectKind.Domain ? item.Name : $"{item.Location}/{item.Name}";
+
+    /// <summary>The dialog's heading: "is back" only once the object itself was restored, not just the OUs it was in.</summary>
+    internal static string Heading(AdminDeletedObject target, AdminRestoreResult? done) => done switch
+    {
+        null => $"Restore {target.Name}",
+        _ when done.Objects.Any(item => item.Id == target.Id && item.Done) => $"{target.Name} is back",
+        _ => $"{target.Name} wasn't restored",
+    };
 }

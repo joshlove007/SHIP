@@ -9,10 +9,11 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// <see cref="PasswordPolicyOperations.ChangeAppliesTo"/>: applies a fine-grained password policy to users and global
 /// security groups (the only objects Active Directory applies one to), or stops applying it, in one LDAP modify of its
 /// msDS-PSOAppliesTo as the admin. Every principal is read from the directory by objectGUID first and only the DNs read
-/// there are written. SHIP never applies one to a critical object such as krbtgt, and protected accounts and groups follow
-/// the rules for those.
+/// there are written. SHIP never applies one to a critical object such as krbtgt, protected accounts and groups follow
+/// the rules for those, and one that would make the admin's own password expire at once is refused
+/// (<see cref="PasswordPolicySelfGuard"/>).
 /// </summary>
-public sealed class PasswordPolicyAppliesToOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
+public sealed class PasswordPolicyAppliesToOperation(PasswordSettingsObjects policies, PasswordPolicySelfGuard selfGuard) : IDirectoryWriteOperation
 {
     public string Name => PasswordPolicyOperations.ChangeAppliesTo;
 
@@ -81,6 +82,11 @@ public sealed class PasswordPolicyAppliesToOperation(PasswordSettingsObjects pol
             }
 
             principals.Add(principal);
+        }
+
+        if (input.Add && await selfGuard.CheckAsync(admin, pso.Settings, principals.Select(principal => (Guid?)principal.Details.Summary.Id), false, cancellationToken) is { } self)
+        {
+            return policies.Refuse(request, admin, action, pso.Label, self.Code, self.Message, self.Reason);
         }
 
         var dns = principals.Select(principal => Encoding.UTF8.GetBytes(principal.Entry.DistinguishedName)).ToList();

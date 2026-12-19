@@ -1,5 +1,6 @@
 using System.Globalization;
 using Ship.Channel;
+using Ship.Core.Passwords;
 
 namespace Ship.Portal.Components.Admin;
 
@@ -92,6 +93,21 @@ internal static class PasswordSettingsUi
     }
 
     public static string Href(Guid id) => $"/admin/password-policies/{id:D}";
+
+    /// <summary>
+    /// What the review refuses, by field: a new policy's name (when <paramref name="editing"/> is null) and the values, except
+    /// a description left as the policy had it. One written elsewhere (in ADAC, on several lines, say) doesn't stop a change
+    /// to the settings, as the broker allows.
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, string>> ReviewProblems(PasswordSettingsValues? editing, string? name, PasswordSettingsValues wanted)
+    {
+        var keptDescription = editing is not null && Clean(editing.Description) == Clean(wanted.Description);
+        return
+        [
+            .. editing is null ? PasswordSettingsRules.CheckName(name) : [],
+            .. PasswordSettingsRules.Check(wanted).Where(problem => !keptDescription || problem.Key != PasswordSettingsRules.Description),
+        ];
+    }
 
     private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }

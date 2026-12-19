@@ -1,4 +1,6 @@
 using System.Net;
+using Ship.Channel;
+using Ship.Portal.Components.Admin;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -37,6 +39,20 @@ public class RecycleBinPortalTests
         Assert.Contains("Ann Example", users, StringComparison.Ordinal);
         Assert.DoesNotContain("Old Account", users, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.LifecycleCalls);
+    }
+
+    [Fact]
+    public void The_restore_dialog_says_it_is_back_only_when_the_object_itself_came_back()
+    {
+        var target = new AdminDeletedObject(Guid.NewGuid(), AdminObjectKind.User, "Old Account", "old.account", null, null, null, true, false, false);
+        var ou = new AdminLifecycleOutcome(Guid.NewGuid(), "Old projects", true);
+
+        var partly = RestoreDialog.Heading(target, new AdminRestoreResult([ou, new AdminLifecycleOutcome(target.Id, target.Name, false, AdminErrorCodes.AccessDenied, "No.")], null));
+        var whole = RestoreDialog.Heading(target, new AdminRestoreResult([ou, new AdminLifecycleOutcome(target.Id, target.Name, true)], null));
+
+        Assert.Equal("Old Account wasn't restored", partly);
+        Assert.Equal("Old Account is back", whole);
+        Assert.Equal("Restore Old Account", RestoreDialog.Heading(target, null));
     }
 
     [Fact]

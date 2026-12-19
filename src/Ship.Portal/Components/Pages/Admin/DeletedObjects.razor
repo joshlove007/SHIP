@@ -252,10 +252,12 @@ else
 
         if (Results is not null && ResultsKey == key)
         {
-            // Back to what's shown: a search still running for another page must not replace it.
+            // Back to what's shown: a search still running for another page must not replace it, and an error from one that
+            // failed doesn't belong to these results.
             _generation++;
             _requested = key;
             _loading = false;
+            _error = null;
             return;
         }
 
