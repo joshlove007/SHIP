@@ -159,6 +159,22 @@ public class MailTemplateTests
     }
 
     [Fact]
+    public async Task The_portal_address_comes_from_notifications_and_the_old_emails_setting_only_counts_without_it()
+    {
+        const string Body = "Hi {DisplayName},\n\n{Code}\n\nGo to {PortalAddress}.";
+        _file = new($$"""
+            { "Admin": { "Group": "SHIP Admins" }, "Recovery": { "Enabled": true },
+              "Notifications": { "PortalAddress": "https://passwords.example.test" },
+              "MailTemplates": { "PortalAddress": "https://old.example.test", "Templates": [ { "Mail": "RecoveryCode", "Body": "{{Body.Replace("\n", "\\n", StringComparison.Ordinal)}}" } ] } }
+            """);
+
+        var mail = await RecoveryCodeMailAsync();
+
+        Assert.Contains("Go to https://passwords.example.test.", mail.TextBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("old.example.test", mail.TextBody + mail.HtmlBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Saving_refuses_bad_wording_with_the_field_that_needs_fixing_and_writes_nothing()
     {
         var session = await Broker.SignInAsync(_time);
@@ -172,18 +188,16 @@ public class MailTemplateTests
                 Template("UsernameReminder", subject: "Hello {Unknown}"),
             },
         });
-        var portal = await SaveAsync(session, new { Templates = new[] { Template("PasswordResetNotice", body: "Reset at {PortalAddress}.") } });
         var duplicate = await SaveAsync(session, new { Templates = new[] { Template("RegistrationCode", "A"), Template("RegistrationCode", "B") } });
         var address = await SaveAsync(session, new { PortalAddress = "javascript:alert(1)" });
         var unknownMail = await SaveAsync(session, new { Templates = new[] { Template("Nope", "A") } });
 
         Assert.Contains(result.Errors, error => error.Field == "Templates[0].Body" && error.Message.Contains("{Code}", StringComparison.Ordinal));
         Assert.Contains(result.Errors, error => error.Field == "Templates[1].Subject" && error.Message.Contains("{Unknown}", StringComparison.Ordinal));
-        Assert.Contains(portal.Errors, error => error.Field == "Templates[0].Body" && error.Message.Contains("portal address", StringComparison.Ordinal));
         Assert.Contains(duplicate.Errors, error => error.Field == "Templates[1].Mail");
         Assert.Contains(address.Errors, error => error.Field == "PortalAddress");
         Assert.Contains(unknownMail.Errors, error => error.Field == "Templates[0].Mail");
-        Assert.All(new[] { result, portal, duplicate, address, unknownMail }, outcome => Assert.False(outcome.Saved));
+        Assert.All(new[] { result, duplicate, address, unknownMail }, outcome => Assert.False(outcome.Saved));
         Assert.Equal(before, _file.Read());
     }
 

@@ -45,13 +45,18 @@ internal static class ShipAuthentication
 {
     public const string SignInPath = "/signin";
 
-    public static void AddShipAuthentication(this WebApplicationBuilder builder)
+    /// <param name="dataPath">The portal's data folder, where the list of signed-in sessions is kept (<see cref="SessionStore"/>).</param>
+    public static void AddShipAuthentication(this WebApplicationBuilder builder, string dataPath)
     {
         builder.Services.AddSingleton<BrokerClient>();
         builder.Services.AddSingleton<Profile.AuthenticatorClient>();
         builder.Services.AddSingleton<RecoveryCodeHandoff>();
         builder.Services.AddSingleton<PasswordAttemptLimiter>();
-        builder.Services.AddSingleton<SessionActivity>();
+        builder.Services.AddSingleton(services => new SessionActivity(
+            services.GetRequiredService<TimeProvider>(),
+            new SessionStore(Path.Combine(dataPath, SessionStore.FileName)),
+            services.GetRequiredService<ILogger<SessionActivity>>()));
+        builder.Services.AddSingleton<SessionRevocations>();
         builder.Services.AddScoped<AuthenticationStateProvider, ShipAuthenticationStateProvider>();
         builder.Services.AddScoped<CircuitHandler, SessionActivityCircuitHandler>();
         builder.Services.AddHttpContextAccessor();
@@ -105,8 +110,11 @@ internal static class ShipAuthentication
 
     public static void MapShipAuthentication(this WebApplication app)
     {
+        // Activity is written to the session list once a minute; write what's left when the container stops.
+        app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<SessionActivity>().Flush());
         app.MapPost("/auth/signin", SignInAsync);
         app.MapShipSecondFactor();
+        app.MapShipSecureAccount();
         // No form fields are bound here, so the antiforgery check (which normally fails form binding) is done by hand.
         app.MapPost("/auth/signout", async (HttpContext context, SessionActivity activity, IAntiforgery antiforgery) =>
         {
@@ -206,6 +214,7 @@ internal static class ShipAuthentication
         }
 
         var portalSessionId = NewPortalSessionId();
+        var provedAt = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
         var result = await broker.SignInWithPasswordAsync(username, password, portalSessionId, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
@@ -230,7 +239,7 @@ internal static class ShipAuthentication
         }
 
         botChecks.SignedIn(username);
-        return await SecondFactorSignIn.FinishAsync(context, signIn, portalSessionId, target);
+        return await SecondFactorSignIn.FinishAsync(context, signIn, portalSessionId, target, SignInMethods.Password, provedAt);
     }
 
     /// <summary>Tells the sign-in page to run the bot check before the next try (it can't know the username in advance).</summary>
@@ -240,8 +249,25 @@ internal static class ShipAuthentication
     /// Keeps the broker's ticket in the session cookie and starts tracking the session, however the user signed in, and lets
     /// the broker know when this browser is new for the account (<see cref="KnownBrowser"/>).
     /// </summary>
-    internal static async Task CompleteSignInAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId)
+    /// <param name="method">How the user signed in (<see cref="SignInMethods"/>), shown in "Where you're signed in".</param>
+    /// <param name="provedAt">When the sign-in's first step started.</param>
+    /// <returns>False, with no session created, when the account's sessions were ended after <paramref name="provedAt"/>.</returns>
+    internal static async Task<bool> CompleteSignInAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string method, DateTimeOffset provedAt)
     {
+        // Registered before the cookie is issued, so a sign-in the account's sessions were ended during gets no cookie at all.
+        var address = context.Connection.RemoteIpAddress is { } ip ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString() : null;
+        if (!context.RequestServices.GetRequiredService<SessionActivity>().Start(portalSessionId, new SessionDetails(
+                signIn.Account.Sid,
+                signIn.Account.SamAccountName,
+                UserAgentText.Describe(context.Request.Headers.UserAgent.ToString()),
+                address,
+                signIn.AuthenticatorConfirmed ? SignInMethods.WithAuthenticator(method) : method,
+                signIn.ExpiresAt,
+                provedAt)))
+        {
+            return false;
+        }
+
         var identity = new ClaimsIdentity(
             [
                 new Claim(ClaimTypes.Name, signIn.Account.SamAccountName),
@@ -254,8 +280,8 @@ internal static class ShipAuthentication
             ],
             CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
-        context.RequestServices.GetRequiredService<SessionActivity>().Start(portalSessionId);
         await KnownBrowser.AfterSignInAsync(context, signIn, portalSessionId);
+        return true;
     }
 
     /// <summary>A new, unguessable id for the browser session a sign-in will create.</summary>

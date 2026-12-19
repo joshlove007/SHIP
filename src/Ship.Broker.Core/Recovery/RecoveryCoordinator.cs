@@ -23,6 +23,7 @@ public sealed partial class RecoveryCoordinator(
 
     public const string UnavailableMessage = "Password recovery isn't available right now. Contact your administrator to reset your password.";
 
+
     /// <summary>Null when recovery can run; otherwise the refusal to send, after logging why.</summary>
     public BrokerResponse? RefuseIfUnavailable(BrokerRequest request)
     {

@@ -1,0 +1,62 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Mvc;
+using Ship.Channel;
+using Ship.Portal.Broker;
+
+namespace Ship.Portal.Auth;
+
+/// <summary>
+/// "Wasn't me" links from security emails. Opening one (<see cref="PagePath"/>) only shows a page: mail scanners open links
+/// too. "Secure my account" posts the token to <see cref="PostPath"/>; the broker checks it and uses it up, and every
+/// session of the account it names ends. A link that can't be used (damaged, expired, used, or links are off) always gets
+/// the same answer, which names nobody.
+/// </summary>
+internal static class SecureAccountEndpoints
+{
+    public const string PagePath = "/secure-account";
+    public const string PostPath = "/auth/secure-account";
+
+    public const string Done = "done";
+    public const string Invalid = "invalid";
+    public const string Unavailable = "unavailable";
+
+    public static void MapShipSecureAccount(this WebApplication app) => app.MapPost(PostPath, SecureAsync);
+
+    private static async Task<IResult> SecureAsync(
+        [FromForm] string? token, HttpContext context, BrokerClient broker, SessionRevocations revocations, PasswordAttemptLimiter limiter)
+    {
+        if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
+        {
+            return Results.LocalRedirect(Page(Unavailable, token));
+        }
+
+        if (string.IsNullOrEmpty(token) || token.Length > SecureAccountRequest.MaxTokenLength)
+        {
+            return Results.LocalRedirect(Page(Invalid, null));
+        }
+
+        // Not the request's token: once the broker has used the link up, the sessions must end even if the browser gave up
+        // waiting (a double click, a dropped connection).
+        var result = await broker.SecureAccountAsync(token, CancellationToken.None);
+        if (result.Value is not { } account)
+        {
+            return result.ErrorCode is BrokerErrorCodes.Unavailable or BrokerErrorCodes.BrokerError or BrokerErrorCodes.Throttled
+                ? Results.LocalRedirect(Page(Unavailable, token))
+                : Results.LocalRedirect(Page(Invalid, null));
+        }
+
+        revocations.SecureAccount(account.Sid, account.SamAccountName);
+        if (string.Equals(context.User.FindFirstValue(ClaimTypes.PrimarySid), account.Sid, StringComparison.OrdinalIgnoreCase))
+        {
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
+
+        return Results.LocalRedirect(Page(Done, null));
+    }
+
+    // Only a failure that may pass keeps the token in the address, so trying again works; nothing else ever repeats it.
+    private static string Page(string result, string? token) =>
+        $"{PagePath}?result={result}" + (token is null ? string.Empty : $"&t={Uri.EscapeDataString(token)}");
+}

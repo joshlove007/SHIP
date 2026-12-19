@@ -38,6 +38,7 @@ public static class MailTemplates
     public const string Helpdesk = "Helpdesk";
     public const string PasswordLink = "PasswordLink";
     public const string ExpiresAt = "ExpiresAt";
+    public const string SecureLink = "SecureLink";
 
     /// <summary>What the preview shows for <c>{PortalAddress}</c> until one is set.</summary>
     public const string SamplePortalAddress = "https://ship.example.com";
@@ -51,6 +52,14 @@ public static class MailTemplates
     private static readonly MailPlaceholder ExpiresInValue = new(ExpiresIn, "How long the code works, such as \"15 minutes\"", "15 minutes");
     private static readonly MailPlaceholder HelpdeskValue = new(Helpdesk, "The display name of the helpdesk user", "Kim Helpdesk");
     private static readonly MailPlaceholder WhenValue = new(When, "When it happened, in UTC", "2026-12-18 14:30 UTC");
+
+    // "Wasn't me": a link of the account's own that signs it out of SHIP everywhere. Empty, and its paragraph left out, when
+    // those links are off (Settings, Wasn't me links) or there's no portal address.
+    private static readonly MailPlaceholder SecureLinkValue = new(
+        SecureLink, "A \"Wasn't me\" link that signs the account out of SHIP everywhere (shown as a button; left out when those links are off)",
+        SamplePortalAddress + "/secure-account?t=sample", Link: true, Secret: true, ButtonText: "Wasn't you? Secure your account");
+
+    private const string SecureLinkParagraph = "\n\n{SecureLink}";
 
     public static IReadOnlyList<MailTemplate> All { get; } =
     [
@@ -73,8 +82,8 @@ public static class MailTemplates
             "Your password was reset",
             "Hi {DisplayName},\n\n" +
             "The password of the account {Username} was reset on {When} {How}.\n\n" +
-            "If that was you, there's nothing else to do. If it wasn't, contact your administrator right away.",
-            [DisplayNameValue, UsernameValue, WhenValue, new(How, "How it was proven, such as \"using a code sent to this address\"", "using a code sent to this address"), PortalAddressValue],
+            "If that was you, there's nothing else to do. If it wasn't, contact your administrator right away." + SecureLinkParagraph,
+            [DisplayNameValue, UsernameValue, WhenValue, new(How, "How it was proven, such as \"using a code sent to this address\"", "using a code sent to this address"), PortalAddressValue, SecureLinkValue],
             []),
         new(
             MailTemplateKind.WrongAnswersNotice,
@@ -83,8 +92,8 @@ public static class MailTemplates
             "Wrong answers to your security questions",
             "Hi {DisplayName},\n\n" +
             "Someone answered the security questions of the account {Username} wrong {WrongAnswers} times while trying to reset its password. Answers are refused for the next {PausedFor}.\n\n" +
-            "If that was you, wait and try again. If it wasn't, your password hasn't changed, but contact your administrator: someone may be trying to get into your account.",
-            [DisplayNameValue, UsernameValue, new(WrongAnswers, "How many answers were wrong", "5"), new(PausedFor, "How long answers are refused, such as \"15 minutes\"", "15 minutes"), PortalAddressValue],
+            "If that was you, wait and try again. If it wasn't, your password hasn't changed, but contact your administrator: someone may be trying to get into your account." + SecureLinkParagraph,
+            [DisplayNameValue, UsernameValue, new(WrongAnswers, "How many answers were wrong", "5"), new(PausedFor, "How long answers are refused, such as \"15 minutes\"", "15 minutes"), PortalAddressValue, SecureLinkValue],
             []),
         new(
             MailTemplateKind.UsernameReminder,
@@ -117,12 +126,13 @@ public static class MailTemplates
             "Your recovery email was changed",
             "Hi {DisplayName},\n\n" +
             "{Change}\n\n" +
-            "If that was you, there's nothing else to do. If it wasn't, someone may be using your account: change your password and contact your administrator right away.",
+            "If that was you, there's nothing else to do. If it wasn't, someone may be using your account: change your password and contact your administrator right away." + SecureLinkParagraph,
             [
                 DisplayNameValue, UsernameValue, WhenValue,
                 new(Change, "What changed, in a sentence: the new address (partly hidden), or that it was removed",
                     "The recovery email of the account jane.doe was changed on 2026-12-18 14:30 UTC. Password reset codes now go to j***@example.net instead of this address."),
                 PortalAddressValue,
+                SecureLinkValue,
             ],
             []),
         new(
@@ -144,12 +154,13 @@ public static class MailTemplates
             "Your password was reset by an administrator",
             "Hi {DisplayName},\n\n" +
             "An administrator ({Admin}) reset the password of the account {Username} on {When}. This email doesn't contain the new password: you get it from them. {NextStep}\n\n" +
-            "If you didn't expect this, contact your administrator right away, and don't give your password to anyone who asks for it.",
+            "If you didn't expect this, contact your administrator right away, and don't give your password to anyone who asks for it." + SecureLinkParagraph,
             [
                 DisplayNameValue, UsernameValue, WhenValue, new(Admin, "The admin's display name", "Kim Helpdesk"),
                 new(NextStep, "\"When you sign in with it, you'll be asked to choose your own.\" when they must, otherwise nothing",
                     "When you sign in with it, you'll be asked to choose your own."),
                 PortalAddressValue,
+                SecureLinkValue,
             ],
             []),
         new(
@@ -161,7 +172,7 @@ public static class MailTemplates
             "{What}\n\n" +
             "{Advice}\n\n" +
             "{ResetLink}\n\n" +
-            "{ContactText}",
+            "{ContactText}" + SecureLinkParagraph,
             [
                 DisplayNameValue, UsernameValue, WhenValue,
                 new(Event, "What happened, in a few words, such as \"Your password was changed\"", "Your password was changed"),
@@ -172,6 +183,7 @@ public static class MailTemplates
                 new(ResetLink, "The portal's Forgot password page, for changes they made themselves (otherwise nothing)", SamplePortalAddress + "/forgot", Link: true),
                 new(ContactText, "The contact line from Settings, Notifications (or nothing)", "Call the help desk on 555-0100."),
                 PortalAddressValue,
+                SecureLinkValue,
             ],
             [What]),
         new(

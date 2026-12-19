@@ -83,7 +83,8 @@ internal static class BrokerServices
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "reminders.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
-    /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, and
+    /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, the
+    /// key and the list of used links for "Wasn't me" links, and
     /// the authenticator key and encrypted authenticator files for <see cref="AuthenticatorStorage.BrokerFiles"/>. Registered
     /// before the broker core, which only adds in-memory keys when the host has none.
     /// </summary>
@@ -93,6 +94,8 @@ internal static class BrokerServices
         services.AddSingleton<IResponseStore, BrokerResponseFiles>();
         services.AddSingleton<IAuthenticatorKey, AuthenticatorKeyFile>();
         services.AddSingleton<IAuthenticatorStore, BrokerAuthenticatorFiles>();
+        services.AddSingleton<Core.SecureAccount.ISecureLinkKey, SecureLinkKeyFile>();
+        services.AddSingleton(new Core.SecureAccount.SecureLinkStorage(Path.Combine(BrokerDataDirectory.Path, "secure-links-used.json"), BrokerDataDirectory.Protect));
         return services;
     }
 

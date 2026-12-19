@@ -151,7 +151,8 @@ public sealed record RecoveryResetRequest(string ResetToken, string PortalSessio
 /// The security answers that were used are stored in PWM's older format; the user should save them again in My profile
 /// so SHIP can protect them better.
 /// </param>
-public sealed record RecoveryResetResult(string SamAccountName, bool UpdateQuestions = false);
+/// <param name="Sid">The account's SID, so the portal can sign out its other sessions (null from older brokers).</param>
+public sealed record RecoveryResetResult(string SamAccountName, bool UpdateQuestions = false, string? Sid = null);
 
 /// <summary>Payload of <see cref="RecoveryOperations.Username"/>: the recovery email someone remembers.</summary>
 public sealed record RecoveryUsernameRequest(string Email)

@@ -141,7 +141,7 @@ public sealed partial class RecoveryResetOperation(
                 _ = recovery.SendInBackground(RecoveryMail.ResetNotice(recovery.Mail, candidate, recovery.UtcNow(), how, request.ClientAddress), name, isCode: false);
             }
 
-            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers));
+            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers, account.Sid));
         }
         finally
         {

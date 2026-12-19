@@ -33,6 +33,12 @@ public static class AdminOperations
     /// codes), for example after a lost phone. Always needs a recent sign-in.
     /// </summary>
     public const string ResetAuthenticator = "admin.users.resetAuthenticator";
+
+    /// <summary>
+    /// <see cref="AdminUserRequest"/> → <see cref="AdminUserDetails"/>: checks the admin may act on the user and records it; the
+    /// portal then signs out every SHIP session of the account the answer names (its SID).
+    /// </summary>
+    public const string SignOutSessions = "admin.users.signOutSessions";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to the admin console. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>

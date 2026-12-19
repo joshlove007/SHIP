@@ -54,6 +54,7 @@ public static class NotificationMail
         {
             [MailTemplates.DisplayName] = account.DisplayName,
             [MailTemplates.Username] = name,
+            [MailTemplates.SecureLink] = composer.SecureLinkFor(account),
             [MailTemplates.When] = when,
             [MailTemplates.Event] = subject,
             [MailTemplates.What] = what,

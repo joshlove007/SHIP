@@ -445,7 +445,6 @@ Here is a complete example with every section. Copy the parts you need:
     "Username": "ship@example.com"
   },
   "MailTemplates": {
-    "PortalAddress": "https://ship.example.com",
     "Templates": [
       { "Mail": "RecoveryCode", "Subject": "Your Example Co. reset code",
         "Body": "Hi {DisplayName},\n\nEnter this code on the password reset page:\n\n{Code}\n\nIt expires in {ExpiresIn}. Reset at {PortalAddress}." }
@@ -475,6 +474,10 @@ Here is a complete example with every section. Copy the parts you need:
     "NotifyPreviousRecoveryEmail": true,
     "PhotoEnabled": true,
     "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
+  },
+  "SecureAccount": {
+    "Enabled": true,
+    "LinkLifetime": "7.00:00:00"
   },
   "Admin": {
     "Group": "SHIP Admins",
@@ -1057,7 +1060,7 @@ the HTML version, and a value that looks like a placeholder stays text.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PortalAddress` | none | The address people use to reach SHIP (`https://` or `http://`, no query), for `{PortalAddress}`. Needed before any email can use it |
+| `PortalAddress` | none | **Obsolete.** Set [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders) instead: every email's `{PortalAddress}` and "Wasn't me" link use it. A value here is only read while that one is empty (and only if it passes the same rules), so older settings keep working |
 | `Templates` | `[]` | The changed emails, at most one entry each: `Mail` (which email, see below), `Subject` (up to 200 characters, one line) and `Body` (up to 4000 characters). An empty subject or body keeps SHIP's own |
 
 Every email can use `{DisplayName}` (not the registration code, which has no account yet), `{Username}` and `{PortalAddress}`, plus its own:
@@ -1065,23 +1068,26 @@ Every email can use `{DisplayName}` (not the registration code, which has no acc
 | `Mail` | Sent | Its own placeholders |
 |---|---|---|
 | `RecoveryCode` | To the recovery email when a password reset starts | `{Code}` (required, never in the subject), `{ExpiresIn}` |
-| `PasswordResetNotice` | After a forgotten password was reset | `{When}`, `{How}` |
-| `WrongAnswersNotice` | When security answers are paused | `{WrongAnswers}`, `{PausedFor}` |
+| `PasswordResetNotice` | After a forgotten password was reset | `{When}`, `{How}`, `{SecureLink}` |
+| `WrongAnswersNotice` | When security answers are paused | `{WrongAnswers}`, `{PausedFor}`, `{SecureLink}` |
 | `UsernameReminder` | From "Forgot your username?" | `{SignInNames}`; `{Username}` is required |
 | `RecoveryEmailCode` | To confirm a new recovery email in My profile | `{Code}` (required, never in the subject), `{ExpiresIn}` |
-| `RecoveryEmailChanged` | To the old recovery email after a change | `{When}`, `{Change}` (the sentence saying what changed) |
+| `RecoveryEmailChanged` | To the old recovery email after a change | `{When}`, `{Change}` (the sentence saying what changed), `{SecureLink}` |
 | `RegistrationCode` | While creating an account | `{Code}` (required, never in the subject), `{ExpiresIn}`; no `{DisplayName}` or `{Username}` |
-| `AdminPasswordReset` | After an admin reset a password | `{When}`, `{Admin}`, `{NextStep}` |
+| `AdminPasswordReset` | After an admin reset a password | `{When}`, `{Admin}`, `{NextStep}`, `{SecureLink}` |
 | `HelpdeskCode` | When the helpdesk checks who they're talking to | `{Helpdesk}` (their display name), `{Code}` (required, never in the subject), `{ExpiresIn}` |
 | `HelpdeskLink` | When the helpdesk sends a link to choose a new password | `{Helpdesk}`, `{PasswordLink}` (required, never in the subject; a button in the HTML version when it's alone in its paragraph), `{ExpiresAt}` |
-| `SecurityNotice` | Every [security notice](#notifications-security-notices-and-password-expiry-reminders) | `{When}`, `{Event}` (the default subject, such as "Your password was changed"), `{What}` (required: what happened, to which account, when, from where or by whom), `{Advice}`, `{ResetLink}` (the Forgot password link, for changes the owner made), `{ContactText}` |
+| `SecurityNotice` | Every [security notice](#notifications-security-notices-and-password-expiry-reminders) | `{When}`, `{Event}` (the default subject, such as "Your password was changed"), `{What}` (required: what happened, to which account, when, from where or by whom), `{Advice}`, `{ResetLink}` (the Forgot password link, for changes the owner made), `{ContactText}`, `{SecureLink}` |
 
 `{PortalAddress}` and `{ResetLink}` become links in the HTML version (only `https://` and `http://` addresses), and a
-paragraph whose placeholders are all empty this time (no contact line, say) is left out. Password expiry reminders keep
+paragraph whose placeholders are all empty this time (no contact line, say) is left out. `{SecureLink}` is the
+["Wasn't me" link](#secureaccount-wasnt-me-links-and-signed-in-sessions), a link of the account's own that signs it out
+of SHIP everywhere: alone in its paragraph (as in SHIP's own wording) it's a "Wasn't you? Secure your account" button,
+and it's empty, so its paragraph is left out, while those links are off or there's no portal address. Remove it from an
+email's wording to send that email without one. Password expiry reminders keep
 their own wording under `Notifications` (`ReminderSubject`, `ReminderText`, `ReminderHtml`).
 
-Unknown placeholders, braces that aren't a placeholder, a missing required one and `{PortalAddress}` without a portal
-address are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
+Unknown placeholders, braces that aren't a placeholder and a missing required one are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
 section can't be read at all, every email goes out with SHIP's own wording, so codes keep working.
 
 ### Notifications: security notices and password expiry reminders
@@ -1192,6 +1198,54 @@ comes back. Mobile phone numbers aren't confirmed: SHIP has no way to send a tex
   account and 3 per address per hour, so changing the address back and forth can't flood anyone's mailbox; past them the
   change is still saved, without a notice (event 5110).
 - Events 5101 to 5116 record codes sent, refused and confirmed, and notices sent; they never contain codes or addresses.
+
+### SecureAccount: "Wasn't me" links and signed-in sessions
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Security emails carry a "Wasn't me" link, and links work. `false` also stops links already sent from working. Links point to `Notifications:PortalAddress`; without it emails go out with no link |
+| `LinkLifetime` | `7.00:00:00` | How long a link works after the email was sent, 1 hour to 30 days. Shortening it applies to links already sent |
+
+**Where you're signed in.** The portal keeps a list of signed-in sessions in its data folder (`sessions.json`, readable
+only by the app, replaced in one step): the browser and system (simplified from the User-Agent, only fixed names such as
+"Firefox on Android"), the address at sign-in, how they signed in (password, Microsoft, with or without the authenticator
+app), when, and when last active. Sessions are named by a SHA-256 hash of the session id; the id itself is only in the
+browser's encrypted cookie. The list survives a container restart, a session that's idle for 30 minutes or whose broker
+ticket expired is dropped, each account keeps at most 20 (signing in again signs out its least recently used one) and the
+portal at most 2,000. A list that can't be read starts empty, so everyone signs in again, and if saving fails after
+sessions ended the file is removed rather than left to bring them back.
+
+- **My profile** shows the user's sessions with "This device" marked, a **Sign out** button for each other one and **Sign
+  out everywhere else**.
+- **Ending a session takes effect at once**, also in pages already open: their live connection sees it and goes to sign-in,
+  and from then on the portal ignores anything that connection sends, so a browser that stays on the page can't keep using it.
+  When all of an account's sessions end (a password change or reset, an admin, "Wasn't me", signing out everywhere else),
+  a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either, nor set
+  up an authenticator app (the code never reaches the broker): the
+  portal remembers that moment for an hour, in the same file, and refuses sign-ins that started before it. A session list
+  that can't be read refuses every sign-in that started before the portal did.
+- **A password change** (My profile, or the change password page before signing in) ends every other session of the
+  account; **a reset with Forgot password**, **by an admin** or **by the helpdesk** (a password it sets, or one set with
+  its set-password link) ends all of them (an admin resetting their own in the console keeps the one they're using). This
+  covers changes made through SHIP: one made in ADUC isn't seen until the broker refuses the session's ticket.
+- **The admin console** shows a user's SHIP sessions on their page, with **Sign out all sessions**. The broker checks it like
+  any change to the user (the admin group, `Admin:AllowedNetworks`, protected accounts and a recent sign-in for them,
+  never krbtgt) and records it (event 5200, and 7001); the portal then ends the sessions of the account the broker named.
+
+**"Wasn't me" links.** With [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders)
+set, security emails end with "Wasn't you? Secure your account" and a link to `/secure-account`: every security notice
+(password changed, recovery email or phone changed, authenticator changes, security questions, unlock, new sign-in), and
+the older notices too (a password reset by an admin or with Forgot password, the old recovery email told of a change,
+security questions paused after wrong answers). Each message gets a link of its own. It's the `{SecureLink}` placeholder
+of those emails, so its wording can be changed (or the link left out) in [Settings, Emails](#mailtemplates-the-wording-of-ships-emails).
+The (obsolete) `MailTemplates:PortalAddress` still counts while `Notifications:PortalAddress` is empty. The token in it is made and checked only by the broker: AES-GCM under a key in
+`secure-link-key.bin` in the broker's data folder (DPAPI, SYSTEM and Administrators only; in direct LDAP mode, the portal's
+key folder), naming the account and the issue and expiry times. Nobody can read who it's for, and it works once: used links
+are listed in `secure-links-used.json` until they expire (a list that can't be read refuses every link sent before that
+moment). Opening the link only shows a page, since mail scanners open links too. **Secure my account** signs the account
+out of SHIP everywhere, logs event 5201 (Critical) and tells the person to change their password now, with links to
+change it and to Forgot password. A link that is damaged, expired, already used or switched off always gets the same
+answer, "This link can't be used", which names nobody. The page shares the sign-in form's per-address limit.
 
 ### Admin: the directory admin console
 
@@ -2340,6 +2394,24 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5219 are written by the portal to its own log, `docker logs ship`) |
+| 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
+| 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
+| 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
+| 5203 | Error | The list of used links couldn't be saved; the link worked, and after a restart could work once more |
+| 5204 | Warning | The list of used links couldn't be read, so every link sent until then is refused |
+| 5205 | Warning | A link was refused because 10,000 used links are remembered already |
+| 5206 | Warning | A security email went out without its link because the link couldn't be made (for example `secure-link-key.bin` can't be read), with the exception |
+| 5210 | Information | A user signed out one of their other sessions (portal) |
+| 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
+| 5212 | Information | A password change ended the account's other sessions (portal) |
+| 5213 | Information | A password set without signing in (Forgot password, or a helpdesk set-password link) ended the account's sessions, with how (portal) |
+| 5214 | Information | A password reset by an admin or the helpdesk ended the user's sessions (portal) |
+| 5215 | Warning | An admin signed a user out everywhere, with how many sessions ended (portal) |
+| 5216 | Warning | A "Wasn't me" link ended the account's sessions (portal) |
+| 5217 | Warning | The portal's session list couldn't be read, so everyone signs in again (portal) |
+| 5218 | Error | The portal's session list couldn't be saved (portal) |
+| 5219 | Information | An older session was signed out because the account has 20 already (portal) |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
 | 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |

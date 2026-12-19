@@ -1,6 +1,8 @@
 @page "/admin/users/{Id:guid}"
 @inject BrokerClient Broker
 @inject Ship.Portal.Profile.EnrolledAuthenticators EnrolledAuthenticators
+@inject SessionActivity Activity
+@implements IDisposable
 
 <ShipPageTitle Text="@($"{User?.Summary.DisplayName ?? "User"} · Directory admin")" />
 
@@ -194,6 +196,23 @@ else
                             <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" />
                         </MudItem>
                     }
+
+                    <MudItem xs="12">
+                        <MudPaper Class="pa-6 ship-card" Outlined="true" id="sessions">
+                            <div class="ship-card-header ship-session-header">
+                                <MudText Typo="Typo.h6" HtmlTag="h2">SHIP sessions</MudText>
+                                @if (UserSessions.Count > 0)
+                                {
+                                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
+                                               Disabled="@(!CanAct || _busy)" OnClick="SignOutSessionsAsync">Sign out all sessions</MudButton>
+                                }
+                            </div>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                                Where @user.Summary.DisplayName is signed in to this portal right now. Signing them out doesn't change their password.
+                            </MudText>
+                            <SessionList Sessions="UserSessions" CurrentId="@_ownSessionId" EmptyText="Not signed in to SHIP anywhere." />
+                        </MudPaper>
+                    </MudItem>
                 </MudGrid>
                 break;
             case "account":
@@ -290,6 +309,35 @@ else
     private PasswordPolicy? _policy;
     private string? _error;
     private bool _busy;
+    private string? _ownSessionId;
+
+    // Read from the portal's own session list each time the page draws, so it's never older than the page.
+    private IReadOnlyList<SessionRecord> UserSessions => User is { } user ? Activity.ListFor(user.Summary.Sid) : [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Activity.Ended += OnSessionsEnded;
+        _ownSessionId = (await GetUserAsync()).FindFirst(ShipClaims.PortalSession)?.Value is { Length: > 0 } own ? SessionActivity.IdOf(own) : null;
+    }
+
+    public void Dispose() => Activity.Ended -= OnSessionsEnded;
+
+    private void OnSessionsEnded(IReadOnlySet<string> ended) => _ = InvokeAsync(StateHasChanged);
+
+    private async Task SignOutSessionsAsync()
+    {
+        if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
+            await Dialogs.ShowMessageBoxAsync(
+                "Sign out all sessions?",
+                $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
+                yesText: "Sign out all sessions", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(user.Summary.Id, principal => Admin.SignOutSessionsAsync(principal, user.Summary.Id, CancellationToken.None),
+            $"{user.Summary.DisplayName} is signed out of SHIP everywhere.");
+    }
 
     private DateTimeOffset Now => Time.GetUtcNow();
 

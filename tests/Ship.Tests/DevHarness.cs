@@ -26,6 +26,8 @@ namespace Ship.Tests.Hosting;
 /// OUs (not on Staff, which holds krbtgt). A user's Overview shows their sign-ins on three domain controllers (one of them
 /// down); Bob Locked's has lockouts to trace to a phone.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
+/// My profile lists where you're signed in (sign in from a second browser to see two), and security emails in that file
+/// (a password reset by an admin or with Forgot password, a changed recovery email) carry a "Wasn't me" link.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
@@ -77,7 +79,6 @@ public class DevHarness
             ["Mail:From"] = "ship@example.test",
             ["Mail:Username"] = "ship@example.test",
         // Settings, Emails: one email with its own wording. "Forgot your username?" with josh@personal.example sends it.
-        ["MailTemplates:PortalAddress"] = "https://ship.example.test",
         ["MailTemplates:Templates:0:Mail"] = "UsernameReminder",
         ["MailTemplates:Templates:0:Subject"] = "Your username for the family network",
             ["Profile:EditableAttributes:0"] = "otherMailbox",

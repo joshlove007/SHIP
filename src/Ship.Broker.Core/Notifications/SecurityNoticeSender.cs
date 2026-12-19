@@ -8,7 +8,8 @@ namespace Ship.Broker.Core.Notifications;
 /// <summary>
 /// Sends one queued <see cref="SecurityNotice"/>: looks up the account's addresses with the broker's rights, keeps to hourly
 /// limits per account and per address (so repeated changes can't flood a mailbox), and tries each message a few times with
-/// a pause in between before giving up and logging it.
+/// a pause in between before giving up and logging it. Each message ends with a "Wasn't me" link
+/// (<see cref="SecureAccount.SecureAccountLinks"/>) when those are on.
 /// </summary>
 public sealed partial class SecurityNoticeSender(
     INotificationDirectory directory,

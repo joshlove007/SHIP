@@ -10,9 +10,16 @@ namespace Ship.Broker.Core.Mail;
 /// when that section is refused, or a saved wording can't be used, SHIP's own wording goes out, so codes and notices
 /// keep working.
 /// </summary>
-public sealed partial class MailComposer(IOptionsMonitor<MailTemplatesPolicy> policy, ILogger<MailComposer> logger)
+public sealed partial class MailComposer(
+    IOptionsMonitor<MailTemplatesPolicy> policy, PortalAddress portal, SecureAccount.SecureAccountLinks links, ILogger<MailComposer> logger)
 {
-    /// <param name="values">The placeholders' values. <c>{PortalAddress}</c> comes from the policy.</param>
+    /// <summary>
+    /// The value of <c>{SecureLink}</c> in a notice to <paramref name="account"/>'s owner: a "Wasn't me" link of its own, or
+    /// null when those are off or there's no portal address (the paragraph then isn't sent).
+    /// </summary>
+    public string? SecureLinkFor(DirectoryAccount account) => links.LinkFor(account)?.AbsoluteUri;
+
+    /// <param name="values">The placeholders' values. <c>{PortalAddress}</c> comes from <see cref="PortalAddress"/>.</param>
     /// <param name="defaultSubject">The subject when the admin didn't change it, for emails whose own subject depends on what happened.</param>
     public BrokerMail Compose(MailTemplateKind kind, string to, IReadOnlyDictionary<string, string?> values, string? defaultSubject = null)
     {
@@ -37,7 +44,7 @@ public sealed partial class MailComposer(IOptionsMonitor<MailTemplatesPolicy> po
             subject = body = null;
         }
 
-        var all = new Dictionary<string, string?>(values, StringComparer.Ordinal) { [MailTemplates.PortalAddress] = current?.EffectivePortalAddress };
+        var all = new Dictionary<string, string?>(values, StringComparer.Ordinal) { [MailTemplates.PortalAddress] = portal.Current?.AbsoluteUri.TrimEnd('/') };
         if (string.IsNullOrWhiteSpace(subject))
         {
             subject = defaultSubject;
