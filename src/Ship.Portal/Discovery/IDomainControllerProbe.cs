@@ -17,6 +17,9 @@ internal interface IDomainControllerProbe
     /// <summary>The rootDSE read anonymously over LDAP (port 389), or null when nothing answers as a directory.</summary>
     Task<RootDse?> ReadRootDseAsync(IPAddress address, CancellationToken cancellationToken);
 
-    /// <summary>The DNS domains this container belongs to: resolv.conf's search and domain lines, its own FQDN's domain.</summary>
-    IReadOnlyList<string> LocalDomains();
+    /// <summary>
+    /// The DNS domains this container belongs to: resolv.conf's search and domain lines, its own FQDN's domain. The FQDN is a
+    /// DNS lookup, so this is bounded by <paramref name="cancellationToken"/> (and a short timeout of its own).
+    /// </summary>
+    Task<IReadOnlyList<string>> LocalDomainsAsync(CancellationToken cancellationToken);
 }

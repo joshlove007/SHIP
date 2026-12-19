@@ -118,7 +118,7 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
         }
     }
 
-    public IReadOnlyList<string> LocalDomains()
+    public async Task<IReadOnlyList<string>> LocalDomainsAsync(CancellationToken cancellationToken)
     {
         var domains = new List<string>();
         try
@@ -146,13 +146,24 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
         {
             domains.Add(IPGlobalProperties.GetIPGlobalProperties().DomainName);
             domains.AddRange(NetworkInterface.GetAllNetworkInterfaces().Select(nic => nic.GetIPProperties().DnsSuffix));
-            var fqdn = Dns.GetHostEntry(Dns.GetHostName()).HostName;
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException)
+        {
+        }
+
+        // The container's own name through DNS, the one part that waits on the network: bounded like any other DNS
+        // question, and inside the caller's time budget.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(DnsTimeout);
+        try
+        {
+            var fqdn = (await Dns.GetHostEntryAsync(Dns.GetHostName(), limit.Token).WaitAsync(limit.Token)).HostName;
             if (fqdn.IndexOf('.', StringComparison.Ordinal) is var dot and > 0)
             {
                 domains.Add(fqdn[(dot + 1)..]);
             }
         }
-        catch (Exception ex) when (ex is SocketException or NetworkInformationException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ArgumentException && !cancellationToken.IsCancellationRequested)
         {
         }
 
@@ -200,12 +211,15 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
         return [.. packet];
     }
 
-    /// <summary>The SRV targets in a DNS answer to the query with <paramref name="id"/>; null when it isn't one (or is malformed).</summary>
+    /// <summary>
+    /// The SRV targets in a DNS answer to the query with <paramref name="id"/>; null when it isn't one, is malformed, or is
+    /// an error (SERVFAIL, REFUSED, NXDOMAIN: any nonzero RCODE), so the next DNS server is asked.
+    /// </summary>
     internal static IReadOnlyList<string>? ParseSrv(byte[] answer, ushort id)
     {
         try
         {
-            if (answer.Length < 12 || BinaryPrimitives.ReadUInt16BigEndian(answer) != id || (answer[2] & 0x80) == 0)
+            if (answer.Length < 12 || BinaryPrimitives.ReadUInt16BigEndian(answer) != id || (answer[2] & 0x80) == 0 || (answer[3] & 0x0F) != 0)
             {
                 return null;
             }
@@ -335,7 +349,7 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
     }
 
     /// <summary>One LDAP message (a BER SEQUENCE) from the stream, or null when it isn't one or is too big.</summary>
-    private static async Task<byte[]?> ReadMessageAsync(Stream stream, CancellationToken cancellationToken)
+    internal static async Task<byte[]?> ReadMessageAsync(Stream stream, CancellationToken cancellationToken)
     {
         var head = new byte[2];
         await stream.ReadExactlyAsync(head, cancellationToken);
@@ -344,7 +358,7 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
             return null;
         }
 
-        int length;
+        long length;
         byte[] lengthBytes = [];
         if (head[1] < 0x80)
         {
@@ -352,15 +366,16 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
         }
         else
         {
+            // Long form, up to 4 length bytes (as Active Directory and other servers may write it, even for short messages).
             var count = head[1] & 0x7F;
-            if (count is 0 or > 3)
+            if (count is 0 or > 4)
             {
                 return null;
             }
 
             lengthBytes = new byte[count];
             await stream.ReadExactlyAsync(lengthBytes, cancellationToken);
-            length = lengthBytes.Aggregate(0, (total, next) => (total << 8) | next);
+            length = lengthBytes.Aggregate(0L, (total, next) => (total << 8) | next);
         }
 
         if (length > MaxLdapMessage)
@@ -368,7 +383,7 @@ internal sealed class NetworkDomainControllerProbe : IDomainControllerProbe
             return null;
         }
 
-        var message = new byte[2 + lengthBytes.Length + length];
+        var message = new byte[2 + lengthBytes.Length + (int)length];
         head.CopyTo(message, 0);
         lengthBytes.CopyTo(message, 2);
         await stream.ReadExactlyAsync(message.AsMemory(2 + lengthBytes.Length), cancellationToken);
