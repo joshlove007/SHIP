@@ -163,6 +163,15 @@ public class FamilyTests
         Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).Success);
         Assert.True(Disabled(_emma));
 
+        // An admin enables it and the parent presses Unpause (nothing to do), then the admin disables it: that stays.
+        _directory.Object(_emma).Values["userAccountControl"] = ["512"];
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false))).Success);
+        _directory.Object(_emma).Values["userAccountControl"] = ["514"];
+        Assert.Equal(FamilyErrorCodes.NotPaused, (await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false))).ErrorCode);
+        Assert.True(Disabled(_emma));
+        _directory.Object(_emma).Values["userAccountControl"] = ["512"];
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).Success);
+
         // An admin enables it, the scheduler sees that, then the admin disables it: the parent can't unpause that.
         _directory.Object(_emma).Values["userAccountControl"] = ["512"];
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);

@@ -30,16 +30,23 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
             }
 
             // Marked paused, but someone enabled it since: that's theirs now, so it no longer counts as paused here.
-            if (known.Paused && !kid.Disabled)
+            var ended = known.Paused && !kid.Disabled;
+            if (ended)
             {
                 (known.PausedAt, known.PausedBy) = (null, null);
             }
 
             if (!input.Paused && !known.Paused)
             {
-                return kid.Disabled
-                    ? (BrokerResponse.Fail(change.Request.Id, FamilyErrorCodes.NotPaused, "This account wasn't paused here. Ask an administrator to enable it."), "it wasn't paused here")
-                    : (null, " (it wasn't paused)");
+                if (kid.Disabled)
+                {
+                    return (BrokerResponse.Fail(change.Request.Id, FamilyErrorCodes.NotPaused, "This account wasn't paused here. Ask an administrator to enable it."), "it wasn't paused here");
+                }
+
+                // Saved now, so a disable that follows can't be unpaused here before the scheduler notices.
+                return !ended || actions.TrySave(change.State)
+                    ? (null, " (it wasn't paused)")
+                    : (BrokerResponse.Fail(change.Request.Id, BrokerErrorCodes.BrokerError, FamilyActions.StateNotSavedMessage), "family.json couldn't be saved");
             }
 
             if (input.Paused && known.Paused)
