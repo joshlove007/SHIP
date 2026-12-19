@@ -249,8 +249,8 @@ internal sealed partial class BulkActions(
                 if (outcome == AdminChangeOutcome.Done && watch is not null && target.Request.Action == AdminBulkAction.AddToGroup &&
                     (await watch.StrandedAsync()).Any(item => (item.Denied && item.WasAllowed) || evaluation.MemberConfirmed))
                 {
-                    var undo = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
-                        [new AdminModification("member", [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)], [])], permissive: false, CancellationToken.None);
+                    var undo = await TakeBackAsync(admin, target.Group!.Id,
+                        new AdminModification("member", [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)], []), permissive: false);
                     var why = undo == AdminChangeOutcome.Done
                         ? "They must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. They were taken out of it again."
                         : "They must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. SHIP couldn't take them out of it again; remove them, or clear \"must change password\".";
@@ -264,8 +264,8 @@ internal sealed partial class BulkActions(
                 if (outcome == AdminChangeOutcome.Done && watch is not null && target.Request.Action == AdminBulkAction.RemoveFromGroup &&
                     (await watch.StrandedAsync([evaluation.Id])).Count > 0)
                 {
-                    var back = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
-                        [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, CancellationToken.None);
+                    var back = await TakeBackAsync(admin, target.Group!.Id,
+                        new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)]), permissive: true);
                     var why = back == AdminChangeOutcome.Done
                         ? "They must change their password at next sign-in, and outside this group might not be allowed to (the group is what allows it, or SHIP couldn't tell), so they couldn't sign in. They were put back in it."
                         : "They must change their password at next sign-in, and outside this group might not be allowed to (the group is what allows it, or SHIP couldn't tell), so they couldn't sign in. SHIP couldn't put them back in it; add them again, or clear \"must change password\".";
@@ -300,6 +300,24 @@ internal sealed partial class BulkActions(
         }
     }
 
+    /// <summary>
+    /// Takes a group change back for a user it would have left unable to sign in. The change is already made, so this
+    /// finishes even if the portal goes away, and a directory call that throws counts as failed, so the outcome still says
+    /// what to do.
+    /// </summary>
+    private async Task<AdminChangeOutcome> TakeBackAsync(AdminSession admin, Guid group, AdminModification modification, bool permissive)
+    {
+        try
+        {
+            return await objects.Directory.ModifyAsync(admin.Account, group, [modification], permissive, CancellationToken.None);
+        }
+#pragma warning disable CA1031 // The change was made: a take-back that throws is reported as not taken back, not as a generic error.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return AdminChangeOutcome.Failed;
+        }
+    }
     private Task<AdminChangeOutcome> ChangeAsync(AdminSession admin, BulkTarget target, BulkEvaluation evaluation, CancellationToken cancellationToken)
     {
         var entry = evaluation.Entry;

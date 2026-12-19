@@ -699,6 +699,24 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_put_back_that_throws_still_says_what_to_do()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(FakeDirectory.StaffGroupId).Values["member"].Add(carlDn);
+        _directory.GroupAllowsChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [carl], group: FakeDirectory.StaffGroupId);
+        _directory.BeforeNextModify = () => _directory.BeforeNextModify = () => throw new InvalidOperationException("The admin's token couldn't be made.");
+        var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
+
+        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.Contains("couldn't put them back", outcome.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_bulk_removal_still_removes_a_member_whose_groups_the_admin_cant_read()
     {
         // Ann is in Staff, but the admin can't read her memberOf.
