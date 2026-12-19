@@ -1141,7 +1141,9 @@ paragraph whose placeholders are all empty this time (no contact line, say) is l
 of SHIP everywhere: alone in its paragraph (as in SHIP's own wording) it's a "Wasn't you? Secure your account" button,
 and it's empty, so its paragraph is left out, while those links are off or there's no portal address. Remove it from an
 email's wording to send that email without one. Reminder wording saved before under `Notifications` (`ReminderSubject`,
-`ReminderText`, `ReminderHtml`, now obsolete) still goes out until the reminder is changed here.
+`ReminderText`, `ReminderHtml`) is no longer used: copy it here (`{Name}` is now `{DisplayName}`, `{Account}` is
+`{Username}`, `{ChangePasswordUrl}` is `{ChangePasswordLink}` and `{PortalUrl}` is `{PortalAddress}`), and each reminder
+run logs event 6222 while it's still there.
 
 Unknown placeholders, braces that aren't a placeholder and a missing required one are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
 section can't be read at all, every email goes out with SHIP's own wording, so codes keep working; event 6312 says so with
@@ -1228,7 +1230,7 @@ administrator, plus `ContactText`).
 | `ReminderGroups` | `[]` | When set, only members of these groups (nested membership counts) get reminders. A group that can't be found stops every reminder (event 6212) instead of reminding people outside it; Settings refuses a name it can't find |
 | `MaxRemindersPerRun` | `500` | The most reminders one run sends (1 to 5,000), soonest expiry first; the others wait for the next day |
 | `RemindersPerMinute` | `30` | At most this many a minute (1 to 600), to spare the mail server |
-| `ReminderSubject`, `ReminderText`, `ReminderHtml` | none | **Obsolete.** Reminders are worded in [Settings, Emails](#mailtemplates-the-wording-of-ships-emails) (`PasswordExpiryReminder`), with a preview and a test. Wording saved here (anything but SHIP's old defaults) still goes out while the reminder isn't changed there, with the placeholders below |
+| `ReminderSubject`, `ReminderText`, `ReminderHtml` | none | **Obsolete and no longer used.** Reminders are worded in [Settings, Emails](#mailtemplates-the-wording-of-ships-emails) (`PasswordExpiryReminder`), with a preview and a test. They're still read, so a policy.json that has them stays readable; while one holds anything but SHIP's old default, each reminder run logs event 6222 |
 
 **Security notices** go out in the background: a change is saved and answered first, and the notice waits in the broker's
 memory (up to 1,000; past that they're dropped, event 6203) until it's sent. The addresses are read with the broker's
@@ -1262,17 +1264,6 @@ one SHIP wrote (`sent` missing, for example), no reminders go out until it's fix
 sending everyone every reminder again; deleting it means each person may get the reminder they already had once more. If it
 can't be saved (event 6219), the broker keeps the record in memory and sends nothing more until it can save it, so a
 failed save doesn't send the same reminders again.
-
-The obsolete `ReminderSubject`, `ReminderText` and `ReminderHtml` use these placeholders, and anything else in braces is refused: `{Name}` (display name), `{Account}`
-(sAMAccountName), `{When}` ("in 3 days", or "within a day"), `{Days}`, `{ExpiresOn}` (for example `2026-12-20 08:00 UTC`),
-`{ChangePasswordUrl}` and `{PortalUrl}`. The HTML version may only use simple formatting (`p`, `br`, `strong`, `b`, `em`,
-`i`, `u`, `a`, `ul`, `ol`, `li`, `div`, `span`, `h1` to `h3`, `hr`, `small`, `blockquote` and tables) with `href` (https,
-mailto, or a link placeholder) and `style`; no scripts, images, forms or comments. Styles may only use simple formatting
-(`color`, `background-color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`,
-`letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `vertical-align`, `white-space`, `margin`, `padding` and
-`border` with their sides, `border-radius`, `border-collapse`, `border-spacing`, `width`, `min-width`, `max-width`, `height`
-and `display`) with plain values: words, numbers, sizes, `#` colors and `rgb()`/`hsl()`, so nothing can load. Placeholders
-can't be used inside a style. Values put into the HTML are HTML-encoded.
 
 In direct LDAP mode the portal runs the same background work. Active Directory and Samba give the expiry with fine-grained
 policies counted; with OpenLDAP it comes from ppolicy (`pwdChangedTime` and the policy's `pwdMaxAge`), there's no smart card
@@ -2753,7 +2744,6 @@ an object's history or activity doesn't name it as a target.
 | 5106 | Warning | A profile update tried to save a new recovery email directly while `Profile:VerifyRecoveryEmail` is `Required` |
 | 5107 | Information | The previous recovery email was told it was changed or removed |
 | 5108 | Error | Sending that notice failed |
-| 5109 | Warning | After a partly saved change the new recovery email couldn't be read back, so the old address was told it may have changed |
 | 5110 | Warning | The previous recovery email wasn't told about a change because of the hourly notice limits |
 | 5111 | Information | A code to confirm a registrant's recovery email was sent |
 | 5112 | Warning | No code was sent to a registrant, with the reason (hourly limit, or the same address asked again within a minute) |
@@ -2842,6 +2832,7 @@ an object's history or activity doesn't name it as a target.
 | 6219 | Error | `reminders.json` couldn't be saved, so nothing more goes out until it is (the broker keeps the record in memory and tries again on the next run) rather than risk sending reminders twice |
 | 6220 | Information | An admin chose Send reminders now in Settings, with whether it started or why not |
 | 6221 | Warning | With `SendTo = Both`, a reminder reached only some of an account's addresses; the others failed 3 times and are tried again on the next run |
+| 6222 | Warning | A reminder run found wording saved in the obsolete `Notifications` reminder settings (`ReminderSubject`, `ReminderText`, `ReminderHtml`), which is no longer used: reminders are worded in Settings, Emails |
 | **6400s** | | **Push channels** (6400 to 6429; never the destination, the token or the code) |
 | 6400 | Information | A code to confirm a new push destination was sent, with the channel |
 | 6401 | Warning | A code to confirm a new push destination was refused, with the reason (channel off or not set up, an old sign-in, a destination of the wrong shape, too soon, the hourly limit) |

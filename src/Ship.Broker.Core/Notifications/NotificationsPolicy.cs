@@ -35,10 +35,10 @@ public sealed class NotificationsPolicy : IValidatableObject
 
     private const string OldReminderGroup = "Reminder email (old settings)";
 
-    /// <summary>The subject obsolete reminder wording falls back to.</summary>
+    /// <summary>SHIP's old default subject, which Settings used to write out (so it doesn't count as wording saved here).</summary>
     public const string DefaultReminderSubject = "Your password expires {When}";
 
-    /// <summary>The text obsolete reminder wording falls back to.</summary>
+    /// <summary>SHIP's old default text, see <see cref="DefaultReminderSubject"/>.</summary>
     public const string DefaultReminderText =
         "Hi {Name},\n\n" +
         "The password of your account {Account} expires {When} ({ExpiresOn}). Change it before then so you can keep signing in:\n\n" +
@@ -139,29 +139,28 @@ public sealed class NotificationsPolicy : IValidatableObject
     public int RemindersPerMinute { get; set; } = 30;
 
     /// <summary>
-    /// Obsolete: reminders are worded in Settings, Emails (<c>MailTemplates</c>, <c>PasswordExpiryReminder</c>). Wording saved
-    /// here (this, <see cref="ReminderText"/> or <see cref="ReminderHtml"/>) still goes out while the reminder isn't changed
-    /// there, so settings saved before keep working. Default: none.
+    /// Obsolete and no longer used: reminders are worded in Settings, Emails (<c>MailTemplates</c>,
+    /// <c>PasswordExpiryReminder</c>). Still read, so a policy.json written before stays readable, and a reminder run says
+    /// (event 6222) when wording is saved here (this, <see cref="ReminderText"/> or <see cref="ReminderHtml"/>). Default: none.
     /// </summary>
-    [Display(Name = "Subject (old setting)", Description = "No longer needed: word reminders under Emails, with a preview and a test. Wording saved here only counts while the reminder isn't changed there. Placeholders: {Name}, {Account}, {When}, {Days}, {ExpiresOn}, {ChangePasswordUrl}, {PortalUrl}.", GroupName = OldReminderGroup, Order = 30)]
+    [Display(Name = "Subject (old setting)", Description = "No longer used: reminders are worded under Emails, with a preview and a test. Copy anything saved here to Emails, then clear it.", GroupName = OldReminderGroup, Order = 30)]
     [MaxLength(200)]
-    [RegularExpression(@"^[^\p{Cc}]*$", ErrorMessage = "Use one line of text.")]
     public string? ReminderSubject { get; set; }
 
-    /// <summary>Obsolete, see <see cref="ReminderSubject"/>: the reminder as plain text. Default: none.</summary>
-    [Display(Name = "Message (old setting)", Description = "No longer needed: word reminders under Emails. Plain text, with the same placeholders as the subject.", GroupName = OldReminderGroup, Order = 31)]
+    /// <summary>Obsolete and no longer used, see <see cref="ReminderSubject"/>. Default: none.</summary>
+    [Display(Name = "Message (old setting)", Description = "No longer used: reminders are worded under Emails. Copy anything saved here to Emails, then clear it.", GroupName = OldReminderGroup, Order = 31)]
     [SettingEditor(SettingEditor.MultilineText)]
     [MaxLength(4000)]
     public string? ReminderText { get; set; }
 
-    /// <summary>Obsolete, see <see cref="ReminderSubject"/>: the reminder as simple HTML. Default: none.</summary>
-    [Display(Name = "Message as HTML (old setting)", Description = "No longer needed: word reminders under Emails. Simple formatting only (p, strong, em, ul, li, a with https links, style).", GroupName = OldReminderGroup, Order = 32)]
+    /// <summary>Obsolete and no longer used, see <see cref="ReminderSubject"/>. Default: none.</summary>
+    [Display(Name = "Message as HTML (old setting)", Description = "No longer used: reminders are worded under Emails. Clear it.", GroupName = OldReminderGroup, Order = 32)]
     [SettingEditor(SettingEditor.MultilineText)]
     [MaxLength(8000)]
     public string? ReminderHtml { get; set; }
 
     /// <summary>
-    /// Whether wording was saved in the obsolete reminder settings: anything but empty or SHIP's old defaults (which Settings
+    /// Whether wording is saved in the obsolete reminder settings: anything but empty or SHIP's old defaults (which Settings
     /// used to write out).
     /// </summary>
     public bool HasOldReminderWording =>
@@ -216,18 +215,6 @@ public sealed class NotificationsPolicy : IValidatableObject
             }
         }
 
-        foreach (var (name, template) in new[] { (nameof(ReminderSubject), ReminderSubject), (nameof(ReminderText), ReminderText), (nameof(ReminderHtml), ReminderHtml) })
-        {
-            if (ReminderTemplate.PlaceholderProblem(template) is { } problem)
-            {
-                yield return new ValidationResult(problem, [name]);
-            }
-        }
-
-        if (ReminderTemplate.HtmlProblem(ReminderHtml) is { } html)
-        {
-            yield return new ValidationResult(html, [nameof(ReminderHtml)]);
-        }
 
         if (RemindersEnabled)
         {

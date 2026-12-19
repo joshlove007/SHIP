@@ -62,7 +62,11 @@ public sealed partial class ProfileContactConfirmOperation(
             LogConfirmed(logger, account.SamAccountName, field.Attribute);
         }
 
-        await notice.AfterWriteAsync(account, previous, outcome, address);
+        if (written.Written.Contains(field.Attribute, StringComparer.OrdinalIgnoreCase))
+        {
+            notice.AfterWrite(account, previous, address);
+        }
+
         notices.ContactChanged(account, request, written.Written);
 
         return ProfileResponses.From(request, outcome, changes);

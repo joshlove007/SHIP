@@ -255,7 +255,6 @@ public sealed class NotificationTests : IDisposable
     [Fact]
     public async Task A_partly_saved_profile_change_announces_only_what_was_saved()
     {
-        _policy["Profile:NotifyPreviousRecoveryEmail"] = "false";
         _policy["Profile:BrokerWritableAttributes:0"] = ProfileAttributes.RecoveryEmail;
         _directory.UserWritable.Remove(ProfileAttributes.RecoveryEmail);
         _directory.BrokerLacksRights = true;
@@ -601,38 +600,11 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Hi {Name}, your password expires {When}: {ChangePasswordUrl}", null, true)]
-    [InlineData("Hi {Nmae}", null, false)]
-    [InlineData("Hi {{Name}}", null, false)]
-    [InlineData("Hi {Name}", "<p>Hi <strong>{Name}</strong>, <a href=\"{ChangePasswordUrl}\">change it</a></p>", true)]
-    [InlineData("Hi {Name}", "<p style=\"color:#123\">Hi</p><br/><a href=\"https://help.example.test/a\">help</a>", true)]
-    [InlineData("Hi {Name}", "<script>alert(1)</script>", false)]
-    [InlineData("Hi {Name}", "<img src=\"https://tracker.example/x.png\">", false)]
-    [InlineData("Hi {Name}", "<a href=\"javascript:alert(1)\">x</a>", false)]
-    [InlineData("Hi {Name}", "<a href=\"&#106;avascript:alert(1)\">x</a>", false)]
-    [InlineData("Hi {Name}", "<p onclick=\"x()\">x</p>", false)]
-    [InlineData("Hi {Name}", "<p style=\"background:url(https://tracker.example/x)\">x</p>", false)]
-    [InlineData("Hi {Name}", "<p style=\"background-image:image-set('https://tracker.example/x' 1x)\">x</p>", false)]
-    [InlineData("Hi {Name}", "<p style=\"{Name}\">x</p>", false)]
-    [InlineData("Hi {Name}", "<p style=\"color:{Name}\">x</p>", false)]
-    [InlineData("Hi {Name}", "<p style=\"position:fixed\">x</p>", false)]
-    [InlineData("Hi {Name}", "<div style=\"" + Ship.Core.Mail.MailTemplateText.Style + "\"><a style=\"" + Ship.Core.Mail.MailTemplateText.ButtonStyle + "\" href=\"{PortalUrl}\">x</a><p style=\"color:rgb(1, 2, 3) !important;\">y</p></div>", true)]
-    [InlineData("Hi {Name}", "<!-- note --><p>x</p>", false)]
-    public void Reminder_templates_take_only_known_placeholders_and_simple_html(string text, string? html, bool valid)
-    {
-        var policy = new NotificationsPolicy { ReminderText = text, ReminderHtml = html };
-
-        var problems = policy.Validate(new System.ComponentModel.DataAnnotations.ValidationContext(policy)).ToList();
-
-        Assert.Equal(valid, problems.Count == 0);
-    }
-
-    [Theory]
-    [InlineData(null, null, "Change your password:\n    " + Portal + "/password\n")]
-    [InlineData(NotificationsPolicy.DefaultReminderText, null, "Change your password:\n    " + Portal + "/password\n")]
-    [InlineData("Old: {Name} {ChangePasswordUrl}", null, "Old: due.soon " + Portal + "/password")]
-    [InlineData("Old: {Name} {ChangePasswordUrl}", "New: {DisplayName}\n\n{ChangePasswordLink}", "New: due.soon\n\nChange your password:\n    " + Portal + "/password\n")]
-    public async Task Reminders_are_worded_in_Emails_and_old_wording_counts_only_until_they_are_changed_there(string? old, string? changed, string text)
+    [InlineData(null, null, "Change your password:\n    " + Portal + "/password\n", false)]
+    [InlineData(NotificationsPolicy.DefaultReminderText, null, "Change your password:\n    " + Portal + "/password\n", false)]
+    [InlineData("Old: {Name} {ChangePasswordUrl}", null, "Change your password:\n    " + Portal + "/password\n", true)]
+    [InlineData(null, "New: {DisplayName}\n\n{ChangePasswordLink}", "New: due.soon\n\nChange your password:\n    " + Portal + "/password\n", false)]
+    public async Task Reminders_are_worded_in_Emails_and_old_wording_under_Notifications_is_only_reported(string? old, string? changed, string text, bool reported)
     {
         EnableReminders("7");
         if (old is not null)
@@ -652,19 +624,7 @@ public sealed class NotificationTests : IDisposable
         var mail = Assert.Single(_mailer.Sent);
         Assert.Equal("Your password expires in 2 days", mail.Subject);
         Assert.Contains(text, mail.TextBody, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Names_in_a_reminder_are_encoded_in_its_html()
-    {
-        var policy = new NotificationsPolicy { PortalAddress = Portal, ReminderHtml = "<p>Hi {Name}</p>" };
-        var account = new DirectoryAccount("S-1-5-21-1-2-3-4000", "eve", "eve@example.test", "<b>Eve</b>", "CN=Eve," + Staff, true);
-        var candidate = new ExpiryCandidate(account, _time.GetUtcNow().AddDays(-80), _time.GetUtcNow().AddDays(2), false, false, false, "eve@personal.example", null);
-
-        var mail = ExpiryReminders.Mail(policy, Service<MailComposer>(), new PlannedReminder(candidate, candidate.PasswordExpires!.Value, 2, 3, ["eve@personal.example"]), "eve@personal.example", _time.GetUtcNow());
-
-        Assert.Equal("<p>Hi &lt;b&gt;Eve&lt;/b&gt;</p>", mail.HtmlBody);
-        Assert.StartsWith("Hi <b>Eve</b>,", mail.TextBody, StringComparison.Ordinal);
+        Assert.Equal(reported, _logs.GetSnapshot().Any(record => record.Id.Id == 6222));
     }
 
     [Fact]

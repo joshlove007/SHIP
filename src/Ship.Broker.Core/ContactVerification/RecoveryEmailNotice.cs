@@ -33,35 +33,16 @@ public sealed partial class RecoveryEmailNotice(
         return string.IsNullOrEmpty(current) ? null : current;
     }
 
-    /// <summary>After a write: tells <paramref name="previous"/> unless the address stayed the same.</summary>
+    /// <summary>
+    /// After the recovery email was saved (<see cref="ProfileWriteResult.Written"/> says so; a change that wasn't saved tells
+    /// nobody): tells <paramref name="previous"/> unless the address stayed the same.
+    /// </summary>
     /// <param name="written">What was written to the recovery email (null when it was cleared).</param>
-    public async Task AfterWriteAsync(DirectoryAccount account, string? previous, ProfileWriteOutcome outcome, string? written)
+    public void AfterWrite(DirectoryAccount account, string? previous, string? written)
     {
         ArgumentNullException.ThrowIfNull(account);
-        if (previous is null || outcome is not (ProfileWriteOutcome.Written or ProfileWriteOutcome.PartlyWritten))
-        {
-            return;
-        }
-
-        var current = written;
-        var known = true;
-        if (outcome == ProfileWriteOutcome.PartlyWritten)
-        {
-            // Only part of the change was saved, so ask the directory what the address is now.
-            try
-            {
-                current = (await directory.ReadProfileAsUserAsync(account, CancellationToken.None)).RecoveryEmail;
-            }
-#pragma warning disable CA1031 // The change is saved either way; the notice errs on the side of being sent.
-            catch (Exception ex)
-#pragma warning restore CA1031
-            {
-                LogReadBackFailed(logger, ex, account.SamAccountName);
-                known = false;
-            }
-        }
-
-        if (known && string.Equals(previous, current?.Trim(), StringComparison.OrdinalIgnoreCase))
+        var current = written?.Trim();
+        if (previous is null || string.Equals(previous, current, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -74,7 +55,7 @@ public sealed partial class RecoveryEmailNotice(
             return;
         }
 
-        var mail = ContactMail.RecoveryEmailChanged(composer, account, previous, current?.Trim(), known, timeProvider.GetUtcNow());
+        var mail = ContactMail.RecoveryEmailChanged(composer, account, previous, current, timeProvider.GetUtcNow());
         _ = Task.Run(async () =>
         {
             try
@@ -100,6 +81,4 @@ public sealed partial class RecoveryEmailNotice(
     [LoggerMessage(EventId = 5110, Level = LogLevel.Warning, Message = "The previous recovery email of {Account} wasn't told about a change: too many notices for this account or address in the last hour.")]
     private static partial void LogThrottled(ILogger logger, string account);
 
-    [LoggerMessage(EventId = 5109, Level = LogLevel.Warning, Message = "The recovery email of {Account} couldn't be read back after a partly saved change; the previous address was told it may have changed.")]
-    private static partial void LogReadBackFailed(ILogger logger, Exception exception, string account);
 }

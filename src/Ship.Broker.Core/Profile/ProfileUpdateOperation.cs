@@ -69,9 +69,9 @@ public sealed partial class ProfileUpdateOperation(
         var recoveryEmail = changes.FirstOrDefault(change => change.Attribute == ProfileAttributes.RecoveryEmail);
         var previous = recoveryEmail is null ? null : await notice.ReadPreviousAsync(account, cancellationToken);
         var written = await writer.WriteAsync(account, changes, cancellationToken);
-        if (recoveryEmail is not null)
+        if (recoveryEmail is not null && written.Written.Contains(recoveryEmail.Attribute, StringComparer.OrdinalIgnoreCase))
         {
-            await notice.AfterWriteAsync(account, previous, written.Outcome, recoveryEmail.Text);
+            notice.AfterWrite(account, previous, recoveryEmail.Text);
         }
 
         // Only what was saved: when the broker's part of a change failed, the rest wasn't changed and isn't announced.

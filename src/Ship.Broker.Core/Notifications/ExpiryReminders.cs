@@ -159,6 +159,11 @@ public sealed partial class ExpiryReminders(
             return null;
         }
 
+        if (current.HasOldReminderWording)
+        {
+            LogOldWordingIgnored(logger);
+        }
+
         // What a run couldn't save is still the record: until it's saved, nothing more goes out (it would go out again).
         if (Unsaved() is { } unsaved && !TrySave(unsaved))
         {
@@ -403,45 +408,22 @@ public sealed partial class ExpiryReminders(
     }
 
     /// <summary>
-    /// The reminder for one person at one address, as of <paramref name="now"/>: worded in Settings, Emails
-    /// (<see cref="MailTemplateKind.PasswordExpiryReminder"/>), or with the obsolete Notifications wording while that's set and
-    /// the reminder isn't changed in Emails.
+    /// The reminder for one person at one address, as of <paramref name="now"/>, worded in Settings, Emails
+    /// (<see cref="MailTemplateKind.PasswordExpiryReminder"/>), so the preview, the test email and reminders always agree.
     /// </summary>
     internal static BrokerMail Mail(NotificationsPolicy current, MailComposer composer, PlannedReminder reminder, string address, DateTimeOffset now)
     {
         var account = reminder.Candidate.Account;
-        var portal = current.Portal;
-        var change = portal is null ? string.Empty : new Uri(portal, "password").ToString();
         var days = DaysLeft(reminder.Expires, now);
-        if (!current.HasOldReminderWording || composer.IsChanged(MailTemplateKind.PasswordExpiryReminder))
+        return composer.Compose(MailTemplateKind.PasswordExpiryReminder, address, new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            return composer.Compose(MailTemplateKind.PasswordExpiryReminder, address, new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                [MailTemplates.DisplayName] = account.DisplayName,
-                [MailTemplates.Username] = account.SamAccountName,
-                [MailTemplates.When] = WhenText(days),
-                [MailTemplates.Days] = days.ToString(CultureInfo.InvariantCulture),
-                [MailTemplates.ExpiresOn] = Date(reminder.Expires),
-                [MailTemplates.ChangePasswordLink] = change,
-            });
-        }
-
-        var values = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [ReminderTemplate.Name] = OneLine(account.DisplayName),
-            [ReminderTemplate.Account] = OneLine(account.SamAccountName),
-            [ReminderTemplate.Days] = days.ToString(CultureInfo.InvariantCulture),
-            [ReminderTemplate.When] = WhenText(days),
-            [ReminderTemplate.ExpiresOn] = Date(reminder.Expires),
-            [ReminderTemplate.ChangePasswordUrl] = change,
-            [ReminderTemplate.PortalUrl] = portal?.ToString() ?? string.Empty,
-        };
-        var text = ReminderTemplate.Text(string.IsNullOrWhiteSpace(current.ReminderText) ? NotificationsPolicy.DefaultReminderText : current.ReminderText, values);
-        var html = string.IsNullOrWhiteSpace(current.ReminderHtml)
-            ? ReminderTemplate.HtmlFromText(text, [change, values[ReminderTemplate.PortalUrl]])
-            : ReminderTemplate.Html(current.ReminderHtml, values);
-        var subject = string.IsNullOrWhiteSpace(current.ReminderSubject) ? NotificationsPolicy.DefaultReminderSubject : current.ReminderSubject;
-        return new BrokerMail(address, OneLine(ReminderTemplate.Text(subject, values)), text, html);
+            [MailTemplates.DisplayName] = account.DisplayName,
+            [MailTemplates.Username] = account.SamAccountName,
+            [MailTemplates.When] = WhenText(days),
+            [MailTemplates.Days] = days.ToString(CultureInfo.InvariantCulture),
+            [MailTemplates.ExpiresOn] = Date(reminder.Expires),
+            [MailTemplates.ChangePasswordLink] = current.Portal is { } portal ? new Uri(portal, "password").ToString() : null,
+        });
     }
 
     private static string WhenText(int days) => days <= 1 ? "within a day" : $"in {days} days";
@@ -450,8 +432,6 @@ public sealed partial class ExpiryReminders(
     private static int DaysLeft(DateTimeOffset expires, DateTimeOffset now) => Math.Max(1, (int)Math.Ceiling((expires - now).TotalDays));
 
     private static string Date(DateTimeOffset when) => when.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
-
-    private static string OneLine(string text) => new([.. text.Select(c => char.IsControl(c) ? ' ' : c)]);
 
     private DateOnly? LastScheduled()
     {
@@ -546,6 +526,9 @@ public sealed partial class ExpiryReminders(
 
     [LoggerMessage(EventId = 6219, Level = LogLevel.Error, Message = "The record of password expiry reminders couldn't be saved, so no more go out until it is (to avoid sending reminders twice): {Reason}")]
     private static partial void LogStateNotSaved(ILogger logger, Exception exception, string reason);
+
+    [LoggerMessage(EventId = 6222, Level = LogLevel.Warning, Message = "Password expiry reminders are worded in Settings, Emails. The wording saved under Notifications (ReminderSubject, ReminderText, ReminderHtml) is no longer used: copy it to the reminder in Emails if it's still wanted, and clear it under Notifications.")]
+    private static partial void LogOldWordingIgnored(ILogger logger);
 
     [LoggerMessage(EventId = 6221, Level = LogLevel.Warning, Message = "A password expiry reminder to {Account} reached {Delivered} of {Addresses} addresses; the others failed {Attempts} times and are tried again on the next run.")]
     private static partial void LogReminderPartlyFailed(ILogger logger, Exception exception, string account, int delivered, int addresses, int attempts);
