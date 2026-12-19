@@ -98,6 +98,10 @@ PWM parity:
 - [~] B17 Email templates with preview (M): Settings, Emails changes the subject and text of every email SHIP sends
       (placeholders from a fixed list per email, required ones such as {Code}), live preview, send a test to yourself,
       reset to default; SHIP keeps its layout and encodes the values (SMS has no channel yet)
+- [~] B18 More code channels (M): ntfy, Gotify, Pushover, Telegram and Signal under Settings, Push channels (tokens
+      write-only and tied to their server); users confirm a destination with a code in My profile; "Code by push
+      notification" in recovery profiles with the same answers and timing as email codes; security notices go there too;
+      outbound only to the servers set, never loopback or link-local (SMS is a follow-up)
 
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
@@ -221,7 +225,7 @@ A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
-details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
+details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 SMS codes (push channels are done) · B20 helpdesk-only
 questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 

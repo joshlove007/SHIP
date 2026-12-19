@@ -1,0 +1,339 @@
+@* My profile: a push channel (ntfy, Gotify, Pushover, Telegram, Signal) for recovery codes and security notices. It only counts once a code sent there comes back. *@
+@using System.Security.Claims
+@using Ship.Portal.Profile
+@inject PushChannelClient Push
+@inject ClientAddress Client
+@inject NavigationManager Navigation
+@inject SessionActivity Activity
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+
+<MudPaper Class="pa-6 ship-card" Outlined="true" id="push">
+    <div class="ship-card-header">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Push notifications</MudText>
+        @if (_mode == Mode.View && !_busy)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.NotificationsActive"
+                       OnClick="StartAdding">@(Status.Current is null ? "Set up" : "Change")</MudButton>
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+    }
+
+    @switch (_mode)
+    {
+        case Mode.Choose:
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                We'll send a code there to check it reaches you. After that, reset codes and security notices can go there too.
+            </MudText>
+            <form @onsubmit="SendCodeAsync" novalidate>
+                <MudStack Spacing="3">
+                    @if (Status.Channels.Count > 1)
+                    {
+                        <MudSelect T="string" Value="_kind" ValueChanged="ChooseKind" Label="Service" Variant="Variant.Outlined" Disabled="_busy" AnchorOrigin="Origin.BottomCenter">
+                            @foreach (var channel in Status.Channels)
+                            {
+                                <MudSelectItem T="string" Value="@channel.Kind">@channel.Name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2">Service: <b>@Option?.Name</b></MudText>
+                    }
+
+                    @if (Option is { } option)
+                    {
+                        <MudTextField @ref="_addressField" @bind-Value="_address" Label="@option.AddressLabel" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                      HelperText="@option.AddressHelp" MaxLength="200" InputType="@(option.Secret ? InputType.Password : InputType.Text)"
+                                      Error="@(_attempted && string.IsNullOrWhiteSpace(_address))" ErrorText="@($"Enter your {option.AddressLabel.ToLowerInvariant()}.")"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                    }
+                </MudStack>
+                <div class="ship-form-actions">
+                    <MudButton Variant="Variant.Text" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Sending…</span>
+                        }
+                        else
+                        {
+                            <span>Send a code</span>
+                        }
+                    </MudButton>
+                </div>
+            </form>
+            break;
+
+        case Mode.Confirm when _pending is { } pending:
+            <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-2">Confirm your @Option?.Name</MudText>
+            <CodeConfirmation Address="@($"{Option?.Name} ({pending.Sent.Shown})")" CodeLength="pending.Sent.CodeLength" Lifetime="pending.Sent.Lifetime" Busy="_busy"
+                              Error="@_confirmError" Notice="@_notice" Source="message" Hint="It can take a minute to arrive."
+                              ConfirmText="Confirm and save" BusyText="Saving…" CancelText="Cancel"
+                              OnConfirm="ConfirmAsync" OnResend="ResendAsync" OnCancel="Cancel" />
+            break;
+
+        default:
+            @if (Status.Unreadable)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mb-3">
+                    We couldn't read the push channel you set up, so it isn't used. Set it up again.
+                </MudAlert>
+            }
+
+            @if (Status.Current is { } current)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2" Spacing="2">
+                    <MudIcon Icon="@Icons.Material.Outlined.VerifiedUser" Color="Color.Success" />
+                    <MudText><b>@current.Name</b> (@current.Shown)</MudText>
+                </MudStack>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Confirmed @ShipText.Date(current.ConfirmedAt, "a while ago"). Reset codes and security notices can go there.</MudText>
+                <div class="ship-form-actions">
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Delete" OnClick="RemoveAsync" Disabled="_busy">Remove</MudButton>
+                </div>
+            }
+            else
+            {
+                <MudText Class="mud-text-secondary">Get reset codes and security notices on your phone too, through @ChannelNames.</MudText>
+            }
+
+            break;
+    }
+</MudPaper>
+
+@code {
+    private enum Mode
+    {
+        View,
+        Choose,
+        Confirm,
+    }
+
+    [Parameter, EditorRequired]
+    public PushChannelStatus Status { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<PushChannelStatus> StatusChanged { get; set; }
+
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private Mode _mode;
+    private bool _busy;
+    private bool _attempted;
+    private string? _error;
+    private string? _confirmError;
+    private string? _notice;
+    private string? _kind;
+    private string? _address;
+    private (string Kind, string Address, PushCodeSent Sent)? _pending;
+    private MudTextField<string>? _addressField;
+
+    private PushChannelOption? Option => Status.Channels.FirstOrDefault(channel => channel.Kind == (_pending?.Kind ?? _kind));
+
+    private string ChannelNames => Status.Channels.Count switch
+    {
+        0 => "a push service",
+        1 => Status.Channels[0].Name,
+        _ => string.Join(", ", Status.Channels.SkipLast(1).Select(channel => channel.Name)) + " or " + Status.Channels[^1].Name,
+    };
+
+    private bool NeedsSignIn => Status.RecentSignInUntil is not { } until || until <= Time.GetUtcNow();
+
+    private void StartAdding()
+    {
+        // Changes need a recent sign-in; ask for it now rather than after a code went out.
+        if (NeedsSignIn)
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+            return;
+        }
+
+        _kind = Status.Current?.Kind is { } current && Status.Channels.Any(channel => channel.Kind == current) ? current : Status.Channels.FirstOrDefault()?.Kind;
+        _address = null;
+        _pending = null;
+        _error = null;
+        _attempted = false;
+        _mode = Mode.Choose;
+    }
+
+    private void ChooseKind(string kind)
+    {
+        _kind = kind;
+        _address = null;
+        _attempted = false;
+    }
+
+    private void Cancel()
+    {
+        _mode = Mode.View;
+        _pending = null;
+        _address = null;
+        _error = null;
+        _confirmError = null;
+        _notice = null;
+    }
+
+    private async Task SendCodeAsync()
+    {
+        if (_busy || _kind is not { } kind)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_address))
+        {
+            _attempted = true;
+            _error = null;
+            if (_addressField is not null)
+            {
+                await _addressField.FocusAsync();
+            }
+
+            return;
+        }
+
+        var address = _address.Trim();
+        await RunAsync(async () =>
+        {
+            var result = await Push.SendCodeAsync(User, kind, address, CancellationToken.None);
+            if (result.Value is { } sent)
+            {
+                _pending = (kind, address, sent);
+                _confirmError = null;
+                _notice = null;
+                _mode = Mode.Confirm;
+                return;
+            }
+
+            Handle(result);
+        });
+    }
+
+    private async Task ResendAsync()
+    {
+        if (_busy || _pending is not { } pending)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Push.SendCodeAsync(User, pending.Kind, pending.Address, CancellationToken.None);
+            if (result.Value is { } sent)
+            {
+                _pending = pending with { Sent = sent };
+                _confirmError = null;
+                _notice = "A new code is on its way. Only the newest one works.";
+                return;
+            }
+
+            _confirmError = PushChannelClient.Explain(result);
+            Handle(result, keepError: true);
+        });
+    }
+
+    private async Task ConfirmAsync(string code)
+    {
+        if (_busy || _pending is not { } pending)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Push.ConfirmAsync(User, pending.Kind, pending.Address, code, Client.Value, CancellationToken.None);
+            if (result.Value is { } status)
+            {
+                _mode = Mode.View;
+                _pending = null;
+                _address = null;
+                _confirmError = null;
+                _notice = null;
+                await StatusChanged.InvokeAsync(status);
+                Snackbar.Add($"{status.Current?.Name ?? "Your push channel"} is confirmed. Reset codes and security notices can go there now.", Severity.Success);
+                return;
+            }
+
+            _notice = null;
+            _confirmError = PushChannelClient.Explain(result);
+            Handle(result, keepError: true);
+        });
+    }
+
+    private async Task RemoveAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        if (NeedsSignIn)
+        {
+            Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+            return;
+        }
+
+        if (await Dialogs.ShowMessageBoxAsync("Remove your push channel?", "Reset codes and security notices will only go to your email.", yesText: "Remove", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Push.RemoveAsync(User, Client.Value, CancellationToken.None);
+            if (result.Value is { } status)
+            {
+                await StatusChanged.InvokeAsync(status);
+                Snackbar.Add("Your push channel was removed.", Severity.Success);
+                return;
+            }
+
+            Handle(result);
+        });
+    }
+
+    private void Handle<T>(BrokerResult<T> result, bool keepError = false)
+        where T : class
+    {
+        switch (result.ErrorCode)
+        {
+            case BrokerErrorCodes.InvalidSession:
+                ShipAuthentication.EndRejectedSession(User, Activity, Navigation);
+                return;
+            case PushChannelErrorCodes.ReauthenticationRequired:
+                Navigation.NavigateTo(SignInAgainUrl, forceLoad: true);
+                return;
+            default:
+                if (!keepError)
+                {
+                    _error = PushChannelClient.Explain(result);
+                }
+
+                return;
+        }
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string SignInAgainUrl =>
+        $"{ShipAuthentication.SignInPath}?error={PushChannelErrorCodes.ReauthenticationRequired}&returnUrl={Uri.EscapeDataString("/me#push")}";
+}

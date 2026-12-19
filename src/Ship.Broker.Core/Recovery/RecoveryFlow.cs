@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
 
@@ -11,10 +12,36 @@ namespace Ship.Broker.Core.Recovery;
 /// may say what's next.
 /// </summary>
 public sealed partial class RecoveryFlow(
-    RecoveryProgress progress, ResetTokenService tokens, SecurityQuestions questions, Authenticators authenticators, IBrokerMailer mailer, ILogger<RecoveryFlow> logger)
+    RecoveryProgress progress,
+    ResetTokenService tokens,
+    SecurityQuestions questions,
+    Authenticators authenticators,
+    IBrokerMailer mailer,
+    PushSender push,
+    PushDestinations pushDestinations,
+    ILogger<RecoveryFlow> logger)
 {
     public const string MethodUnavailableMessage =
-        "Your account needs another way of proving it's you that isn't set up yet (security questions, a recovery email or an authenticator app). Contact your administrator to reset your password.";
+        "Your account needs another way of proving it's you that isn't set up yet (security questions, a recovery email, a push channel or an authenticator app). Contact your administrator to reset your password.";
+
+    /// <summary>
+    /// Where this account's push code goes under <paramref name="profile"/>: its confirmed destination, on a channel that's on
+    /// and can send; otherwise null. A destination, store or section that can't be used counts as none, so the failure looks
+    /// like any other account.
+    /// </summary>
+    public async Task<PushDestination?> PushDestinationAsync(RecoveryAccount candidate, RecoveryProfile profile, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.PushCode == RecoveryMethodUse.Off || push.Policy is not { } current)
+        {
+            return null;
+        }
+
+        return await pushDestinations.UsableAsync(candidate.Account, current, cancellationToken) is { } destination && push.CanSend(current, destination.Kind)
+            ? destination
+            : null;
+    }
 
     /// <summary>Whether this account can get an emailed code under <paramref name="profile"/>.</summary>
     public bool CanUseEmail(RecoveryAccount candidate, RecoveryProfile profile)
@@ -117,17 +144,18 @@ public sealed partial class RecoveryFlow(
         // Answers only count when enough of them were right for this profile (it may have changed since they were checked).
         var questionsProven = state.Questions && profile.AnswersSuffice(state.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
         var canUseAuthenticator = !state.Authenticator && await HasAuthenticatorAsync(candidate, profile, cancellationToken);
-        var next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: true, state.Authenticator, canUseAuthenticator);
+        var canUsePush = !state.Push && await PushDestinationAsync(candidate, profile, cancellationToken) is not null;
+        var next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: true, state.Authenticator, canUseAuthenticator, state.Push, canUsePush);
         (IReadOnlyList<StoredResponse> Asked, ResponseFormat Format)? asked = null;
         if (next == RecoveryStep.Questions && (asked = await QuestionsAsync(candidate, profile, cancellationToken)) is null)
         {
-            next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: false, state.Authenticator, canUseAuthenticator);
+            next = profile.Next(state.Email, questionsProven, canUseEmail, questionsPossible: false, state.Authenticator, canUseAuthenticator, state.Push, canUsePush);
         }
 
         switch (next)
         {
             case RecoveryStep.Done:
-                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0, state.Authenticator);
+                var (token, expiresAt) = tokens.Issue(account, portalSessionId, state.Email, questionsProven ? state.CorrectAnswers : 0, state.Authenticator, state.Push);
                 progress.Record(portalSessionId, account.Sid, keepUntil: expiresAt);
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(token, expiresAt, account.SamAccountName, account.DisplayName));
             case RecoveryStep.Questions:
@@ -137,6 +165,8 @@ public sealed partial class RecoveryFlow(
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(null, state.ExpiresAt, account.SamAccountName, account.DisplayName, CodeNeeded: true));
             case RecoveryStep.Authenticator:
                 return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(null, state.ExpiresAt, account.SamAccountName, account.DisplayName, AuthenticatorNeeded: true));
+            case RecoveryStep.Push:
+                return BrokerResponse.Ok(request.Id, new RecoveryVerifyResult(null, state.ExpiresAt, account.SamAccountName, account.DisplayName, PushNeeded: true));
             default:
                 return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.MethodUnavailable, MethodUnavailableMessage);
         }

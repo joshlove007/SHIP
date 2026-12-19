@@ -6,8 +6,9 @@ namespace Ship.Broker.Core.Recovery;
 /// </summary>
 /// <param name="CorrectAnswers">How many security answers were checked right to get it (0: none).</param>
 /// <param name="AuthenticatorProven">A code from the account's authenticator app (or one of its recovery codes) was checked right.</param>
+/// <param name="PushProven">A code sent to the account's push channel was checked right.</param>
 public sealed record ResetGrant(
-    string Sid, string TokenId, DateTimeOffset ExpiresAt, bool EmailProven = false, int CorrectAnswers = 0, bool AuthenticatorProven = false)
+    string Sid, string TokenId, DateTimeOffset ExpiresAt, bool EmailProven = false, int CorrectAnswers = 0, bool AuthenticatorProven = false, bool PushProven = false)
 {
     public bool QuestionsProven => CorrectAnswers > 0;
 }

@@ -19,7 +19,8 @@ public sealed class RecoveryProgress(TimeProvider timeProvider)
     /// <param name="UsedPwmAnswers">The security answers that were checked are in PWM's format.</param>
     /// <param name="CorrectAnswers">How many security answers were checked right (the most at once), so a profile that needs more can tell.</param>
     /// <param name="Authenticator">A code from the account's authenticator app (or one of its recovery codes) was checked right.</param>
-    public sealed record State(bool Email, bool Questions, bool UsedPwmAnswers, DateTimeOffset ExpiresAt, int CorrectAnswers = 0, bool Authenticator = false);
+    /// <param name="Push">A code sent to the account's push channel was checked right.</param>
+    public sealed record State(bool Email, bool Questions, bool UsedPwmAnswers, DateTimeOffset ExpiresAt, int CorrectAnswers = 0, bool Authenticator = false, bool Push = false);
 
     public State Get(string portalSessionId, string sid)
     {
@@ -33,7 +34,7 @@ public sealed class RecoveryProgress(TimeProvider timeProvider)
     /// <summary>Adds what was just proven, and keeps the progress for at least <paramref name="keepUntil"/> (or <see cref="Lifetime"/>).</summary>
     public State Record(
         string portalSessionId, string sid, bool email = false, bool questions = false, bool usedPwmAnswers = false, DateTimeOffset? keepUntil = null,
-        int correctAnswers = 0, bool authenticator = false)
+        int correctAnswers = 0, bool authenticator = false, bool push = false)
     {
         var now = timeProvider.GetUtcNow();
         var key = Key(portalSessionId, sid);
@@ -43,7 +44,7 @@ public sealed class RecoveryProgress(TimeProvider timeProvider)
             var expires = keepUntil is { } until && until > current.ExpiresAt ? until : current.ExpiresAt;
             var state = new State(
                 current.Email || email, current.Questions || questions, current.UsedPwmAnswers || usedPwmAnswers, expires,
-                Math.Max(current.CorrectAnswers, correctAnswers), current.Authenticator || authenticator);
+                Math.Max(current.CorrectAnswers, correctAnswers), current.Authenticator || authenticator, current.Push || push);
             if (_states.ContainsKey(key) || _states.Count < MaxTracked || Prune(now))
             {
                 _states[key] = state;

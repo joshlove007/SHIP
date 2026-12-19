@@ -59,6 +59,7 @@ builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
 builder.AddShipProfileEditing();
 builder.Services.AddSingleton<QuestionsClient>();
+builder.Services.AddSingleton<PushChannelClient>();
 builder.Services.AddSingleton<AdminCapabilitiesCache>();
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddSingleton<HelpdeskCapabilitiesCache>();

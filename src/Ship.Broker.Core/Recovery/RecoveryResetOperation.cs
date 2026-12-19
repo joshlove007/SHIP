@@ -20,6 +20,7 @@ public sealed partial class RecoveryResetOperation(
     ResetTokenService tokens,
     Questions.SecurityQuestions questions,
     PasswordQualityChecker quality,
+    PushChannels.PushNotices pushNotices,
     ILogger<RecoveryResetOperation> logger) : IBrokerOperation
 {
     public const string InvalidTokenMessage = "This reset has expired or was already used. Start again to get a new code.";
@@ -67,7 +68,7 @@ public sealed partial class RecoveryResetOperation(
             // The token says what was proven to get it; the profile may have changed since (another profile now matches, or
             // its requirements were raised). Those proofs must still be enough on their own, or recovery starts over.
             var answersSuffice = profile.AnswersSuffice(grant.CorrectAnswers, questions.Policy.EffectiveQuestionsToAsk);
-            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false, grant.AuthenticatorProven) != RecoveryStep.Done)
+            if (profile.Next(grant.EmailProven, answersSuffice, emailPossible: false, questionsPossible: false, grant.AuthenticatorProven, pushProven: grant.PushProven) != RecoveryStep.Done)
             {
                 tokens.Spend(grant);
                 spent = true;
@@ -141,6 +142,15 @@ public sealed partial class RecoveryResetOperation(
                 _ = recovery.SendInBackground(RecoveryMail.ResetNotice(recovery.Mail, candidate, recovery.UtcNow(), how, request.ClientAddress), name, isCode: false);
             }
 
+            if (profile.NotifyOnReset && pushNotices.On)
+            {
+                var notice = new PushChannels.PushMessage(
+                    "Your password was reset",
+                    $"The password of your account {account.SamAccountName} was reset {how} on {RecoveryMail.When(recovery.UtcNow())}" +
+                    (request.ClientAddress is { } client ? $" from {client}" : string.Empty) + ". If it wasn't you, contact your administrator right away.");
+                _ = Task.Run(() => pushNotices.SendAsync(account, notice, "password reset", CancellationToken.None));
+            }
+
             return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers));
         }
         finally
@@ -160,6 +170,7 @@ public sealed partial class RecoveryResetOperation(
             proven.EmailProven ? "a code sent to this address" : null,
             proven.QuestionsProven ? "the account's security questions" : null,
             proven.AuthenticatorProven ? "a code from the account's authenticator app" : null,
+            proven.PushProven ? "a code sent to the account's push channel" : null,
         }.OfType<string>().ToList();
         return parts.Count switch
         {

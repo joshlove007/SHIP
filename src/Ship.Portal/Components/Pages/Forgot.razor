@@ -31,7 +31,7 @@
         <p class="ship-steps-caption" aria-hidden="true">Step @((int)CurrentStage + 1) of @Stages.Length · @Stages[(int)CurrentStage].Label</p>
     }
 
-    @if (_notice is not null && _step is Step.Code or Step.Questions or Step.Authenticator)
+    @if (_notice is not null && _step is Step.Code or Step.Questions or Step.Authenticator or Step.Push)
     {
         <div class="ship-auth-alert ship-auth-alert-info" role="status">@_notice</div>
     }
@@ -83,6 +83,71 @@
 
             <div class="ship-recovery-actions">
                 <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="ResendAsync">Send a new code</MudButton>
+                @if (_pushOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.NotificationsActive" Disabled="_busy" OnClick="UsePush">Get a code on my phone instead</MudButton>
+                }
+                @if (_questionsOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
+                }
+                @if (_authenticatorOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+            </div>
+            break;
+
+        case Step.Push:
+            @if (!_pushSent)
+            {
+                <p class="ship-auth-note">We'll send a code to the push channel you set up in My profile (ntfy, Gotify, Pushover, Telegram or Signal).</p>
+                @ErrorBlock
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy" OnClick="SendPushAsync">
+                    @if (_busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                        <span>Sending…</span>
+                    }
+                    else
+                    {
+                        <span>Send me a code</span>
+                    }
+                </MudButton>
+            }
+            else
+            {
+                <form @onsubmit="VerifyPushAsync" novalidate>
+                    <MudStack Spacing="3">
+                        <MudTextField @ref="_pushCodeField" @bind-Value="_pushCode" Label="@($"{_codeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                                      Error="@(PushCodeError is not null)" ErrorText="@PushCodeError"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
+                        @ErrorBlock
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">
+                            @if (_busy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Checking…</span>
+                            }
+                            else
+                            {
+                                <span>Continue</span>
+                            }
+                        </MudButton>
+                    </MudStack>
+                </form>
+            }
+
+            <div class="ship-recovery-actions">
+                @if (_pushSent)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="SendPushAsync">Send a new code</MudButton>
+                }
+                @if (_codeOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                }
                 @if (_questionsOffered && !_proven)
                 {
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
@@ -121,6 +186,10 @@
                 {
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
                 }
+                @if (_pushOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.NotificationsActive" Disabled="_busy" OnClick="UsePush">Get a code on my phone instead</MudButton>
+                }
                 @if (_questionsOffered && !_proven)
                 {
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
@@ -158,6 +227,10 @@
                 @if (_codeOffered && !_proven)
                 {
                     <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                }
+                @if (_pushOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.NotificationsActive" Disabled="_busy" OnClick="UsePush">Get a code on my phone instead</MudButton>
                 }
                 @if (_authenticatorOffered && !_proven)
                 {
@@ -216,7 +289,7 @@
     }
 
     @* Starting (and sending a new code) needs the bot check; it runs while the username is typed. *@
-    @if (_step is Step.Account or Step.Code)
+    @if (_step is Step.Account or Step.Code or Step.Push)
     {
         <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Recovery" />
     }
@@ -228,11 +301,12 @@
         Code,
         Questions,
         Authenticator,
+        Push,
         Password,
         Done,
     }
 
-    // The progress bar shows three stages; the code, the questions and the authenticator app are all "Verify".
+    // The progress bar shows three stages; the codes, the questions and the authenticator app are all "Verify".
     private enum Stage
     {
         Account,
@@ -267,6 +341,11 @@
     private bool _codeOffered = true;
     private bool _questionsOffered;
     private bool _authenticatorOffered;
+    private bool _pushOffered;
+
+    // On the push step: a code was asked for, so the field to enter it shows.
+    private bool _pushSent;
+    private string? _pushCode;
 
     // True once a code or answers were accepted; from then on the broker decides what comes next.
     private bool _proven;
@@ -276,7 +355,7 @@
     private Stage CurrentStage => _step switch
     {
         Step.Account => Stage.Account,
-        Step.Code or Step.Questions or Step.Authenticator => Stage.Verify,
+        Step.Code or Step.Questions or Step.Authenticator or Step.Push => Stage.Verify,
         Step.Password => Stage.Password,
         _ => Stage.Done,
     };
@@ -287,6 +366,7 @@
         Step.Code => "Check your email",
         Step.Questions => "Answer your security questions",
         Step.Authenticator => "Enter a code from your app",
+        Step.Push => "Check your phone",
         Step.Password => "Choose a new password",
         _ => "All done",
     };
@@ -297,6 +377,7 @@
         Step.Code => "Enter the code from the email. It expires 15 minutes after it was sent.",
         Step.Questions => "Answer them the way you did when you set them up.",
         Step.Authenticator => "Open your authenticator app and enter the 6-digit code it shows.",
+        Step.Push => _pushSent ? "Enter the code from the message. It expires 15 minutes after it was sent." : "Get a code through the push channel you set up.",
         Step.Password => "Pick something you haven't used before.",
         _ => "You can sign in with your new password now.",
     };
@@ -343,6 +424,9 @@
             case Step.Authenticator when AppCodeError is not null:
                 fields.Add("Code from your authenticator app");
                 break;
+            case Step.Push when PushCodeError is not null:
+                fields.Add("Code");
+                break;
             case Step.Questions:
                 for (var index = 0; index < _questions.Count; index++)
                 {
@@ -375,6 +459,7 @@
     private MudTextField<string>? _usernameField;
     private MudTextField<string>? _codeField;
     private MudTextField<string>? _appCodeField;
+    private MudTextField<string>? _pushCodeField;
     private MudTextField<string>? _newField;
     private MudTextField<string>? _confirmField;
     private readonly Dictionary<string, MudTextField<string>> _answerFields = new(StringComparer.Ordinal);
@@ -384,6 +469,10 @@
     private string? UsernameError => Attempted && string.IsNullOrWhiteSpace(_username) ? "Enter your username." : null;
 
     private string? CodeError => Attempted && !CodeComplete ? $"Enter the {_codeLength}-digit code from the email." : null;
+
+    private string? PushCodeError => Attempted && _pushSent && !PushCodeComplete ? $"Enter the {_codeLength}-digit code from the message." : null;
+
+    private bool PushCodeComplete => (_pushCode ?? string.Empty).Count(char.IsAsciiDigit) == _codeLength;
 
     private string? AppCodeError => Attempted && string.IsNullOrWhiteSpace(_appCode) ? "Enter the code from your authenticator app, or a recovery code." : null;
 
@@ -458,13 +547,21 @@
             _codeOffered = started.CodeOffered;
             _questionsOffered = started.QuestionsOffered;
             _authenticatorOffered = started.AuthenticatorOffered;
+            _pushOffered = started.PushOffered;
             _proven = false;
             _code = null;
             _appCode = null;
+            _pushCode = null;
+            _pushSent = false;
             if (_codeOffered)
             {
                 _notice = started.Message;
                 _step = Step.Code;
+            }
+            else if (_pushOffered)
+            {
+                _notice = null;
+                _step = Step.Push;
             }
             else if (_questionsOffered || !_authenticatorOffered)
             {
@@ -500,6 +597,61 @@
         }
 
         ShowQuestions(loaded.Questions, null);
+    }
+
+    // Always offered when the policy sends codes to push channels, whatever the username: the broker answers every case alike.
+    private void UsePush()
+    {
+        _error = null;
+        _notice = null;
+        _pushCode = null;
+        _pushSent = false;
+        _step = Step.Push;
+    }
+
+    private async Task SendPushAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var proof = _botCheck is null ? null : await _botCheck.TakeProofAsync();
+            var result = await Recovery.StartAsync(Client.Value, _username!.Trim(), _portalSessionId, proof, CancellationToken.None, RecoveryCodeVia.Push);
+            if (result.Value is not { } started)
+            {
+                _error = Describe(result.ErrorCode, result.ErrorMessage);
+                return;
+            }
+
+            _codeLength = started.CodeLength;
+            _notice = _pushSent ? "If the account can use it, a new code is on its way unless one was sent in the last minute. Only the newest code works." : started.Message;
+            _pushSent = true;
+            _pushCode = null;
+        });
+    }
+
+    private async Task VerifyPushAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        if (!PushCodeComplete)
+        {
+            await ShowWhatsMissingAsync(_pushCodeField);
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Recovery.VerifyAsync(Client.Value, _username!.Trim(), _pushCode!, _portalSessionId, CancellationToken.None, RecoveryCodeVia.Push);
+            _pushCode = null;
+            await ContinueAsync(result);
+        });
     }
 
     private void UseCode()
@@ -545,6 +697,8 @@
         _step = Step.Account;
         _code = null;
         _appCode = null;
+        _pushCode = null;
+        _pushSent = false;
         _notice = null;
         _error = null;
         _proven = false;
@@ -636,6 +790,13 @@
             _appCode = null;
             _notice = "Thanks. To finish checking it's you, enter a code from your authenticator app too.";
             _step = Step.Authenticator;
+        }
+        else if (step.PushNeeded)
+        {
+            _pushCode = null;
+            _pushSent = false;
+            _notice = "Thanks. To finish checking it's you, get a code on your phone too.";
+            _step = Step.Push;
         }
         else
         {

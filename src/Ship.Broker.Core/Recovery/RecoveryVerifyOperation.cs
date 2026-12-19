@@ -23,6 +23,8 @@ public sealed partial class RecoveryVerifyOperation(
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
 
+    public const string InvalidPushCodeMessage = "That code didn't work. Check the latest message we sent, or ask for a new code.";
+
     public string Name => RecoveryOperations.Verify;
 
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
@@ -30,7 +32,8 @@ public sealed partial class RecoveryVerifyOperation(
         if (!BrokerRequests.TryRead<RecoveryVerifyRequest>(request, out var input) ||
             LoginName.Normalize(input.Username) is not { } login ||
             input.Code is null ||
-            !BrokerRequests.IsValidPortalSession(input.PortalSessionId))
+            !BrokerRequests.IsValidPortalSession(input.PortalSessionId) ||
+            !RecoveryCodeVia.IsValid(input.Via))
         {
             return BrokerRequests.InvalidRequest(request);
         }
@@ -43,10 +46,15 @@ public sealed partial class RecoveryVerifyOperation(
         var started = recovery.Now();
         var (candidate, lookupFailure) = await recovery.FindCandidateAsync(directory, login, cancellationToken);
         var match = lookupFailure is null ? await profiles.MatchAsync(candidate, cancellationToken) : RecoveryMatch.Refused(lookupFailure);
-        var reason = match.Refusal ?? (match.Profile!.EmailCode == RecoveryMethodUse.Off ? $"its recovery profile '{match.Profile.Name}' doesn't use email codes" : null);
+        var push = input.Via == RecoveryCodeVia.Push;
+        var purpose = push ? RecoveryCoordinator.PushCodePurpose : RecoveryCoordinator.CodePurpose;
+        var reason = match.Refusal ??
+            (push
+                ? match.Profile!.PushCode == RecoveryMethodUse.Off ? $"its recovery profile '{match.Profile.Name}' doesn't use push codes" : null
+                : match.Profile!.EmailCode == RecoveryMethodUse.Off ? $"its recovery profile '{match.Profile.Name}' doesn't use email codes" : null);
         if (reason is not null && candidate is not null)
         {
-            codes.Revoke(RecoveryCoordinator.CodePurpose, candidate.Account.Sid);
+            codes.Revoke(purpose, candidate.Account.Sid);
         }
 
         if (reason is null && !throttle.TryReserveAttempt(candidate!.Account.Sid))
@@ -54,21 +62,36 @@ public sealed partial class RecoveryVerifyOperation(
             reason = "throttled after repeated attempts";
         }
 
-        if (reason is null && codes.Verify(RecoveryCoordinator.CodePurpose, candidate!.Account.Sid, input.Code) != CodeCheckOutcome.Accepted)
+        if (reason is null && codes.Verify(purpose, candidate!.Account.Sid, input.Code) != CodeCheckOutcome.Accepted)
         {
             reason = "wrong, expired or used-up code";
         }
 
         if (reason is not null)
         {
-            LogCodeRefused(logger, candidate?.Account.SamAccountName ?? login, reason);
+            if (push)
+            {
+                LogPushCodeRefused(logger, candidate?.Account.SamAccountName ?? login, reason);
+            }
+            else
+            {
+                LogCodeRefused(logger, candidate?.Account.SamAccountName ?? login, reason);
+            }
+
             await recovery.HoldUntilFloorAsync(started, cancellationToken);
-            return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidCode, InvalidCodeMessage);
+            return BrokerResponse.Fail(request.Id, RecoveryErrorCodes.InvalidCode, push ? InvalidPushCodeMessage : InvalidCodeMessage);
         }
 
         var account = candidate!.Account;
-        var state = progress.Record(input.PortalSessionId, account.Sid, email: true);
-        LogCodeVerified(logger, account.SamAccountName, match.Profile!.Name);
+        var state = progress.Record(input.PortalSessionId, account.Sid, email: !push, push: push);
+        if (push)
+        {
+            LogPushCodeVerified(logger, account.SamAccountName, match.Profile!.Name);
+        }
+        else
+        {
+            LogCodeVerified(logger, account.SamAccountName, match.Profile!.Name);
+        }
         return await flow.ContinueAsync(request, candidate, match.Profile, state, input.PortalSessionId, cancellationToken);
     }
 
@@ -77,4 +100,10 @@ public sealed partial class RecoveryVerifyOperation(
 
     [LoggerMessage(EventId = 6005, Level = LogLevel.Warning, Message = "Recovery code refused for '{Login}': {Reason}.")]
     private static partial void LogCodeRefused(ILogger logger, string login, string reason);
+
+    [LoggerMessage(EventId = 6413, Level = LogLevel.Information, Message = "Recovery code from a push channel verified for {Account} (recovery profile '{Profile}').")]
+    private static partial void LogPushCodeVerified(ILogger logger, string account, string profile);
+
+    [LoggerMessage(EventId = 6414, Level = LogLevel.Warning, Message = "Recovery code from a push channel refused for '{Login}': {Reason}.")]
+    private static partial void LogPushCodeRefused(ILogger logger, string login, string reason);
 }

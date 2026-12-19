@@ -13,6 +13,7 @@ using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.People;
+using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
@@ -99,5 +100,27 @@ public static class DirectLdapServices
         ArgumentNullException.ThrowIfNull(protect);
         ArgumentNullException.ThrowIfNull(unprotect);
         return services.AddSingleton<IResponseStore>(provider => new LdapResponseFiles(folder, provider.GetRequiredService<LdapDirectory>(), protect, unprotect));
+    }
+
+    /// <summary>
+    /// Keeps push destinations in files in <paramref name="folder"/> when <c>PushChannels:Storage</c> is <c>BrokerFiles</c>,
+    /// each encrypted with <paramref name="protect"/> (the host's data protection) around a value sealed to the account.
+    /// </summary>
+    public static IServiceCollection AddDirectLdapPushDestinationFiles(this IServiceCollection services, string folder, Func<byte[], byte[]> protect, Func<byte[], byte[]> unprotect)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        ArgumentNullException.ThrowIfNull(protect);
+        ArgumentNullException.ThrowIfNull(unprotect);
+        return services.AddSingleton<IPushDestinationStore>(new PushDestinationFileStore(
+            folder,
+            path => File.Exists(path) ? unprotect(File.ReadAllBytes(path)) : null,
+            (path, bytes) =>
+            {
+                var sealedBytes = protect(bytes);
+                Array.Clear(bytes);
+                // Made here first, so the folder is the app's alone from the start.
+                PrivateFile.CreateFolder(folder);
+                PrivateFile.Replace(path, sealedBytes);
+            }));
     }
 }
