@@ -119,7 +119,7 @@ public sealed partial class HelpdeskLinkResetOperation(
             try
             {
                 outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false,
-                    unlock: current!.AllowUnlock && user.Summary.LockedOut, cancellationToken);
+                    unlock: current!.AllowUnlock && link.MayUnlock && user.Summary.LockedOut, cancellationToken);
             }
             catch
             {

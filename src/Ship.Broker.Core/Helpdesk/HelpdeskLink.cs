@@ -8,6 +8,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// The account's password as it was when the link was sent (when it was last set, and whether it must be changed): once anyone
 /// changes it, the link stops working, so a link can't undo a later reset.
 /// </param>
+/// <param name="MayUnlock">Whether the caller check done before the link was sent also met the unlock rule, so using it may unlock the account.</param>
 public sealed record HelpdeskLink(
     string Id,
     string HelpdeskSid,
@@ -18,4 +19,5 @@ public sealed record HelpdeskLink(
     string DisplayName,
     DateTimeOffset ExpiresAt,
     int TriesLeft,
-    (DateTimeOffset? LastSet, bool MustChange) PasswordState = default);
+    (DateTimeOffset? LastSet, bool MustChange) PasswordState = default,
+    bool MayUnlock = false);

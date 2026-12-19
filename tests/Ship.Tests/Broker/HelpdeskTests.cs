@@ -324,6 +324,28 @@ public partial class HelpdeskTests
         Assert.Equal("Admin-Chosen-Pass-9!", _directory.ResetPasswords[FakeDirectory.Ann.Summary.Id]);
     }
     [Fact]
+    public async Task A_link_unlocks_the_account_only_when_the_caller_check_met_the_unlock_rule()
+    {
+        _policy["Helpdesk:UnlockVerification"] = "CodeOrAuthenticator";
+        var bob = FakeDirectory.LockedBob.Summary;
+        _directory.Responses[bob.Sid] =
+            ShipResponseSet.Create([.. AnnAnswers.Select(pair => (pair.Key, false, pair.Value))], true, _time.GetUtcNow(), _pepper, TestBroker.AnswerHashIterations);
+        var kim = await SignInAsync();
+        var questions = (await SendAsync(HelpdeskOperations.Questions, new HelpdeskUserRequest(kim, Id(FakeDirectory.LockedBob)))).PayloadAs<HelpdeskQuestions>()!.Questions;
+        Assert.True((await SendAsync(HelpdeskOperations.CheckAnswers,
+            new HelpdeskAnswersRequest(kim, Id(FakeDirectory.LockedBob), [.. questions.Select(question => new HelpdeskAnswer(question, AnnAnswers[question]))]))).Success);
+
+        // Answers are enough for a password reset, but not for unlocking.
+        Assert.True((await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        var reset = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(GoodPassword, _directory.ResetPasswords[bob.Id]);
+        var after = await ((IAdminDirectory)_directory).GetUserAsync(FakeDirectory.Josh, AdminTarget.FromGuid(bob.Id), TestContext.Current.CancellationToken);
+        Assert.True(after!.Summary.LockedOut);
+    }
+    [Fact]
     public async Task An_unusable_link_waits_out_the_failure_floor_without_holding_up_other_changes()
     {
         _floor = TimeSpan.FromSeconds(3);

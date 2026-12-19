@@ -27,6 +27,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskPasswordPolicy passwords,
     PasswordQualityChecker quality,
     HelpdeskLinks links,
+    HelpdeskVerifications verifications,
     HelpdeskThrottle throttle,
     IBrokerMailer mailer,
     SecurityNotices notices,
@@ -159,7 +160,9 @@ public sealed partial class HelpdeskResetPasswordOperation(
     {
         var user = target.User.Summary;
         issued = links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime,
-            (target.User.PasswordLastSet, target.User.PasswordMustChange));
+            (target.User.PasswordLastSet, target.User.PasswordMustChange),
+            // Using the link unlocks the account only when the caller check done now also meets the unlock rule.
+            policy.AllowUnlock && HelpdeskVerifications.Satisfies(policy, HelpdeskAction.Unlock, verifications.Current(helpdesk.Account.Sid, target.Sid, policy.VerificationLifetime)).Satisfied);
         if (issued is not { } sent || target.RecoveryEmail is not { } address || policy.LinkAddress is not { } site)
         {
             return AdminChangeOutcome.Failed;
