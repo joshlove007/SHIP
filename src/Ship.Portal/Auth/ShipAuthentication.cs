@@ -199,10 +199,9 @@ internal static class ShipAuthentication
 
         // After recent failures from this address or for this username, a sign-in without a solved bot check gets the same
         // answer as a wrong password, before the broker is asked, whatever the account.
-        if (await botChecks.SignInNeedsCheckAsync(client, username, context.RequestAborted) &&
-            !await botChecks.PassesAsync(BotCheckPurpose.SignIn, client, new BotCheckProof(botCheck, botCheckSolution), context.RequestAborted))
+        if (!await botChecks.AdmitsPasswordTryAsync(
+                client, username, () => Task.FromResult<BotCheckProof?>(new BotCheckProof(botCheck, botCheckSolution)), context.RequestAborted))
         {
-            botChecks.SignInFailed(client, username);
             return Results.LocalRedirect(SignInPage(BrokerErrorCodes.InvalidCredentials, target) + CheckFlag);
         }
 

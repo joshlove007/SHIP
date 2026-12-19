@@ -828,7 +828,7 @@ with its proxy account instead. To see who can write it, check the attribute's p
 ### ProofOfWork: the bot check on public forms
 
 SHIP's own bot check, with no CAPTCHA service and no puzzles: before **Create an account** and **Forgot password** go to the
-broker (creating an account, sending a code), and before a sign-in after recent failures, the browser proves it spent a
+broker (creating an account, sending a code), and before a sign-in (or a signed-out **Change an expired password**, which tries a password the same way) after recent failures, the browser proves it spent a
 moment of work. It finds a number that, hashed with SHA-256 together with 16 random bytes from the portal, gives a hash
 starting with a number of zero bits (the difficulty). Each extra bit doubles the work. People see "Checking your browser…"
 with a progress bar for about a second, usually while they're still typing, and nothing at all once it's done. The page
@@ -839,7 +839,7 @@ needs JavaScript for it, and says so when it's off.
 | `Enabled` | `true` | Asks for the check on self-registration and forgotten passwords, and on sign-in after failures |
 | `BaseDifficulty` | `18` | Zero bits a solution needs normally, 10 to 26. 18 takes about a second on a phone and a fraction of that on a computer |
 | `MaxDifficulty` | `22` | The most it asks for, 10 to 26 and at least `BaseDifficulty`. 22 is 16 times the normal work |
-| `SignInAfterFailures` | `3` | Failed sign-ins in 15 minutes, from one address or for one username, before sign-in asks for the check too (0 asks on every sign-in). The username counts however it's written (`EXAMPLE\jane`, `jane@example.com` and `jane` are one) |
+| `SignInAfterFailures` | `3` | Failed sign-ins in 15 minutes, from one address or for one username, before sign-in asks for the check too (0 asks on every sign-in). `EXAMPLE\jane`, `jane@example.com` and `jane` count as one username; a sign-in name whose part before the @ isn't the account's short name counts on its own (the address's count still applies) |
 
 - The portal does the checking, so the settings live here with the other limits. It issues each challenge signed with a key
   kept in its data folder (`/config/bot-check/signing.key`, made on first use), bound to the form and the browser's

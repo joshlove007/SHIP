@@ -167,6 +167,39 @@ public partial class BotCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task A_password_try_without_a_session_needs_a_proof_only_after_failures_and_counts_a_refusal()
+    {
+        var checks = Create();
+        var asked = 0;
+        Task<BotCheckProof?> NoProof()
+        {
+            asked++;
+            return Task.FromResult<BotCheckProof?>(null);
+        }
+
+        var quiet = await checks.AdmitsPasswordTryAsync(Client, "jane", NoProof, CancellationToken.None);
+        for (var i = 0; i < Quick.SignInAfterFailures; i++)
+        {
+            checks.SignInFailed("198.51.100.7", "jane");
+        }
+
+        var refused = new List<bool>();
+        for (var i = 0; i < Quick.SignInAfterFailures; i++)
+        {
+            refused.Add(await checks.AdmitsPasswordTryAsync(Client, "jane", NoProof, CancellationToken.None));
+        }
+
+        var proof = BotCheckSolver.Solve((await checks.IssueAsync(BotCheckPurpose.SignIn, Client, CancellationToken.None))!);
+        var solved = await checks.AdmitsPasswordTryAsync(Client, "jane", () => Task.FromResult<BotCheckProof?>(proof), CancellationToken.None);
+
+        Assert.True(quiet);
+        Assert.Equal([false, false, false], refused);
+        Assert.Equal(Quick.SignInAfterFailures, asked);
+        Assert.True(await checks.SignInNeedsCheckAsync(Client, "kim", CancellationToken.None));
+        Assert.True(solved);
+    }
+
+    [Fact]
     public async Task Sign_in_after_failures_needs_a_solved_check_and_says_only_that_the_details_did_not_work()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: QuickPolicy());

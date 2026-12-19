@@ -126,6 +126,24 @@ internal sealed partial class BotCheckService(IBotCheckSettings settings, BotChe
     public void SignedIn(string? username) => tracker.SignedIn(username);
 
     /// <summary>
+    /// For a password tried without a session (the sign-in form, changing an expired password): true when no check is
+    /// needed yet or <paramref name="proof"/> passes. Otherwise the try counts as a failure and the caller answers it like a
+    /// wrong password, before asking the broker. The proof is only asked for when a check is needed.
+    /// </summary>
+    public async Task<bool> AdmitsPasswordTryAsync(string? client, string? username, Func<Task<BotCheckProof?>> proof, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(proof);
+        if (!await SignInNeedsCheckAsync(client, username, cancellationToken) ||
+            await PassesAsync(BotCheckPurpose.SignIn, client, await proof(), cancellationToken))
+        {
+            return true;
+        }
+
+        SignInFailed(client, username);
+        return false;
+    }
+
+    /// <summary>
     /// <c>BaseDifficulty</c>, plus a bit for each doubling of the client's challenges past <see cref="FreePerClient"/>, of
     /// everyone's past <see cref="FreeGlobal"/> a minute, and one for every two sign-in failures past the threshold; at most
     /// <c>MaxDifficulty</c>.

@@ -101,7 +101,7 @@ Beyond:
 - [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
 - [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
-      before registration and forgotten passwords, and sign-in after recent failures; signed, address-bound, single-use
+      before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
       challenges, difficulty that adapts to load and failures, events 1400 to 1405
 
 ## Known issues (from review)
@@ -132,6 +132,15 @@ non-blockers under the beta triage rule, not filed yet:
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
+- Bot check: the per-username failure count keys on the name as typed (`DOMAIN\` and `@suffix` removed), so an account
+  whose UPN prefix differs from its sAMAccountName has two counts; spreading guesses across both doubles the tries before
+  the username rule asks for the check (the per-address count and the broker's per-account limit still apply). Count under
+  an identifier the broker resolves, without revealing whether the account exists.
+- Bot check: anyone can raise everyone's difficulty (up to `MaxDifficulty`) by asking for many challenges from many
+  addresses, since the global load adds bits. That's the intended "harder under load", but it lets a flood slow down
+  real visitors too (about 15 seconds on a phone at the default ceiling).
+- Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
+  easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
 
 ## Backlog
 

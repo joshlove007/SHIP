@@ -3,8 +3,8 @@
 @inject ClientAddress Client
 @inject IJSRuntime JS
 
-@* The bot check on a Blazor form: solves a challenge in the background as soon as the page is live, so the answer is
-   usually ready before the form is sent. The page calls TakeProofAsync when it submits. *@
+@* The bot check on a Blazor form: solves a challenge in the background as soon as the page is live (unless SolveAhead is
+   off), so the answer is usually ready before the form is sent. The page calls TakeProofAsync when it submits. *@
 <noscript>
     <div class="ship-bot-check ship-bot-check-failed">This form needs JavaScript for a short check that runs in your browser. Turn on JavaScript and reload this page.</div>
 </noscript>
@@ -62,6 +62,10 @@
     [Parameter, EditorRequired]
     public BotCheckPurpose Purpose { get; set; }
 
+    /// <summary>Starts solving when the page is live; off, the first <see cref="TakeProofAsync"/> starts it (for forms that rarely need it).</summary>
+    [Parameter]
+    public bool SolveAhead { get; set; } = true;
+
     /// <summary>
     /// A solved proof for one submission, waiting for the check when it isn't ready yet; null when the check is off (the
     /// server then doesn't ask) or couldn't be done (the server then refuses). The next proof starts right away.
@@ -89,7 +93,10 @@
         if (firstRender)
         {
             _self = DotNetObjectReference.Create(this);
-            _ = Solving();
+            if (SolveAhead)
+            {
+                _ = Solving();
+            }
         }
 
         return Task.CompletedTask;
