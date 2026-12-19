@@ -244,7 +244,7 @@ else
                             <VerificationHint State="resetState" Usable="usable" Unlock="@(_mode != HelpdeskResetMode.Link && _unlock && WantsUnlock(card) ? Action(card, HelpdeskAction.Unlock) : null)" />
                             <MudStack Row="true" Spacing="2" Class="mt-3">
                                 <MudButton Disabled="_busy" OnClick="CancelReset">Cancel</MudButton>
-                                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
+                                <MudButton @ref="_resetButton" ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(!CanReset(card))">
                                     @if (_busy)
                                     {
                                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -363,6 +363,7 @@ else
 
     private MudTextField<string>? _codeField;
     private readonly Dictionary<HelpdeskAction, MudButton?> _actionButtons = [];
+    private MudButton? _resetButton;
     private bool _focusCode;
     private bool _focusAction;
 
@@ -420,22 +421,43 @@ else
 
     private async Task<ClaimsPrincipal> GetUserAsync() => (await AuthenticationState).User;
 
-    // After sending a code, the field for it; after a check passes, the first action it made possible.
+    // After sending a code, the field for it; after a check passes, the first action it made possible, or the reset form's
+    // button when the form is open. Focus is a help, never a reason to fail, so a control that's gone is left alone.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_focusCode && _codeField is { } field)
+        if (_focusCode)
         {
             _focusCode = false;
-            await field.FocusAsync();
+            if (_codeField is { } field)
+            {
+                await FocusAsync(() => field.FocusAsync());
+            }
         }
 
-        if (_focusAction && Card is { } card)
+        if (_focusAction)
         {
             _focusAction = false;
-            if (OfferedActions(card).FirstOrDefault(state => state.Verified) is { } ready && _actionButtons.GetValueOrDefault(ready.Action) is { } button)
+            if (_resetting && _shownPassword is null && _resetButton is { } submit)
             {
-                await button.FocusAsync();
+                await FocusAsync(() => submit.FocusAsync());
             }
+            else if (!_resetting && _shownPassword is null && Card is { } card &&
+                     OfferedActions(card).FirstOrDefault(state => state.Verified) is { } ready && _actionButtons.GetValueOrDefault(ready.Action) is { } button)
+            {
+                await FocusAsync(() => button.FocusAsync());
+            }
+        }
+    }
+
+    internal static async Task FocusAsync(Func<ValueTask> focus)
+    {
+        try
+        {
+            await focus();
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException)
+        {
+            // The control went away before it could be focused.
         }
     }
 

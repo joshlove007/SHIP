@@ -354,6 +354,12 @@
                 return;
             }
 
+            if (key != Key || Current?.Users.Any(shown => shown.Id == row.Id) != true)
+            {
+                // The admin moved to another search or page while the account was read: the row isn't on screen any more.
+                return;
+            }
+
             if (user.IsCritical)
             {
                 Snackbar.Add($"{user.Summary.DisplayName} is a system account. SHIP never changes it.", Severity.Info);

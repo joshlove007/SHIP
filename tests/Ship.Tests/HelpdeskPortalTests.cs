@@ -117,6 +117,13 @@ public class HelpdeskPortalTests
         Assert.Same(reset, Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.SharedHint([reset, reset with { Action = HelpdeskAction.ClearQuestions }]));
     }
 
+    [Fact]
+    public async Task Moving_focus_to_a_control_that_went_away_never_breaks_the_page()
+    {
+        // After a check passes the page focuses the next control; if the form it was in has closed, nothing happens.
+        await Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.FocusAsync(() => ValueTask.FromException(new Microsoft.JSInterop.JSException("The element is gone.")));
+        await Ship.Portal.Components.Pages.Helpdesk.HelpdeskUser.FocusAsync(() => ValueTask.FromException(new InvalidOperationException("Not rendered.")));
+    }
     private static HelpdeskUserCard FakeCard(IReadOnlyList<HelpdeskMethodState> methods, IReadOnlyList<HelpdeskActionState> actions) =>
         new(new HelpdeskUserSummary(Guid.NewGuid(), "Ann Example", "ann.example", null, "example.test/Staff", true, LockedOut: true), [], null, null, false, false, null,
             SecurityQuestionsSet: true, AuthenticatorSet: true, RecoveryEmailSet: true, null, methods, [], actions, new HelpdeskResetOptions(true, "a***@personal.example", TimeSpan.FromHours(1), true, true, false));
