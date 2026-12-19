@@ -11,7 +11,7 @@ internal sealed partial class LdapDirectory : IAdminDelegationDirectory
 {
     public Task<byte[]?> ReadSecurityAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) => throw DelegationUnavailable();
 
-    public Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, byte[] expectedDacl, byte[] descriptor, CancellationToken cancellationToken) =>
+    public Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, SecurityDescriptorData expected, byte[] descriptor, CancellationToken cancellationToken) =>
         throw DelegationUnavailable();
 
     public Task<AccessNames> ReadAccessNamesAsync(DirectoryAccount admin, CancellationToken cancellationToken) => throw DelegationUnavailable();

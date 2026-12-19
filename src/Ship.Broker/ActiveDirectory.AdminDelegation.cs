@@ -30,23 +30,26 @@ internal sealed partial class ActiveDirectory : IAdminDelegationDirectory
             }
         }), cancellationToken);
 
-    public Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, byte[] expectedDacl, byte[] descriptor, CancellationToken cancellationToken) =>
+    public Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, SecurityDescriptorData expected, byte[] descriptor, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
+            ArgumentNullException.ThrowIfNull(expected);
             try
             {
                 // The same DACL write as every other permissions change (DaclWrite): read again on this connection right
                 // before writing, written only when it changes the object's own entries, and read back afterwards. A DACL
-                // that changed since the core read it is a conflict, so the core reads and checks everything again instead
-                // of writing over it.
+                // (or its inheritance flags) that changed since the core read it is a conflict, so the core reads and checks
+                // everything again instead of writing over it. A write whose read-back differs is reported as unverified, not
+                // tried again: a fresh read would then look like someone else's change, and the write was made.
                 return AsUser(admin, connection => DaclWrite.Apply(
                     target,
                     () => ReadAnyDacl(connection, target),
-                    current => SecurityDescriptorData.DaclOf(current).AsSpan().SequenceEqual(expectedDacl)
+                    current => expected.SameDacl(SecurityDescriptorData.Parse(current))
                         ? DaclEdit.To(descriptor)
                         : DaclEdit.Stop(AdminChangeOutcome.Conflict),
                     updated => WriteDacl(connection, target, updated),
-                    AdminChangeOutcome.AccessDenied));
+                    AdminChangeOutcome.AccessDenied,
+                    AdminChangeOutcome.Unverified));
             }
             catch (DirectoryOperationException ex)
             {
