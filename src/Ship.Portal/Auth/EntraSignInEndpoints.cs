@@ -162,7 +162,7 @@ internal static partial class EntraSignInEndpoints
             return Results.LocalRedirect(ShipAuthentication.SignInPage(result.ErrorCode, flow.ReturnUrl));
         }
 
-        return await SecondFactorSignIn.FinishAsync(context, signIn, flow.PortalSessionId, flow.ReturnUrl);
+        return await SecondFactorSignIn.FinishAsync(context, signIn, flow.PortalSessionId, flow.ReturnUrl, SignInMethods.Microsoft);
     }
 
     private static async Task<IResult> DownloadCertificateAsync(HttpContext context, AdminClient admin, EntraClientCertificate certificate)

@@ -19,6 +19,7 @@ using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
 using Ship.Broker.Core.Registration;
+using Ship.Broker.Core.SecureAccount;
 using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
@@ -87,6 +88,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddRecovery(policy);
         services.AddProfile(policy);
         services.AddContactVerification();
+        services.AddSecureAccount(policy);
         services.AddAdmin(policy);
         services.AddAdminCreate(policy);
         services.AddQueries(policy);

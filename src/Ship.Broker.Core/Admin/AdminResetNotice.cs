@@ -12,7 +12,8 @@ namespace Ship.Broker.Core.Admin;
 /// background, and nothing about the notice can make the reset itself fail.
 /// </summary>
 public sealed partial class AdminResetNotice(
-    IRecoveryDirectory directory, IBrokerMailer mailer, ContactCodeThrottle throttle, TimeProvider timeProvider, ILogger<AdminResetNotice> logger)
+    IRecoveryDirectory directory, IBrokerMailer mailer, ContactCodeThrottle throttle, SecureAccount.SecureAccountLinks links, TimeProvider timeProvider,
+    ILogger<AdminResetNotice> logger)
 {
     /// <summary>Where a notice would go, partly hidden; null when none can be sent (no address, or mail isn't set up).</summary>
     public async Task<string?> AddressAsync(AdminUserDetails user, CancellationToken cancellationToken)
@@ -47,7 +48,9 @@ public sealed partial class AdminResetNotice(
             return;
         }
 
-        var mail = AdminMail.PasswordReset(AdminActions.ToAccount(user), address, admin.Account.DisplayName, timeProvider.GetUtcNow(), mustChange);
+        var account = AdminActions.ToAccount(user);
+        var mail = SecureAccount.SecureAccountMail.WithLink(
+            AdminMail.PasswordReset(account, address, admin.Account.DisplayName, timeProvider.GetUtcNow(), mustChange), links.LinkFor(account));
         _ = Task.Run(async () =>
         {
             try

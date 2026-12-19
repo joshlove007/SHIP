@@ -33,9 +33,10 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
     /// <param name="policy">Broker policy, as for <see cref="TestBroker.Create"/>.</param>
     /// <param name="brokerServices">Broker-side registrations such as a fake mailer.</param>
     /// <param name="factory">A pre-configured portal, for example one served by Kestrel for the dev harness.</param>
+    /// <param name="brokerBuilt">Sees the broker's services once they're built, for tests that look inside.</param>
     public static async Task<PortalWithBroker> StartAsync(
         TimeProvider? portalTime = null, IDictionary<string, string?>? policy = null, Action<IServiceCollection>? brokerServices = null,
-        PortalFactory? factory = null, Ship.Broker.Core.Settings.IPolicyFile? policyFile = null)
+        PortalFactory? factory = null, Ship.Broker.Core.Settings.IPolicyFile? policyFile = null, Action<IServiceProvider>? brokerBuilt = null)
     {
         factory ??= new PortalFactory
         {
@@ -46,7 +47,7 @@ internal sealed partial class PortalWithBroker : IAsyncDisposable
         var (server, client) = WebSocketPair.Create();
         // Portal and broker share one clock, as they effectively do in real life.
         var time = portalTime ?? TimeProvider.System;
-        var handler = TestBroker.Create(directory, time, policy: policy, services: brokerServices, policyFile: policyFile);
+        var handler = TestBroker.Create(directory, time, policy: policy, services: brokerServices, policyFile: policyFile, built: brokerBuilt);
         var broker = new BrokerChannelClient(handler, new ReplayGuard(time), NullLogger<BrokerChannelClient>.Instance);
         var hubTask = hub.RunConnectionAsync(server, CancellationToken.None);
         var brokerTask = broker.RunSessionAsync(client, new BrokerHello(ChannelProtocol.Version, "test", "DC1", "example.test"), CancellationToken.None);

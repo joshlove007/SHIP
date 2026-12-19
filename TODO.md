@@ -98,6 +98,11 @@ Beyond:
       won't save a list that leaves out the saving admin (7601)
 - [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
+- [~] B24 Where you're signed in: My profile lists your SHIP sessions (browser, address, how and when) with sign out for
+      each and everywhere else; ending takes effect in open pages at once; password changes and resets (self, Forgot
+      password, admin) end the other sessions; admins see a user's sessions and sign them out (broker-checked, 5200)
+- [~] C10 "Wasn't me" link in security emails (`SecureAccount`): broker-made, single-use, 7 days by default, signs the account
+      out everywhere and asks for a password change (5201, Critical); same answer for every link that can't be used
 - [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
 
@@ -146,11 +151,11 @@ PWM parity: B3 account information page · B4 forgotten username · B5 account a
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
 details · B14 active on all DCs check · B15 intruder dashboard · B16 CAPTCHA (self-hosted proof of work) · B17 email and
 SMS templates with preview · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
-questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
+questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 
 Beyond: C4 fuzzy banned terms · C5 existing-hash audit (admin CLI only, never in the broker) · C7 step-up rules · C8
-risk signals · C9 security info page · C10 "wasn't me" link · C11 canary accounts · C13 break-glass controls · C14
+risk signals · C9 security info page · C11 canary accounts · C13 break-glass controls · C14
 helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
 recovery · C21 stale account cleanup · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
 object timeline · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29

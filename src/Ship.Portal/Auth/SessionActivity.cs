@@ -1,45 +1,141 @@
-using System.Collections.Concurrent;
+using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Components.Server.Circuits;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Ship.Portal.Auth;
 
 /// <summary>
-/// Server-side record of when each signed-in session was last used, so the idle timeout holds whether the user is
-/// clicking through pages (HTTP) or working inside an open Blazor connection (circuit), which sends no HTTP requests.
-/// Also remembers sessions that were ended (sign-out, or the broker rejecting the ticket).
+/// The portal's list of signed-in sessions: when each was last used (so the idle timeout holds whether the user is clicking
+/// through pages over HTTP or working inside an open Blazor circuit, which sends no HTTP requests), and who, where and how,
+/// for "Where you're signed in". Sessions are named by a hash of their id (<see cref="IdOf"/>), so neither memory nor the
+/// file (<see cref="SessionStore"/>) holds anything that could be put in a cookie. Ending a session removes it; a session
+/// the portal doesn't know is never active, and <see cref="Ended"/> tells open circuits at once.
 /// </summary>
-internal sealed class SessionActivity(TimeProvider timeProvider)
+internal sealed partial class SessionActivity
 {
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan ForgetAfter = TimeSpan.FromHours(9);
 
-    private readonly ConcurrentDictionary<string, Entry> _sessions = new(StringComparer.Ordinal);
-    private long _nextPrune;
+    /// <summary>The most sessions kept at once; past it the least recently used one is signed out.</summary>
+    public const int MaxSessions = 2000;
 
-    /// <summary>True while the session was used within <see cref="IdleTimeout"/> and hasn't been ended.</summary>
-    /// <remarks>
-    /// A session the portal doesn't know (for example after a container restart) is not active: restarting the portal
-    /// signs everyone out rather than reviving sessions that were signed out or idle.
-    /// </remarks>
+    /// <summary>The most sessions one account keeps; signing in again past it signs out its least recently used one.</summary>
+    public const int MaxPerAccount = 20;
+
+    /// <summary>How often activity alone is written to the file. Activity lost in a restart only makes a session look idle sooner.</summary>
+    private static readonly TimeSpan SaveActivityEvery = TimeSpan.FromMinutes(1);
+
+    private readonly TimeProvider _timeProvider;
+    private readonly SessionStore? _store;
+    private readonly ILogger _logger;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, SessionRecord> _sessions = new(StringComparer.Ordinal);
+    private DateTimeOffset _lastSave;
+    private bool _unsaved;
+
+    /// <summary>Sessions kept in memory only (tests).</summary>
+    public SessionActivity(TimeProvider timeProvider)
+        : this(timeProvider, null, NullLogger<SessionActivity>.Instance)
+    {
+    }
+
+    public SessionActivity(TimeProvider timeProvider, SessionStore? store, ILogger<SessionActivity> logger)
+    {
+        _timeProvider = timeProvider;
+        _store = store;
+        _logger = logger;
+        _lastSave = timeProvider.GetUtcNow();
+        if (store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var now = timeProvider.GetUtcNow();
+            foreach (var session in store.Load())
+            {
+                if (session is { Id.Length: > 0 } && IsLive(session, now))
+                {
+                    _sessions[session.Id] = session;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            // Unknown sessions are never active, so starting empty signs everyone out: never more than that.
+            LogUnreadable(_logger, ex, store.Path);
+        }
+    }
+
+    /// <summary>
+    /// Raised after sessions ended (signed out, signed out elsewhere, after a password change), with their <see cref="IdOf"/>
+    /// ids, so an open circuit of one of them can sign out right away. Handlers run on the caller's thread.
+    /// </summary>
+    public event Action<IReadOnlySet<string>>? Ended;
+
+    /// <summary>How a session is named in memory, in the file and on pages: a hash of its id, which can't be turned back into one.</summary>
+    public static string IdOf(string portalSessionId) =>
+        Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(portalSessionId)));
+
+    /// <summary>True while the session was used within <see cref="IdleTimeout"/>, hasn't expired and hasn't been ended.</summary>
     public bool IsActive(string? portalSessionId)
     {
-        if (string.IsNullOrEmpty(portalSessionId) || !_sessions.TryGetValue(portalSessionId, out var entry))
+        if (string.IsNullOrEmpty(portalSessionId))
         {
             return false;
         }
 
-        return !entry.Ended && timeProvider.GetUtcNow() - entry.LastSeen < IdleTimeout;
+        lock (_gate)
+        {
+            return _sessions.TryGetValue(IdOf(portalSessionId), out var session) && IsLive(session, _timeProvider.GetUtcNow());
+        }
     }
 
     /// <summary>Starts tracking a session that just signed in.</summary>
-    public void Start(string portalSessionId)
+    public void Start(string portalSessionId, SessionDetails? details = null)
     {
-        _sessions[portalSessionId] = new Entry(timeProvider.GetUtcNow(), false);
-        Prune(timeProvider.GetUtcNow());
+        ArgumentException.ThrowIfNullOrEmpty(portalSessionId);
+        var now = _timeProvider.GetUtcNow();
+        var id = IdOf(portalSessionId);
+        var ended = new HashSet<string>(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            Prune(now, ended);
+            var session = new SessionRecord(
+                id, details?.Sid ?? string.Empty, details?.Account ?? string.Empty, details?.Device ?? "Unknown browser", details?.Address,
+                details?.Method ?? SignInMethods.Password, now, now, details?.ExpiresAt ?? DateTimeOffset.MaxValue);
+            if (session.Sid.Length > 0)
+            {
+                var own = _sessions.Values.Where(other => SameAccount(other, session.Sid, null)).OrderBy(other => other.LastSeen).ToList();
+                foreach (var oldest in own.Take(Math.Max(0, own.Count - MaxPerAccount + 1)))
+                {
+                    _sessions.Remove(oldest.Id);
+                    ended.Add(oldest.Id);
+                    LogTooMany(_logger, oldest.Account, MaxPerAccount);
+                }
+            }
+
+            if (_sessions.Count >= MaxSessions)
+            {
+                foreach (var oldest in _sessions.Values.OrderBy(other => other.LastSeen).Take(_sessions.Count - MaxSessions + 1).ToList())
+                {
+                    _sessions.Remove(oldest.Id);
+                    ended.Add(oldest.Id);
+                }
+            }
+
+            _sessions[id] = session;
+            Save(now, removed: ended.Count > 0);
+        }
+
+        Notify(ended);
     }
 
     /// <summary>Records activity on a known, live session. Unknown or ended sessions are left alone.</summary>
@@ -50,39 +146,190 @@ internal sealed class SessionActivity(TimeProvider timeProvider)
             return;
         }
 
-        var now = timeProvider.GetUtcNow();
-        _sessions.AddOrUpdate(portalSessionId, _ => new Entry(now, true), (_, entry) => entry.Ended ? entry : entry with { LastSeen = now });
-        Prune(now);
-    }
-
-    public void End(string? portalSessionId)
-    {
-        if (!string.IsNullOrEmpty(portalSessionId))
+        var now = _timeProvider.GetUtcNow();
+        var id = IdOf(portalSessionId);
+        lock (_gate)
         {
-            _sessions[portalSessionId] = new Entry(timeProvider.GetUtcNow(), true);
-        }
-    }
-
-    private void Prune(DateTimeOffset now)
-    {
-        var next = Interlocked.Read(ref _nextPrune);
-        if (now.UtcTicks < next || Interlocked.CompareExchange(ref _nextPrune, now.AddMinutes(10).UtcTicks, next) != next)
-        {
-            return;
-        }
-
-        foreach (var (key, entry) in _sessions)
-        {
-            if (now - entry.LastSeen > ForgetAfter)
+            if (!_sessions.TryGetValue(id, out var session) || !IsLive(session, now))
             {
-                _sessions.TryRemove(key, out _);
+                return;
+            }
+
+            _sessions[id] = session with { LastSeen = now };
+            _unsaved = true;
+            if (now - _lastSave >= SaveActivityEvery)
+            {
+                Save(now, removed: false);
             }
         }
     }
 
-    private sealed record Entry(DateTimeOffset LastSeen, bool Ended);
-}
+    /// <summary>Ends this browser's session (signing out, or the broker rejecting its ticket).</summary>
+    public void End(string? portalSessionId)
+    {
+        if (!string.IsNullOrEmpty(portalSessionId))
+        {
+            Remove(IdOf(portalSessionId));
+        }
+    }
 
+    /// <summary>The account's live sessions, most recently used first.</summary>
+    public IReadOnlyList<SessionRecord> ListFor(string? sid)
+    {
+        if (string.IsNullOrEmpty(sid))
+        {
+            return [];
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            return [.. _sessions.Values.Where(session => SameAccount(session, sid, null) && IsLive(session, now)).OrderByDescending(session => session.LastSeen)];
+        }
+    }
+
+    /// <summary>Ends the session <paramref name="id"/> (an <see cref="IdOf"/> id), only if it belongs to <paramref name="sid"/>.</summary>
+    public bool EndOne(string? sid, string? id)
+    {
+        if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(id))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var session) || !SameAccount(session, sid, null))
+            {
+                return false;
+            }
+        }
+
+        return Remove(id);
+    }
+
+    /// <summary>
+    /// Ends every session of the account (by SID, or by username when the SID isn't known), except <paramref name="keepPortalSessionId"/>'s.
+    /// Returns how many ended.
+    /// </summary>
+    public int EndAll(string? sid, string? account, string? keepPortalSessionId)
+    {
+        if (string.IsNullOrEmpty(sid) && string.IsNullOrEmpty(account))
+        {
+            return 0;
+        }
+
+        var keep = string.IsNullOrEmpty(keepPortalSessionId) ? null : IdOf(keepPortalSessionId);
+        var ended = new HashSet<string>(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var session in _sessions.Values.Where(session => session.Id != keep && SameAccount(session, sid, account)).ToList())
+            {
+                _sessions.Remove(session.Id);
+                ended.Add(session.Id);
+            }
+
+            if (ended.Count > 0)
+            {
+                Save(_timeProvider.GetUtcNow(), removed: true);
+            }
+        }
+
+        Notify(ended);
+        return ended.Count;
+    }
+
+    private bool Remove(string id)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.Remove(id))
+            {
+                return false;
+            }
+
+            Save(_timeProvider.GetUtcNow(), removed: true);
+        }
+
+        Notify(new HashSet<string>(StringComparer.Ordinal) { id });
+        return true;
+    }
+
+    private static bool IsLive(SessionRecord session, DateTimeOffset now) => now - session.LastSeen < IdleTimeout && now < session.ExpiresAt;
+
+    private static bool SameAccount(SessionRecord session, string? sid, string? account) =>
+        !string.IsNullOrEmpty(sid)
+            ? string.Equals(session.Sid, sid, StringComparison.OrdinalIgnoreCase)
+            : !string.IsNullOrEmpty(account) && string.Equals(session.Account, account, StringComparison.OrdinalIgnoreCase);
+
+    private void Prune(DateTimeOffset now, HashSet<string> ended)
+    {
+        foreach (var session in _sessions.Values.Where(session => !IsLive(session, now)).ToList())
+        {
+            _sessions.Remove(session.Id);
+            ended.Add(session.Id);
+        }
+    }
+
+    // Under the lock. A save that fails after sessions ended removes the file instead, so a restart can't bring them back.
+    private void Save(DateTimeOffset now, bool removed)
+    {
+        _lastSave = now;
+        if (_store is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _store.Save([.. _sessions.Values]);
+            _unsaved = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogSaveFailed(_logger, ex, _store.Path);
+            if (removed)
+            {
+                try
+                {
+                    _store.Delete();
+                }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+                {
+                    LogSaveFailed(_logger, again, _store.Path);
+                }
+            }
+        }
+    }
+
+    /// <summary>Writes activity not saved yet (on shutdown).</summary>
+    public void Flush()
+    {
+        lock (_gate)
+        {
+            if (_unsaved)
+            {
+                Save(_timeProvider.GetUtcNow(), removed: false);
+            }
+        }
+    }
+
+    private void Notify(HashSet<string> ended)
+    {
+        if (ended.Count > 0)
+        {
+            Ended?.Invoke(ended);
+        }
+    }
+
+    [LoggerMessage(EventId = 5217, Level = LogLevel.Warning, Message = "The session list {Path} couldn't be read, so everyone signs in again.")]
+    private static partial void LogUnreadable(ILogger logger, Exception exception, string path);
+
+    [LoggerMessage(EventId = 5218, Level = LogLevel.Error, Message = "The session list {Path} couldn't be saved.")]
+    private static partial void LogSaveFailed(ILogger logger, Exception exception, string path);
+
+    [LoggerMessage(EventId = 5219, Level = LogLevel.Information, Message = "An older session of {Account} was signed out: an account keeps at most {Max} sessions.")]
+    private static partial void LogTooMany(ILogger logger, string account, int max);
+}
 internal static class ShipSession
 {
     /// <summary>The broker ticket hasn't expired and the session is neither idle nor ended.</summary>
@@ -100,14 +347,52 @@ internal static class ShipSession
     }
 }
 
-/// <summary>Re-checks an open circuit's user every minute and signs it out once the session is idle, ended or expired.</summary>
-internal sealed class ShipAuthenticationStateProvider(ILoggerFactory loggerFactory, SessionActivity activity, TimeProvider timeProvider)
-    : RevalidatingServerAuthenticationStateProvider(loggerFactory)
+/// <summary>
+/// Re-checks an open circuit's user every minute and signs it out once the session is idle, ended or expired, and at once
+/// when the session is ended from somewhere else (signed out on another device, a password change, an admin).
+/// </summary>
+internal sealed class ShipAuthenticationStateProvider : RevalidatingServerAuthenticationStateProvider
 {
+    private readonly SessionActivity _activity;
+    private readonly TimeProvider _timeProvider;
+    private Task<AuthenticationState>? _state;
+
+    public ShipAuthenticationStateProvider(ILoggerFactory loggerFactory, SessionActivity activity, TimeProvider timeProvider)
+        : base(loggerFactory)
+    {
+        _activity = activity;
+        _timeProvider = timeProvider;
+        AuthenticationStateChanged += OnAuthenticationStateChanged;
+        activity.Ended += OnSessionsEnded;
+    }
+
     protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(1);
 
     protected override Task<bool> ValidateAuthenticationStateAsync(AuthenticationState authenticationState, CancellationToken cancellationToken) =>
-        Task.FromResult(ShipSession.IsActive(authenticationState.User, activity, timeProvider));
+        Task.FromResult(ShipSession.IsActive(authenticationState.User, _activity, _timeProvider));
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _activity.Ended -= OnSessionsEnded;
+            AuthenticationStateChanged -= OnAuthenticationStateChanged;
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private void OnAuthenticationStateChanged(Task<AuthenticationState> state) => _state = state;
+
+    // Before the circuit has a user there's nothing to sign out; its first check finds the session gone.
+    private void OnSessionsEnded(IReadOnlySet<string> ended)
+    {
+        if (_state is { IsCompletedSuccessfully: true } current && current.Result.User.FindFirstValue(ShipClaims.PortalSession) is { Length: > 0 } session &&
+            ended.Contains(SessionActivity.IdOf(session)))
+        {
+            SetAuthenticationState(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()))));
+        }
+    }
 }
 
 /// <summary>Counts clicks, typing and navigation inside an open circuit as activity for the idle timeout.</summary>

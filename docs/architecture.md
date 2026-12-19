@@ -146,6 +146,8 @@ domain has none, with confirmation), so the anonymous flows no longer need the D
 - The portal's private files in `/config/keys` are created with mode `0600`: the channel key, the ASP.NET data
   protection keys for cookies, and the certificate that lets the portal redeem Entra sign-in codes. None of them can change
   AD.
+- The list of signed-in sessions (`sessions.json` in the data folder) holds who is signed in where, by a hash of each
+  session id, never the id or the broker's ticket; losing it signs everyone out ([broker.md](broker.md#secureaccount-wasnt-me-links-and-signed-in-sessions)).
 - No automatic configuration backups are written. Export is an explicit admin action, and exports never contain keys.
 - Broker policy (allowed OUs, attribute allow-lists, rate limits, SMTP for one-time codes) lives on the DC, in
   `C:\ProgramData\SHIP Broker\policy.json`. [broker.md](broker.md#5-policy-policyjson) documents every setting.

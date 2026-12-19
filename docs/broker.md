@@ -355,6 +355,11 @@ Here is a complete example with every section. Copy the parts you need:
     "PhotoEnabled": true,
     "BrokerWritableAttributes": [ "otherMailbox", "mobile", "jpegPhoto", "thumbnailPhoto" ]
   },
+  "SecureAccount": {
+    "Enabled": true,
+    "PortalAddress": "https://passwords.example.com",
+    "LinkLifetime": "7.00:00:00"
+  },
   "Admin": {
     "Group": "SHIP Admins",
     "AllowedNetworks": [],
@@ -882,6 +887,45 @@ comes back. Mobile phone numbers aren't confirmed: SHIP has no way to send a tex
   account and 3 per address per hour, so changing the address back and forth can't flood anyone's mailbox; past them the
   change is still saved, without a notice (event 5110).
 - Events 5101 to 5116 record codes sent, refused and confirmed, and notices sent; they never contain codes or addresses.
+
+### SecureAccount: "Wasn't me" links and signed-in sessions
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Security emails carry a "Wasn't me" link, and links work. `false` also stops links already sent from working |
+| `PortalAddress` | none | The address people use to reach SHIP, for example `https://passwords.example.com` (https only; http only for this computer; no user name, `?` or `#`). Without it emails go out with no link |
+| `LinkLifetime` | `7.00:00:00` | How long a link works after the email was sent, 1 hour to 30 days. Shortening it applies to links already sent |
+
+**Where you're signed in.** The portal keeps a list of signed-in sessions in its data folder (`sessions.json`, readable
+only by the app, replaced in one step): the browser and system (simplified from the User-Agent, only fixed names such as
+"Firefox on Android"), the address at sign-in, how they signed in (password, Microsoft, with or without the authenticator
+app), when, and when last active. Sessions are named by a SHA-256 hash of the session id; the id itself is only in the
+browser's encrypted cookie. The list survives a container restart, a session that's idle for 30 minutes or whose broker
+ticket expired is dropped, each account keeps at most 20 (signing in again signs out its least recently used one) and the
+portal at most 2,000. A list that can't be read starts empty, so everyone signs in again, and if saving fails after
+sessions ended the file is removed rather than left to bring them back.
+
+- **My profile** shows the user's sessions with "This device" marked, a **Sign out** button for each other one and **Sign
+  out everywhere else**.
+- **Ending a session takes effect at once**, also in pages already open: their live connection sees it and goes to sign-in.
+- **A password change** (My profile, or the change password page before signing in) ends every other session of the
+  account; **a reset with Forgot password** or **by an admin** ends all of them (an admin resetting their own keeps the
+  one they're using). This covers changes made through SHIP: one made in ADUC isn't seen until the broker refuses the
+  session's ticket.
+- **The admin console** shows a user's SHIP sessions on their page, with **Sign out all sessions**. The broker checks it like
+  any change to the user (the admin group, `Admin:AllowedNetworks`, protected accounts and a recent sign-in for them,
+  never krbtgt) and records it (event 5200, and 7001); the portal then ends the sessions of the account the broker named.
+
+**"Wasn't me" links.** With `PortalAddress` set, security emails (a password reset by an admin or with Forgot password, a
+recovery email changed or removed, security questions paused after wrong answers) end with "Wasn't you? Secure your
+account" and a link to `/secure-account`. The token in it is made and checked only by the broker: AES-GCM under a key in
+`secure-link-key.bin` in the broker's data folder (DPAPI, SYSTEM and Administrators only; in direct LDAP mode, the portal's
+key folder), naming the account and the issue and expiry times. Nobody can read who it's for, and it works once: used links
+are listed in `secure-links-used.json` until they expire (a list that can't be read refuses every link sent before that
+moment). Opening the link only shows a page, since mail scanners open links too. **Secure my account** signs the account
+out of SHIP everywhere, logs event 5201 (Critical) and tells the person to change their password now, with links to
+change it and to Forgot password. A link that is damaged, expired, already used or switched off always gets the same
+answer, "This link can't be used", which names nobody. The page shares the sign-in form's per-address limit.
 
 ### Admin: the directory admin console
 
@@ -1650,6 +1694,24 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5219 are written by the portal to its own log, `docker logs ship`) |
+| 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
+| 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
+| 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
+| 5203 | Error | The list of used links couldn't be saved; the link worked, and after a restart could work once more |
+| 5204 | Warning | The list of used links couldn't be read, so every link sent until then is refused |
+| 5205 | Warning | A link was refused because 10,000 used links are remembered already |
+| 5206 | Warning | A security email went out without its link because the link couldn't be made (for example `secure-link-key.bin` can't be read), with the exception |
+| 5210 | Information | A user signed out one of their other sessions (portal) |
+| 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
+| 5212 | Information | A password change ended the account's other sessions (portal) |
+| 5213 | Information | A reset with Forgot password ended the account's sessions (portal) |
+| 5214 | Information | An admin's password reset ended the user's sessions (portal) |
+| 5215 | Warning | An admin signed a user out everywhere, with how many sessions ended (portal) |
+| 5216 | Warning | A "Wasn't me" link ended the account's sessions (portal) |
+| 5217 | Warning | The portal's session list couldn't be read, so everyone signs in again (portal) |
+| 5218 | Error | The portal's session list couldn't be saved (portal) |
+| 5219 | Information | An older session was signed out because the account has 20 already (portal) |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
 | 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |

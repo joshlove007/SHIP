@@ -11,7 +11,8 @@ namespace Ship.Portal.Broker;
 /// carries the browser's address (<see cref="ClientAddress.Verified"/>) for the broker's <c>Admin:AllowedNetworks</c> check.
 /// </summary>
 internal sealed class AdminClient(
-    BrokerClient broker, Profile.EnrolledAuthenticators enrolled, AdminCapabilitiesCache cache, ClientAddress address, TimeProvider timeProvider)
+    BrokerClient broker, Profile.EnrolledAuthenticators enrolled, AdminCapabilitiesCache cache, ClientAddress address, SessionRevocations revocations,
+    TimeProvider timeProvider)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
@@ -77,12 +78,37 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminUserDetails>> GetUserAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminUserDetails>(AdminOperations.GetUser, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
 
-    public Task<BrokerResult<AdminUserDetails>> ResetPasswordAsync(
-        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, IReadOnlyList<string>? acceptProblems, CancellationToken cancellationToken, bool notify = false) =>
-        broker.CallAsync<AdminUserDetails>(
+    /// <summary>Resets the user's password; once it's set (even when the rest only partly applied), their SHIP sessions end.</summary>
+    public async Task<BrokerResult<AdminUserDetails>> ResetPasswordAsync(
+        ClaimsPrincipal user, Guid id, string newPassword, bool mustChangeAtNextSignIn, bool unlock, IReadOnlyList<string>? acceptProblems, CancellationToken cancellationToken, bool notify = false)
+    {
+        var result = await broker.CallAsync<AdminUserDetails>(
             AdminOperations.ResetPassword,
             new AdminPasswordResetRequest(Session(user), Target(id), newPassword, mustChangeAtNextSignIn, unlock, acceptProblems, notify),
             cancellationToken);
+        var target = result.Value ?? (result.ErrorCode == AdminErrorCodes.PartiallyApplied ? (await GetUserAsync(user, id, CancellationToken.None)).Value : null);
+        if (target is not null && target.Summary.Id == id)
+        {
+            revocations.PasswordResetByAdmin(user, target.Summary.Sid, target.Summary.SamAccountName);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Signs the user out of SHIP everywhere: the broker checks the admin may act on them and records it, then every session
+    /// of the account its answer names ends (the admin's own stays when it's their own account).
+    /// </summary>
+    public async Task<BrokerResult<AdminUserDetails>> SignOutSessionsAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<AdminUserDetails>(AdminOperations.SignOutSessions, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+        if (result.Value is { } target && target.Summary.Id == id)
+        {
+            revocations.SignOutByAdmin(user, target.Summary.Sid, target.Summary.SamAccountName);
+        }
+
+        return result;
+    }
 
     /// <summary>The rules a new password for this user must meet, and where a reset notice would go.</summary>
     public Task<BrokerResult<AdminPasswordRules>> GetPasswordRulesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>

@@ -13,6 +13,7 @@ public sealed partial class RecoveryCoordinator(
     IOptionsMonitor<SecurityQuestionsPolicy> questionsPolicy,
     IOptionsMonitor<AuthenticatorPolicy> authenticatorPolicy,
     IBrokerMailer mailer,
+    SecureAccount.SecureAccountLinks links,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
     ILogger<RecoveryCoordinator> logger)
@@ -20,6 +21,9 @@ public sealed partial class RecoveryCoordinator(
     public const string CodePurpose = "password-recovery";
 
     public const string UnavailableMessage = "Password recovery isn't available right now. Contact your administrator to reset your password.";
+
+    /// <summary>A notice to the account's owner, with the "Wasn't me" link when links are set up.</summary>
+    public BrokerMail WithSecureLink(BrokerMail mail, DirectoryAccount account) => SecureAccount.SecureAccountMail.WithLink(mail, links.LinkFor(account));
 
     /// <summary>Null when recovery can run; otherwise the refusal to send, after logging why.</summary>
     public BrokerResponse? RefuseIfUnavailable(BrokerRequest request)

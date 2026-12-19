@@ -82,6 +82,8 @@ internal sealed partial class DirectLdapHost(
         services.AddSingleton(time);
         services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
         services.AddSingleton<IAuthenticatorKey>(new AuthenticatorKeyFile(options.KeysPath));
+        services.AddSingleton<Ship.Broker.Core.SecureAccount.ISecureLinkKey>(new SecureLinkKeyFile(options.KeysPath));
+        services.AddSingleton(new Ship.Broker.Core.SecureAccount.SecureLinkStorage(Path.Combine(options.KeysPath, "secure-links-used.json")));
         services.AddMailPasswordStore(new MailPasswordFile(Path.Combine(options.KeysPath, "mail-password.bin"), new DataProtectedMailPassword(dataProtection)));
         services.AddSingleton<IBrokerMailer>(provider =>
         {

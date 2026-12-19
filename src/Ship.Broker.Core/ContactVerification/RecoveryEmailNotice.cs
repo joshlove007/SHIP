@@ -15,6 +15,7 @@ public sealed partial class RecoveryEmailNotice(
     IOptionsMonitor<ProfilePolicy> policy,
     IBrokerMailer mailer,
     ContactCodeThrottle throttle,
+    SecureAccount.SecureAccountLinks links,
     TimeProvider timeProvider,
     ILogger<RecoveryEmailNotice> logger)
 {
@@ -72,7 +73,8 @@ public sealed partial class RecoveryEmailNotice(
             return;
         }
 
-        var mail = ContactMail.RecoveryEmailChanged(account, previous, current?.Trim(), known, timeProvider.GetUtcNow());
+        var mail = SecureAccount.SecureAccountMail.WithLink(
+            ContactMail.RecoveryEmailChanged(account, previous, current?.Trim(), known, timeProvider.GetUtcNow()), links.LinkFor(account));
         _ = Task.Run(async () =>
         {
             try

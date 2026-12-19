@@ -25,7 +25,8 @@ internal static class SecondFactorSignIn
     private static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(10);
 
     /// <summary>A sign-in waiting for its second step, as the portal remembers it between pages.</summary>
-    internal sealed record Pending(string Challenge, string PortalSessionId, string ReturnUrl, bool Setup)
+    /// <param name="Method">How the first step was done (<see cref="SignInMethods"/>), for the sessions list.</param>
+    internal sealed record Pending(string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null)
     {
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
@@ -36,7 +37,7 @@ internal static class SecondFactorSignIn
     /// Ends a sign-in the broker answered: a finished one creates the session (and shows new recovery codes once), one that
     /// needs a code goes to the code or set-up page.
     /// </summary>
-    public static async Task<IResult> FinishAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string returnUrl)
+    public static async Task<IResult> FinishAsync(HttpContext context, Channel.SignInResult signIn, string portalSessionId, string returnUrl, string method)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(signIn);
@@ -50,7 +51,7 @@ internal static class SecondFactorSignIn
 
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
-            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired);
+            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method);
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
@@ -63,7 +64,7 @@ internal static class SecondFactorSignIn
             return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.BrokerError, returnUrl));
         }
 
-        await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId);
+        await ShipAuthentication.CompleteSignInAsync(context, signIn, portalSessionId, method);
         if (signIn.RecoveryCodes is { Count: > 0 } codes)
         {
             context.RequestServices.GetRequiredService<RecoveryCodeHandoff>().Hold(portalSessionId, codes);
@@ -118,7 +119,7 @@ internal static class SecondFactorSignIn
         var result = await authenticators.SignInVerifyAsync(pending.Challenge, pending.PortalSessionId, code.Trim(), context.RequestAborted);
         if (result.Value is { } signIn)
         {
-            return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl);
+            return await FinishAsync(context, signIn, pending.PortalSessionId, pending.ReturnUrl, SignInMethods.Known(pending.Method));
         }
 
         if (result.ErrorCode is AuthenticatorErrorCodes.ChallengeExpired or AuthenticatorErrorCodes.Unavailable)

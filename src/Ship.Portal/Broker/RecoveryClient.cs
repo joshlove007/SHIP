@@ -10,7 +10,7 @@ namespace Ship.Portal.Broker;
 /// visitor can't spray codes or usernames at the broker. Setting a new password also takes an attempt from the shared
 /// <see cref="PasswordAttemptLimiter"/>, like every other flow that sends a password.
 /// </summary>
-internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter passwordAttempts) : IDisposable
+internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter passwordAttempts, SessionRevocations revocations) : IDisposable
 {
     public const int PermitLimit = 10;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
@@ -40,10 +40,22 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
     public Task<BrokerResult<RecoveryVerifyResult>> AuthenticatorAsync(string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Authenticator, new RecoveryAuthenticatorRequest(username, portalSessionId, code), cancellationToken);
 
-    public Task<BrokerResult<RecoveryResetResult>> ResetAsync(string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken) =>
-        passwordAttempts.TryAcquire(client)
-            ? CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken)
-            : Task.FromResult(new BrokerResult<RecoveryResetResult>(null, BrokerErrorCodes.Throttled, ThrottledMessage));
+    /// <summary>Sets the new password; once it's set, whoever else was signed in to the account is signed out.</summary>
+    public async Task<BrokerResult<RecoveryResetResult>> ResetAsync(string? client, string resetToken, string portalSessionId, string newPassword, CancellationToken cancellationToken)
+    {
+        if (!passwordAttempts.TryAcquire(client))
+        {
+            return new BrokerResult<RecoveryResetResult>(null, BrokerErrorCodes.Throttled, ThrottledMessage);
+        }
+
+        var result = await CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken);
+        if (result.Value is { } reset)
+        {
+            revocations.PasswordRecovered(reset.Sid, reset.SamAccountName);
+        }
+
+        return result;
+    }
 
     public void Dispose() => _limiter.Dispose();
 

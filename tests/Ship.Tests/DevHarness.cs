@@ -22,6 +22,8 @@ namespace Ship.Tests.Hosting;
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
 /// templates). The Queries page has something for most built-in queries to find.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
+/// My profile lists where you're signed in (sign in from a second browser to see two), and security emails in that file
+/// (a password reset by an admin or with Forgot password, a changed recovery email) carry a "Wasn't me" link.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
@@ -95,6 +97,8 @@ public class DevHarness
         };
         // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
         var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
+        // Security emails (in the mail file) carry a "Wasn't me" link back to this harness.
+        policy["SecureAccount:PortalAddress"] = $"http://127.0.0.1:{port}";
         var factory = new PortalFactory(
             ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),

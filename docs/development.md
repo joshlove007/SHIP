@@ -48,6 +48,7 @@ Ship.Broker.Core/
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  SecureAccount/   "Wasn't me" links in security emails (issued and checked here), and the policy for them
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -76,6 +77,11 @@ A feature folder holds everything that belongs to the feature and nothing else:
   user the feature isn't available. Tests register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
+- **Security emails:** a message that tells an account's owner about a change to their account (a password reset, a new
+  recovery email, a new sign-in) ends with the "Wasn't me" link: `SecureAccountMail.WithLink(mail, links.LinkFor(account))`
+  with the `SecureAccountLinks` service. It returns the mail unchanged when links are off or have no portal address, and
+  never fails the mail. Only put it in mail to the account's owner. The portal ends sessions through `SessionRevocations`
+  (password changes and resets already do), never by editing `SessionActivity` directly.
 - **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
   `PasswordRules`) after its proof is checked and before the directory call, and answers a refusal with
   `verdict.ToResponse(request)`. The page keeps the refusal as a `PasswordRefusal` on its `PasswordCheck`, so the
@@ -117,7 +123,7 @@ Never log passwords, codes, tokens or attribute values.
 | 2000s | Channel |
 | 3000s | Service |
 | 4000s | Self-registration |
-| 5000s | Profile editing (5100s: confirming a new recovery email) |
+| 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
 | 8000s | Settings (policy changes) |
