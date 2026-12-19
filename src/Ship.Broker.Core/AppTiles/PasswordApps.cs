@@ -21,9 +21,12 @@ public sealed partial class PasswordApps(
             return [];
         }
 
+        // The checks stop once the answer has gone out (the bounded wait also covers a directory that ignores cancellation).
+        var work = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var checks = visibility.VisibleAsync(account, current, flagged, work.Token);
         try
         {
-            var visible = await visibility.VisibleAsync(account, current, flagged, cancellationToken).WaitAsync(Budget, timeProvider, cancellationToken);
+            var visible = await checks.WaitAsync(Budget, timeProvider, cancellationToken);
             return [.. visible.Select(tile => tile.Name).Distinct(StringComparer.OrdinalIgnoreCase)];
         }
         catch (Exception ex)
@@ -31,6 +34,29 @@ public sealed partial class PasswordApps(
             // Even when the request is being cancelled: the password has already changed, and that must not look like a failure.
             LogUnknown(logger, ex, account.SamAccountName);
             return [];
+        }
+        finally
+        {
+            _ = StopAsync(checks, work);
+        }
+    }
+
+    // Cancels the checks if they're still running, without waiting on the directory's cancellation callbacks here, and
+    // disposes the token source only once they've finished.
+    private static async Task StopAsync(Task checks, CancellationTokenSource work)
+    {
+        try
+        {
+            if (!checks.IsCompleted)
+            {
+                await work.CancelAsync();
+            }
+
+            await checks.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
+        {
+            work.Dispose();
         }
     }
 
