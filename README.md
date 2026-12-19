@@ -75,6 +75,48 @@ through the proxy once, find the address its requests come from in `docker logs 
 | `Ship__Broker__AdvertisedUrl` | none | Broker channel address as seen from the DC; pre-fills the setup page |
 | `Ship__EntraSignIn__PublicBaseUrl` | taken from each request | SHIP's public address (`https://passwords.example.com`), for the Entra redirect URI. See [docs/entra.md](docs/entra.md) |
 | `Ship__EntraSignIn__ClientSecretFile` | none | A file (Docker secret) with an Entra client secret, if you don't use the certificate SHIP creates |
+| `Ship__Metrics__Enabled` | `false` | Serve Prometheus metrics at `/metrics`. See [Metrics](#metrics) |
+| `Ship__Metrics__TokenFile` | `/run/secrets/ship_metrics_token` if it exists | A file with the bearer token Prometheus must send |
+| `Ship__Metrics__AllowedNetworks__N` | none | Address ranges that may read `/metrics` directly (never through the reverse proxy) |
+
+### Metrics
+
+SHIP can serve [Prometheus](https://prometheus.io) metrics at `/metrics` on the website port. It's off by default, and
+turning it on isn't enough: `/metrics` only exists once it's protected by a bearer token, a list of networks, or both
+(then both are needed). Without either, or with a token file that can't be read, it stays off and the log says why
+(event 8311).
+
+- **Token:** put at least 16 characters of letters, digits and `-._~+/=` in a Docker secret named `ship_metrics_token`
+  (SHIP reads `/run/secrets/ship_metrics_token`), or in any file named by `Ship__Metrics__TokenFile`. Prometheus sends it
+  as `Authorization: Bearer <token>` (`authorization: { credentials_file: ... }` in its scrape config).
+- **Networks:** `Ship__Metrics__AllowedNetworks__0=172.18.0.5/32` lets the Prometheus container at that address scrape
+  SHIP directly. Name single addresses, not a whole Docker network: Docker hands some outside connections to the container
+  from the network's gateway (`172.18.0.1`) without saying so (the userland proxy, IPv6 clients on an IPv4 network, rootless
+  Docker), and a range with the gateway in it would let them in. A request that came through a reverse proxy (any
+  `X-Forwarded-*`, `Forwarded`, `X-Real-IP` or `Via` header) never counts as from an allowed network. When in doubt, use
+  the token, alone or with the networks.
+
+The metrics count what the portal sees: sign-ins (`ship_sign_ins_total` by `method` password, entra or authenticator, and
+`outcome` success, next_step, refused, throttled or error), forgotten password proofs (`ship_recoveries_total` by `method`
+email_code, push_code, questions or authenticator) and resets (`ship_recovery_resets_total`), self-registrations
+(`ship_registrations_total`), bot check proofs (`ship_bot_checks_total` by `form` and `result` solved or refused), whether
+the broker is connected (`ship_broker_connected`), how long it takes to answer (`ship_broker_request_duration_seconds`,
+a histogram) and how often it doesn't (`ship_broker_requests_unanswered_total`), and live sessions
+(`ship_active_sessions`). The broker adds what only it sees, asked for at most every 15 seconds: emails and push messages
+sent or failed (`ship_mail_sends_total`, `ship_push_sends_total` by `outcome`) and audit events it forwarded to syslog or
+dropped (`ship_audit_events_forwarded_total`, `ship_audit_events_dropped_total`); `ship_broker_counters_available` is 0
+while it can't. Labels only ever take the values listed here: never usernames, addresses or anything from a request.
+[docs/grafana-dashboard.json](docs/grafana-dashboard.json) is a small Grafana dashboard for them.
+
+```yaml
+    environment:
+      - Ship__Metrics__Enabled=true
+    secrets:
+      - ship_metrics_token
+secrets:
+  ship_metrics_token:
+    file: ./ship_metrics_token.txt
+```
 
 ### Extra host names
 

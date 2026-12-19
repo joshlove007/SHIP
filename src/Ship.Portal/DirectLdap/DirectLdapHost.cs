@@ -5,6 +5,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
+using Ship.Broker.Core.Observability;
 using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Settings;
@@ -18,7 +19,7 @@ namespace Ship.Portal.DirectLdap;
 /// Direct LDAP mode: runs the broker's decision logic (Ship.Broker.Core, the same code a broker runs on a DC) inside the
 /// portal, over <see cref="DirectLdapServices"/>' LDAP directory, and hands it to <see cref="BrokerHub"/> so every page and
 /// client works unchanged. Its policy is <c>policy.json</c> in the config folder; the answer pepper, the authenticator key,
-/// the authenticators, the SMTP password and which password expiry reminders went out live in the key folder. Notifications run in the background while it serves. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
+/// the authenticators, the SMTP password and which password expiry reminders went out live in the key folder. Notifications and audit forwarding run in the background while it serves. Started with the app when <see cref="LdapModeStore"/> has settings, or by the setup page.
 /// </summary>
 internal sealed partial class DirectLdapHost(
     LdapModeStore store,
@@ -80,7 +81,8 @@ internal sealed partial class DirectLdapHost(
         var password = options.PasswordFile;
         var policyFile = PortalPolicyFile.In(options.DataPath);
         var services = new ServiceCollection();
-        services.AddSingleton(loggers);
+        // Audit forwarding, as on a DC: the broker logic's events also go to the syslog server its policy names.
+        services.AddSingleton<ILoggerFactory>(provider => new ForwardingLoggerFactory(loggers, ObservabilityServices.LoggerProvider(provider)));
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         services.AddSingleton(time);
         services.AddSingleton<IAnswerPepper>(new AnswerPepperKeyFile(options.KeysPath));
@@ -132,7 +134,7 @@ internal sealed partial class DirectLdapHost(
         previous?.Dispose();
         previousFile?.Dispose();
         // Security notices and password expiry reminders, as the broker service runs them on a DC.
-        background.Start(broker.GetRequiredService<NotificationWorker>());
+        background.Start(broker.GetRequiredService<NotificationWorker>(), broker.GetRequiredService<AuditForwarder>());
         LogStarted(logger, settings.Flavor, settings.Server, settings.EffectivePort, settings.Security, settings.BindDn, password.Path);
         if (document.Problem is { } policyProblem)
         {
@@ -177,7 +179,8 @@ internal sealed partial class DirectLdapHost(
         private readonly CancellationTokenSource _stop = new();
         private Task _running = Task.CompletedTask;
 
-        public void Start(NotificationWorker worker) => _running = worker.RunAsync(_stop.Token);
+        public void Start(NotificationWorker worker, AuditForwarder forwarder) =>
+            _running = Task.WhenAll(worker.RunAsync(_stop.Token), forwarder.RunAsync(_stop.Token));
 
         public void Dispose()
         {

@@ -458,6 +458,16 @@ Here is a complete example with every section. Copy the parts you need:
     "SecurityNotices": true,
     "Storage": "BrokerFiles"
   },
+  "AuditForwarding": {
+    "Enabled": true,
+    "Host": "siem.example.com",
+    "Port": 6514,
+    "Protocol": "Tls",
+    "MinimumSeverity": "Information",
+    "EventIds": [ "1000-1999", "6000-8999" ],
+    "Facility": "AuthPriv",
+    "QueueSize": 10000
+  },
   "Notifications": {
     "PortalAddress": "https://passwords.example.com",
     "SendTo": "RecoveryEmail",
@@ -2266,6 +2276,46 @@ How it's protected:
 - Events 1101 to 1107 record every Entra sign-in and refusal. They name the account (or the Entra UPN when no account
   matched) and never contain the token.
 
+### AuditForwarding: sending audit events to syslog
+
+Besides the Application log, the broker can send its audit events to a syslog server (a SIEM, Graylog, rsyslog, Wazuh) as
+[RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) messages, over TLS (RFC 5425), TCP (RFC 6587, octet counted) or UDP
+(RFC 5426). In [direct LDAP mode](ldap.md) the portal sends the events of the broker logic it runs the same way.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Forward events. Needs `Host` |
+| `Host` | none | The syslog server, by name (for TLS, the name on its certificate) or IP address. Loopback and private addresses are fine; link-local (such as 169.254.169.254), multicast, broadcast and unspecified addresses are refused, here and again for every address a name resolves to when the broker connects |
+| `Port` | `6514` for TLS, `514` otherwise | The server's port |
+| `Protocol` | `Tls` | `Tls`, `Tcp` or `Udp`. TLS needs 1.2 or later and checks the server's certificate; UDP can lose messages without anyone knowing |
+| `CaCertificate` | none | TLS only. The PEM of the CA that issued the server's certificate, when the DC doesn't trust it already. The chain must lead to it and the name must match |
+| `CertificatePin` | none | TLS only. The SHA-256 of the server's public key (SubjectPublicKeyInfo), as 44 characters of base64 (a `sha256/` prefix is fine) or 64 hex digits. When set, only that key is accepted, whoever issued the certificate and whatever name it has. `openssl x509 -in server.pem -pubkey -noout \| openssl pkey -pubin -outform der \| openssl dgst -sha256 -binary \| base64` prints it |
+| `MinimumSeverity` | `Information` | `Information` (everything), `Warning` (refusals and problems), `Error` or `Critical` |
+| `EventIds` | `[]` (every event) | Only these IDs or ranges, such as `"7005"` or `"7000-7999"` (plain numbers, 1 to 65535) |
+| `Facility` | `AuthPriv` | The syslog facility: `Auth`, `AuthPriv`, `LogAudit` or `Local0` to `Local7` |
+| `QueueSize` | `10000` | How many events wait while the server can't be reached (100 to 100000) |
+
+**What a message holds.** Every event with an ID from the [table below](#7-event-ids), as the event log shows it, with the
+request's lines as structured data: `<PRI>1 TIMESTAMP HOSTNAME ship-broker PROCID EVENTID [ship@32473 eventId="7005"
+level="Warning" outcome="failure" operation="admin.users.unlock" actor="ann" actorSid="S-1-5-21-..." targets="<objectGUID>,
+<SID>" client="203.0.113.7"] message`. `outcome` follows the level: `success` for information, `failure` for warnings
+(refusals), `error` for errors. `client` is the browser's address when the portal vouched for it (requests that can lead
+to a security notice, and admin console and helpdesk requests from an explicit `Ship__Hosting__TrustedProxyNetworks`).
+Parameter values are escaped as RFC 5424 asks (`"`, `\` and `]`), line breaks in messages become spaces, and a message
+longer than 8 KB loses targets first (`targetsOmitted` says how many) and then the end of its text. Nothing else the event
+was logged with is sent, nor exception details, so messages never hold a password, code, token or attribute value (the
+event log's never do either, and a test checks every message SHIP can log for names that look like secrets).
+
+**When the server can't be reached** events wait in memory, in order, up to `QueueSize`; past that the oldest are dropped
+and counted. Event 8301 says why the server couldn't be reached (again every 10 minutes while it lasts), 8302 how many
+events were dropped (at most once a minute), and 8303 when the server answers again. The broker tries again after 1
+second, then up to once a minute. Logging never waits for the server. The portal's `/metrics` shows the totals
+(`ship_audit_events_forwarded_total`, `ship_audit_events_dropped_total`). Events waiting when the broker stops, or when
+forwarding is turned off, aren't sent; the event log still has them.
+
+**Send test event** (in Settings) sends one message with the saved settings, on a connection of its own, with event ID
+8306 and `outcome="test"`, and shows the result. It changes nothing and doesn't use the queue; events 8304 and 8305 record
+that an admin sent one and whether it failed. It works before `Enabled` is turned on, so the server can be checked first.
 ### DirectLdap: direct LDAP mode only
 
 Only in [direct LDAP mode](ldap.md), where the portal reaches the directory itself with a service account and its policy is
@@ -2769,6 +2819,17 @@ an object's history or activity doesn't name it as a target.
 | 8211 | Warning | An app tile icon upload was refused, with the reason (not an admin, sign-in too old, not an image, too large, the icon limit) (portal) |
 | 8212 | Information | An admin fetched a site's own icon for an app tile, with the site's host name and the stored name (portal) |
 | 8213 | Warning | Fetching a site's icon failed or was refused, with the host name and the reason (an address SHIP doesn't fetch from, too large, too slow, no icon) (portal) |
+| **8300s** | | **Audit forwarding to syslog (8310 and up: the portal's metrics, in the portal's log)** |
+| 8300 | Information | Audit forwarding connected to the syslog server in `AuditForwarding` (first time, or after the settings changed), with the server and protocol |
+| 8301 | Warning | Audit forwarding couldn't reach the syslog server, with why (no answer, refused, name not found, certificate not accepted). Events wait in the queue; said again every 10 minutes while it lasts |
+| 8302 | Warning | Audit forwarding dropped events because its queue was full, with how many (and the total since the broker started). At most once a minute |
+| 8303 | Information | The syslog server answers again, with how many events are still waiting |
+| 8304 | Information | An admin sent a test event to the syslog server from Settings |
+| 8305 | Warning | A test event failed, with why |
+| 8306 | | The ID the test event carries in syslog. It isn't written to the event log |
+| 8310 | Information | (Portal) `/metrics` is served, and how it's protected (a bearer token, allowed networks or both) |
+| 8311 | Error | (Portal) Metrics are turned on but `/metrics` stays off, with why (no token and no networks, a token file that can't be read or is too short, a network that isn't a range) |
+| 8312 | Warning | (Portal) A request for `/metrics` was refused, with the address it came from and why (no or wrong token, not from an allowed network, through a proxy). At most once a minute |
 | **9000s** | | **People search** |
 | 9001 | Debug | Someone searched for people, with how many they found (never the search text). Not written to the Application log, which only gets Information and above |
 | 9002 | Information | Someone opened a person's card, naming the person by objectGUID |

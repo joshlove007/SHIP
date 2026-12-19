@@ -24,7 +24,8 @@ namespace Ship.Portal.BotCheck;
 /// starts: after a restart, challenges handed out before it no longer check out, and an answer accepted before it can't be
 /// used again.
 /// </remarks>
-internal sealed partial class BotCheckService(IBotCheckSettings settings, BotCheckKey key, BotCheckTracker tracker, TimeProvider time, ILogger<BotCheckService> logger)
+internal sealed partial class BotCheckService(
+    IBotCheckSettings settings, BotCheckKey key, BotCheckTracker tracker, TimeProvider time, ILogger<BotCheckService> logger, Metrics.PortalMetrics? metrics = null)
 {
     public const int MinimumDifficulty = 10;
     public const int MaximumDifficulty = 26;
@@ -102,6 +103,7 @@ internal sealed partial class BotCheckService(IBotCheckSettings settings, BotChe
             outcome = BotCheckOutcome.Unavailable;
         }
 
+        metrics?.BotCheck(purpose, solved: outcome == BotCheckOutcome.Passed);
         if (outcome != BotCheckOutcome.Passed)
         {
             LogRefused(logger, purpose, client ?? "unknown", outcome);
