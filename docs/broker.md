@@ -2274,7 +2274,9 @@ the same rules. None of it is offered in direct LDAP mode.
   so it never misses a stale account but can list one that signed in lately. Where it's cheap SHIP then asks for the exact
   one: with one DC the search already read its `lastLogon`; with more, each other DC is asked for each candidate's `lastLogon`
   (with the broker's rights, like a user's Overview, at most 600 reads for the page), and an account any DC saw sign in since
-  is dropped (the page says how many). Each row says whether its date is from every DC or approximate.
+  is dropped (the page says how many), even when another DC didn't answer. Each row says whether its date is from every DC
+  or approximate; a date is only called exact when every DC answered. A `lastLogonTimestamp` of 0 means never signed in, like
+  no value at all.
 - **Acting on the list** goes through the bulk actions (`Queries`), with their preview, recent sign-in and per-object checks:
   **Disable**, **Move to an OU**, **Add a note to the description** (appended, never replacing it; needs `description` in
   `Queries:BulkAttributes`) and **Delete**, offered only while `AdminLifecycle:AllowDelete` is on and the AD Recycle Bin is,
@@ -2296,8 +2298,9 @@ the same rules. None of it is offered in direct LDAP mode.
   a user with no address to warn). A move keeps the account's name exactly as its DN writes it. Runs never delete. **Run
   now** in Settings starts one with the saved settings.
 - **Reports** open from the Stale accounts page (Scheduled runs) and from the link in the email. A run reads with the broker's
-  rights, so a report shows each admin only the accounts they can read now (the rest are counted, never named), and the
-  listed ones can be acted on there like on the page. A report lists at most 1,000 accounts; when a run found more, the
+  rights, so a report shows each admin only the accounts they can read now (the rest are counted, never named), named as
+  the admin's own lookup names them (so a `displayName` the Admin policy hides isn't shown), and the listed ones can be acted
+  on there like on the page. A report lists at most 1,000 accounts; when a run found more, the
   report and the email say how many aren't listed. If `cleanup.json` can't be saved (event 7653), the email says so and
   has no link, since there's no report to open.
 - A user who signs in after the warning is left alone, and their warning is forgotten, so a later spell of disuse warns
