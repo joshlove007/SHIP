@@ -10,7 +10,8 @@ namespace Ship.Portal.Broker;
 /// capabilities here only decide what the portal shows (the Home tile, the app bar link, the pages). Requests carry the browser's
 /// address (<see cref="ClientAddress"/>), since <c>Admin:AllowedNetworks</c> limits the helpdesk like the admin console.
 /// </summary>
-internal sealed class HelpdeskClient(BrokerClient broker, HelpdeskCapabilitiesCache cache, ClientAddress address, TimeProvider timeProvider)
+internal sealed class HelpdeskClient(
+    BrokerClient broker, HelpdeskCapabilitiesCache cache, ClientAddress address, SessionRevocations revocations, TimeProvider timeProvider)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
     private const int MaxCachedSessions = 1000;
@@ -75,10 +76,19 @@ internal sealed class HelpdeskClient(BrokerClient broker, HelpdeskCapabilitiesCa
         broker.CallAsync<HelpdeskUserCard>(HelpdeskOperations.CheckAnswers, new HelpdeskAnswersRequest(Session(user), Target(id), answers), cancellationToken,
             timeout: TimeSpan.FromSeconds(30));
 
-    public Task<BrokerResult<HelpdeskResetResult>> ResetPasswordAsync(
-        ClaimsPrincipal user, Guid id, HelpdeskResetMode mode, string? password, bool mustChange, bool unlock, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskResetResult>(HelpdeskOperations.ResetPassword,
+    /// <summary>Resets the user's password; once one is set (not when a set-password link was only sent), their SHIP sessions end.</summary>
+    public async Task<BrokerResult<HelpdeskResetResult>> ResetPasswordAsync(
+        ClaimsPrincipal user, Guid id, HelpdeskResetMode mode, string? password, bool mustChange, bool unlock, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<HelpdeskResetResult>(HelpdeskOperations.ResetPassword,
             new HelpdeskResetRequest(Session(user), Target(id), mode, password, mustChange, unlock), cancellationToken);
+        if (result.Value is { LinkSentTo: null } reset && reset.User.Summary.Id == id)
+        {
+            revocations.PasswordResetByAdmin(user, null, reset.User.Summary.SamAccountName);
+        }
+
+        return result;
+    }
 
     /// <summary>The rules a typed password for this user must meet: their fine-grained password policy's or the domain's, and SHIP's.</summary>
     public Task<BrokerResult<HelpdeskPasswordRules>> GetPasswordRulesAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
@@ -97,8 +107,17 @@ internal sealed class HelpdeskClient(BrokerClient broker, HelpdeskCapabilitiesCa
     public Task<BrokerResult<HelpdeskLinkInfo>> CheckLinkAsync(string token, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskLinkInfo>(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token), cancellationToken);
 
-    public Task<BrokerResult<HelpdeskLinkResetResult>> UseLinkAsync(string token, string newPassword, CancellationToken cancellationToken) =>
-        broker.CallAsync<HelpdeskLinkResetResult>(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, newPassword), cancellationToken);
+    /// <summary>Sets the password with a set-password link; once set, every SHIP session of the account ends.</summary>
+    public async Task<BrokerResult<HelpdeskLinkResetResult>> UseLinkAsync(string token, string newPassword, CancellationToken cancellationToken)
+    {
+        var result = await broker.CallAsync<HelpdeskLinkResetResult>(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, newPassword), cancellationToken);
+        if (result.Value is { } set)
+        {
+            revocations.PasswordSetWithLink(set.SamAccountName);
+        }
+
+        return result;
+    }
 
     /// <summary>What to tell the helpdesk user when a call failed (session errors are handled by the caller).</summary>
     public static string Explain<T>(BrokerResult<T> result)

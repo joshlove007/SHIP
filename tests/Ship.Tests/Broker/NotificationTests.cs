@@ -117,6 +117,8 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal("Your password was changed", mail.Subject);
         Assert.Contains("josh.lovelace was changed on 2026-12-17 12:00 UTC from 203.0.113.7.", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains($"{Portal}/forgot", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"{Portal}/secure-account?t=w1.", mail.TextBody, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{Portal}/secure-account?t=w1.", mail.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain(NewPassword, mail.TextBody + mail.HtmlBody, StringComparison.Ordinal);
         await WaitForLogAsync(6200);
     }

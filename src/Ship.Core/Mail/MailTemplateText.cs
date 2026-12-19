@@ -121,6 +121,12 @@ public static partial class MailTemplateText
                 template.Find(alone.Groups[1].Value) is { } standalone && (standalone.Highlight || standalone.ButtonText is not null))
             {
                 var value = Value(values, standalone.Name);
+                if (!standalone.Highlight && IsWebAddress(value))
+                {
+                    // The plain text version says what the button would have: a bare link means nothing on its own.
+                    text.Append(standalone.ButtonText).Append(":\n");
+                }
+
                 text.Append("    ").Append(value);
                 if (standalone.Highlight)
                 {

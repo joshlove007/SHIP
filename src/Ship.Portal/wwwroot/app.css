@@ -3830,3 +3830,55 @@ html .ship-hours-toggle:focus-visible {
   font-size: .875rem;
   margin: 0;
 }
+
+/* Where you're signed in (My profile) and a user's SHIP sessions (admin console) */
+/* On a phone the sign-out button moves under the heading instead of squeezing it. */
+.ship-session-header {
+  flex-wrap: wrap;
+}
+
+.ship-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ship-session {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  padding: .75rem 0;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-session:first-child {
+  border-top: none;
+}
+
+.ship-session-icon {
+  margin-top: .15rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-session-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ship-session-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  font-weight: 600;
+}
+
+.ship-session-meta {
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.ship-session-action {
+  flex: 0 0 auto;
+}

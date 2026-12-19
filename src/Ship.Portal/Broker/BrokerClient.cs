@@ -36,7 +36,7 @@ internal sealed record BrokerResult<T>(T? Value, string? ErrorCode, string? Erro
 }
 
 /// <summary>Typed calls to the broker. Never throws for broker problems; they come back as error codes.</summary>
-internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators enrolled)
+internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators enrolled, SessionRevocations revocations)
 {
     public Task<BrokerResult<SignInResult>> SignInWithPasswordAsync(string username, string password, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<SignInResult>(
@@ -52,9 +52,26 @@ internal sealed class BrokerClient(BrokerHub hub, Profile.EnrolledAuthenticators
     public Task<BrokerResult<OwnPasswordPolicy>> GetOwnPasswordPolicyAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         CallAsync<OwnPasswordPolicy>(PasswordPolicyOperations.Own, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    public Task<BrokerResult<PasswordChangeResult>> ChangePasswordAsync(
-        string username, string currentPassword, string newPassword, string? clientAddress, CancellationToken cancellationToken) =>
-        CallAsync<PasswordChangeResult>(BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken, clientAddress: clientAddress);
+    /// <summary>
+    /// Changes a password with the current one as proof. Once changed, every other SHIP session of the account ends; the one
+    /// <paramref name="user"/> is signed in with stays when it's the same account.
+    /// </summary>
+    public async Task<BrokerResult<PasswordChangeResult>> ChangePasswordAsync(
+        string username, string currentPassword, string newPassword, string? clientAddress, ClaimsPrincipal? user, CancellationToken cancellationToken)
+    {
+        var result = await CallAsync<PasswordChangeResult>(
+            BrokerOperations.ChangePassword, new PasswordChangeRequest(username, currentPassword, newPassword), cancellationToken, clientAddress: clientAddress);
+        if (result.Value is { } changed)
+        {
+            revocations.PasswordChanged(changed.Account.Sid, changed.Account.SamAccountName, user);
+        }
+
+        return result;
+    }
+
+    /// <summary>Uses a "Wasn't me" link: the broker checks it and says whose it was.</summary>
+    public Task<BrokerResult<SecureAccountResult>> SecureAccountAsync(string token, CancellationToken cancellationToken) =>
+        CallAsync<SecureAccountResult>(SessionOperations.SecureAccount, new SecureAccountRequest(token), cancellationToken);
 
     /// <summary>For feature clients (registration, admin, ...) that wrap their own operations.</summary>
     /// <param name="timeout">How long to wait for the answer, for operations that wait on something slow (such as a mail server).</param>
