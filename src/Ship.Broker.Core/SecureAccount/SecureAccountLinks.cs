@@ -37,8 +37,8 @@ public sealed partial class SecureAccountLinks(
 
     /// <summary>
     /// The link to put in a security email about <paramref name="account"/>, or null when links are off, no portal address is
-    /// set (<c>Notifications:PortalAddress</c>), either section can't be used, or the key isn't available (the email then goes
-    /// out without one).
+    /// set (<c>Notifications:PortalAddress</c>, see <see cref="PortalAddress"/>), the SecureAccount section can't be used, or
+    /// the key isn't available (the email then goes out without one).
     /// </summary>
     public Uri? LinkFor(DirectoryAccount account)
     {

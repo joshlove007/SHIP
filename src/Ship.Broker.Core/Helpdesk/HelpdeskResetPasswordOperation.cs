@@ -36,6 +36,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
     IBrokerMailer mailer,
     SecurityNotices notices,
     MailComposer composer,
+    PortalAddress portal,
     ILogger<HelpdeskResetPasswordOperation> logger) : IDirectoryWriteOperation
 {
     /// <summary>The page of the portal a link opens; the token follows after #, so it never reaches a server log.</summary>
@@ -73,8 +74,8 @@ public sealed partial class HelpdeskResetPasswordOperation(
             static HelpdeskActions.Refusal Refuse(string code, string message, string reason) => new(r => BrokerResponse.Fail(r.Id, code, message), reason);
             switch (mode)
             {
-                case HelpdeskResetMode.Link when policy.LinkAddress is null:
-                    return Refuse(HelpdeskErrorCodes.ActionOff, "Set-password links aren't set up here.", "set-password links are off (no SetPasswordLinkAddress)");
+                case HelpdeskResetMode.Link when policy.LinkAddress(portal.Current) is null:
+                    return Refuse(HelpdeskErrorCodes.ActionOff, "Set-password links aren't set up here.", "set-password links are off, or there's no portal address (Notifications:PortalAddress) for them");
                 case HelpdeskResetMode.Link when !mailer.IsConfigured:
                     return Refuse(HelpdeskErrorCodes.MethodUnavailable, "Mail isn't set up, so SHIP can't send links.", "mail isn't configured");
                 case HelpdeskResetMode.Link when target.RecoveryEmail is null:
@@ -173,7 +174,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
             (target.User.PasswordLastSet, target.User.PasswordMustChange),
             // Using the link unlocks the account only when the caller check done now also meets the unlock rule.
             policy.AllowUnlock && HelpdeskVerifications.Satisfies(policy, HelpdeskAction.Unlock, verifications.Current(helpdesk.Account.Sid, target.Sid, policy.VerificationLifetime)).Satisfied);
-        if (issued is not { } sent || target.RecoveryEmail is not { } address || policy.LinkAddress is not { } site)
+        if (issued is not { } sent || target.RecoveryEmail is not { } address || policy.LinkAddress(portal.Current) is not { } site)
         {
             return AdminChangeOutcome.Failed;
         }

@@ -590,7 +590,7 @@ Here is a complete example with every section. Copy the parts you need:
     "ProfileFields": [ "title", "department", "mail", "telephoneNumber" ],
     "UnlockVerification": "AnyMethod",
     "ResetAuthenticatorVerification": "CodeOrAuthenticator",
-    "SetPasswordLinkAddress": "https://passwords.example.com",
+    "AllowSetPasswordLink": true,
     "AllowTypedPassword": false
   },
   "People": {
@@ -1104,7 +1104,7 @@ turn that off. A few things worth knowing:
 
 ### MailTemplates: the wording of SHIP's emails
 
-Settings, **Emails**, lets you change the subject and the text of each email SHIP sends (password expiry reminders keep their own wording under Notifications), with a live preview and **Send me
+Settings, **Emails**, lets you change the subject and the text of each email SHIP sends, password expiry reminders included, with a live preview and **Send me
 a test** (it sends the saved wording, with sample values, to your own mail or recovery email). Anything you don't change
 uses SHIP's own wording, and **Reset to default** goes back to it. Only the text changes: SHIP keeps its layout,
 starts a paragraph at each blank line and shows a code (or the username in a reminder) large when it's alone in its
@@ -1133,17 +1133,21 @@ Every email can use `{DisplayName}` (not the registration code, which has no acc
 | `SecurityNotice` | Every [security notice](#notifications-security-notices-and-password-expiry-reminders) | `{When}`, `{Event}` (the default subject, such as "Your password was changed"), `{What}` (required: what happened, to which account, when, from where or by whom), `{Advice}`, `{ResetLink}` (the Forgot password link, for changes the owner made), `{ContactText}`, `{SecureLink}` |
 | `StaleAccountWarning` | Before a [scheduled cleanup](#cleanup-stale-accounts) disables or moves an unused account | `{LastSignIn}` (such as "since 2026-08-01"), `{Action}` ("disabled" or "moved out of use"), `{ActsOn}` (required: the day, UTC), `{ContactText}` |
 | `CleanupReport` | To `Cleanup:ReportTo` after each scheduled cleanup | `{When}`, `{Found}`, `{Summary}` (what the run did), `{ReviewLink}` (the report, a button in the HTML version); no `{DisplayName}` or `{Username}`, and never an account's name |
+| `PasswordExpiryReminder` | Before a password expires, when [reminders](#notifications-security-notices-and-password-expiry-reminders) are on | `{When}` ("in 3 days", or "within a day"), `{Days}`, `{ExpiresOn}` (for example `2026-12-20 08:00 UTC`), `{ChangePasswordLink}` (required: the Change password page, a button in the HTML version when it's alone in its paragraph) |
 
 `{PortalAddress}` and `{ResetLink}` become links in the HTML version (only `https://` and `http://` addresses), and a
 paragraph whose placeholders are all empty this time (no contact line, say) is left out. `{SecureLink}` is the
 ["Wasn't me" link](#secureaccount-wasnt-me-links-and-signed-in-sessions), a link of the account's own that signs it out
 of SHIP everywhere: alone in its paragraph (as in SHIP's own wording) it's a "Wasn't you? Secure your account" button,
 and it's empty, so its paragraph is left out, while those links are off or there's no portal address. Remove it from an
-email's wording to send that email without one. Password expiry reminders keep
-their own wording under `Notifications` (`ReminderSubject`, `ReminderText`, `ReminderHtml`).
+email's wording to send that email without one. Reminder wording saved before under `Notifications` (`ReminderSubject`,
+`ReminderText`, `ReminderHtml`) is no longer used: copy it here (`{Name}` is now `{DisplayName}`, `{Account}` is
+`{Username}`, `{ChangePasswordUrl}` is `{ChangePasswordLink}` and `{PortalUrl}` is `{PortalAddress}`), and each reminder
+run logs event 6222 while it's still there.
 
 Unknown placeholders, braces that aren't a placeholder and a missing required one are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
-section can't be read at all, every email goes out with SHIP's own wording, so codes keep working.
+section can't be read at all, every email goes out with SHIP's own wording, so codes keep working; event 6312 says so with
+the first email it affects (once, not with every email, until the section is usable again or refused for another reason).
 
 ### PushChannels: codes and notices on the phone
 
@@ -1209,7 +1213,7 @@ administrator, plus `ContactText`).
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PortalAddress` | none | The address people use to reach SHIP, for the links in emails (`/password` and `/forgot`). Must be `https` (`http` only for this computer). Reminders need it; without it notices have no link |
+| `PortalAddress` | none | The address people use to reach SHIP, for the links in every email (`/password`, `/forgot`, "Wasn't me" links, helpdesk set-password links, `{PortalAddress}`). Must be `https` (`http` only for this computer). Reminders need it; without it notices have no link. While this section can't be used for another reason, the address as written still counts for those links when it passes these rules |
 | `SendTo` | `RecoveryEmail` | Which address gets notices and reminders: `RecoveryEmail` (`otherMailbox`, the address recovery uses), `RecoveryEmailOrMail` (the account's `mail` when it has no recovery email), `Mail`, or `Both` |
 | `ContactText` | none | One line added to every security notice, for example "Call the help desk on 555-0100." |
 | `PasswordChanged` | `true` | The owner changed the password with the current one (Change password, also when it had expired) |
@@ -1226,9 +1230,7 @@ administrator, plus `ContactText`).
 | `ReminderGroups` | `[]` | When set, only members of these groups (nested membership counts) get reminders. A group that can't be found stops every reminder (event 6212) instead of reminding people outside it; Settings refuses a name it can't find |
 | `MaxRemindersPerRun` | `500` | The most reminders one run sends (1 to 5,000), soonest expiry first; the others wait for the next day |
 | `RemindersPerMinute` | `30` | At most this many a minute (1 to 600), to spare the mail server |
-| `ReminderSubject` | `Your password expires {When}` | The subject |
-| `ReminderText` | a short note with the link | The message as plain text |
-| `ReminderHtml` | none | The message as HTML. Leave it empty to send the plain text formatted as HTML |
+| `ReminderSubject`, `ReminderText`, `ReminderHtml` | none | **Obsolete and no longer used.** Reminders are worded in [Settings, Emails](#mailtemplates-the-wording-of-ships-emails) (`PasswordExpiryReminder`), with a preview and a test. They're still read, so a policy.json that has them stays readable; while one holds anything but SHIP's old default, each reminder run logs event 6222 |
 
 **Security notices** go out in the background: a change is saved and answered first, and the notice waits in the broker's
 memory (up to 1,000; past that they're dropped, event 6203) until it's sent. The addresses are read with the broker's
@@ -1262,17 +1264,6 @@ one SHIP wrote (`sent` missing, for example), no reminders go out until it's fix
 sending everyone every reminder again; deleting it means each person may get the reminder they already had once more. If it
 can't be saved (event 6219), the broker keeps the record in memory and sends nothing more until it can save it, so a
 failed save doesn't send the same reminders again.
-
-Templates use these placeholders, and anything else in braces is refused: `{Name}` (display name), `{Account}`
-(sAMAccountName), `{When}` ("in 3 days", or "within a day"), `{Days}`, `{ExpiresOn}` (for example `2026-12-20 08:00 UTC`),
-`{ChangePasswordUrl}` and `{PortalUrl}`. The HTML version may only use simple formatting (`p`, `br`, `strong`, `b`, `em`,
-`i`, `u`, `a`, `ul`, `ol`, `li`, `div`, `span`, `h1` to `h3`, `hr`, `small`, `blockquote` and tables) with `href` (https,
-mailto, or a link placeholder) and `style`; no scripts, images, forms or comments. Styles may only use simple formatting
-(`color`, `background-color`, `background`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`,
-`letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `vertical-align`, `white-space`, `margin`, `padding` and
-`border` with their sides, `border-radius`, `border-collapse`, `border-spacing`, `width`, `min-width`, `max-width`, `height`
-and `display`) with plain values: words, numbers, sizes, `#` colors and `rgb()`/`hsl()`, so nothing can load. Placeholders
-can't be used inside a style. Values put into the HTML are HTML-encoded.
 
 In direct LDAP mode the portal runs the same background work. Active Directory and Samba give the expiry with fine-grained
 policies counted; with OpenLDAP it comes from ppolicy (`pwdChangedTime` and the policy's `pwdMaxAge`), there's no smart card
@@ -1321,7 +1312,7 @@ comes back. Mobile phone numbers aren't confirmed: SHIP has no way to send a tex
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Enabled` | `true` | Security emails carry a "Wasn't me" link, and links work. `false` also stops links already sent from working. Links point to `Notifications:PortalAddress`; without it emails go out with no link |
+| `Enabled` | `true` | Security emails carry a "Wasn't me" link, and links work. `false` also stops links already sent from working. Links point to `Notifications:PortalAddress` (the address as written counts even while the rest of that section can't be used); without it emails go out with no link |
 | `LinkLifetime` | `7.00:00:00` | How long a link works after the email was sent, 1 hour to 30 days. Shortening it applies to links already sent |
 
 **Where you're signed in.** The portal keeps a list of signed-in sessions in its data folder (`sessions.json`, readable
@@ -2122,7 +2113,8 @@ set-password links it sends work from anywhere.
 | `PasswordResetVerification`, `UnlockVerification` | `AnyMethod` | How the caller must be checked first: `AnyMethod` (any check that's on) or `CodeOrAuthenticator` (a code by email or from the app; answers alone aren't enough). Unlocking alone may also be `NotNeeded`, leaving it to Active Directory's delegation; every other action is refused without a check |
 | `ClearQuestionsVerification`, `ResetAuthenticatorVerification` | `CodeOrAuthenticator` | The same, for clearing security questions and resetting an authenticator app. An action needing a check that's turned off is refused when saving |
 | `VerificationLifetime` | `00:10:00` | How long a passed check counts (1 minute to 1 hour), only for the helpdesk user who did it and only for that caller's account |
-| `SetPasswordLinkAddress` | none | The address people open SHIP at (`https://...`), for set-password links. Empty turns links off. Plain `http://` is only accepted for this machine, for testing |
+| `AllowSetPasswordLink` | `true` | The helpdesk may email a set-password link. Links point to [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders), the address every email uses; without one there are no links (and a save where links are the only way to reset is refused). `false` also stops links already sent from working |
+| `SetPasswordLinkAddress` | none | **Obsolete.** Links use `Notifications:PortalAddress`. When this is set (`https://`, plain `http://` only for this machine), links point here instead, so older settings keep working. It no longer turns links on or off: `AllowSetPasswordLink` does |
 | `SetPasswordLinkLifetime` | `01:00:00` | How long a set-password link works (10 minutes to 1 day) |
 | `AllowGeneratedPassword` | `true` | The broker generates a random password (from the user's fine-grained password policy, or the domain's rules, and SHIP's), shown to the helpdesk once |
 | `AllowTypedPassword` | `false` | The helpdesk types the new password |
@@ -2530,7 +2522,7 @@ reading the file. It adds no settings to `policy.json`.
 | `otp.secret.readPreference`, `otp.secret.writePreference`, `otp.secret.encrypt`, `otp.secret.ldap.attribute` | `Authenticator`: `Storage` (`DirectoryAttribute`) and `Attribute`, only when PWM kept unencrypted secrets in LDAP, and never picked for you (see below) |
 | `email.smtp.address`, `email.smtp.port`, `email.smtp.type`, `email.smtp.username`, `email.default.fromAddress` | `Mail`: `Host`, `Port`, `Security`, `Username`, `From` and `FromName` |
 | Display text `Title_Application`, a background color and a `data:` image in `display.css.customStyle` | General: site name, accent color and logo |
-| `pwm.selfURL` (Site URL; `pwm.siteURL` in some files) | `Notifications:PortalAddress` and `Helpdesk:SetPasswordLinkAddress`: the same site without PWM's path (SHIP runs at the root of its site), picked only while SHIP has no address yet |
+| `pwm.selfURL` (Site URL; `pwm.siteURL` in some files) | `Notifications:PortalAddress` (helpdesk set-password links use it too): the same site without PWM's path (SHIP runs at the root of its site), picked only while SHIP has no address yet |
 
 The preview also says what doesn't carry over and why: password rules (SHIP uses the domain's password policy), the idle
 timeout (SHIP's is 30 minutes), code length and lifetime (SHIP's codes are 8 digits for 15 minutes), registration form
@@ -2752,7 +2744,6 @@ an object's history or activity doesn't name it as a target.
 | 5106 | Warning | A profile update tried to save a new recovery email directly while `Profile:VerifyRecoveryEmail` is `Required` |
 | 5107 | Information | The previous recovery email was told it was changed or removed |
 | 5108 | Error | Sending that notice failed |
-| 5109 | Warning | After a partly saved change the new recovery email couldn't be read back, so the old address was told it may have changed |
 | 5110 | Warning | The previous recovery email wasn't told about a change because of the hourly notice limits |
 | 5111 | Information | A code to confirm a registrant's recovery email was sent |
 | 5112 | Warning | No code was sent to a registrant, with the reason (hourly limit, or the same address asked again within a minute) |
@@ -2819,7 +2810,7 @@ an object's history or activity doesn't name it as a target.
 | 6304 | Warning | Username reminders are turned off or mail isn't configured |
 | 6310 | Information | An admin sent a test of one email from Settings, Emails |
 | 6311 | Warning | A test of one email was refused or failed, with the reason |
-| 6312 | Warning | A saved email wording couldn't be used, so SHIP's own was sent |
+| 6312 | Warning | SHIP's own wording of an email was sent: its saved wording couldn't be used, or the whole Emails section can't be (logged once per refusal, not with every email; events 3006 and 8007 say why) |
 | 6118 | Warning | The forest's UPN suffixes couldn't be read, so names are matched with the AD DNS domain and the registration suffix only for now |
 | **6200s** | | **Notifications** (6200 to 6249) |
 | 6200 | Information | A security notice was sent to an account's owner, with what it was about (never the address) |
@@ -2841,6 +2832,7 @@ an object's history or activity doesn't name it as a target.
 | 6219 | Error | `reminders.json` couldn't be saved, so nothing more goes out until it is (the broker keeps the record in memory and tries again on the next run) rather than risk sending reminders twice |
 | 6220 | Information | An admin chose Send reminders now in Settings, with whether it started or why not |
 | 6221 | Warning | With `SendTo = Both`, a reminder reached only some of an account's addresses; the others failed 3 times and are tried again on the next run |
+| 6222 | Warning | A reminder run found wording saved in the obsolete `Notifications` reminder settings (`ReminderSubject`, `ReminderText`, `ReminderHtml`), which is no longer used: reminders are worded in Settings, Emails |
 | **6400s** | | **Push channels** (6400 to 6429; never the destination, the token or the code) |
 | 6400 | Information | A code to confirm a new push destination was sent, with the channel |
 | 6401 | Warning | A code to confirm a new push destination was refused, with the reason (channel off or not set up, an old sign-in, a destination of the wrong shape, too soon, the hourly limit) |

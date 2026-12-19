@@ -40,7 +40,7 @@ public sealed partial class ProfilePhotoSetOperation(
             new(ProfileAttributes.Photo, Binary: input.Photo),
             new(ProfileAttributes.Thumbnail, Binary: input.Thumbnail),
         ];
-        return ProfileResponses.From(request, await writer.WriteAsync(account, changes, cancellationToken), changes);
+        return ProfileResponses.From(request, (await writer.WriteAsync(account, changes, cancellationToken)).Outcome, changes);
     }
 
     /// <summary>Null when both images are acceptable, otherwise what's wrong (safe to show the user).</summary>

@@ -43,4 +43,7 @@ public enum MailTemplateKind
 
     [Display(Name = "Stale accounts to review", Description = "Sent to the admins listed in Settings, Stale account cleanup, after each scheduled run, with a link to its report.")]
     CleanupReport,
+
+    [Display(Name = "Password expiry reminder", Description = "Sent before someone's password expires, when reminders are on in Settings, Notifications.")]
+    PasswordExpiryReminder,
 }

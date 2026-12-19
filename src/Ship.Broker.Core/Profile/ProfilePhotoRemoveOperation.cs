@@ -28,6 +28,6 @@ public sealed class ProfilePhotoRemoveOperation(SessionResolver sessions, Profil
         }
 
         AttributeChange[] changes = [new(ProfileAttributes.Photo), new(ProfileAttributes.Thumbnail)];
-        return ProfileResponses.From(request, await writer.WriteAsync(account, changes, cancellationToken), changes);
+        return ProfileResponses.From(request, (await writer.WriteAsync(account, changes, cancellationToken)).Outcome, changes);
     }
 }
