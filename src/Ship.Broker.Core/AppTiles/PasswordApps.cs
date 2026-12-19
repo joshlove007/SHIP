@@ -21,9 +21,12 @@ public sealed partial class PasswordApps(
             return [];
         }
 
+        // The checks stop once the answer has gone out; the bounded wait also covers a directory that ignores cancellation.
+        using var budget = new CancellationTokenSource(Budget, timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budget.Token);
         try
         {
-            var visible = await visibility.VisibleAsync(account, current, flagged, cancellationToken).WaitAsync(Budget, timeProvider, cancellationToken);
+            var visible = await visibility.VisibleAsync(account, current, flagged, linked.Token).WaitAsync(Budget, timeProvider, cancellationToken);
             return [.. visible.Select(tile => tile.Name).Distinct(StringComparer.OrdinalIgnoreCase)];
         }
         catch (Exception ex)
