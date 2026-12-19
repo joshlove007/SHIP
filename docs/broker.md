@@ -1983,6 +1983,19 @@ note, and a change Active Directory refuses says so.
   or groups, follow `Admin:AllowProtectedAccounts`. SHIP looks at the users and groups a PSO is applied to directly
   (`adminCount`), not at the members of those groups. Settings `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes`
   name aren't changed.
+- **Your own password**: changing a PSO's maximum age or precedence, applying it or no longer, and deleting it are refused
+  when that may leave the admin with a maximum age that makes their password expire right away while "User cannot
+  change password" is on for them (or SHIP can't tell): they couldn't sign in again. SHIP works out which policy wins for
+  them after the change the way Active Directory does (one applied to the account directly beats one applied through a group,
+  then the lowest precedence, otherwise the domain's rules), from every PSO's `msDS-PSOAppliesTo` and their token's
+  groups, and checks the winner it finds now against their `msDS-ResultantPSO` (read with the broker's rights, like the
+  change-password checklist, so it can't be hidden from them). Anything it can't read or check counts against the change,
+  as if the policy in question applied: `pwdLastSet`, `userAccountControl`, their permissions, their groups, a PSO whose
+  `msDS-PSOAppliesTo` is empty (it can't be told from one they can't read) or can't all be placed, more PSOs than SHIP
+  lists or ones it can't read, a winning PSO they can't see, or a winner that doesn't match (then every PSO might apply).
+  Admins whose account may change its password, or whose password never expires, are never held up.
+- **Applying to many at once**: the page sends the users and groups picked in batches of 50 (what the broker takes in
+  one change) and stops at the first batch that's refused, saying how many were applied.
 - A user's page shows the policy that applies to them (`msDS-ResultantPSO`, read as the admin) with a link, or the domain's
   rules; the reset dialog uses the same rules, as before.
 - Only PSOs in the domain's own Password Settings Container count; an objectGUID that names anything else reads as not
@@ -2907,7 +2920,7 @@ an object's history or activity doesn't name it as a target.
 | 7407 | Warning | The fine-grained password policy of a user couldn't be read for the reset dialog, so it showed the domain's rules |
 | 7408 | Warning | Changing "User cannot change password" in a user's permissions failed: Active Directory refused it (with its result code and message), or SHIP couldn't read the permissions it returned |
 | **7450s** | | **The AD Recycle Bin** |
-| 7450 | Information | An admin restored a deleted object from the AD Recycle Bin: its name, objectGUID and DN, where it went (and its new name, if it got one) and whether the account is enabled; an OU restored first, before an object that was in it, is recorded on its own |
+| 7450 | Information | An admin restored a deleted object from the AD Recycle Bin: its name, objectGUID and DN, where it went (and its new name, if it got one) and whether the account is enabled (left out when it can't be read back; the restore still counts as done); an OU restored first, before an object that was in it, is recorded on its own |
 | 7451 | Warning | Listing deleted objects or restoring one was refused, with the reason (the Recycle Bin off or unknown, restoring turned off, Deleted Objects hidden from the admin, recycled, a critical object, a protected one with the policy off or an old sign-in, a username or sign-in name in use, where it was gone or deleted too, a destination SHIP doesn't use, or Active Directory said no) |
 | 7452 | Warning | Active Directory refused restoring an object, with its result code and message |
 | 7453 | Warning | A restore only partly applied: OUs it was in were restored, then a later one (or the object itself) wasn't |
@@ -2916,7 +2929,7 @@ an object's history or activity doesn't name it as a target.
 | 7481 | Information | An admin changed a PSO, naming the settings that changed (never values) |
 | 7482 | Information | An admin deleted a PSO |
 | 7483 | Information | An admin applied a PSO to users or groups, or stopped applying it, naming them |
-| 7484 | Warning | A PSO change was refused, with the reason (changes turned off, no recent sign-in, settings that break Active Directory's rules, a name in use, not a user or global security group, a protected account while they're turned off, protected from accidental deletion, Active Directory denied access, changed meanwhile) |
+| 7484 | Warning | A PSO change was refused, with the reason (changes turned off, no recent sign-in, settings that break Active Directory's rules, a name in use, not a user or global security group, a protected account while they're turned off, one that would make the admin's own password expire at once while they can't change it, protected from accidental deletion, Active Directory denied access, changed meanwhile) |
 | 7485 | Warning | A PSO change made passwords easier to attack: reversible encryption on, complexity off, a shorter minimum length or history, lockout off or later, passwords expiring later or never. The change itself is in 7480 or 7481 |
 | 7486 | Warning | The fine-grained password policy of someone changing their password couldn't be read, so the checklist showed the domain's rules (with the exception, if any) |
 | **7500 to 7529** | | **History tab and Activity page** |

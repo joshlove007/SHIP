@@ -314,6 +314,135 @@ public class PasswordPolicyTests
         Assert.Equal("10", Value(Admins, PasswordSettingsText.Precedence));
     }
 
+    // Josh can't change his password, set 25 days ago. He's in Domain Admins (Admins, precedence 10, 30 days, wins for him)
+    // and Staff (Staff rules, precedence 20).
+    private (Guid Josh, Guid StaffRules) JoshCannotChangeHisPassword(int staffRulesDays)
+    {
+        var josh = FakeDirectory.JoshAsTarget.Summary.Id;
+        var staffRules = _directory.AddPasswordSettings(961, "Staff rules", 20, (PasswordSettingsText.MaximumAge, Interval(staffRulesDays)),
+            (PasswordSettingsText.AppliesTo, "CN=Staff,OU=Groups," + FakeDirectory.DomainDn));
+        _directory.CannotChangePassword.Add(josh);
+        _directory.GroupMembers["Domain Admins"] = [FakeDirectory.Josh.Sid];
+        _directory.GroupMembers["Staff"] = [FakeDirectory.Josh.Sid];
+        var account = _directory.Object(josh).Values;
+        account["pwdLastSet"] = [_time.GetUtcNow().AddDays(-25).UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        WinsForJosh("Admins");
+        return (josh, staffRules.Id);
+    }
+
+    // msDS-ResultantPSO, as the domain controller works it out.
+    private void WinsForJosh(string policy) =>
+        _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id).Values[PasswordSettingsText.Resultant] = [$"CN={policy},{FakeDirectory.PasswordSettingsContainerDn}"];
+
+    private static string Interval(int days) => (-TimeSpan.FromDays(days).Ticks).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    // An edit of what the policy is now.
+    private async Task<BrokerResponse> EditAsync(SessionRequest session, Guid id, Func<PasswordSettingsValues, PasswordSettingsValues> edit)
+    {
+        var seen = (await GetAsync(session, id)).Summary;
+        var values = new PasswordSettingsValues(seen.Precedence!.Value, seen.Description, seen.Settings!);
+        return await SendAsync(PasswordPolicyOperations.Change, new PasswordSettingsChangeRequest(session, id.ToString("D"), values, edit(values)));
+    }
+
+    private static Func<PasswordSettingsValues, PasswordSettingsValues> MaximumAge(int? days) =>
+        values => values with { Settings = values.Settings with { MaximumAge = days is { } value ? TimeSpan.FromDays(value) : null } };
+
+    [Fact]
+    public async Task A_change_that_would_expire_your_own_password_at_once_is_refused_while_you_cannot_change_it()
+    {
+        var (josh, _) = JoshCannotChangeHisPassword(staffRulesDays: 20);
+        var session = await Broker.SignInAsync(_time);
+
+        var change = await EditAsync(session, Admins, MaximumAge(20));
+        // Staff rules would win then.
+        var demote = await EditAsync(session, Admins, values => values with { Precedence = 30 });
+        var stopApplying = await AppliesToAsync(session, false, FakeDirectory.DomainAdminsGroupId);
+        var delete = await SendAsync(PasswordPolicyOperations.Delete, new PasswordSettingsDeleteRequest(session, Admins.ToString("D"), "Admins"));
+        var shortPolicy = _directory.AddPasswordSettings(962, "Short", 5, (PasswordSettingsText.MaximumAge, Interval(20)));
+        var applyToSelf = await SendAsync(PasswordPolicyOperations.ChangeAppliesTo,
+            new PasswordSettingsAppliesToRequest(session, shortPolicy.Id.ToString("D"), [josh.ToString("D")], true));
+
+        Assert.All([change, demote, stopApplying, delete, applyToSelf], response => Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode));
+        Assert.Contains("your own password would expire right away", change.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(("10", Interval(30)), (Value(Admins, PasswordSettingsText.Precedence), Value(Admins, PasswordSettingsText.MaximumAge)));
+        Assert.Equal(["CN=Domain Admins,CN=Users," + FakeDirectory.DomainDn], _directory.Object(Admins).Values[PasswordSettingsText.AppliesTo]);
+        Assert.False(_directory.Object(shortPolicy.Id).Values.ContainsKey(PasswordSettingsText.AppliesTo));
+    }
+
+    [Fact]
+    public async Task A_change_that_leaves_your_own_password_valid_goes_ahead_unless_something_can_not_be_checked()
+    {
+        var (josh, staffRules) = JoshCannotChangeHisPassword(staffRulesDays: 40);
+        // It loses to Admins and Staff rules, so only matters when SHIP can't see that.
+        _directory.AddPasswordSettings(962, "Hidden", 50, (PasswordSettingsText.MaximumAge, Interval(20)),
+            (PasswordSettingsText.AppliesTo, "CN=Staff,OU=Groups," + FakeDirectory.DomainDn));
+        var session = await Broker.SignInAsync(_time);
+
+        var promote = await EditAsync(session, Admins, values => values with { Precedence = 1 });
+        var lengthen = await EditAsync(session, Admins, MaximumAge(800));
+        // The domain controller says Staff rules wins, not what SHIP works out: any policy might, so shortening it is refused.
+        WinsForJosh("Staff rules");
+        var mismatch = await EditAsync(session, staffRules, MaximumAge(20));
+        WinsForJosh("Admins");
+        _directory.AttributesUnreadable.Add("pwdLastSet");
+        var passwordAgeHidden = await EditAsync(session, Admins, MaximumAge(700));
+        _directory.AttributesUnreadable.Clear();
+        _directory.AttributesUnreadable.Add(PasswordSettingsText.AppliesTo);
+        var appliesToHidden = await EditAsync(session, Admins, values => values with { Precedence = 30 });
+        _directory.AttributesUnreadable.Clear();
+        // What wins for Josh can't be read: Staff rules losing to Admins can't be taken on trust.
+        _directory.ResultantPolicyFailure = new InvalidOperationException("The connection to the DC dropped.");
+        var resultantUnreadable = await EditAsync(session, staffRules, MaximumAge(20));
+        _directory.ResultantPolicyFailure = null;
+        var demote = await EditAsync(session, Admins, values => values with { Precedence = 30 });
+        WinsForJosh("Staff rules");
+        var never = await EditAsync(session, staffRules, MaximumAge(null));
+        for (var i = 0; i < PasswordPolicyOverview.MaxPolicies; i++)
+        {
+            _directory.AddPasswordSettings(1000 + i, $"Filler {i}", 100 + i);
+        }
+
+        var tooMany = await EditAsync(session, Admins, MaximumAge(900));
+        _directory.CannotChangePassword.Remove(josh);
+        var canChange = await EditAsync(session, Admins, MaximumAge(20));
+
+        Assert.All([promote, lengthen, demote, never, canChange], response => Assert.True(response.Success, response.ErrorMessage));
+        Assert.All([mismatch, passwordAgeHidden, appliesToHidden, resultantUnreadable, tooMany], response => Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode));
+        Assert.Equal(("30", Interval(20)), (Value(Admins, PasswordSettingsText.Precedence), Value(Admins, PasswordSettingsText.MaximumAge)));
+    }
+
+    [Fact]
+    public async Task A_policy_someone_else_changes_while_it_is_checked_is_refused_as_changed()
+    {
+        var (_, staffRules) = JoshCannotChangeHisPassword(staffRulesDays: 40);
+        var session = await Broker.SignInAsync(_time);
+        // Another admin shortens Staff rules while SHIP checks the promotion, which would then make it win for Josh.
+        _directory.BeforeContainerRead = () => _directory.Object(staffRules).Values[PasswordSettingsText.MaximumAge] = [Interval(20)];
+
+        var promote = await EditAsync(session, staffRules, values => values with { Precedence = 5 });
+
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, promote.ErrorCode);
+        Assert.Equal("20", Value(staffRules, PasswordSettingsText.Precedence));
+    }
+
+    [Fact]
+    public async Task A_policy_you_cannot_see_winning_for_you_holds_up_a_change_that_would_otherwise_go_ahead()
+    {
+        JoshCannotChangeHisPassword(staffRulesDays: 40);
+        var secret = _directory.AddPasswordSettings(963, "Secret", 1, (PasswordSettingsText.MaximumAge, Interval(28)),
+            (PasswordSettingsText.AppliesTo, FakeDirectory.JoshAsTarget.DistinguishedName));
+        WinsForJosh("Secret");
+        var session = await Broker.SignInAsync(_time);
+
+        var visible = await EditAsync(session, Admins, MaximumAge(35));
+        _directory.HiddenFromAdmins.Add(secret.Id);
+        var hidden = await EditAsync(session, Admins, MaximumAge(36));
+
+        Assert.True(visible.Success, visible.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.SelfAction, hidden.ErrorCode);
+        Assert.Equal(Interval(35), Value(Admins, PasswordSettingsText.MaximumAge));
+    }
+
     [Fact]
     public async Task Who_a_policy_applies_to_counts_as_protected_when_the_broker_policy_hides_it()
     {

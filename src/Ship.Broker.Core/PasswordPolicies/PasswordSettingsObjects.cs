@@ -98,19 +98,23 @@ public sealed partial class PasswordSettingsObjects(
         return (id, entry.DistinguishedName);
     }
 
-    /// <summary>The PSOs in the container, lowest precedence first, up to <see cref="PasswordPolicyOverview.MaxPolicies"/>.</summary>
-    public async Task<(IReadOnlyList<PasswordSettingsObject> Policies, bool Truncated)> ListAsync(
+    /// <summary>
+    /// The PSOs in the container, lowest precedence first, up to <see cref="PasswordPolicyOverview.MaxPolicies"/>; and whether
+    /// some entries found couldn't be read as PSOs (their objectGUID or objectClass unreadable, say) and were left out.
+    /// </summary>
+    public async Task<(IReadOnlyList<PasswordSettingsObject> Policies, bool Truncated, bool Skipped)> ListAsync(
         DirectoryAccount admin, (Guid Id, string DistinguishedName) container, CancellationToken cancellationToken)
     {
         var search = new AdminEntrySearch(container.Id, false, AdminObjectFilter.Any, string.Empty, false, true, null,
             $"(objectClass={PasswordSettingsText.ObjectClass})", Read, PasswordPolicyOverview.MaxPolicies);
         var found = await objects.SearchInDomainAsync(admin, search, cancellationToken);
-        var policies = found.Entries.Select(entry => ToObject(entry, container.DistinguishedName)).OfType<PasswordSettingsObject>()
+        var read = found.Entries.Select(entry => ToObject(entry, container.DistinguishedName)).OfType<PasswordSettingsObject>().ToList();
+        var policies = read
             .DistinctBy(pso => pso.Id)
             .OrderBy(pso => pso.Precedence ?? int.MaxValue)
             .ThenBy(pso => pso.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
-        return (policies, found.More);
+        return (policies, found.More, read.Count < found.Entries.Count);
     }
 
     /// <summary>One PSO by objectGUID, as the admin reads it; null when it doesn't exist, can't be seen or isn't a PSO of this domain.</summary>

@@ -205,13 +205,6 @@ Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-bl
   domain admin's password).
 - The DNS SRV client doesn't check that the UDP reply came from the server it asked (only the query id).
 
-Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
-
-- Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
-  (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
-- The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
-  lost access the way the wave 4 dialogs do; they show it as an error message.
-
 From the sessions and "Wasn't me" review (feature/sessions), non-blockers:
 
 - Password changes made outside SHIP (ADUC, Windows) don't end SHIP sessions until the broker refuses their tickets.
