@@ -347,7 +347,7 @@ public class ContactVerificationTests
         }
 
         Assert.All(answers, answer => Assert.Equal(new ContactCodeSent(RegistrantAddress, 8, OneTimeCodeService.Lifetime), answer.PayloadAs<ContactCodeSent>()));
-        Assert.Equal(ContactCodeThrottle.PerAddress, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(ContactCodeThrottle.PerAddress, await _mailer.CountAfterSettlingAsync(ContactCodeThrottle.PerAddress));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5112);
 
         // Asking again at once from the same browser is told to wait whether or not the limit let a code out, so that

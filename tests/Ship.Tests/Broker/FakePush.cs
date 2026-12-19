@@ -57,12 +57,11 @@ internal sealed partial class FakePush : HttpMessageHandler, IPushDestinationSto
         return await _queue.Reader.ReadAsync(timeout.Token);
     }
 
-    /// <summary>Gives background sends a moment to happen, for tests that check nothing was sent.</summary>
-    public async Task<int> CountAfterSettlingAsync()
-    {
-        await Task.Delay(100);
-        return _calls.Count;
-    }
+    /// <summary>
+    /// How many requests were sent, once at least <paramref name="expected"/> were (or 10 seconds passed) and any more had a
+    /// moment to follow: pushes go out in the background. Tests that check nothing was sent pass 0.
+    /// </summary>
+    public Task<int> CountAfterSettlingAsync(int expected = 0) => Settling.CountAsync(() => _calls.Count, expected);
 
     public static string CodeIn(PushCall call) => Code().Match(call.Body).Value;
 

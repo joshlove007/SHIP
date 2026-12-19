@@ -301,7 +301,7 @@ public sealed class PushChannelTests : IDisposable
 
         Assert.True(response.Success);
         Assert.Equal(eligible.Payload!.Value.GetRawText(), response.Payload!.Value.GetRawText());
-        Assert.Equal(2, await _push.CountAfterSettlingAsync());
+        Assert.Equal(2, await _push.CountAfterSettlingAsync(2));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6411 && record.Message.Contains(username, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(RecoveryErrorCodes.InvalidCode, (await VerifyAsync(username, "12345678")).ErrorCode);
     }
@@ -319,7 +319,7 @@ public sealed class PushChannelTests : IDisposable
 
         Assert.All(done, elapsed => Assert.True(elapsed >= _floor));
         Assert.Equal((await unknown).Payload!.Value.GetRawText(), (await unreadable).Payload!.Value.GetRawText());
-        Assert.Equal(1, await _push.CountAfterSettlingAsync());
+        Assert.Equal(1, await _push.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6406);
     }
 

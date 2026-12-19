@@ -184,7 +184,7 @@ public sealed class PushChannelSecurityTests : IDisposable
         Assert.True(mine.Unreadable);
         Assert.Equal(PushChannelErrorCodes.InvalidCode, stale.ErrorCode);
         Assert.True(started.Success);
-        Assert.Equal(2, await _push.CountAfterSettlingAsync());
+        Assert.Equal(2, await _push.CountAfterSettlingAsync(2));
         Assert.DoesNotContain(_push.Calls, call => call.Uri.Host == "gotify.elsewhere.test");
     }
 

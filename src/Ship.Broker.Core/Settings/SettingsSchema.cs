@@ -16,6 +16,7 @@ namespace Ship.Broker.Core.Settings;
 internal static class SettingsSchema
 {
     private const int MaxDepth = 4;
+    private const int PatternTimeoutMilliseconds = 10_000;
     private static readonly ConcurrentDictionary<Type, IReadOnlyList<SettingDescriptor>> Cache = new();
     private static readonly NullabilityInfoContext Nullability = new();
     private static readonly Lock NullabilityGate = new();
@@ -49,6 +50,7 @@ internal static class SettingsSchema
     private static SettingDescriptor Describe(PropertyInfo property, DisplayAttribute? display, SettingEditor editor, int fallbackOrder, int depth)
     {
         var validators = property.GetCustomAttributes<ValidationAttribute>().ToList();
+        PrepareForSharing(validators);
         var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
         var itemType = SettingTypes.ListItemType(property.PropertyType);
         var (kind, valueType) = editor == SettingEditor.Secret ? (SettingKind.Secret, typeof(string))
@@ -71,6 +73,29 @@ internal static class SettingsSchema
             Children = kind is SettingKind.Group or SettingKind.GroupList ? Describe(valueType, depth + 1) : [],
             Choices = kind == SettingKind.Choice ? ChoicesOf(valueType) : null,
         };
+    }
+
+    /// <summary>
+    /// Readies validators before the descriptor is cached and shared. Ranges with typed bounds (a duration, say) convert them on
+    /// first use, and that isn't thread-safe: two checks at once could see half-converted bounds and throw. Patterns get a
+    /// generous time limit: they come from SHIP's own policy classes and run in linear time, and the framework's 2 seconds
+    /// can run out on a busy machine (a check that still runs out is refused, see <see cref="SettingValidation"/>).
+    /// </summary>
+    private static void PrepareForSharing(IEnumerable<ValidationAttribute> validators)
+    {
+        foreach (var validator in validators)
+        {
+            if (validator is RegularExpressionAttribute pattern && pattern.MatchTimeoutInMilliseconds != Timeout.Infinite)
+            {
+                pattern.MatchTimeoutInMilliseconds = Math.Max(pattern.MatchTimeoutInMilliseconds, PatternTimeoutMilliseconds);
+            }
+
+            if (validator is RangeAttribute or RegularExpressionAttribute)
+            {
+                // Both set themselves up on the first check, an empty value included.
+                _ = validator.IsValid(null);
+            }
+        }
     }
 
     private static SettingKind KindOf(Type type) =>

@@ -302,6 +302,12 @@ policy as a `_policy` dictionary that tests adjust before their first request, a
 shared `SendAsync` and `SignInAsync` helpers. `FakeDirectory` is partial: add `FakeDirectory.<Feature>.cs` implementing the
 feature's directory interface, and `TestBroker` serves it automatically. Pass `logs:` to check the audit trail.
 
+Tests must pass on a busy machine (the full suite runs in parallel, often next to a build). Move the fake clock instead of
+waiting on the real one; wait for a condition with a generous bound instead of a fixed sleep (mail and pushes sent in the
+background: `FakeMailer.CountAfterSettlingAsync(expected)` and `FakePush.CountAfterSettlingAsync(expected)` wait until that
+many were sent, then a moment more for any extra); and keep speed checks relative (against a baseline measured in the same
+test) rather than an absolute budget.
+
 `deploy/install-broker.ps1` must stay plain ASCII (the setup page's command hashes it as text) and work in Windows
 PowerShell 5.1 as well as PowerShell 7. `BrokerInstallTests` runs it with `-WhatIf` on Windows; also run
 `Invoke-ScriptAnalyzer deploy/install-broker.ps1` after changing it. Only ever run it for real on a test server.

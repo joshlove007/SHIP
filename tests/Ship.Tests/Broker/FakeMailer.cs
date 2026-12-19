@@ -48,28 +48,14 @@ internal sealed partial class FakeMailer : IBrokerMailer
         return await _queue.Reader.ReadAsync(timeout.Token);
     }
 
-    /// <summary>Gives background sends a moment to happen, for tests that check nothing was sent.</summary>
-    public async Task<int> CountAfterSettlingAsync()
-    {
-        await Task.Delay(100);
-        return _sent.Count;
-    }
-
     /// <summary>
-    /// How many messages sent match, once at least <paramref name="expected"/> did (or 10 seconds passed) and any more had a
-    /// moment to follow: background sends can take a while on a busy machine.
+    /// How many messages were sent, once at least <paramref name="expected"/> were (or 10 seconds passed) and any more had a
+    /// moment to follow: background sends can take a while on a busy machine. Tests that check nothing was sent pass 0.
     /// </summary>
-    public async Task<int> CountAfterSettlingAsync(Func<BrokerMail, bool> match, int expected)
-    {
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (_sent.Count(match) < expected && waited.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(20);
-        }
+    public Task<int> CountAfterSettlingAsync(int expected = 0) => CountAfterSettlingAsync(_ => true, expected);
 
-        await Task.Delay(100);
-        return _sent.Count(match);
-    }
+    /// <summary>How many messages sent match, settled like <see cref="CountAfterSettlingAsync(int)"/>.</summary>
+    public Task<int> CountAfterSettlingAsync(Func<BrokerMail, bool> match, int expected) => Settling.CountAsync(() => _sent.Count(match), expected);
 
     public static string CodeIn(BrokerMail mail) => Code().Match(mail.TextBody).Value;
 

@@ -282,7 +282,7 @@ public partial class BotCheckTests : IDisposable
         Assert.NotNull(started.Value);
         Assert.Equal(BrokerErrorCodes.Denied, again.ErrorCode);
         await mailer.NextAsync();
-        Assert.Equal(1, await mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await mailer.CountAfterSettlingAsync(1));
     }
 
     [Fact]

@@ -226,7 +226,7 @@ public class RecoveryProfileTests
 
         Assert.True((await StartAsync("jane@example.test")).Success);
         Assert.Equal("jane@personal.example", (await _mailer.NextAsync()).To);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Theory]
@@ -617,7 +617,7 @@ public class RecoveryProfileTests
         Assert.Equal(kid.Payload!.Value.GetRawText(), josh.Payload!.Value.GetRawText());
         Assert.Equal(kid.Payload!.Value.GetRawText(), nobody.Payload!.Value.GetRawText());
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await _mailer.NextAsync()).To);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6002 && record.Message.Contains("'Kids' doesn't use email codes", StringComparison.Ordinal));
         Assert.All(await QuestionsAsync("kid"), question => Assert.Contains(question, OwnAnswers.Keys));
         Assert.All(await QuestionsAsync("josh.lovelace"), question => Assert.DoesNotContain(question, OwnAnswers.Keys));
@@ -640,7 +640,7 @@ public class RecoveryProfileTests
         Assert.Equal(RecoveryErrorCodes.InvalidAnswers, whilePaused.ErrorCode);
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, notice.To);
         Assert.Contains("wrong 3 times", notice.TextBody, StringComparison.Ordinal);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6103);
 
         _time.Advance(TimeSpan.FromMinutes(30));

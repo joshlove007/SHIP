@@ -1038,6 +1038,53 @@ public class SettingsTests
         Assert.Equal(@"(&(objectClass=attributeSchema)(lDAPDisplayName=*\2a\29\28cn=\2a*))", _directory.LastSettingsSearch!.LdapFilter);
         Assert.All(_directory.AdminCalls, call => Assert.EndsWith("by josh.lovelace", call, StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Duration_ranges_are_ready_before_the_settings_are_shared_so_checks_at_the_same_time_agree()
+    {
+        // A range over durations converts its bounds on first use, and two checks doing that at once could see them half
+        // converted and throw. Describing the policy converts them before anything else can see the setting.
+        var setting = Assert.Single(SettingsSchema.Describe(typeof(TestDurationPolicy)));
+        var range = Assert.IsType<RangeAttribute>(Assert.Single(setting.Validators));
+        Assert.Equal<object>(TimeSpan.FromMinutes(1), range.Minimum);
+        Assert.Equal<object>(TimeSpan.FromHours(8), range.Maximum);
+
+        var problems = new string?[64];
+        Parallel.For(0, problems.Length, i =>
+            problems[i] = SettingValidation.Problem("Test", [setting], new TestDurationPolicy { Wait = TimeSpan.FromHours(i % 2 == 0 ? 1 : 9) }));
+
+        Assert.All(problems.Where((_, i) => i % 2 == 0), Assert.Null);
+        Assert.All(problems.Where((_, i) => i % 2 == 1), problem => Assert.Equal("Test:Wait: Choose between 1 minute and 8 hours.", problem));
+    }
+
+    [Fact]
+    public void A_pattern_that_runs_out_of_time_refuses_the_setting_instead_of_failing_the_whole_check()
+    {
+        var setting = new SettingDescriptor
+        {
+            Property = typeof(TestPatternPolicy).GetProperty(nameof(TestPatternPolicy.Name))!,
+            Label = "Name",
+            Kind = SettingKind.Text,
+            ValueType = typeof(string),
+            Validators = [new RegularExpressionAttribute("^(a+)+$") { MatchTimeoutInMilliseconds = 1 }],
+        };
+
+        var problem = SettingValidation.Problem("Test", [setting], new TestPatternPolicy { Name = new string('a', 40) + "!" });
+
+        Assert.Equal("Test:Name: This took too long to check. Try again.", problem);
+    }
+}
+
+/// <summary>A setting with a range over durations, described only by the test that checks how such ranges are set up.</summary>
+internal sealed class TestDurationPolicy
+{
+    [Range(typeof(TimeSpan), "00:01:00", "08:00:00", ErrorMessage = "Choose between 1 minute and 8 hours.")]
+    public TimeSpan Wait { get; set; } = TimeSpan.FromMinutes(5);
+}
+
+internal sealed class TestPatternPolicy
+{
+    public string? Name { get; set; }
 }
 
 /// <summary>A policy file another program holds open (reads fail) until <see cref="Unlock"/>.</summary>

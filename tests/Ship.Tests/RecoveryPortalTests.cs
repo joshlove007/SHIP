@@ -159,7 +159,7 @@ public class RecoveryPortalTests
         Assert.Equal(BrokerErrorCodes.Denied, unproven.ErrorCode);
         Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await mailer.NextAsync()).To);
         Assert.Equal(BrokerErrorCodes.Throttled, limited.ErrorCode);
-        Assert.Equal(1, await mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await mailer.CountAfterSettlingAsync(1));
     }
     private static Task<Ship.Portal.BotCheck.BotCheckProof> Proof(PortalWithBroker portal, string client) =>
         BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, client);

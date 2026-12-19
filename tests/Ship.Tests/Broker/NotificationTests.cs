@@ -199,7 +199,7 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal("New sign-in to your account", mail.Subject);
         Assert.Contains("from 203.0.113.7 with a browser it hasn't been used with before (Edge on Windows).", mail.TextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("evil", mail.TextBody + mail.HtmlBody, StringComparison.Ordinal);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Theory]
@@ -235,7 +235,7 @@ public sealed class NotificationTests : IDisposable
         Assert.Equal(("josh@work.example", "Your recovery email was changed"), (first.To, first.Subject));
         Assert.Equal(["josh@new.example", "josh@work.example"], phoneMails.Select(mail => mail.To).Order());
         Assert.All(phoneMails, mail => Assert.DoesNotContain("0199", mail.TextBody, StringComparison.Ordinal));
-        Assert.Equal(3, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(3, await _mailer.CountAfterSettlingAsync(3));
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public sealed class NotificationTests : IDisposable
 
         Assert.Equal(ProfileErrorCodes.PartlySaved, changed.ErrorCode);
         Assert.Equal("Your mobile phone number was changed", mail.Subject);
-        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync(1));
     }
 
     [Fact]
