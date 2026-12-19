@@ -71,6 +71,7 @@ public sealed class PasswordPolicyCreateOperation(PasswordSettingsObjects polici
         switch (result.Outcome)
         {
             case AdminAddOutcome.Created:
+                Operations.AuditScope.AddPrimaryTarget(result.Id, null);
                 policies.Created(admin, label, input.Values.Precedence, input.Values.Settings);
                 return BrokerResponse.Ok(request.Id, new PasswordSettingsCreated(result.Id, name));
             case AdminAddOutcome.AlreadyExists:
