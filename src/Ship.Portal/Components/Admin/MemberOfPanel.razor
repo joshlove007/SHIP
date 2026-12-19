@@ -38,13 +38,13 @@
 }
 
 <MudTable T="AdminObjectLink" Items="Filtered" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_details is null && _error is null)"
-          Breakpoint="Breakpoint.Sm" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="25" LoadingProgressColor="Color.Primary">
+          Breakpoint="Breakpoint.Xs" Class="ship-card-table" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="25" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>Group</MudTh>
         <MudTh>Location</MudTh>
     </HeaderContent>
     <RowTemplate>
-        <MudTd DataLabel="Group">
+        <MudTd DataLabel="Group" Class="ship-card-main">
             <div class="ship-admin-name">
                 <div class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.Groups" Size="Size.Small" /></div>
                 @if (context.Id is { } id)

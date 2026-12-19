@@ -117,7 +117,7 @@
                 <MudTextField @bind-Value="_password" Label="Password" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
                               InputType="@(_show ? InputType.Text : InputType.Password)" Class="ship-admin-password"
                               Adornment="Adornment.End" AdornmentIcon="@(_show ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
-                              AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _show = !_show"
+                              AdornmentAriaLabel="@(_show ? "Hide the password" : "Show the password")" OnAdornmentClick="() => _show = !_show"
                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" />
                 <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" Class="mt-1" Disabled="_busy" OnClick="Generate">Generate</MudButton>
                 <PasswordChecklist Check="Check" Class="mb-3" OnRetry="LoadPolicyAsync" />
