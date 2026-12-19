@@ -50,6 +50,9 @@ internal sealed partial class SessionActivity
     private DateTimeOffset _lastSave;
     private bool _unsaved;
 
+    // Sessions ended since the list was last saved: until a save works, every save is one after sessions ended.
+    private bool _endedUnsaved;
+
     /// <summary>Sessions kept in memory only (tests).</summary>
     public SessionActivity(TimeProvider timeProvider)
         : this(timeProvider, null, NullLogger<SessionActivity>.Instance)
@@ -70,7 +73,12 @@ internal sealed partial class SessionActivity
         var now = timeProvider.GetUtcNow();
         try
         {
-            var (sessions, ended) = store.Load();
+            var (sessions, ended, everythingEnded) = store.Load();
+            if (everythingEnded is { } all && now - all < EndedMarkLifetime)
+            {
+                _everythingEndedAt = all;
+            }
+
             foreach (var session in sessions)
             {
                 if (session is { Id.Length: > 0 } && IsLive(session, now))
@@ -264,9 +272,10 @@ internal sealed partial class SessionActivity
 
         var keep = string.IsNullOrEmpty(keepPortalSessionId) ? null : IdOf(keepPortalSessionId);
         var ended = new HashSet<string>(StringComparer.Ordinal);
-        var now = _timeProvider.GetUtcNow();
         lock (_gate)
         {
+            // Read under the lock, so of two at once the later time is the one kept.
+            var now = _timeProvider.GetUtcNow();
             foreach (var session in _sessions.Values.Where(session => session.Id != keep && SameAccount(session, sid, account)).ToList())
             {
                 _sessions.Remove(session.Id);
@@ -322,7 +331,7 @@ internal sealed partial class SessionActivity
     // Under the lock. Past the limit the oldest marks go, and everything started before them counts as ended: never laxer.
     private void MarkEnded(string key, DateTimeOffset now)
     {
-        _endedAt[key] = now;
+        _endedAt[key] = _endedAt.TryGetValue(key, out var existing) && existing > now ? existing : now;
         if (_endedAt.Count > MaxEndedMarks)
         {
             foreach (var (oldest, at) in _endedAt.OrderBy(mark => mark.Value).Take(_endedAt.Count - MaxEndedMarks).ToList())
@@ -354,7 +363,9 @@ internal sealed partial class SessionActivity
         }
     }
 
-    // Under the lock. A save that fails after sessions ended removes the file instead, so a restart can't bring them back.
+    // Under the lock. When a save fails after sessions ended, a marker of its own tells the next start to ignore the file (and
+    // refuse sign-ins that were under way), or else the file is removed, so a restart can't bring those sessions back. Either
+    // way the next save tries again.
     private void Save(DateTimeOffset now, bool removed)
     {
         _lastSave = now;
@@ -363,25 +374,45 @@ internal sealed partial class SessionActivity
             return;
         }
 
+        removed |= _endedUnsaved;
         try
         {
-            _store.Save([.. _sessions.Values], _endedAt);
+            _store.Save([.. _sessions.Values], _endedAt, now - _everythingEndedAt < EndedMarkLifetime ? _everythingEndedAt : null);
             _unsaved = false;
+            _endedUnsaved = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LogSaveFailed(_logger, ex, _store.Path);
+            _unsaved = true;
             if (removed)
             {
-                try
-                {
-                    _store.Delete();
-                }
-                catch (Exception again) when (again is IOException or UnauthorizedAccessException)
-                {
-                    LogSaveFailed(_logger, again, _store.Path);
-                }
+                _endedUnsaved = true;
+                KeepEndedOut(_store);
             }
+        }
+    }
+
+    // Under the lock, after a save that followed ended sessions failed.
+    private void KeepEndedOut(SessionStore store)
+    {
+        try
+        {
+            store.MarkEnded();
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Removing the file works as well, only without remembering whose sign-ins under way to refuse.
+        }
+
+        try
+        {
+            store.Delete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogEndedMayComeBack(_logger, ex, store.Path);
         }
     }
 
@@ -405,7 +436,7 @@ internal sealed partial class SessionActivity
         }
     }
 
-    [LoggerMessage(EventId = 5217, Level = LogLevel.Warning, Message = "The session list {Path} couldn't be read, so everyone signs in again.")]
+    [LoggerMessage(EventId = 5217, Level = LogLevel.Warning, Message = "The session list {Path} couldn't be read or can't be trusted, so everyone signs in again.")]
     private static partial void LogUnreadable(ILogger logger, Exception exception, string path);
 
     [LoggerMessage(EventId = 5218, Level = LogLevel.Error, Message = "The session list {Path} couldn't be saved.")]
@@ -413,6 +444,9 @@ internal sealed partial class SessionActivity
 
     [LoggerMessage(EventId = 5219, Level = LogLevel.Information, Message = "An older session of {Account} was signed out: an account keeps at most {Max} sessions.")]
     private static partial void LogTooMany(ILogger logger, string account, int max);
+
+    [LoggerMessage(EventId = 5221, Level = LogLevel.Critical, Message = "The session list {Path} couldn't be saved, marked out of date or removed after sessions ended. If the portal restarts before a save works, those sessions could come back: fix the data folder's permissions or space.")]
+    private static partial void LogEndedMayComeBack(ILogger logger, Exception exception, string path);
 }
 internal static class ShipSession
 {
@@ -488,24 +522,24 @@ internal sealed class SessionActivityCircuitHandler(AuthenticationStateProvider 
 {
     private static readonly TimeSpan TouchInterval = TimeSpan.FromSeconds(30);
     private DateTimeOffset _lastTouch = DateTimeOffset.MinValue;
-    private Task<AuthenticationState>? _opened;
     private Task<AuthenticationState>? _state;
+    private ClaimsPrincipal? _owner;
 
     public override Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
         authentication.AuthenticationStateChanged += OnAuthenticationStateChanged;
-        // Who the circuit was opened for, kept even after the state turns anonymous: once signed in, always checked.
-        _opened = _state = authentication.GetAuthenticationStateAsync();
+        OnAuthenticationStateChanged(authentication.GetAuthenticationStateAsync());
         return Task.CompletedTask;
     }
 
     public override Func<CircuitInboundActivityContext, Task> CreateInboundActivityHandler(Func<CircuitInboundActivityContext, Task> next) =>
         async context =>
         {
-            if (_opened is { } opened && (await opened).User is { Identity.IsAuthenticated: true } owner)
+            var current = _state is { } state ? (await state).User : null;
+            Remember(current);
+            if (_owner is { } owner)
             {
-                var current = _state is { } state ? (await state).User : owner;
-                if (current.Identity?.IsAuthenticated != true || !ShipSession.IsActive(owner, activity, timeProvider))
+                if (current?.Identity?.IsAuthenticated != true || !ShipSession.IsActive(owner, activity, timeProvider))
                 {
                     return;
                 }
@@ -523,5 +557,28 @@ internal sealed class SessionActivityCircuitHandler(AuthenticationStateProvider 
 
     public void Dispose() => authentication.AuthenticationStateChanged -= OnAuthenticationStateChanged;
 
-    private void OnAuthenticationStateChanged(Task<AuthenticationState> state) => _state = state;
+    // Every state the circuit gets is looked at, not only the one it was opened with: the first signed-in user it sees is
+    // the one checked from then on, even after the state turns anonymous.
+    private void OnAuthenticationStateChanged(Task<AuthenticationState> state)
+    {
+        _state = state;
+        if (state.IsCompleted)
+        {
+            Remember(state.IsCompletedSuccessfully ? state.Result.User : null);
+        }
+        else
+        {
+            _ = state.ContinueWith(
+                done => Remember(done.IsCompletedSuccessfully ? done.Result.User : null),
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
+    private void Remember(ClaimsPrincipal? user)
+    {
+        if (user is { Identity.IsAuthenticated: true })
+        {
+            Interlocked.CompareExchange(ref _owner, user, null);
+        }
+    }
 }

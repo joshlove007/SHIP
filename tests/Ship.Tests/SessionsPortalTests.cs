@@ -107,7 +107,7 @@ public class SessionsPortalTests
         var signedOut = await client.SignOutSessionsAsync(principal, FakeDirectory.Ann.Summary.Id, ct);
         var annSignedIn = await IsSignedInAsync(annLaptop);
         using var annPhone = await SignInAsync(portal, "ann.example", Android);
-        var reset = await client.ResetPasswordAsync(principal, FakeDirectory.Ann.Summary.Id, "Brand-New-Passw0rd", false, false, null, ct);
+        var reset = await client.ResetPasswordAsync(principal, FakeDirectory.Ann.Summary, "Brand-New-Passw0rd", false, false, null, ct);
 
         Assert.Contains("SHIP sessions", userPage, StringComparison.Ordinal);
         Assert.Contains("Sign out all sessions", userPage, StringComparison.Ordinal);
@@ -123,7 +123,26 @@ public class SessionsPortalTests
     }
 
     [Fact]
-    public async Task A_wasnt_me_link_signs_the_account_out_everywhere_once_and_otherwise_says_nothing()
+    public async Task A_reset_that_only_partly_applied_ends_the_users_sessions_even_when_they_cant_be_read_back()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Policy);
+        LetAnnSignIn(portal);
+        using var ann = await SignInAsync(portal, "ann.example");
+        var principal = await AdminAsync(portal);
+        using var scope = portal.Factory.Services.CreateScope();
+        var client = scope.ServiceProvider.GetRequiredService<AdminClient>();
+        var id = FakeDirectory.Ann.Summary.Id;
+        portal.Directory.NextChangeOutcome = Ship.Broker.Core.Admin.AdminChangeOutcome.PartiallyApplied;
+        portal.Directory.OnForcedChange = () => portal.Directory.SidUnreadable.Add(id);
+
+        var reset = await client.ResetPasswordAsync(principal, FakeDirectory.Ann.Summary, "Brand-New-Passw0rd", false, false, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(AdminErrorCodes.PartiallyApplied, reset.ErrorCode);
+        Assert.False(await IsSignedInAsync(ann));
+    }
+
+    [Fact]
+    public async Task A_wasnt_me_link_signs_the_account_out_everywhere_and_otherwise_says_nothing()
     {
         IServiceProvider? brokerServices = null;
         await using var portal = await PortalWithBroker.StartAsync(
@@ -140,17 +159,20 @@ public class SessionsPortalTests
         var stillSignedIn = await IsSignedInAsync(laptop);
         var forTampered = await PostAsync(visitor, tampered);
         var first = await PostAsync(visitor, token);
+        // Signed in again, then the link tried again moments later (as after an answer that never arrived): it repeats.
+        using var later = await SignInAsync(portal);
         var again = await PostAsync(visitor, token);
         var done = WebUtility.HtmlDecode(await visitor.GetStringAsync(new Uri(first, UriKind.Relative), TestContext.Current.CancellationToken));
-        var invalid = WebUtility.HtmlDecode(await visitor.GetStringAsync(new Uri(again, UriKind.Relative), TestContext.Current.CancellationToken));
+        var invalid = WebUtility.HtmlDecode(await visitor.GetStringAsync(new Uri(forTampered, UriKind.Relative), TestContext.Current.CancellationToken));
 
         Assert.Contains("Secure my account", opened, StringComparison.Ordinal);
         Assert.True(stillSignedIn);
         Assert.Equal("/secure-account?result=invalid", forTampered);
         Assert.Equal("/secure-account?result=done", first);
-        Assert.Equal("/secure-account?result=invalid", again);
+        Assert.Equal("/secure-account?result=done", again);
         Assert.False(await IsSignedInAsync(laptop));
         Assert.False(await IsSignedInAsync(phone));
+        Assert.False(await IsSignedInAsync(later));
         Assert.Contains("signed out of SHIP everywhere", done, StringComparison.Ordinal);
         Assert.Contains("href=\"/forgot\"", done, StringComparison.Ordinal);
         Assert.Contains("This link can't be used.", invalid, StringComparison.Ordinal);

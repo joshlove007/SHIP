@@ -54,6 +54,17 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
     public int PasswordRecovered(string? sid, string account) => PasswordSetSignedOut(sid, account, "Forgot password");
 
     /// <summary>
+    /// A reset with "Forgot password" whose answer never came back (the broker timed out or failed after it was sent): the
+    /// password may have been set, so every session of the account the code or answers were checked for ends, by username.
+    /// </summary>
+    public int PasswordMaybeRecovered(string account)
+    {
+        var count = activity.EndAll(null, account, null);
+        LogPasswordMaybeRecovered(logger, account, count);
+        return count;
+    }
+
+    /// <summary>
     /// After someone set their password with a set-password link from the helpdesk: every session of the account ends (by
     /// username when an older broker sent no SID).
     /// </summary>
@@ -72,11 +83,14 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
         return count;
     }
 
-    /// <summary>An admin chose "Sign out all sessions" for the account (the broker allowed it and recorded it).</summary>
+    /// <summary>
+    /// An admin chose "Sign out all sessions" for the account (the broker allowed it and recorded it): all of them end, the
+    /// admin's own too when it's their own account, as the button says.
+    /// </summary>
     public int SignOutByAdmin(ClaimsPrincipal admin, string sid, string account)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        var count = activity.EndAll(sid, null, KeepFor(admin, sid));
+        var count = activity.EndAll(sid, null, null);
         var name = NameOf(admin);
         LogSignedOutByAdmin(logger, name, account, count);
         return count;
@@ -122,6 +136,9 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
 
     [LoggerMessage(EventId = 5215, Level = LogLevel.Warning, Message = "Admin {Admin} signed {Account} out of SHIP everywhere: {Count} sessions ended.")]
     private static partial void LogSignedOutByAdmin(ILogger logger, string admin, string account, int count);
+
+    [LoggerMessage(EventId = 5220, Level = LogLevel.Warning, Message = "A reset of the password of {Account} with Forgot password got no answer from the broker, so it may have been set: {Count} sessions ended to be safe.")]
+    private static partial void LogPasswordMaybeRecovered(ILogger logger, string account, int count);
 
     [LoggerMessage(EventId = 5216, Level = LogLevel.Warning, Message = "{Account} secured their account with a \"Wasn't me\" link: {Count} sessions ended.")]
     private static partial void LogSecured(ILogger logger, string account, int count);

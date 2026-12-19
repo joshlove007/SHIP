@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.SecureAccount;
 /// <summary>
 /// Issues and checks "Wasn't me" links for security emails. A link carries a token only the broker can read or make
 /// (AES-GCM under <see cref="ISecureLinkKey"/>): who it's for, when it was issued and when it expires. It names nobody
-/// to whoever reads the link, works once (<see cref="SecureLinkUses"/>) and only until it expires.
+/// to whoever reads the link, works once (<see cref="SecureLinkUses"/>, which lets it repeat its success for a few minutes)
+/// and only until it expires.
 /// </summary>
 public sealed partial class SecureAccountLinks(
     ISecureLinkKey key,
@@ -104,14 +105,14 @@ public sealed partial class SecureAccountLinks(
             return null;
         }
 
-        if (!uses.TryUse(payload.Id, issued, expires))
+        if (!uses.TryUse(payload.Id, issued, expires, out var repeated))
         {
             reason = "the link was used already (or sent before the list of used links could last be read)";
             return null;
         }
 
         reason = string.Empty;
-        return new SecureLinkAccount(payload.Sid, payload.Account);
+        return new SecureLinkAccount(payload.Sid, payload.Account, repeated);
     }
 
     private Payload? Open(string? token)
