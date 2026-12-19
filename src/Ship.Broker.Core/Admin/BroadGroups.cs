@@ -20,6 +20,7 @@ public static class BroadGroups
         "S-1-5-4", // Interactive
         "S-1-5-6", // Service
         "S-1-5-7", // Anonymous logon
+        "S-1-5-9", // Enterprise Domain Controllers
         "S-1-5-11", // Authenticated Users
         "S-1-5-13", // Terminal server users
         "S-1-5-14", // Remote interactive logon

@@ -143,6 +143,7 @@ public class SetupTests
     [InlineData("S-1-5-11", true)]
     [InlineData("S-1-5-4", true)]
     [InlineData("S-1-5-2", true)]
+    [InlineData("S-1-5-9", true)]
     [InlineData("S-1-5-32-545", true)]
     [InlineData("S-1-5-32-546", true)]
     [InlineData("S-1-5-21-1-2-3-513", true)]

@@ -51,6 +51,11 @@ else
             <MudPaper Class="pa-6 ship-wizard-body" Outlined="true">
                 @ChildContent(_draft)
 
+                @if (_checkProblem is { } checkProblem)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-4">@checkProblem</MudAlert>
+                }
+
                 @if (OtherErrors.Count > 0)
                 {
                     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-4">
@@ -124,6 +129,12 @@ else
 
     [Parameter]
     public EventCallback OnReload { get; set; }
+
+    /// <summary>A rule of the step's own, checked before anything is saved: a message stops the save.</summary>
+    [Parameter]
+    public Func<WizardDraft, string?>? Check { get; set; }
+
+    private string? _checkProblem;
 
     /// <summary>What the step is about, above the settings.</summary>
     [Parameter]
@@ -213,6 +224,15 @@ else
         {
             return;
         }
+
+        if (Check?.Invoke(_draft) is { } problem)
+        {
+            _checkProblem = problem;
+            Snackbar.Add(problem, Severity.Warning);
+            return;
+        }
+
+        _checkProblem = null;
 
         if (!NeedsWrite)
         {
@@ -350,7 +370,11 @@ else
         }
     }
 
-    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        _checkProblem = null;
+        StateHasChanged();
+    });
 
     public void Dispose()
     {

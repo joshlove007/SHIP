@@ -390,7 +390,10 @@
         return new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [SetupWizard.AdminGroup.Key] = Value("Admin", "Group"),
-            [SetupWizard.Authenticator.Key] = $"Ask for a code: {Value("Authenticator", "SignIn")}",
+            [SetupWizard.Authenticator.Key] = SetupWizard.AuthenticatorSummary(
+                On("Authenticator", "Enabled"),
+                SetupWizard.Section(sections, "Authenticator")?.Fields.FirstOrDefault(field => field.Key == "SignIn")?.Value is { ValueKind: System.Text.Json.JsonValueKind.String } signIn ? signIn.GetString() : null,
+                Value("Authenticator", "SignIn")),
             [SetupWizard.Networks.Key] = networks is { ValueKind: System.Text.Json.JsonValueKind.Array } list && list.GetArrayLength() > 0
                 ? $"Only from {string.Join(", ", list.EnumerateArray().Select(item => item.GetString()))}"
                 : "From anywhere",
@@ -555,7 +558,7 @@
     </div>;
 
     private RenderFragment SectionStep(SetupStep step, SettingsSection details) => @<WizardSectionStep @key="@($"{step.Key}:{details.Version}")" User="_user" Details="details"
-        Shown="ShownFor(step)" KeepWritten="@(step == SetupWizard.Networks ? ["AllowedNetworks"] : [])" RecentSignInUntil="View?.RecentSignInUntil"
+        Shown="ShownFor(step)" KeepWritten="KeepWrittenFor(step)" Check="CheckFor(step)" RecentSignInUntil="View?.RecentSignInUntil"
         Back="@BackOf(step)" Next="@NextOf(step)" ShowActions="@(step == SetupWizard.Mail)" Intro="IntroOf(step)" OnSaved="@(_ => OnSectionSaved(step))" OnReload="ReloadAsync">
         @SectionBody(step, context)
     </WizardSectionStep>;
@@ -586,6 +589,18 @@
         _ => null,
     };
 
+    // Written even at their defaults, so the choice shown is the one saved: "Never" with apps off writes Enabled=false, and
+    // "From anywhere" writes an empty list.
+    private static IReadOnlyList<string> KeepWrittenFor(SetupStep step) => step.Key switch
+    {
+        "signin-security" => ["Enabled", "SignIn"],
+        "admin-access" => ["AllowedNetworks"],
+        _ => [],
+    };
+
+    private Func<WizardDraft, string?>? CheckFor(SetupStep step) =>
+        step == SetupWizard.Networks ? draft => SetupWizard.NetworksProblem(Restricting(draft), draft.List("AllowedNetworks")) : null;
+
     private static IReadOnlyList<string> ShownFor(SetupStep step) => step.Key switch
     {
         "signin-security" => ["Enabled", "SignIn", "EnrollmentDeadline"],
@@ -614,7 +629,7 @@
     ];
 
     private RenderFragment AuthenticatorBody(WizardDraft draft) => @<div>
-        <MudRadioGroup T="string" Value="@(draft.Text("SignIn") ?? "Optional")" ValueChanged="@(value => ChooseSignIn(draft, value))" Disabled="draft.Disabled">
+        <MudRadioGroup T="string" Value="@SignInChoice(draft)" ValueChanged="@(value => ChooseSignIn(draft, value))" Disabled="draft.Disabled">
             @foreach (var (value, title, text, recommended) in SignInChoices)
             {
                 <div class="ship-wizard-choice">
@@ -624,25 +639,39 @@
             }
         </MudRadioGroup>
         <div class="ship-settings-fields mt-4">
-            @if (draft.Text("SignIn") is "Off")
+            @if (SignInChoice(draft) is "Off")
             {
-                <WizardField Draft="draft" Setting="Enabled" />
+                <div class="ship-setting">
+                    <MudSwitch T="bool" Value="@draft.IsOn("Enabled")" ValueChanged="@(on => AllowAppsForRecovery(draft, on))" Color="Color.Primary"
+                               Disabled="draft.Disabled" Class="ml-n2" Label="Let people set up an authenticator app anyway" />
+                    <div class="ship-setting-help"><span>For resetting a forgotten password, where recovery asks for one. Nobody is asked for a code when signing in.</span></div>
+                </div>
             }
-            else if (draft.Text("SignIn") is "RequiredForAdmins" or "RequiredForEveryone")
+            else if (SignInChoice(draft) is "RequiredForAdmins" or "RequiredForEveryone")
             {
                 <WizardField Draft="draft" Setting="EnrollmentDeadline" />
             }
         </div>
     </div>;
 
+    // What applies, from both settings: with apps off, nobody is asked for a code whatever SignIn says.
+    private static string SignInChoice(WizardDraft draft) => SetupWizard.AuthenticatorChoice(draft.IsOn("Enabled"), draft.Text("SignIn"));
+
     private static void ChooseSignIn(WizardDraft draft, string? value)
     {
-        draft.Set("SignIn", value is null ? null : JsonValue.Create(value));
-        // Asking for codes needs people to be able to set an app up.
-        if (value is not (null or "Off") && !draft.IsOn("Enabled"))
+        draft.Set("SignIn", JsonValue.Create(value ?? "Off"));
+        // Asking for codes needs people to be able to set an app up, so any choice but Never turns apps on.
+        if (value is not (null or "Off"))
         {
             draft.Set("Enabled", JsonValue.Create(true));
         }
+    }
+
+    // Under Never, apps may still be on for recovery; SignIn goes to Off so turning them on doesn't start asking at sign-in.
+    private static void AllowAppsForRecovery(WizardDraft draft, bool on)
+    {
+        draft.Set("SignIn", JsonValue.Create("Off"));
+        draft.Set("Enabled", JsonValue.Create(on));
     }
 
     private RenderFragment NetworksBody(WizardDraft draft) => @<div>
@@ -693,7 +722,8 @@
     /// <summary>The range to suggest: the /24 (IPv4) or /64 (IPv6) around the address SHIP can vouch for, or null.</summary>
     private string? Suggestion => Address.ProxiesConfigured ? SetupWizard.SuggestNetwork(Address.Verified) : null;
 
-    private bool Restricting(WizardDraft draft) => _restrict ?? draft.List("AllowedNetworks").Count > 0;
+    // Decided once per visit to the step (from what's saved), so removing the last network doesn't quietly mean anywhere.
+    private bool Restricting(WizardDraft draft) => _restrict ??= draft.List("AllowedNetworks").Count > 0;
 
     private void ChooseRestrict(WizardDraft draft, bool restrict)
     {

@@ -68,6 +68,28 @@ public class SetupWizardPortalTests
     }
 
     [Theory]
+    // A fresh install: SignIn's default is "Optional", but with apps off nobody is asked, so the wizard shows (and sums up) Never.
+    [InlineData(false, "Optional", "Off", "Never (authenticator apps are off)")]
+    [InlineData(false, "RequiredForAdmins", "Off", "Never (authenticator apps are off)")]
+    [InlineData(true, "Off", "Off", "Never at sign-in; people may set up an app for password recovery")]
+    [InlineData(true, "Optional", "Optional", "Ask for a code: label")]
+    [InlineData(true, "RequiredForEveryone", "RequiredForEveryone", "Ask for a code: label")]
+    [InlineData(true, null, "Off", "Never at sign-in; people may set up an app for password recovery")]
+    public void The_authenticator_choice_comes_from_Enabled_and_SignIn_together(bool enabled, string? signIn, string choice, string summary)
+    {
+        Assert.Equal(choice, SetupWizard.AuthenticatorChoice(enabled, signIn));
+        Assert.Equal(summary, SetupWizard.AuthenticatorSummary(enabled, signIn, "label"));
+    }
+
+    [Fact]
+    public void Only_from_networks_I_pick_needs_a_network_and_only_From_anywhere_saves_an_empty_list()
+    {
+        Assert.NotNull(SetupWizard.NetworksProblem(restrict: true, []));
+        Assert.Null(SetupWizard.NetworksProblem(restrict: true, ["192.168.0.0/24"]));
+        Assert.Null(SetupWizard.NetworksProblem(restrict: false, []));
+    }
+
+    [Theory]
     [InlineData("192.168.1.20", "192.168.1.0/24")]
     [InlineData("::ffff:10.1.2.3", "10.1.2.0/24")]
     [InlineData("fd00:1:2:3:4:5:6:7", "fd00:1:2:3::/64")]
@@ -156,6 +178,8 @@ public class SetupWizardPortalTests
         Assert.Contains("Do this later", mail, StringComparison.Ordinal);
         Assert.Contains("<b>Admin group</b> · set up", summary, StringComparison.Ordinal);
         Assert.Contains("<b>Mail</b> · not yet", summary, StringComparison.Ordinal);
+        Assert.Contains("Never (authenticator apps are off)", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ask for a code", summary, StringComparison.Ordinal);
     }
 
     [Fact]

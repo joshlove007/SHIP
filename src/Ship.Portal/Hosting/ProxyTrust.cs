@@ -83,8 +83,9 @@ internal sealed partial class ProxyTrust
         {
             // Only X-Forwarded-For from a trusted proxy is understood; a Forwarded header, or an X-Real-IP naming someone
             // else, could mean another client.
+            // And only from a proxy that's trusted: anything else that passed the request on could be passing on anyone.
             var headers = context.Request.Headers;
-            client = headers.ContainsKey("Forwarded") || Verify(context) is not { } verified ? null : IPAddress.Parse(verified);
+            client = !Contains(peer.Address) || headers.ContainsKey("Forwarded") || Verify(context) is not { } verified ? null : IPAddress.Parse(verified);
             if (client is not null && headers.TryGetValue("X-Real-IP", out var real) &&
                 (real.Count != 1 || NetworkRanges.ParseAddress(real[0]) is not { } named || !named.Equals(client)))
             {

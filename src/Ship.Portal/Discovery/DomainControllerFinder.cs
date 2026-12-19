@@ -81,7 +81,7 @@ internal sealed partial class DomainControllerFinder(
             var domains = CandidateDomains(probe.LocalDomains(), configuration["Ship:Hosting:PublicUrl"], typed);
             var scanFrom = ScanNetwork(privateClient);
             var found = new ConcurrentBag<DomainControllerCandidate>();
-            var work = new List<Task>(domains.Select(domain => FromDnsAsync(domain, found, budget.Token)));
+            var work = new List<Task>(domains.Select(domain => FromDnsAsync(domain, scanFrom, found, budget.Token)));
             if (scanFrom is not null)
             {
                 work.Add(ScanAsync(scanFrom.Value, found, budget.Token));
@@ -152,17 +152,40 @@ internal sealed partial class DomainControllerFinder(
         return value is { Length: > 0 and <= 253 } && DomainPattern().IsMatch(value) ? value : null;
     }
 
-    private async Task FromDnsAsync(string domain, ConcurrentBag<DomainControllerCandidate> found, CancellationToken cancellationToken)
+    // What DNS names is shown as it is; the directory is only asked (an LDAP read) at an address inside the browser's own
+    // vouched private /24, the one network setup may touch, never wherever DNS points.
+    private async Task FromDnsAsync(string domain, IPNetwork? network, ConcurrentBag<DomainControllerCandidate> found, CancellationToken cancellationToken)
     {
-        var targets = await probe.ResolveSrvAsync($"_ldap._tcp.dc._msdcs.{domain}", cancellationToken);
+        IReadOnlyList<string> targets;
+        try
+        {
+            targets = await probe.ResolveSrvAsync($"_ldap._tcp.dc._msdcs.{domain}", cancellationToken);
+        }
+        catch (Exception ex) when (IsBadAnswer(ex))
+        {
+            return;
+        }
+
         await Task.WhenAll(targets.Take(8).Select(async target =>
         {
-            var addresses = await probe.ResolveAsync(target, cancellationToken);
-            var address = addresses.Count > 0 ? addresses[0] : null;
-            var rootDse = address is null ? null : await probe.ReadRootDseAsync(address, cancellationToken);
-            found.Add(new DomainControllerCandidate(rootDse?.DnsHostName ?? target, rootDse?.DomainName ?? domain, address?.ToString(), rootDse?.DefaultNamingContext, "DNS"));
+            // A malformed answer (a name too long to resolve, a garbled reply) skips that one candidate, never the search.
+            try
+            {
+                var addresses = await probe.ResolveAsync(target, cancellationToken);
+                var address = addresses.Count > 0 ? addresses[0] : null;
+                var rootDse = address is not null && network is { } inside && inside.Contains(address)
+                    ? await probe.ReadRootDseAsync(address, cancellationToken)
+                    : null;
+                found.Add(new DomainControllerCandidate(rootDse?.DnsHostName ?? target, rootDse?.DomainName ?? domain, address?.ToString(), rootDse?.DefaultNamingContext, "DNS"));
+            }
+            catch (Exception ex) when (IsBadAnswer(ex))
+            {
+            }
         }));
     }
+
+    private static bool IsBadAnswer(Exception ex) =>
+        ex is ArgumentException or FormatException or System.Net.Sockets.SocketException or IOException or System.Formats.Asn1.AsnContentException;
 
     private async Task ScanAsync(IPNetwork network, ConcurrentBag<DomainControllerCandidate> found, CancellationToken cancellationToken)
     {
@@ -179,6 +202,10 @@ internal sealed partial class DomainControllerFinder(
                 {
                     found.Add(new DomainControllerCandidate(name, rootDse.DomainName, address.ToString(), rootDse.DefaultNamingContext, "Network scan"));
                 }
+            }
+            catch (Exception ex) when (IsBadAnswer(ex))
+            {
+                // Something odd at this address; the rest of the network still counts.
             }
             finally
             {

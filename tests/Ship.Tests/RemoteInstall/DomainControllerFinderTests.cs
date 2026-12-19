@@ -73,7 +73,7 @@ public sealed class DomainControllerFinderTests : IDisposable
     }
 
     [Fact]
-    public async Task DNS_finds_DCs_without_scanning_for_someone_who_isnt_on_a_private_network()
+    public async Task DNS_names_DCs_without_touching_them_for_someone_who_isnt_on_a_private_network()
     {
         _probe.Srv["_ldap._tcp.dc._msdcs.example.local"] = ["dc1.example.local"];
         _probe.Hosts["dc1.example.local"] = IPAddress.Parse("10.0.0.5");
@@ -81,10 +81,39 @@ public sealed class DomainControllerFinderTests : IDisposable
 
         var search = await _finder.FindAsync(Unlocked, "203.0.113.5", null, "example.local", TestContext.Current.CancellationToken);
 
-        Assert.Equal("DC1.example.local", Assert.Single(search.Found).HostName);
-        Assert.Equal("DNS", search.Found[0].Source);
+        // What DNS said, unconfirmed: no LDAP read and no naming context.
+        Assert.Equal(new DomainControllerCandidate("dc1.example.local", "example.local", "10.0.0.5", null, "DNS"), Assert.Single(search.Found));
         Assert.False(search.Scanned);
         Assert.Equal(0, _probe.Connects);
+        Assert.Empty(_probe.RootDseReads);
+    }
+
+    [Fact]
+    public async Task DNS_results_are_confirmed_only_inside_the_browsers_own_network()
+    {
+        _probe.Srv["_ldap._tcp.dc._msdcs.example.local"] = ["dc1.example.local", "dc2.example.local"];
+        _probe.Hosts["dc1.example.local"] = IPAddress.Parse("192.168.0.20");
+        _probe.Hosts["dc2.example.local"] = IPAddress.Parse("198.51.100.7");
+        _probe.Directories[IPAddress.Parse("192.168.0.20")] = new RootDse("DC1.example.local", "DC=example,DC=local", true);
+        _probe.Directories[IPAddress.Parse("198.51.100.7")] = new RootDse("DC2.example.local", "DC=example,DC=local", true);
+
+        var search = await _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", "example.local", TestContext.Current.CancellationToken);
+
+        Assert.Contains(search.Found, dc => dc is { HostName: "DC1.example.local", Address: "192.168.0.20", NamingContext: "DC=example,DC=local" });
+        Assert.Contains(new DomainControllerCandidate("dc2.example.local", "example.local", "198.51.100.7", null, "DNS"), search.Found);
+        Assert.DoesNotContain(IPAddress.Parse("198.51.100.7"), _probe.RootDseReads);
+    }
+
+    [Fact]
+    public async Task A_malformed_DNS_answer_skips_that_candidate_and_keeps_the_rest()
+    {
+        _probe.Srv["_ldap._tcp.dc._msdcs.example.local"] = [new string('a', 300) + ".example.local", "dc1.example.local"];
+        _probe.Hosts["dc1.example.local"] = IPAddress.Parse("10.0.0.5");
+
+        var search = await _finder.FindAsync(Unlocked, "203.0.113.5", null, "example.local", TestContext.Current.CancellationToken);
+
+        Assert.Null(search.Problem);
+        Assert.Equal("dc1.example.local", Assert.Single(search.Found).HostName);
     }
 
     [Fact]
@@ -134,8 +163,11 @@ public sealed class DomainControllerFinderTests : IDisposable
             return Task.FromResult(Srv.GetValueOrDefault(name) ?? []);
         }
 
+        // As Dns.GetHostAddressesAsync does for a name longer than 255 characters.
         public Task<IReadOnlyList<IPAddress>> ResolveAsync(string host, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IPAddress>>(Hosts.TryGetValue(host, out var address) ? [address] : []);
+            host.Length > 255
+                ? throw new ArgumentOutOfRangeException(nameof(host))
+                : Task.FromResult<IReadOnlyList<IPAddress>>(Hosts.TryGetValue(host, out var address) ? [address] : []);
 
         public async Task<bool> IsOpenAsync(IPAddress address, int port, TimeSpan timeout, CancellationToken cancellationToken)
         {
@@ -151,8 +183,13 @@ public sealed class DomainControllerFinderTests : IDisposable
             return port == 389 && Directories.ContainsKey(address);
         }
 
-        public Task<RootDse?> ReadRootDseAsync(IPAddress address, CancellationToken cancellationToken) =>
-            Task.FromResult(Directories.GetValueOrDefault(address));
+        public ConcurrentBag<IPAddress> RootDseReads { get; } = [];
+
+        public Task<RootDse?> ReadRootDseAsync(IPAddress address, CancellationToken cancellationToken)
+        {
+            RootDseReads.Add(address);
+            return Task.FromResult(Directories.GetValueOrDefault(address));
+        }
 
         public IReadOnlyList<string> LocalDomains() => [];
     }

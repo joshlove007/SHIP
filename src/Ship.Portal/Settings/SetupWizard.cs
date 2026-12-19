@@ -126,6 +126,27 @@ internal static class SetupWizard
         return $"{new IPAddress(bytes)}/{prefix}";
     }
 
+    /// <summary>
+    /// Who signing in asks for an authenticator code, as the policy has it: only while authenticator apps are on
+    /// (<c>Enabled</c>) does <c>SignIn</c> count; otherwise it's <c>Off</c> (never), whatever <c>SignIn</c> says.
+    /// </summary>
+    public static string AuthenticatorChoice(bool enabled, string? signIn) => enabled && signIn is { Length: > 0 } value && value != "Off" ? value : "Off";
+
+    /// <summary>The summary line for the sign-in step, from both settings.</summary>
+    public static string AuthenticatorSummary(bool enabled, string? signIn, string signInLabel) =>
+        AuthenticatorChoice(enabled, signIn) != "Off" ? $"Ask for a code: {signInLabel}"
+        : enabled ? "Never at sign-in; people may set up an app for password recovery"
+        : "Never (authenticator apps are off)";
+
+    /// <summary>Why "only from networks I pick" can't be saved as it is: an empty list would mean anywhere.</summary>
+    public static string? NetworksProblem(bool restrict, IReadOnlyList<string> networks)
+    {
+        ArgumentNullException.ThrowIfNull(networks);
+        return restrict && networks.Count == 0
+            ? "Add at least one network, or choose From anywhere. An empty list would let admins in from anywhere."
+            : null;
+    }
+
     public static SettingsSection? Section(IReadOnlyList<SettingsSection> sections, string key) =>
         sections.FirstOrDefault(section => string.Equals(section.Key, key, StringComparison.OrdinalIgnoreCase));
 }

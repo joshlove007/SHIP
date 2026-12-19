@@ -92,6 +92,10 @@ public class SetupHomeNetworkTests
     [InlineData(null, "172.17.0.1", "CF-Connecting-IP", "203.0.113.5")]
     [InlineData(NasProxy, "172.16.91.1", "Forwarded", "for=192.168.0.1")]
     [InlineData(NasProxy, "172.16.91.1", "X-Forwarded-Proto", "https")]
+    // Something other than the trusted proxy that passes requests on, without saying for whom.
+    [InlineData(NasProxy, "192.168.1.50", "X-Forwarded-Proto", "https")]
+    [InlineData(NasProxy, "192.168.1.50", "CF-Connecting-IP", "203.0.113.5")]
+    [InlineData(NasProxy, "172.18.0.5", "Via", "1.1 proxy")]
     public async Task Other_proxy_headers_mean_the_code_is_needed(string? trustedProxy, string peer, string header, string value) =>
         Assert.Null(await PrivateClientAsync(trustedProxy, peer, (header, value)));
 
