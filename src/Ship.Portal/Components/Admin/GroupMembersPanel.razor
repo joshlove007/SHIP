@@ -22,14 +22,14 @@
 }
 
 <MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
-          Breakpoint="Breakpoint.Sm" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="AdminMembersRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
+          Breakpoint="Breakpoint.Xs" Class="ship-card-table" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="AdminMembersRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>Name</MudTh>
         <MudTh>Type</MudTh>
         <MudTh>Location</MudTh>
     </HeaderContent>
     <RowTemplate>
-        <MudTd DataLabel="Name">
+        <MudTd DataLabel="Name" Class="ship-card-main">
             @if (context.Id == Guid.Empty)
             {
                 <span title="@context.DistinguishedName">@context.Name</span>

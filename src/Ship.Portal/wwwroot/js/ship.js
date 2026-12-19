@@ -1,5 +1,28 @@
+// The theme cookies the server reads to render the right theme from the first paint (see ThemePreference.cs).
+const themeCookie = (name, value) => {
+  const secure = window.location && window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `${name}=${value}; path=/; max-age=31536000; samesite=lax${secure}`;
+};
+
 window.ship = {
   copyText: (text) => navigator.clipboard.writeText(text),
+
+  // Remembers light or dark chosen with the app bar button, and marks the page so its background matches at once.
+  setTheme: (mode) => {
+    if (mode !== 'dark' && mode !== 'light') {
+      return;
+    }
+
+    themeCookie('ship-theme', mode);
+    window.ship.showTheme(mode);
+  },
+
+  // Marks the page as light or dark (its background before MudBlazor's palette applies) without remembering a choice.
+  showTheme: (mode) => {
+    if (mode === 'dark' || mode === 'light') {
+      document.documentElement.dataset.theme = mode;
+    }
+  },
 
   // Posts the file chosen in a file input as a form upload, so images never travel over the Blazor connection.
   // Returns { ok, status, message, id } for the page to act on (id: what the server stored, when it says).
@@ -56,6 +79,127 @@ window.ship = {
   localParts: (ms) => {
     const date = new Date(ms);
     return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()];
+  },
+
+  // Submits a form the way its own submit button would (the phone account menu's Sign out posts the antiforgery form).
+  submitForm: (form) => form.requestSubmit(),
+
+  // Whether a media query matches now, for layouts that change behaviour on a phone (the logon hours grid turns sideways).
+  matchesMedia: (query) => window.matchMedia(query).matches,
+
+  // Tells a component (a .NET object) when a media query starts or stops matching, by calling the named method with the
+  // new answer. Returns { stop } to remove the listener when the component goes.
+  watchMedia: (query, owner, method) => {
+    const list = window.matchMedia(query);
+    const onChange = (event) => owner.invokeMethodAsync(method, event.matches);
+    list.addEventListener('change', onChange);
+    return { stop: () => list.removeEventListener('change', onChange) };
+  },
+
+  // Focuses the first input in a container, but only with a mouse or trackpad: on a touch screen focusing a search box
+  // opens the keyboard over the list the person came to look at.
+  focusIfFinePointer: (container) => {
+    const input = container && container.querySelector('input, textarea');
+    if (input && window.matchMedia('(pointer: fine)').matches) {
+      input.focus();
+    }
+  },
+
+  // A pane shown as a modal dialog (the directory tree on a phone): everything else in the layout, MudBlazor's popovers
+  // and snackbars, and anything marked data-ship-modal-outside (the skip link) are inert, and Tab goes round inside the
+  // pane, so the keyboard and screen readers stay there. Escape asks the owner (a .NET object with CloseFromScript) to
+  // close it, and so does the window becoming wide enough to show the pane beside the page. close() gives focus back to
+  // the button that opened it.
+  modal: {
+    current: null,
+
+    open: (pane, owner, openerId, wideQuery) => {
+      window.ship.modal.close(false);
+      const state = { pane, owner, opener: document.activeElement, openerId, inert: [] };
+      const boundary = pane.closest('.mud-layout') || document.body;
+      for (let node = pane; node && node !== boundary; node = node.parentElement) {
+        for (const sibling of node.parentElement.children) {
+          if (sibling !== node && !sibling.inert && !sibling.hasAttribute('data-ship-modal-keep')) {
+            sibling.inert = true;
+            state.inert.push(sibling);
+          }
+        }
+      }
+
+      // Outside the layout too: things marked for it (the skip link), and MudBlazor's popovers and snackbars.
+      document.querySelectorAll('[data-ship-modal-outside], .mud-popover-provider, #mud-snackbar-container').forEach((element) => {
+        if (!element.inert) {
+          element.inert = true;
+          state.inert.push(element);
+        }
+      });
+
+      const askToClose = () => owner.invokeMethodAsync('CloseFromScript');
+      // Tab from the last control goes round to the first, and Shift+Tab from the first to the last.
+      const focusable = () => [...pane.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => !element.closest('[inert]') && element.getClientRects().length > 0);
+      state.onKey = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          askToClose();
+        } else if (event.key === 'Tab') {
+          const items = focusable();
+          if (items.length === 0) {
+            return;
+          }
+
+          const [first, last] = [items[0], items[items.length - 1]];
+          const outside = !pane.contains(document.activeElement);
+          if (event.shiftKey && (outside || document.activeElement === first)) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (outside || document.activeElement === last)) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      };
+      document.addEventListener('keydown', state.onKey, true);
+      if (wideQuery) {
+        state.wide = window.matchMedia(wideQuery);
+        state.onWide = (event) => {
+          if (event.matches) {
+            askToClose();
+          }
+        };
+        state.wide.addEventListener('change', state.onWide);
+      }
+
+      window.ship.modal.current = state;
+      const first = pane.querySelector('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      (first || pane).focus();
+    },
+
+    close: (returnFocus) => {
+      const state = window.ship.modal.current;
+      if (!state) {
+        return;
+      }
+
+      window.ship.modal.current = null;
+      state.inert.forEach((element) => { element.inert = false; });
+      document.removeEventListener('keydown', state.onKey, true);
+      if (state.wide) {
+        state.wide.removeEventListener('change', state.onWide);
+      }
+
+      // The button that opens it, when it's still there; otherwise whatever had focus before (a tap doesn't always focus
+      // a button, so that could be the search box, and focusing it would bring up a phone's keyboard).
+      if (returnFocus) {
+        const button = state.openerId && document.getElementById(state.openerId);
+        const opener = button && button.isConnected
+          ? button
+          : (state.opener && state.opener.isConnected && state.opener !== document.body ? state.opener : null);
+        if (opener) {
+          opener.focus();
+        }
+      }
+    },
   },
 
   // Keeps the keys a grid's cells use (arrows, Space, Home, End) from scrolling the page, and lets a finger drag across
@@ -196,3 +340,31 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('pagehide', hideAllSecrets);
+
+// Without a choice of their own people get what their device asks for: note it for the next page the server renders.
+if (typeof window.matchMedia === 'function') {
+  const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const noteDeviceTheme = () => {
+    const mode = darkQuery.matches ? 'dark' : 'light';
+    if (!document.cookie.split('; ').includes(`ship-theme-system=${mode}`)) {
+      themeCookie('ship-theme-system', mode);
+    }
+  };
+  noteDeviceTheme();
+  if (typeof darkQuery.addEventListener === 'function') {
+    darkQuery.addEventListener('change', noteDeviceTheme);
+  }
+}
+
+// "Skip to main content" moves keyboard focus to the page's main area (following the link alone only scrolls there).
+// It runs before Blazor's own link handling, which would otherwise treat the link as a navigation.
+window.addEventListener('click', (event) => {
+  const link = event.target && event.target.closest ? event.target.closest('a.ship-skip') : null;
+  const main = link ? document.getElementById('main') : null;
+  if (main) {
+    event.preventDefault();
+    event.stopPropagation();
+    main.focus();
+    main.scrollIntoView();
+  }
+}, true);

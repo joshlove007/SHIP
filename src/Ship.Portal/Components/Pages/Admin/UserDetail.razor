@@ -93,12 +93,12 @@ else
         }
     </MudPaper>
 
-    <MudTabs Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
+    <MudTabs MinimumTabWidth="0px" Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
         <MudTabPanel Text="Overview" ID="@("overview")">
             <MudGrid Spacing="3">
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Account</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Account</MudText>
                         <dl class="ship-details">
                             <dt>Username</dt>
                             <dd>@user.Summary.SamAccountName</dd>
@@ -115,7 +115,7 @@ else
                                 @if (user.LastLogon is { } lastLogon)
                                 {
                                     <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
-                                        <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span></span>
+                                        <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span><span class="ship-sr-only">. Replicated between DCs every week or two, so it can be that far behind.</span></span>
                                     </MudTooltip>
                                 }
                                 else
@@ -134,7 +134,7 @@ else
 
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Password and sign-in</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Password and sign-in</MudText>
                         <dl class="ship-details">
                             <dt>Last changed</dt>
                             <dd>@ShipText.DateTime(user.PasswordLastSet)</dd>
@@ -144,13 +144,17 @@ else
                             <dd>@(user.Summary.Enabled ? "Enabled" : "Disabled")</dd>
                             <dt>Lockout</dt>
                             <dd>@(user.Summary.LockedOut ? $"Locked out since {ShipText.DateTime(user.LockedOutSince, "recently")}" : "Not locked out")</dd>
+                            @if (ObjectsOffered)
+                            {
+                                <ResultantPasswordPolicy TargetId="user.Summary.Id" />
+                            }
                         </dl>
                     </MudPaper>
                 </MudItem>
 
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Contact</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Contact</MudText>
                         <dl class="ship-details">
                             <dt>Email</dt>
                             <dd>@(user.Summary.Mail ?? NotSet)</dd>
@@ -166,7 +170,7 @@ else
 
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Organization</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Organization</MudText>
                         <dl class="ship-details">
                             <dt>First name</dt>
                             <dd>@(user.GivenName ?? NotSet)</dd>
@@ -223,6 +227,9 @@ else
             <MudTabPanel Text="All attributes" ID="@("attributes")">
                 <AttributeEditor TargetId="user.Summary.Id" OnSaved="ReloadAsync" />
             </MudTabPanel>
+            <MudTabPanel Text="History" ID="@("history")">
+                <HistoryPanel TargetId="user.Summary.Id" />
+            </MudTabPanel>
         }
     </MudTabs>
 }
@@ -239,10 +246,10 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
-    private static readonly string[] AllTabs = ["overview", "account", "organization", "groups", "attributes"];
+    private static readonly string[] AllTabs = ["overview", "account", "organization", "groups", "attributes", "history"];
 
-    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization or All attributes tabs
-    // (they all need to act as the admin).
+    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization, All attributes or History
+    // tabs (they all need to act as the admin).
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
     private string[] Tabs => ObjectsOffered ? AllTabs : ["overview", "groups"];

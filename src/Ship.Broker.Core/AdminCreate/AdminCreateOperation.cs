@@ -207,7 +207,7 @@ public sealed partial class AdminCreateOperation(
 
         var detailText = details.Count == 0 ? string.Empty : $" ({string.Join(", ", details)})";
         var kind = Label(input.Kind);
-        var outcomes = await creation.JoinGroupsAsync(request, admin, dn, input.Name, groups);
+        var outcomes = await creation.JoinGroupsAsync(request, admin, created, dn, input.Name, groups);
         if (await creation.CheckAfterGroupsAsync(request, admin, created, dn, what, start) is { } undone)
         {
             return undone;

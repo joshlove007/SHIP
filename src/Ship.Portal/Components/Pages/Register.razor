@@ -91,7 +91,7 @@
                 <MudItem xs="12">
                     <MudTextField @ref="_mobileField" @bind-Value="_mobile" Label="Mobile phone" InputType="InputType.Telephone" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
                                   Validation="@(new Func<string?, string?>(RegistrationForm.ValidateMobilePhone))" Error="@(Shown(MobileError) is not null)" ErrorText="@Shown(MobileError)"
-                                  MaxLength="RegistrationForm.MaxPhoneLength" HelperText="So we can reach you if you're ever locked out." UserAttributes="@Autocomplete("tel")" />
+                                  MaxLength="RegistrationForm.MaxPhoneLength" HelperText="Saved on your account. Your administrator can see it, and People can show it to others when it's turned on." UserAttributes="@Autocomplete("tel")" />
                 </MudItem>
             </MudGrid>
 

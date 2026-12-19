@@ -194,7 +194,7 @@ public abstract class AdminPageBase : ComponentBase
     }
 
     /// <summary>Reports a move or delete: one message when it all worked, one per object that didn't. True when anything was done.</summary>
-    private protected bool ReportLifecycle(ClaimsPrincipal user, BrokerResult<AdminLifecycleResult> result, string success)
+    private protected bool ReportLifecycle(ClaimsPrincipal user, BrokerResult<AdminLifecycleResult> result, string success, Action<SnackbarOptions>? configure = null)
     {
         if (result.Value is not { } value)
         {
@@ -214,7 +214,7 @@ public abstract class AdminPageBase : ComponentBase
 
         if (failed.Count == 0)
         {
-            Snackbar.Add(success, Severity.Success);
+            Snackbar.Add(success, Severity.Success, configure);
         }
         else if (failed.Count < value.Objects.Count)
         {

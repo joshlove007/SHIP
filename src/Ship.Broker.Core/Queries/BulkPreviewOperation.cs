@@ -44,7 +44,10 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         var evaluations = new List<BulkEvaluation>();
         foreach (var id in targets)
         {
-            evaluations.Add(await actions.EvaluateAsync(admin!, target!, id, cancellationToken));
+            using (AuditScope.Item())
+            {
+                evaluations.Add(await actions.EvaluateAsync(admin!, target!, id, cancellationToken));
+            }
         }
 
         var items = evaluations.Select(evaluation => evaluation.ToItem()).ToList();

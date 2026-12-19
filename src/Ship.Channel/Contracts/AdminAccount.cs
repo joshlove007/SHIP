@@ -139,4 +139,5 @@ public sealed record AdminOrganizationChangeRequest(SessionRequest Session, stri
 /// <param name="FineGrainedPolicy">The name of the fine-grained password policy (PSO) that applies, when one does and the admin can read it.</param>
 /// <param name="FineGrainedPolicyUnreadable">A fine-grained policy applies but the admin can't read it: <see cref="Policy"/> is the domain's, and the domain controller decides.</param>
 /// <param name="NotifyAddress">The user's recovery email, partly hidden (<c>j***@example.net</c>), when a reset notice can be sent there; null when it can't (no address, or mail isn't set up).</param>
-public sealed record AdminPasswordRules(PasswordPolicy Policy, string? FineGrainedPolicy, bool FineGrainedPolicyUnreadable, string? NotifyAddress);
+/// <param name="FineGrainedPolicyId">The objectGUID of that policy (msDS-ResultantPSO), for a link to it, when one applies.</param>
+public sealed record AdminPasswordRules(PasswordPolicy Policy, string? FineGrainedPolicy, bool FineGrainedPolicyUnreadable, string? NotifyAddress, Guid? FineGrainedPolicyId = null);

@@ -1,0 +1,145 @@
+@using Ship.Portal.People
+@inject AdminClient Admin
+@inject PeopleClient People
+@inject IJSRuntime Browser
+@inject ISnackbar Snackbar
+
+@* The phone app bar's one account button: the name, the places the wide app bar links to, dark mode and Sign out. Which
+   links show is read when the menu opens (the app bar's own links have usually asked already, so it comes from the cache). *@
+
+<form method="post" action="/auth/signout" class="ship-account-signout" @ref="_signOut">
+    <AntiforgeryToken />
+</form>
+@* Until the page is interactive (and on pages that never are, such as the recovery codes) it's a plain-HTML disclosure:
+   My profile, dark mode and Sign out as a link and two form posts, which work without a live connection. *@
+@if (!RendererInfo.IsInteractive)
+{
+    <span class="@Class"><details class="ship-account-static">
+        <summary class="ship-account-button" aria-label="@($"Account menu for {Name}")">
+            <span class="ship-account-initials" aria-hidden="true">@ShipText.Initials(Name)</span>
+        </summary>
+        <div class="ship-account-static-list">
+            <a href="/me" class="ship-account-static-item">
+                <span class="ship-account-head-text">
+                    <span class="ship-account-name">@Name</span>
+                    <span class="ship-account-sub">My profile</span>
+                </span>
+            </a>
+            <form method="post" action="@ThemePreference.PostPath">
+                <AntiforgeryToken />
+                <input type="hidden" name="mode" value="@(IsDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
+                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                <button type="submit" class="ship-account-static-item" aria-pressed="@(IsDarkMode ? "true" : "false")">
+                    <MudIcon Icon="@Icons.Material.Outlined.DarkMode" Size="Size.Small" /> Dark mode
+                </button>
+            </form>
+            <form method="post" action="/auth/signout">
+                <AntiforgeryToken />
+                <button type="submit" class="ship-account-static-item">
+                    <MudIcon Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" /> Sign out
+                </button>
+            </form>
+        </div>
+    </details></span>
+}
+else
+{
+    <MudMenu Class="@($"ship-account-menu {Class}")" PopoverClass="ship-account-popover" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+             Open="_open" OpenChanged="OnOpenChanged">
+        <ActivatorContent>
+            <button type="button" class="ship-account-button" aria-haspopup="menu" aria-expanded="@(_open ? "true" : "false")"
+                    aria-label="@($"Account menu for {Name}")" @onclick="context.ToggleAsync">
+                <span class="ship-account-initials" aria-hidden="true">@ShipText.Initials(Name)</span>
+            </button>
+        </ActivatorContent>
+        <ChildContent>
+            <MudMenuItem Href="/me" Class="ship-account-head">
+                <span class="ship-account-head-row">
+                    <span class="ship-account-initials ship-account-initials-lg" aria-hidden="true">@ShipText.Initials(Name)</span>
+                    <span class="ship-account-head-text">
+                        <span class="ship-account-name">@Name</span>
+                        <span class="ship-account-sub">My profile</span>
+                    </span>
+                </span>
+            </MudMenuItem>
+            <MudDivider />
+            @if (_peopleEnabled)
+            {
+                <MudMenuItem Href="/people" Icon="@Icons.Material.Outlined.Groups">People</MudMenuItem>
+            }
+            @if (_isAdmin)
+            {
+                <MudMenuItem Href="/admin/users" Icon="@Icons.Material.Outlined.AdminPanelSettings">Directory admin</MudMenuItem>
+                <MudMenuItem Href="/settings" Icon="@Icons.Material.Outlined.Settings">Settings</MudMenuItem>
+            }
+            <MudDivider />
+            <MudMenuItem Icon="@Icons.Material.Outlined.DarkMode" OnClick="OnToggleDarkMode" AutoClose="false"
+                         role="menuitemcheckbox" aria-checked="@(IsDarkMode ? "true" : "false")">
+                <span class="ship-account-switch-row">
+                    Dark mode
+                    <span class="ship-account-switch @(IsDarkMode ? "on" : null)" aria-hidden="true"></span>
+                </span>
+            </MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Outlined.Logout" OnClick="SignOutAsync">Sign out</MudMenuItem>
+        </ChildContent>
+    </MudMenu>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = default!;
+
+    [Parameter]
+    public bool IsDarkMode { get; set; }
+
+    [Parameter]
+    public EventCallback OnToggleDarkMode { get; set; }
+
+    /// <summary>Where the plain-HTML dark mode post comes back to: this page.</summary>
+    [Parameter]
+    public string ReturnUrl { get; set; } = "/";
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private ElementReference _signOut;
+    private bool _open;
+    private bool _isAdmin;
+    private bool _peopleEnabled;
+
+    private async Task OnOpenChanged(bool open)
+    {
+        _open = open;
+        if (!open)
+        {
+            return;
+        }
+
+        var user = (await AuthenticationState).User;
+        if (user.Identity?.IsAuthenticated != true)
+        {
+            return;
+        }
+
+        var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
+        var people = People.GetOptionsAsync(user, CancellationToken.None);
+        _isAdmin = (await admin).Value?.IsAdmin == true;
+        _peopleEnabled = (await people).Value?.Enabled == true;
+    }
+
+    // Signing out is a form post with the antiforgery token, like the wide app bar's button.
+    private async Task SignOutAsync()
+    {
+        try
+        {
+            await Browser.InvokeVoidAsync("ship.submitForm", _signOut);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("That didn't work. Reload the page and try again.", Severity.Error);
+        }
+    }
+}

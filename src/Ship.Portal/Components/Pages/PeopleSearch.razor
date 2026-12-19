@@ -39,12 +39,14 @@ else if (!Options.Enabled)
 }
 else
 {
-    <MudPaper Outlined="true" Class="ship-people-search pa-3">
-        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
-                      Placeholder="Search people" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
-                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search people", ["autocomplete"] = "off", ["spellcheck"] = "false", ["enterkeyhint"] = "search" })" />
-    </MudPaper>
+    <DesktopAutofocus>
+        <MudPaper Outlined="true" Class="ship-people-search pa-3">
+            <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
+                          Placeholder="Search people" Variant="Variant.Text" Underline="false" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                          UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search people", ["autocomplete"] = "off", ["spellcheck"] = "false", ["enterkeyhint"] = "search" })" />
+        </MudPaper>
+    </DesktopAutofocus>
     <div class="ship-people-progress" aria-hidden="@(!_loading)">
         @if (_loading)
         {

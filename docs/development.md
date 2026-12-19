@@ -44,6 +44,9 @@ Ship.Broker.Core/
   AdminCreate/     creating users, groups, OUs, contacts and computers in the console, and object templates
   Queries/         saved queries, the built-in query pack and bulk actions in the admin console
   AdminLifecycle/  the console's Copy (users), Rename, Move and Delete, with their own policy section
+  RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
+  PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
+  History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -111,6 +114,20 @@ in the table in [broker.md](broker.md#7-event-ids); add new ones there. Phrase r
 whenever there is one) and Active Directory refusals as "Active Directory refused <what> for {Account}: {Result} ({Reason}).".
 Never log passwords, codes, tokens or attribute values.
 
+**Who and what.** The router runs every request inside an `AuditScope` (`Ship.Broker.Core.Operations`), which the event log
+writes as lines of their own before each event's message (`Actor:`, `ActorSid:`, `Targets:`); the Activity page and each
+object's SHIP activity find events by those lines, never by message text. So a feature doesn't put identifiers in its
+messages for that, but it does tell the scope who and what a request is about, once it knows for sure: `SessionResolver`
+and the sign-in paths call `AuditScope.SetActor` when a session or a proof names the account, and the code that resolves
+the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`AdminObjects.ReadAsync`,
+`AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups,
+`RecycleBinActions.ReadDeletedAsync` and `PasswordSettingsObjects.ReadAsync` already do), and
+`AuditScope.AddPrimaryTarget` for an object it just created (or the deleted object a restore is about). A loop over many objects wraps each one in
+`using (AuditScope.Item())` (or `AuditScope.Focus(...)`, naming that object and what it's changed with), so an object is
+only named in its own events, and a read that only looks (the History tab) wraps it in `Item()` too, so looking isn't
+recorded as something done to the object. Work that runs in the background after a request starts a scope of its own
+with `AuditScope.Begin` inside its own async method, so it never leaks into the next item.
+
 | Range | Feature |
 |---|---|
 | 1000s | Sign-in and passwords |
@@ -119,7 +136,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400s: a user's Account and Organization tabs and the reset dialog; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
@@ -181,6 +198,17 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
+- **Status:** `<StatusBadge Text=... Tone=... Icon=... Hint=...>` (soft tint, readable in both themes) for an object's state,
+  and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
+  from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);
+  don't hard-code hex colors in pages.
+- **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
+  that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
+  search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).
+  Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
+  visible replacement.
+- **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
+  rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone",
   "authenticator app"; friendly, plain sentences; no em dashes. One name per idea: "sign in" (never "log on" or "logon"),
   "username". On the pages everyone uses (sign in and its steps, forgot password, create an account, change password,
@@ -193,6 +221,14 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   errors show right above the button. Buttons show progress text while busy ("Saving…"); anything that can't load says so
   and offers "Try again"; large payloads go over HTTP endpoints, not the Blazor connection (32 KB limit). Mark state read
   during prerender `[PersistentState]` so the broker is asked once.
+- **Phones (390 px first, then 360 and 768):** below 600 px the app bar is the logo and one account menu (`AccountMenu`), and
+  dialogs fill the screen with their actions pinned at the bottom (`app.css`, nothing to do per dialog). Admin lists are
+  `MudTable`s with `Breakpoint="Breakpoint.Xs"` and `Class="ship-card-table"`: mark the name cell `ship-card-main`, cells a
+  phone can do without `ship-card-hide` (and columns only worth showing from 960 px `ship-col-wide`), so each row becomes a
+  compact card instead of label and value lines. A page's sections that don't fit as tabs or a sidebar get a
+  `SectionPicker` on phones. Give `MudTabs` `MinimumTabWidth="0px"` so labels aren't cut. Don't use `AutoFocus` on search
+  boxes (it opens the keyboard over the results): wrap them in `DesktopAutofocus`. Touch targets are at least 24×24 px,
+  44 px where there's room.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
   `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. A second method serves
   it in direct LDAP mode over `FakeLdapServer` (`SHIP_DEV_LDAP_FLAVOR`, and `SHIP_DEV_LDAP_SETUP=1` to click through setup).

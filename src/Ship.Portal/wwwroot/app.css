@@ -2,8 +2,139 @@ html, body {
   min-height: 100%;
 }
 
-h1:focus {
+/* The page's own background and native controls match the remembered theme before MudBlazor's palette arrives, so a dark
+   page never flashes white (the server sets data-theme from the theme cookies). */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  background: #0b1220;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
+h1:focus,
+main:focus {
   outline: none;
+}
+
+/* "Skip to main content": the first thing the keyboard reaches, shown only when it has focus. */
+.ship-skip {
+  position: fixed;
+  top: .5rem;
+  left: .5rem;
+  z-index: 2000;
+  padding: .6rem 1rem;
+  border-radius: 10px;
+  background: var(--mud-palette-surface);
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+  box-shadow: 0 8px 24px -8px rgba(15, 23, 42, .45);
+  transform: translateY(-200%);
+}
+
+.ship-skip:focus {
+  transform: none;
+}
+
+/* A visible focus ring on everything the keyboard reaches, including gradient buttons that paint over MudBlazor's own
+   (a faint background tint). `html body` just outranks MudBlazor's outline resets; the list itself adds nothing (:where),
+   so the app bar, tab and other focus tweaks below still win. */
+html body :where(a[href], button, summary, select, [role="button"], [role="tab"], [role="link"], [role="switch"], [role="menuitem"], [role="menuitemcheckbox"], [role="option"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+/* Checkboxes, radios and switches hide their input: ring the part that shows. */
+html :is(.mud-checkbox, .mud-radio, .mud-switch) .mud-button-root:has(input:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 0;
+}
+
+/* Tab strips clip what sits outside them. */
+html [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The primary color is too dark to see on the app bar. */
+html .mud-appbar :focus-visible {
+  outline-color: var(--mud-palette-appbar-text);
+}
+
+.mud-appbar {
+  border-bottom: 1px solid color-mix(in srgb, var(--mud-palette-appbar-text) 14%, transparent);
+}
+
+/* Status badges: a soft tint of a status color with darker (in dark mode, lighter) text of the same hue, so they pass
+   contrast in both themes. See StatusBadge.razor. */
+.ship-badge {
+  --ship-badge-color: var(--mud-palette-text-secondary);
+  --ship-badge-text: var(--mud-palette-text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 22px;
+  padding: .1rem .55rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ship-badge-color) 14%, transparent);
+  color: var(--ship-badge-text);
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.ship-badge .mud-icon-root {
+  font-size: .95rem;
+}
+
+.ship-badge-success {
+  --ship-badge-color: var(--mud-palette-success);
+  --ship-badge-text: var(--mud-palette-success-darken);
+}
+
+.ship-badge-warning {
+  --ship-badge-color: var(--mud-palette-warning);
+  --ship-badge-text: var(--mud-palette-warning-darken);
+}
+
+.ship-badge-error {
+  --ship-badge-color: var(--mud-palette-error);
+  --ship-badge-text: var(--mud-palette-error-darken);
+}
+
+.ship-badge-info {
+  --ship-badge-color: var(--mud-palette-info);
+  --ship-badge-text: var(--mud-palette-info-darken);
+}
+
+/* Less movement for people who ask for it: no hover lifts, ripples or sliding. Spinners still turn, since they say
+   something is happening. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: .01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+
+  *:not(.mud-progress-circular, .mud-progress-circular *, .mud-progress-linear, .mud-progress-linear *, .components-rejoining-animation *),
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .ship-feature:hover,
+  .ship-person-tile:hover:not(.current) {
+    transform: none !important;
+  }
+
+  .mud-ripple::after,
+  .mud-ripple-icon::after {
+    display: none !important;
+  }
 }
 
 .ship-brand {
@@ -147,9 +278,13 @@ h1:focus {
   overflow-wrap: anywhere;
 }
 
-/* Tab labels are sentence case like buttons (MudBlazor capitalizes them). */
+/* Tab labels are sentence case like buttons (MudBlazor capitalizes them), and a tab is as wide as its label so none is cut
+   off; where they don't all fit, MudTabs adds scroll buttons (set MinimumTabWidth="0px" on MudTabs, which otherwise makes
+   every tab 160 px). */
 .mud-tab {
   text-transform: none;
+  min-width: auto;
+  white-space: nowrap;
 }
 
 /* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
@@ -174,6 +309,270 @@ h1:focus {
 
 .ship-user-button {
   text-transform: none;
+}
+
+/* From 600 px the app bar shows the links, the name, Sign out and dark mode; below that, one account menu (AccountMenu). */
+.ship-appnav {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+span.ship-appbar-wide {
+  display: inline-flex;
+}
+
+.ship-appbar-narrow,
+.ship-account-signout {
+  display: none !important;
+}
+
+/* "You are here": the link to the section shown now is underlined. */
+.ship-appnav .mud-button-root[aria-current="page"] {
+  box-shadow: inset 0 -2px 0 currentColor;
+  border-radius: 4px 4px 0 0;
+}
+
+.ship-user-name {
+  display: inline-block;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+@media (max-width: 960px) {
+  .ship-appnav-label {
+    display: none;
+  }
+
+  .ship-appnav-link {
+    min-width: 44px;
+  }
+
+  .ship-appnav-link .mud-button-icon-start {
+    margin-inline: 0;
+  }
+
+  .ship-user-name {
+    max-width: 10rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .ship-appbar-wide {
+    display: none !important;
+  }
+
+  .ship-appbar-narrow {
+    display: inline-flex !important;
+  }
+}
+
+.ship-account-button {
+  display: inline-grid;
+  place-items: center;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  width: 44px;
+  height: 44px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ship-account-button:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.ship-account-initials {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: .85rem;
+  font-weight: 650;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #0d9488);
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+}
+
+/* The plain-HTML version of the account menu (pages without a live connection). */
+.ship-account-static {
+  position: relative;
+}
+
+.ship-account-static > summary {
+  list-style: none;
+}
+
+.ship-account-static > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ship-account-static-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: .35rem 0;
+  border-radius: 10px;
+  background: var(--mud-palette-surface);
+  color: var(--mud-palette-text-primary);
+  box-shadow: 0 10px 30px -8px rgba(15, 23, 42, .45);
+}
+
+.ship-account-static-list form {
+  margin: 0;
+}
+
+.ship-account-static-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .75rem;
+  width: 100%;
+  min-height: 48px;
+  padding: .5rem 1rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ship-account-static-item:hover {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.ship-account-popover {
+  min-width: 240px;
+  max-width: calc(100vw - 16px);
+}
+
+.ship-account-head-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.ship-account-head-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ship-account-sub {
+  font-size: .8rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-account-initials.ship-account-initials-lg {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  box-shadow: none;
+}
+
+.ship-account-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ship-account-popover .mud-menu-item {
+  min-height: 48px;
+}
+
+.ship-account-switch-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+/* The dark mode row's on/off look (the row itself is the menuitemcheckbox). */
+.ship-account-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 14px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--mud-palette-text-secondary) 45%, transparent);
+}
+
+.ship-account-switch::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--mud-palette-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+  transition: transform .15s ease;
+}
+
+.ship-account-switch.on {
+  background: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
+}
+
+.ship-account-switch.on::after {
+  transform: translateX(18px);
+  background: var(--mud-palette-primary);
+}
+
+/* A page's sections as one list to pick from (SectionPicker), shown on phones instead of tabs or a sidebar. */
+.ship-section-picker {
+  display: none;
+  flex-direction: column;
+  gap: .2rem;
+  min-width: 0;
+}
+
+.ship-section-picker-label {
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-section-picker select {
+  width: 100%;
+  min-height: 44px;
+  padding: .5rem .75rem;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 10px;
+  background-color: var(--mud-palette-surface);
+  color: var(--mud-palette-text-primary);
+  font: inherit;
+  font-weight: 600;
+}
+
+.ship-section-picker select:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 1px;
+}
+
+/* Phones: less space above the page, and a page title that doesn't push everything below the fold. */
+@media (max-width: 600px) {
+  .mud-main-content > .mud-container.py-8 {
+    padding-top: 16px !important;
+  }
 }
 
 /* The public and sign-in pages (AuthShell): one centered card with the logo, a heading and the page. The static pages
@@ -288,9 +687,9 @@ h1:focus {
 }
 
 .ship-auth-form input:focus {
-  outline: none;
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 1px;
   border-color: var(--mud-palette-primary);
-  box-shadow: 0 0 0 1px var(--mud-palette-primary);
 }
 
 .ship-auth-form button,
@@ -441,9 +840,7 @@ h1:focus {
 
 .ship-auth-microsoft:hover,
 .ship-auth-microsoft:focus-visible {
-  outline: none;
   border-color: var(--mud-palette-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 25%, transparent);
 }
 
 .ship-auth-divider {
@@ -538,7 +935,7 @@ h1:focus {
   font-size: 2rem;
   font-weight: 650;
   color: #fff;
-  background: linear-gradient(135deg, #2563eb, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #0f766e);
 }
 
 .ship-card {
@@ -775,8 +1172,21 @@ h1:focus {
 }
 
 @media (max-width: 600px) {
+  .ship-page-head {
+    margin-bottom: 1rem;
+  }
+
   .ship-page-head h1 {
     font-size: 1.6rem;
+  }
+
+  /* The icon beside the title squeezes the explanation into a narrow column on a phone. */
+  .ship-page-head .mud-avatar {
+    display: none;
+  }
+
+  .ship-page-head .mud-typography-body1 {
+    font-size: .9rem;
   }
 
   /* On a phone the bar shows "Step 2 of 3 · Verify" once; the step names stay for screen readers. */
@@ -1007,6 +1417,54 @@ img.ship-avatar {
   color: var(--mud-palette-primary);
   background: var(--mud-palette-surface);
   box-shadow: 0 1px 3px rgba(15, 23, 42, .15);
+}
+
+/* Section tabs that don't fit scroll sideways, with a thin visible scrollbar so it's clear there's more. */
+.ship-admin-tabs {
+  scrollbar-width: thin;
+}
+
+/* On a phone: no "Directory admin" line (the app bar says where you are), the sections as a list to pick from, and the
+   tree as an icon button beside it. */
+@media (max-width: 600px) {
+  .ship-admin-header {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: .5rem;
+    margin-bottom: 1rem;
+  }
+
+  .ship-admin-eyebrow-row,
+  .ship-admin-tabs {
+    display: none;
+  }
+
+  .ship-admin-section-picker {
+    display: flex;
+    flex: 1 1 auto;
+  }
+
+  .ship-admin-tree-button {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 10px;
+  }
+
+  .ship-admin-tree-button .mud-button-icon-start {
+    margin-inline: 0;
+  }
+
+  .ship-admin-title {
+    margin-bottom: .75rem;
+  }
+
+  .ship-admin-title h1 {
+    font-size: 1.6rem;
+  }
+
+  .ship-admin-title .mud-typography-body1 {
+    font-size: .9rem;
+  }
 }
 
 .ship-admin-title {
@@ -1250,6 +1708,123 @@ img.ship-avatar {
   .ship-admin-actions .mud-button-root {
     flex: 1 1 auto;
   }
+
+  /* The user or object hero: avatar and name on one row, a smaller name, less padding. */
+  .ship-admin-hero.pa-6 {
+    padding: 16px !important;
+  }
+
+  .ship-admin-hero-row {
+    gap: .75rem 1rem;
+  }
+
+  .ship-admin-hero-row > .ship-avatar.ship-avatar-md,
+  .ship-admin-hero-row > .ship-object-avatar {
+    width: 56px;
+    height: 56px;
+    font-size: 1.15rem;
+    border-radius: 16px;
+  }
+
+  .ship-admin-hero-row > .ship-avatar.ship-avatar-md {
+    border-radius: 50%;
+  }
+
+  .ship-admin-hero-text {
+    flex: 1 1 0;
+  }
+
+  .ship-admin-hero h1 {
+    font-size: 1.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  /* The status chips use the full width under the avatar, not the narrow column beside it. */
+  .ship-admin-hero-text > .mt-3 {
+    margin-left: calc(-56px - 1rem);
+  }
+
+  .ship-admin-main .mud-tabs-panels.pa-4 {
+    padding: 8px !important;
+  }
+
+  .ship-admin-main .mud-tabs-panels .mud-paper.pa-6 {
+    padding: 16px !important;
+  }
+}
+
+/* Admin lists (MudTable with Class="ship-card-table" and Breakpoint.Xs). Columns marked ship-col-wide only show from
+   960 px. Below 600 px each row is a compact card instead of label and value lines: the ship-card-main cell (icon or
+   avatar and name) leads, the other cells follow under the name without labels, and ship-card-hide cells are left out
+   (ship-card-only content shows only there). */
+@media (max-width: 960px) {
+  .ship-col-wide {
+    display: none !important;
+  }
+}
+
+.ship-card-only {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .3rem .5rem;
+    padding: .75rem 1rem;
+    border-bottom: 1px solid var(--mud-palette-table-lines);
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell {
+    display: block;
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 0 0 0 48px !important;
+    border: 0 !important;
+    font-size: .875rem;
+    color: var(--mud-palette-text-secondary);
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row:has(> .ship-card-main) > .mud-table-cell::before {
+    content: none !important;
+    display: none;
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row > .mud-table-cell.ship-card-main {
+    flex: 1 1 0;
+    padding: 0 !important;
+    font-size: 1rem;
+    color: var(--mud-palette-text-primary);
+  }
+
+  /* A selection checkbox sits before the name; the lines under the name move over by its width too. */
+  .ship-card-table .mud-table-body .mud-table-row > .mud-table-cell:has(.mud-checkbox) {
+    flex: 0 0 auto;
+    padding: 0 !important;
+  }
+
+  .ship-card-table .mud-table-body .mud-table-row:has(> .mud-table-cell .mud-checkbox) > .mud-table-cell:not(.ship-card-main):not(:has(.mud-checkbox)) {
+    padding-left: calc(48px + 2rem) !important;
+  }
+
+  .ship-card-table .mud-table-body .ship-card-hide {
+    display: none !important;
+  }
+
+  /* Status badges only show exceptions; a card with none has no empty line for them. */
+  .ship-card-table .mud-table-body .mud-table-cell:has(> .ship-chips):not(:has(.ship-badge)) {
+    display: none !important;
+  }
+
+  .ship-card-table .ship-card-only {
+    display: block;
+  }
+
+  .ship-card-table .mud-table-toolbar:empty {
+    display: none;
+  }
 }
 
 .ship-sr-only {
@@ -1293,6 +1868,10 @@ img.ship-avatar {
   padding: .6rem .75rem 0;
 }
 
+.ship-admin-tree-pane:focus {
+  outline: none;
+}
+
 .ship-admin-tree-open,
 .ship-admin-tree-close,
 .ship-admin-tree-backdrop {
@@ -1314,7 +1893,7 @@ img.ship-avatar {
     top: 0;
     bottom: 0;
     left: 0;
-    z-index: 1300;
+    z-index: 1350;
     width: min(340px, 88vw);
     max-height: none;
     border-radius: 0 14px 14px 0;
@@ -1324,16 +1903,18 @@ img.ship-avatar {
     box-shadow: 0 8px 32px rgba(15, 23, 42, .3);
   }
 
+  /* Visible at once when opening (so focus can move into it), hidden only after sliding out when closing. */
   .ship-admin-tree-pane.open {
     transform: none;
     visibility: visible;
+    transition: transform .2s ease, visibility 0s;
   }
 
   .ship-admin-tree-backdrop {
     display: block !important;
     position: fixed;
     inset: 0;
-    z-index: 1299;
+    z-index: 1349;
     background: rgba(15, 23, 42, .45);
   }
 }
@@ -1399,6 +1980,18 @@ img.ship-avatar {
   background: color-mix(in srgb, var(--mud-palette-primary) 14%, transparent);
   color: var(--mud-palette-primary);
   font-weight: 600;
+}
+
+/* Fingers need bigger targets than a mouse in the tree. */
+@media (pointer: coarse) {
+  .ship-tree-toggle {
+    width: 40px;
+    height: 40px;
+  }
+
+  .ship-tree-item {
+    min-height: 40px;
+  }
 }
 
 .ship-tree-text {
@@ -1731,12 +2324,14 @@ img.ship-avatar {
   top: calc(var(--mud-appbar-height) + 1rem);
 }
 
+/* Without room for the sidebar, the sections are one list to pick from (SectionPicker) instead of a long strip. */
 @media (max-width: 900px) {
   .ship-settings-nav {
-    position: static;
-    flex-direction: row;
-    overflow-x: auto;
-    scrollbar-width: none;
+    display: none;
+  }
+
+  .ship-settings-picker {
+    display: flex;
   }
 }
 
@@ -1768,6 +2363,8 @@ img.ship-avatar {
   margin: 1.75rem 0 .75rem;
   padding-top: 1.25rem;
   border-top: 1px solid var(--mud-palette-lines-default);
+  color: var(--mud-palette-text-primary);
+  font-size: 1rem;
   font-weight: 650;
 }
 
@@ -2039,7 +2636,7 @@ img.ship-avatar {
   font-size: 1.15rem;
   font-weight: 650;
   color: #fff;
-  background: linear-gradient(135deg, #2563eb, #0d9488);
+  background: linear-gradient(135deg, #1d4ed8, #0f766e);
 }
 
 .ship-person-avatar img {
@@ -2124,8 +2721,14 @@ img.ship-avatar {
   border-radius: inherit;
 }
 
-.ship-person-link:focus-visible {
+/* The link covers the whole tile, so the tile shows the focus ring. */
+html .ship-person-link:focus-visible {
   outline: none;
+}
+
+.ship-person-tile:has(.ship-person-link:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
 }
 
 .ship-person-tile:hover .ship-person-link {
@@ -2238,13 +2841,6 @@ img.ship-avatar {
 
   .ship-people-actions .mud-button-root {
     flex: 1 1 auto;
-  }
-}
-
-/* The app bar has no room for the People link on the narrowest phones; Home links to it too. */
-@media (max-width: 480px) {
-  .ship-people-nav {
-    display: none !important;
   }
 }
 
@@ -2438,11 +3034,16 @@ img.ship-avatar {
 }
 
 /* The logon hours grid: a day label and 24 hours a row, small enough for a phone. */
+/* A finger on an hour paints instead of scrolling; the day and hour labels still scroll the page (on a phone the sideways
+   grid is taller than the screen, so they're where a swipe moves it). */
 .ship-hours {
   display: grid;
   gap: 2px;
-  touch-action: none;
   user-select: none;
+}
+
+.ship-hours-cell[role="gridcell"] {
+  touch-action: none;
 }
 
 .ship-hours-row {
@@ -2475,7 +3076,10 @@ img.ship-avatar {
 .ship-hours-toggle:hover,
 .ship-hours-toggle:focus-visible {
   background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
-  outline: none;
+}
+
+html .ship-hours-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
 .ship-hours-cell {
@@ -2510,28 +3114,60 @@ img.ship-avatar {
   cursor: default;
 }
 
+/* On a phone the grid turns sideways: days across, hours down (the rows become display: contents and the cells flow down
+   the columns), so each hour is a target big enough for a finger. LogonHoursDialog turns the arrow keys to match. */
 @media (max-width: 600px) {
+  .ship-hours {
+    grid-template-columns: 3rem repeat(7, minmax(0, 1fr));
+    grid-template-rows: auto repeat(24, minmax(1.5rem, auto));
+    grid-auto-flow: column;
+  }
+
   .ship-hours-row {
-    grid-template-columns: 2.25rem repeat(24, minmax(0, 1fr));
-    gap: 1px;
+    display: contents;
   }
 
   .ship-hours-cell {
     min-width: 0;
-    min-height: 1.4rem;
+    min-height: 1.5rem;
+  }
+
+  .ship-hours-day .ship-hours-toggle {
+    min-height: 2.25rem;
   }
 }
 
+/* Dialogs on a phone fill the screen, with the actions always in view at the bottom. */
 @media (max-width: 600px) {
-  .mud-dialog.ship-hours-dialog {
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
-    margin: 8px;
+  .mud-dialog-container .mud-dialog {
+    width: 100%;
+    max-width: 100% !important;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    border-radius: 0;
   }
 
-  .mud-dialog.ship-hours-dialog .mud-dialog-content {
-    padding-left: 12px;
-    padding-right: 12px;
+  .mud-dialog-container .mud-dialog .mud-dialog-title {
+    padding: 12px 16px;
+  }
+
+  .mud-dialog-container .mud-dialog .mud-dialog-content {
+    padding: 8px 16px 16px;
+  }
+
+  .mud-dialog-container .mud-dialog .mud-dialog-actions {
+    position: sticky;
+    bottom: 0;
+    flex-wrap: wrap;
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0;
+    background: var(--mud-palette-surface);
+  }
+
+  .mud-dialog-container .mud-dialog .mud-dialog-actions .mud-button-root {
+    min-height: 44px;
   }
 }
 
@@ -2679,3 +3315,44 @@ img.ship-avatar {
   margin: 0;
   padding-left: 1.25rem;
 }
+
+/* Deleted objects: the search box and the type filter side by side, stacked on narrow screens. */
+.ship-deleted-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+
+.ship-deleted-filters .ship-deleted-query {
+  flex: 1 1 16rem;
+}
+
+.ship-deleted-filters .ship-deleted-kind {
+  flex: 0 1 12rem;
+}
+
+/* History tab and Activity page. */
+.ship-activity-filters .ship-activity-object {
+  display: flex;
+  align-items: center;
+  min-height: 2.5rem;
+}
+
+.ship-activity-message {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ship-history-filter {
+  max-width: 24rem;
+}
+
+@media (max-width: 600px) {
+  .ship-activity-filters .mud-input-control,
+  .ship-history-filter {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+

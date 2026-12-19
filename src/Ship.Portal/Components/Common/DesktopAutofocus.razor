@@ -1,0 +1,31 @@
+@inject IJSRuntime Browser
+
+@* Puts the cursor in the first input inside it once the page is interactive, but only with a mouse or trackpad: on a phone
+   that would open the keyboard over the list the person came to look at. Use it instead of AutoFocus on search boxes. *@
+
+<div @ref="_box" class="@Class">@ChildContent</div>
+
+@code {
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private ElementReference _box;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                await Browser.InvokeVoidAsync("ship.focusIfFinePointer", _box);
+            }
+            catch (Exception e) when (e is JSException or JSDisconnectedException)
+            {
+                // Then nobody's cursor is put there; the box still works.
+            }
+        }
+    }
+}
