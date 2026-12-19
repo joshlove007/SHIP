@@ -112,10 +112,11 @@ else
         get
         {
             var kind = Details?.Summary.Kind;
+            // Browsing by location: an OU or container opens on what's in it, like ADUC; its details are a click away.
             var tabs = new List<(string, string)> { ("overview", "Overview") };
             if (kind is { } k && AdminObjectUi.IsContainer(k))
             {
-                tabs.Add(("contents", "Contents"));
+                tabs.Insert(0, ("contents", "Contents"));
             }
 
             if (kind == AdminObjectKind.Group)
@@ -140,7 +141,7 @@ else
         }
     }
 
-    private string CurrentTab => Tabs.FirstOrDefault(tab => string.Equals(tab.Key, Tab, StringComparison.OrdinalIgnoreCase)).Key ?? "overview";
+    private string CurrentTab => Tabs.FirstOrDefault(tab => string.Equals(tab.Key, Tab, StringComparison.OrdinalIgnoreCase)).Key ?? Tabs[0].Key;
 
     private RenderFragment Overview(AdminObjectDetails details) =>
         @<MudGrid Spacing="4">

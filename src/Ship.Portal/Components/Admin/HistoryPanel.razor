@@ -32,10 +32,13 @@
     {
         @if (history.Attributes.FirstOrDefault(change => change.Kind == AdminAttributeChangeKind.Password) is { } password)
         {
-            <MudAlert Severity="Severity.Normal" Dense="true" Icon="@Icons.Material.Outlined.Password" Class="mb-3">
-                Password last set @ShipText.DateTime(password.Changed, "at an unknown time")@(password.Server is { } server ? $" on {server}" : null),
-                @Times(password.Version) since the account was created.
-            </MudAlert>
+            <dl class="ship-details mb-3">
+                <dt>Password last set</dt>
+                <dd>
+                    @ShipText.DateTime(password.Changed, "at an unknown time")@(password.Server is { } server ? $" on {server}" : null),
+                    @Times(password.Version) since the account was created.
+                </dd>
+            </dl>
         }
         @if (history.Unreadable > 0)
         {
@@ -72,7 +75,7 @@
                         }
                     }
                 </MudTd>
-                <MudTd DataLabel="Last changed">@ShipText.DateTime(context.Changed, "Unknown")</MudTd>
+                <MudTd DataLabel="Last changed" Class="ship-nowrap">@ShipText.DateTime(context.Changed, "Unknown")</MudTd>
                 <MudTd DataLabel="Domain controller">@Server(context.Server, context.ServerInvocationId)</MudTd>
                 <MudTd DataLabel="Changes">@context.Version</MudTd>
             </RowTemplate>
@@ -80,7 +83,7 @@
                 <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_attributeFilter) ? "Active Directory returned no history for this object, or you can't read it." : "No attributes match.")</MudText>
             </NoRecordsContent>
             <PagerContent>
-                <MudTablePager PageSizeOptions="[25, 50, 100]" RowsPerPageString="Rows per page:" />
+                <MudTablePager PageSizeOptions="[25, 50, 100]" RowsPerPageString="Rows per page" />
             </PagerContent>
         </MudTable>
 
@@ -139,7 +142,7 @@
                             <span>@ShipText.DateTime(context.Changed, "Unknown")</span>
                         }
                     </MudTd>
-                    <MudTd DataLabel="First added">@ShipText.DateTime(context.Added, "Unknown")</MudTd>
+                    <MudTd DataLabel="First added" Class="ship-nowrap">@ShipText.DateTime(context.Added, "Unknown")</MudTd>
                     <MudTd DataLabel="Domain controller">@Server(context.Server, context.ServerInvocationId)</MudTd>
                     <MudTd DataLabel="Changes">@context.Version</MudTd>
                 </RowTemplate>
@@ -147,7 +150,7 @@
                     <MudText Class="py-4">Nothing matches.</MudText>
                 </NoRecordsContent>
                 <PagerContent>
-                    <MudTablePager PageSizeOptions="[25, 50, 100]" RowsPerPageString="Rows per page:" />
+                    <MudTablePager PageSizeOptions="[25, 50, 100]" RowsPerPageString="Rows per page" />
                 </PagerContent>
             </MudTable>
         }

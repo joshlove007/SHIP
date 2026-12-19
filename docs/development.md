@@ -222,6 +222,18 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
   from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);
   don't hard-code hex colors in pages.
+- **Directory admin console:** `AdminLayout` draws the console's menu (`AdminRail`, a drawer below 961 px) from
+  `AdminShell.Sections`; a new section goes there. Pages start with `<ShipPageHeader Title=... Crumbs=...>` (explanation as
+  the child content, the page's actions in `Actions`, the primary one filled); object pages with `<ObjectHeader>` (icon or
+  initials, name, `Sub` for what and where, `Badges`, a command bar in `Actions`, alerts in `Notes`) and their sections
+  with `<ObjectSections Items=... Current=...>` over a plain `ship-work-area` (no tabs container, no card around the cards).
+  `AdminShell` (scoped) keeps the trail behind an object's breadcrumbs: lists start one, objects add to it, so the way back
+  is the exact list, search and page, and the menu marks the section it was opened from. List rows mark their link with
+  `data-ship-row="{id}"` and call `RevealReturnedRowAsync()` once their rows are shown. Tables are `Dense="true"`, dates
+  get `ship-nowrap` (or the date with the time under it), a column that's empty on every row is left out, and toolbars only
+  render while something is selected. Lists search with `<SearchBar>` (their filters as its child content), show
+  `ListSkeleton` while loading and `EmptyState` when there's nothing; details lists (`dl.ship-details`) show a missing
+  value with `<DetailValue>`. Alerts use MudBlazor's default (tinted) variant.
 - **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
   that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
   search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).

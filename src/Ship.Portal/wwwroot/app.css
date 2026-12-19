@@ -1765,8 +1765,15 @@ img.ship-avatar {
   margin: 0;
 }
 
-.ship-search-row > .mud-input-control:not(.ship-search) {
+.ship-search-row > :not(.ship-search) {
+  flex: 0 0 auto;
+}
+
+.ship-search-row > .mud-select {
   flex: 0 1 14rem;
+}
+
+.ship-search-row .mud-input-control {
   margin: 0;
 }
 
@@ -3751,10 +3758,31 @@ html .ship-hours-toggle:focus-visible {
 
 
 /* History tab and Activity page. */
+/* The Activity filters: one grid of same-width fields, with Search at the end of the last row. */
+.ship-activity-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  align-items: center;
+  gap: .75rem;
+}
+
+.ship-activity-filters .mud-input-control {
+  margin: 0;
+}
+
 .ship-activity-filters .ship-activity-object {
   display: flex;
   align-items: center;
   min-height: 2.5rem;
+}
+
+.ship-activity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .5rem;
+  grid-column: -2 / -1;
 }
 
 .ship-activity-message {

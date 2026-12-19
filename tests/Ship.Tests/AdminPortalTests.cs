@@ -222,6 +222,9 @@ public class AdminPortalTests
         Assert.Equal(HttpStatusCode.Forbidden, objectPage.StatusCode);
         Assert.Contains(message, page, StringComparison.Ordinal);
         Assert.DoesNotContain("Ann Example", page, StringComparison.Ordinal);
+        // No console menu either: its links only come after the broker says yes.
+        Assert.DoesNotContain("Directory admin sections", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/groups\"", page, StringComparison.Ordinal);
         Assert.Empty(portal.Directory.AdminCalls);
         Assert.Empty(portal.Directory.RequestedAttributes);
         Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);

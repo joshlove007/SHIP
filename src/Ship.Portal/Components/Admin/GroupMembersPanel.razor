@@ -43,9 +43,13 @@
         <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Location</span></MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        @if (!_loading && _error is null && _list is not null)
+        @if (_loading)
         {
-            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "This group has no direct members." : $"No members match \u201c{_query}\u201d.")</MudText>
+            <ListSkeleton Rows="3" />
+        }
+        else if (_error is null && _list is not null)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.Groups" Title="@(string.IsNullOrWhiteSpace(_query) ? "This group has no direct members" : $"No members match \u201c{_query}\u201d")" />
         }
     </NoRecordsContent>
     <PagerContent>

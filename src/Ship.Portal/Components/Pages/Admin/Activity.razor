@@ -10,11 +10,11 @@
 </ShipPageHeader>
 
 <MudPaper Outlined="true" Class="pa-3 mb-4">
-    <form @onsubmit="SearchAsync" @onsubmit:preventDefault="true" class="ship-query-parameters ship-activity-filters" aria-label="Filter the activity">
-        <MudDatePicker Label="From" Date="_from" DateChanged="date => _from = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
-                       Editable="true" Clearable="true" HelperText="First day included" />
-        <MudDatePicker Label="To" Date="_to" DateChanged="date => _to = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
-                       Editable="true" Clearable="true" HelperText="Last day included" />
+    <form @onsubmit="SearchAsync" @onsubmit:preventDefault="true" class="ship-activity-filters" aria-label="Filter the activity">
+        <MudDatePicker Label="First day" Date="_from" DateChanged="date => _from = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
+                       Editable="true" Clearable="true" />
+        <MudDatePicker Label="Last day" Date="_to" DateChanged="date => _to = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
+                       Editable="true" Clearable="true" />
         <MudSelect T="string" @bind-Value="_feature" Label="Part of SHIP" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Dense="true">
             @foreach (var feature in AdminActivityFeatures.All)
             {
@@ -27,10 +27,10 @@
                 <MudSelectItem T="AdminActivityOutcome?" Value="@outcome">@ActivityCsv.Outcome(outcome)</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField T="string" @bind-Value="_actor" Label="Who" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
-                      HelperText="Part of a username" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-        <MudTextField T="string" @bind-Value="_text" Label="Words" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
-                      HelperText="In what happened" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
+        <MudTextField T="string" @bind-Value="_actor" Label="Who" Placeholder="Part of a username" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        <MudTextField T="string" @bind-Value="_text" Label="Words" Placeholder="In what happened" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
         <div class="ship-activity-object">
             @if (_target is { } target)
             {
@@ -42,9 +42,9 @@
                 <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync">About an object…</MudButton>
             }
         </div>
-        <div class="ship-admin-actions">
-            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search">Search</MudButton>
+        <div class="ship-activity-actions">
             <MudButton Href="@ActivityEndpoints.PagePath" Variant="Variant.Text">Clear filters</MudButton>
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search">Search</MudButton>
         </div>
     </form>
 </MudPaper>

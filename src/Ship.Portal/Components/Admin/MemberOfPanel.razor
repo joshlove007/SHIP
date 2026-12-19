@@ -62,7 +62,11 @@
     <NoRecordsContent>
         @if (_details is not null)
         {
-            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "Not a direct member of any group." : $"No groups match \u201c{_query}\u201d.")</MudText>
+            <EmptyState Icon="@Icons.Material.Outlined.Groups" Title="@(string.IsNullOrWhiteSpace(_query) ? "Not a direct member of any group" : $"No groups match \u201c{_query}\u201d")" />
+        }
+        else if (_error is null)
+        {
+            <ListSkeleton Rows="3" />
         }
     </NoRecordsContent>
     <PagerContent>
