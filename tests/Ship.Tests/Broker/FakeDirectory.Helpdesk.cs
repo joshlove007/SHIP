@@ -30,7 +30,9 @@ internal sealed partial class FakeDirectory : IHelpdeskDirectory
                 }
 
                 var summary = user.Summary;
-                var matches = search.Text.Length == 0 || new[] { summary.DisplayName, summary.SamAccountName, summary.UserPrincipalName, summary.Mail }
+                // Mail is only matched when the broker's filter asks for it.
+                var mail = search.LdapFilter.Contains("(mail=", StringComparison.Ordinal) ? summary.Mail : null;
+                var matches = search.Text.Length == 0 || new[] { summary.DisplayName, summary.SamAccountName, summary.UserPrincipalName, mail }
                     .Any(value => value?.Contains(search.Text, StringComparison.OrdinalIgnoreCase) == true);
                 var hit = new HelpdeskFoundUser(summary, user.DistinguishedName);
                 if (matches && search.Accepts(hit))

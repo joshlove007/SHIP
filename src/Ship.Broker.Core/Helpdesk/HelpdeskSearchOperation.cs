@@ -34,9 +34,10 @@ public sealed class HelpdeskSearchOperation(HelpdeskGate gate, IHelpdeskDirector
         var text = input.Query?.Trim() ?? string.Empty;
         bool Shown(HelpdeskFoundUser user) => HelpdeskTargets.InScope(user.DistinguishedName, scope) && HelpdeskTargets.MayList(user.Summary, helpdesk.Account);
         var seen = new HashSet<Guid>();
+        // Hidden email addresses aren't searched either, or a search by address would say whose it is.
         var hits = await directory.SearchUsersAsync(
             helpdesk.Account,
-            new HelpdeskSearch(text, AdminDirectoryText.UserSearchFilter(text), scope, MaxResults + 1, user => Shown(user) && seen.Add(user.Summary.Id)),
+            new HelpdeskSearch(text, AdminDirectoryText.UserSearchFilter(text, HelpdeskCards.ShowsMail(gate.Policy)), scope, MaxResults + 1, user => Shown(user) && seen.Add(user.Summary.Id)),
             cancellationToken);
         var users = hits.Users
             .Where(Shown)

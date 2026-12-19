@@ -8,8 +8,11 @@ public static class AdminDirectoryText
 {
     public const string AllUsersFilter = "(&(objectCategory=person)(objectClass=user))";
 
-    /// <summary>The LDAP filter for a search box entry: a substring match on display name, username, UPN and mail.</summary>
-    public static string UserSearchFilter(string? text)
+    /// <summary>
+    /// The LDAP filter for a search box entry: a substring match on display name, username, UPN and, unless
+    /// <paramref name="includeMail"/> is false (the searcher isn't shown email addresses), mail.
+    /// </summary>
+    public static string UserSearchFilter(string? text, bool includeMail = true)
     {
         text = text?.Trim();
         if (string.IsNullOrEmpty(text))
@@ -18,7 +21,8 @@ public static class AdminDirectoryText
         }
 
         var value = LdapFilter.Escape(text);
-        return $"(&(objectCategory=person)(objectClass=user)(|(displayName=*{value}*)(sAMAccountName=*{value}*)(userPrincipalName=*{value}*)(mail=*{value}*)))";
+        var mail = includeMail ? $"(mail=*{value}*)" : string.Empty;
+        return $"(&(objectCategory=person)(objectClass=user)(|(displayName=*{value}*)(sAMAccountName=*{value}*)(userPrincipalName=*{value}*){mail}))";
     }
 
     /// <summary>

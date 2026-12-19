@@ -222,7 +222,25 @@ public class AdminAccountTests
             _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
         var malformed = DaclWrite.Apply(Guid.NewGuid(), () => writes < 3 ? store : [1, 2, 3], _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
 
-        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 3), (gone, dropped, malformed, writes));
+        // The write is read back overwritten by someone else's, and the fresh read for the retry doesn't parse: too short, or
+        // full length but not a descriptor.
+        var theirs = Descriptor(owner, Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 2222)));
+        // Both with an edit that throws and with the Account tab's own, which answers Failed for a copy it can't read.
+        var refused = new List<string>();
+        var accountTab = ChangePasswordRights.Edit(deny: true, token: null, (result, _) => refused.Add(result));
+        AdminChangeOutcome Retried(byte[] fresh, Func<byte[], DaclEdit> edit)
+        {
+            var reads = 0;
+            return DaclWrite.Apply(Guid.NewGuid(), () => ++reads switch { 1 => Descriptor(owner), 2 => theirs, _ => fresh }, edit, _ => writes++, AdminChangeOutcome.NotFound);
+        }
+
+        DaclEdit Throwing(byte[] descriptor) => DaclEdit.To(ChangePasswordRights.Apply(descriptor, deny: true));
+        var retried = new[] { Retried([1, 2, 3], Throwing), Retried(new byte[20], Throwing), Retried([1, 2, 3], accountTab), Retried(new byte[20], accountTab) };
+
+        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 7), (gone, dropped, malformed, writes));
+        Assert.All(retried, outcome => Assert.Equal(AdminChangeOutcome.Unverified, outcome));
+        Assert.Equal(["permissions SHIP can't read", "permissions SHIP can't read"], refused);
+        Assert.Equal(AdminChangeOutcome.Failed, DaclWrite.Apply(Guid.NewGuid(), () => new byte[20], accountTab, _ => writes++, AdminChangeOutcome.NotFound));
     }
 
     [Fact]

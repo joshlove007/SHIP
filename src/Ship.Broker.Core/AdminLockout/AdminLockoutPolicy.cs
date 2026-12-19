@@ -31,8 +31,11 @@ public sealed class AdminLockoutPolicy
     [Range(1, 168)]
     public int LookbackHours { get; set; } = 24;
 
-    /// <summary>The most Security log events one search reads, across all the DCs it reads. Default: 5000.</summary>
-    [Display(Name = "Most events read", Description = "How many Security log events one search reads at most, newest first, across all the domain controllers it reads.", Order = 30)]
+    /// <summary>
+    /// The most Security log events one search keeps and looks at, across all the DCs it reads (one more per DC may be fetched
+    /// to tell whether there were more). Default: 5000.
+    /// </summary>
+    [Display(Name = "Most events per search", Description = "The most Security log events one search looks at, newest first, across all the domain controllers it reads.", Order = 30)]
     [Range(100, 50000)]
     public int MaxEvents { get; set; } = 5000;
 

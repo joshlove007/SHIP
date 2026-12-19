@@ -102,9 +102,10 @@ internal sealed partial class DomainControllerFinder(
     {
         if (_recent.Count >= MaxRemembered)
         {
-            foreach (var stale in _recent.Where(entry => now - entry.Value.At >= MinInterval).Select(entry => entry.Key).ToList())
+            // Removed only as they were seen: a browser that started a fresh search meanwhile keeps it.
+            foreach (var stale in _recent.Where(entry => now - entry.Value.At >= MinInterval).ToList())
             {
-                _recent.TryRemove(stale, out _);
+                _recent.TryRemove(stale);
             }
         }
 
