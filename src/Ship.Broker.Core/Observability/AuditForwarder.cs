@@ -33,9 +33,12 @@ public sealed partial class AuditForwarder(
     private long _droppedReported;
     private DateTimeOffset _lastDropReport = DateTimeOffset.MinValue;
 
-    // How many events ever left the head of the queue (sent, dropped or cleared): tells whether the event being sent is still
-    // the head once the send is done, or was dropped meanwhile.
+    // How many events ever left the head of the queue (sent, dropped or cleared), so an event's position is _removed when it's
+    // the head. _sending is the position of the event being sent (-1: none), and _sendingEvicted says a newer event pushed it
+    // out meanwhile: it no longer counts toward the queue, and it's counted as dropped only if it doesn't go out after all.
     private long _removed;
+    private long _sending = -1;
+    private bool _sendingEvicted;
 
     /// <summary>Events sent since the broker started.</summary>
     public long Forwarded => Interlocked.Read(ref _forwarded);
@@ -81,11 +84,20 @@ public sealed partial class AuditForwarder(
 
         lock (_gate)
         {
-            // The event being retried stays at the head until it's sent, so it's dropped like any other and the bound holds.
+            // The event being sent or retried stays at the head until it went out, so it's pushed out like any other and the
+            // bound holds.
             while (_queue.Count >= current.QueueSize)
             {
                 _queue.Dequeue();
-                _dropped++;
+                if (_removed == _sending)
+                {
+                    _sendingEvicted = true;
+                }
+                else
+                {
+                    _dropped++;
+                }
+
                 _removed++;
             }
 
@@ -125,13 +137,12 @@ public sealed partial class AuditForwarder(
                     continue;
                 }
 
-                if (TryPeek() is not { } head)
+                if (Queued == 0)
                 {
                     await WaitForWorkAsync(cancellationToken);
                     continue;
                 }
 
-                var (pending, position) = head;
                 var target = current.Target;
                 try
                 {
@@ -148,8 +159,20 @@ public sealed partial class AuditForwarder(
                         }
                     }
 
-                    await transport.SendAsync(SyslogFormatter.Format(pending, current.Facility, HostName, Environment.ProcessId), cancellationToken);
-                    Sent(position);
+                    // Only this loop takes events off the queue, so it still has one. The oldest is chosen once connected, so one
+                    // pushed out while connecting is never sent.
+                    var pending = StartSending();
+                    var sent = false;
+                    try
+                    {
+                        await transport.SendAsync(SyslogFormatter.Format(pending, current.Facility, HostName, Environment.ProcessId), cancellationToken);
+                        sent = true;
+                    }
+                    finally
+                    {
+                        FinishSending(sent);
+                    }
+
                     Interlocked.Increment(ref _forwarded);
                     if (failing)
                     {
@@ -215,25 +238,37 @@ public sealed partial class AuditForwarder(
         }
     }
 
-    // The oldest event and its position, left in the queue until it's sent.
-    private (AuditEvent Event, long Position)? TryPeek()
+    // The oldest event, left in the queue (and counting toward its size) until it went out.
+    private AuditEvent StartSending()
     {
         lock (_gate)
         {
-            return _queue.TryPeek(out var next) ? (next, _removed) : null;
+            var next = _queue.Peek();
+            (_sending, _sendingEvicted) = (_removed, false);
+            return next;
         }
     }
 
-    // Takes a sent event off the queue, unless it was dropped while it was being sent.
-    private void Sent(long position)
+    // A sent event leaves the queue, unless a newer one pushed it out already; one that was pushed out and didn't go out is
+    // dropped.
+    private void FinishSending(bool sent)
     {
         lock (_gate)
         {
-            if (_removed == position && _queue.Count > 0)
+            if (_sendingEvicted)
+            {
+                if (!sent)
+                {
+                    _dropped++;
+                }
+            }
+            else if (sent)
             {
                 _queue.Dequeue();
                 _removed++;
             }
+
+            (_sending, _sendingEvicted) = (-1, false);
         }
     }
 
