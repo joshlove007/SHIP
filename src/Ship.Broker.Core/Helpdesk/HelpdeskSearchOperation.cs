@@ -41,7 +41,7 @@ public sealed class HelpdeskSearchOperation(HelpdeskGate gate, IHelpdeskDirector
         var users = hits.Users
             .Where(Shown)
             .DistinctBy(user => user.Summary.Id)
-            .Select(user => HelpdeskCards.Summarize(user.Summary))
+            .Select(user => HelpdeskCards.Summarize(user.Summary, gate.Policy))
             .OrderBy(user => user.DisplayName, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(user => user.SamAccountName, StringComparer.OrdinalIgnoreCase)
             .ToList();
