@@ -1,0 +1,290 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Routing;
+using MudBlazor;
+using Ship.Channel;
+
+namespace Ship.Portal.Components.Admin;
+
+/// <summary>
+/// Where the admin is in the directory admin console, and how they got there: one per connection (scoped). A list page
+/// (Users, a query's results, Browse...) starts a trail; each object opened from it adds a step, so an object's page can
+/// link back to the exact list, filter and page it came from, the console's menu marks the section the admin is working
+/// in (a computer opened from Computers stays under Computers), and the list shows the row it came back from. Only
+/// addresses the browser actually visited inside the console are kept, so nothing here can point anywhere else.
+/// </summary>
+public sealed class AdminShell : IDisposable
+{
+    /// <summary>The console's sections, in menu order: address, name, icon and group heading.</summary>
+    public static readonly IReadOnlyList<AdminSection> Sections =
+    [
+        new("/admin/users", "Users", Icons.Material.Outlined.Person, "Directory"),
+        new("/admin/groups", "Groups", Icons.Material.Outlined.Groups, "Directory"),
+        new("/admin/computers", "Computers", Icons.Material.Outlined.Computer, "Directory"),
+        new("/admin/browse", "Browse", Icons.Material.Outlined.AccountTree, "Directory"),
+        new("/admin/queries", "Queries", Icons.Material.Outlined.ManageSearch, "Investigate"),
+        new("/admin/activity", "Activity", Icons.Material.Outlined.History, "Investigate"),
+        new("/admin/deleted", "Deleted", Icons.Material.Outlined.SettingsBackupRestore, "Manage"),
+        new("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, "Manage"),
+    ];
+
+    public const string BrowseSection = "/admin/browse";
+
+    private const int MaxSteps = 12;
+
+    private readonly NavigationManager _navigation;
+    private readonly List<AdminPlace> _trail = [];
+    private string? _synced;
+    private string? _section;
+
+    public AdminShell(NavigationManager navigation)
+    {
+        _navigation = navigation;
+        _navigation.LocationChanged += OnLocationChanged;
+        Sync();
+    }
+
+    /// <summary>Raised when the section (and so the menu's marked link, or whether the tree shows) changes.</summary>
+    public event Action? Changed;
+
+    /// <summary>The section the admin is working in (one of <see cref="Sections"/>' addresses), if known yet.</summary>
+    public string? Section
+    {
+        get
+        {
+            Sync();
+            return _section;
+        }
+    }
+
+    /// <summary>Whether the page is browsing the directory by location, the only time the OU tree shows.</summary>
+    public bool Browsing => Section == BrowseSection;
+
+    /// <summary>The steps before the page shown now, oldest first (the list it started from, then any objects).</summary>
+    public IReadOnlyList<AdminPlace> Before
+    {
+        get
+        {
+            Sync();
+            return _trail.Count > 1 ? _trail.Take(_trail.Count - 1).ToList() : [];
+        }
+    }
+
+    /// <summary>Names the page shown now (a list's heading). Lists only change the label a later back link shows.</summary>
+    public void Describe(string title)
+    {
+        Sync();
+        if (_trail.Count > 0)
+        {
+            _trail[^1].Title = title;
+        }
+    }
+
+    /// <summary>
+    /// Names the object page shown now. Opened from a list, it stays in that list's section; opened directly, it goes in
+    /// the section for its kind. The list it came from will show it again on return.
+    /// </summary>
+    public void DescribeObject(string title, Guid id, AdminObjectKind kind)
+    {
+        Sync();
+        if (_trail.Count == 0)
+        {
+            return;
+        }
+
+        var current = _trail[^1];
+        current.Title = title;
+        if (_trail.Count > 1)
+        {
+            _trail[^2].Focus = id;
+        }
+
+        current.Section ??= SectionFor(kind);
+        SetSection(current.Section);
+    }
+
+    /// <summary>The object to show again (once) on the list shown now, after coming back to it from that object.</summary>
+    public Guid? TakeFocus()
+    {
+        Sync();
+        if (_trail.Count > 0 && _trail[^1].Focus is { } focus)
+        {
+            _trail[^1].Focus = null;
+            return focus;
+        }
+
+        return null;
+    }
+
+    /// <summary>The section an object of <paramref name="kind"/> belongs to when nothing says where it was opened from.</summary>
+    public static string SectionFor(AdminObjectKind kind) => kind switch
+    {
+        AdminObjectKind.User => "/admin/users",
+        AdminObjectKind.Group => "/admin/groups",
+        AdminObjectKind.Computer => "/admin/computers",
+        _ => BrowseSection,
+    };
+
+    /// <summary>A section's name, for links back to it.</summary>
+    public static string LabelOf(string? section) => Sections.FirstOrDefault(item => item.Href == section)?.Label ?? "Directory admin";
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => Sync();
+
+    // Brings the trail up to date with the address shown now. Called on every navigation and before every answer, so the
+    // order in which the router, the layout and the page hear about a navigation doesn't matter.
+    private void Sync()
+    {
+        var url = "/" + _navigation.ToBaseRelativePath(_navigation.Uri).Split('#')[0];
+        if (url == _synced)
+        {
+            return;
+        }
+
+        _synced = url;
+        var path = url.Split('?')[0].TrimEnd('/');
+        var kind = KindOf(path);
+
+        if (kind == PageKind.Outside)
+        {
+            _trail.Clear();
+            SetSection(null);
+            return;
+        }
+
+        if (kind == PageKind.Transient)
+        {
+            // The New and Copy wizards: their own Back link, and the object they make opens fresh.
+            _trail.Clear();
+            SetSection(SectionOfTransient(path));
+            return;
+        }
+
+        // The same page with another query (a search being typed, another tab), or the same object at its own address
+        // (/admin/objects/{id} sends users on to /admin/users/{id}): the step follows it.
+        if (_trail.Count > 0 && (string.Equals(_trail[^1].Path, path, StringComparison.OrdinalIgnoreCase) ||
+                                 (kind == PageKind.Object && SameObject(_trail[^1].Path, path))))
+        {
+            _trail[^1].Url = url;
+            _trail[^1].Path = path;
+            SetSection(_trail[^1].Section);
+            return;
+        }
+
+        // Back to a page already on the trail (its link, or the browser's Back): the steps after it go.
+        var earlier = _trail.FindLastIndex(place => string.Equals(place.Url, url, StringComparison.OrdinalIgnoreCase));
+        if (earlier < 0 && kind == PageKind.Object)
+        {
+            earlier = _trail.FindLastIndex(place => string.Equals(place.Path, path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (earlier >= 0)
+        {
+            _trail.RemoveRange(earlier + 1, _trail.Count - earlier - 1);
+            _trail[^1].Url = url;
+            SetSection(_trail[^1].Section);
+            return;
+        }
+
+        if (kind == PageKind.List)
+        {
+            _trail.Clear();
+            var section = SectionOfList(path);
+            _trail.Add(new AdminPlace(url, path, section));
+            SetSection(section);
+            return;
+        }
+
+        // An object: one more step, in the section of the page it was opened from.
+        var from = _trail.Count > 0 ? _trail[^1].Section : null;
+        if (_trail.Count >= MaxSteps)
+        {
+            // Keep the list it all started from.
+            _trail.RemoveAt(1);
+        }
+
+        _trail.Add(new AdminPlace(url, path, from));
+        SetSection(from);
+    }
+
+    private void SetSection(string? section)
+    {
+        if (section != _section)
+        {
+            _section = section;
+            Changed?.Invoke();
+        }
+    }
+
+    private enum PageKind
+    {
+        Outside,
+        List,
+        Object,
+        Transient,
+    }
+
+    private static PageKind KindOf(string path)
+    {
+        var parts = path.Trim('/').Split('/');
+        if (parts.Length < 2 || !parts[0].Equals("admin", StringComparison.OrdinalIgnoreCase))
+        {
+            return parts is ["admin"] ? PageKind.List : PageKind.Outside;
+        }
+
+        if (parts[1].Equals("new", StringComparison.OrdinalIgnoreCase) || (parts.Length == 4 && parts[3].Equals("copy", StringComparison.OrdinalIgnoreCase)))
+        {
+            return PageKind.Transient;
+        }
+
+        return parts.Length == 3 && Guid.TryParse(parts[2], out _) &&
+               (parts[1].Equals("users", StringComparison.OrdinalIgnoreCase) || parts[1].Equals("objects", StringComparison.OrdinalIgnoreCase))
+            ? PageKind.Object
+            : PageKind.List;
+    }
+
+    private static bool SameObject(string a, string b) =>
+        Guid.TryParse(a[(a.LastIndexOf('/') + 1)..], out var first) && Guid.TryParse(b[(b.LastIndexOf('/') + 1)..], out var second) && first == second;
+
+    private static string? SectionOfList(string path) =>
+        Sections.FirstOrDefault(section => path.Equals(section.Href, StringComparison.OrdinalIgnoreCase) ||
+                                           path.StartsWith(section.Href + "/", StringComparison.OrdinalIgnoreCase))?.Href;
+
+    private static string? SectionOfTransient(string path)
+    {
+        var parts = path.Trim('/').Split('/');
+        if (parts.Length == 4)
+        {
+            return "/admin/users";
+        }
+
+        return parts.Length > 2 ? parts[2].ToLowerInvariant() switch
+        {
+            "user" => "/admin/users",
+            "group" => "/admin/groups",
+            "computer" => "/admin/computers",
+            _ => BrowseSection,
+        } : null;
+    }
+
+    public void Dispose() => _navigation.LocationChanged -= OnLocationChanged;
+}
+
+/// <summary>A section of the directory admin console, for its menu.</summary>
+public sealed record AdminSection(string Href, string Label, string Icon, string Group);
+
+/// <summary>A page on the admin's trail: its address as visited, a name for links back to it, and its section.</summary>
+public sealed class AdminPlace(string url, string path, string? section)
+{
+    public string Url { get; set; } = url;
+
+    public string Path { get; set; } = path;
+
+    public string? Section { get; set; } = section;
+
+    /// <summary>The page's name (a list's heading or an object's name); the section's name until the page says.</summary>
+    public string? Title { get; set; }
+
+    /// <summary>The object last opened from here, to show again on return.</summary>
+    public Guid? Focus { get; set; }
+
+    public string Label => Title ?? AdminShell.LabelOf(Section);
+}

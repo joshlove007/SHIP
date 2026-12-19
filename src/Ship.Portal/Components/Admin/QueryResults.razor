@@ -40,27 +40,27 @@
 
 @if (Results is { Truncated: true })
 {
-    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
         More objects match than SHIP looks at (@Catalog.MaxResults.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)), so these results are incomplete. Narrow the query down.
     </MudAlert>
 }
 
 @if (Results is { Unreadable: > 0 } partial)
 {
-    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
         @(partial.Unreadable == 1 ? "1 more object matches" : $"{partial.Unreadable} more objects match"), but SHIP couldn't read @(partial.Unreadable == 1 ? "its" : "their") ID, so these results leave @(partial.Unreadable == 1 ? "it" : "them") out.
     </MudAlert>
 }
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+    <MudAlert Severity="Severity.Error" Class="mb-3">
         @_error
         <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="ReloadAsync">Try again</MudButton>
     </MudAlert>
 }
 
-<MudTable T="AdminQueryRow" Items="@(Results?.Rows ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading" Breakpoint="Breakpoint.Sm"
+<MudTable T="AdminQueryRow" Items="@(Results?.Rows ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading" Breakpoint="Breakpoint.Sm"
           Class="ship-admin-table" RowsPerPage="AdminQueryRunRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         @if (Catalog.Bulk.Enabled)
@@ -88,7 +88,7 @@
             </MudTd>
         }
         <MudTd DataLabel="Name"><ObjectName Item="context.Item" Sub="@(context.Item.Detail ?? context.Item.SamAccountName)" /></MudTd>
-        <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Item.Location</span></MudTd>
+        <MudTd DataLabel="Location" Class="ship-admin-sub-cell">@context.Item.Location</MudTd>
         <MudTd DataLabel="Status"><ObjectStatusChips Item="context.Item" /></MudTd>
         @for (var i = 0; i < Columns.Count; i++)
         {
@@ -98,12 +98,13 @@
         }
     </RowTemplate>
     <NoRecordsContent>
-        @if (!_loading && _error is null)
+        @if (_loading && Results is null)
         {
-            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
-                <MudIcon Icon="@Icons.Material.Outlined.TaskAlt" Size="Size.Large" Color="Color.Success" />
-                <MudText>Nothing found. Nothing you can see matches this query.</MudText>
-            </MudStack>
+            <ListSkeleton Rows="4" />
+        }
+        else if (!_loading && _error is null)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.TaskAlt" Title="Nothing found">Nothing you can see matches this query.</EmptyState>
         }
     </NoRecordsContent>
     <PagerContent>
@@ -170,6 +171,17 @@
     };
 
     protected override void OnInitialized() => _selection = new QuerySelection(Catalog.Bulk.MaxObjects);
+
+    private bool _revealed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_revealed && !_loading && Results is not null && ResultsKey == Key)
+        {
+            _revealed = true;
+            await RevealReturnedRowAsync();
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {

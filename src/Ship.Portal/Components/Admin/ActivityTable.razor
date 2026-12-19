@@ -10,13 +10,21 @@
         <MudTh>What happened</MudTh>
     </HeaderContent>
     <RowTemplate>
-        <MudTd DataLabel="When">
-            <span title="@context.Time.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", System.Globalization.CultureInfo.InvariantCulture)">@ShipText.DateTime(context.Time)</span>
+        <MudTd DataLabel="When" Class="ship-nowrap">
+            <span title="@context.Time.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", System.Globalization.CultureInfo.InvariantCulture)">
+                @ShipText.Date(context.Time)<span class="ship-sr-only">,</span>
+                <span class="ship-admin-sub ship-table-time">@ShipText.Time(context.Time)</span>
+            </span>
         </MudTd>
-        <MudTd DataLabel="Outcome">
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@OutcomeColor(context.Outcome)" Icon="@OutcomeIcon(context.Outcome)">
-                @Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)
-            </MudChip>
+        <MudTd DataLabel="Outcome" Class="ship-nowrap">
+            @if (context.Outcome == AdminActivityOutcome.Succeeded)
+            {
+                <span class="ship-admin-sub">@Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)</span>
+            }
+            else
+            {
+                <StatusBadge Text="@Ship.Portal.History.ActivityCsv.Outcome(context.Outcome)" Tone="@OutcomeTone(context.Outcome)" Icon="@OutcomeIcon(context.Outcome)" />
+            }
         </MudTd>
         <MudTd DataLabel="Event">
             <div>@context.EventId</div>
@@ -35,9 +43,13 @@
         <MudTd DataLabel="What happened"><span class="ship-activity-message">@context.Message</span></MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        @if (!Loading)
+        @if (Loading)
         {
-            <MudText Class="py-4">@Empty</MudText>
+            <ListSkeleton Rows="4" />
+        }
+        else
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.History" Title="@Empty" />
         }
     </NoRecordsContent>
 </MudTable>
@@ -50,17 +62,12 @@
     public bool Loading { get; set; }
 
     [Parameter]
-    public bool Dense { get; set; }
+    public bool Dense { get; set; } = true;
 
     [Parameter]
     public string Empty { get; set; } = "Nothing found.";
 
-    private static Color OutcomeColor(AdminActivityOutcome outcome) => outcome switch
-    {
-        AdminActivityOutcome.Succeeded => Color.Success,
-        AdminActivityOutcome.Refused => Color.Warning,
-        _ => Color.Error,
-    };
+    private static StatusTone OutcomeTone(AdminActivityOutcome outcome) => outcome == AdminActivityOutcome.Refused ? StatusTone.Warning : StatusTone.Error;
 
     private static string OutcomeIcon(AdminActivityOutcome outcome) => outcome switch
     {

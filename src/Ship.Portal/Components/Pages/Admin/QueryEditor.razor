@@ -4,23 +4,19 @@
 
 <ShipPageTitle Text="@($"{Heading} · Directory admin")" />
 
-<div class="ship-admin-title">
-    <MudBreadcrumbs Items="_crumbs" Class="pa-0 mb-1" />
-    <MudText Typo="Typo.h4" HtmlTag="h1">@Heading</MudText>
-    <MudText Class="mud-text-secondary">
-        Pick what to look for and the conditions it must meet. SHIP builds the search itself, and it runs with your own permissions.
-    </MudText>
-</div>
+<ShipPageHeader Title="@Heading" Crumbs="@([("Queries", "/admin/queries")])">
+    Pick what to look for and the conditions it must meet. SHIP builds the search itself, and it runs with your own permissions.
+</ShipPageHeader>
 
 @if (Catalog is null || _loadError is not null || _draftLoading)
 {
     @if (_loadError is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_loadError</MudAlert>
+        <MudAlert Severity="Severity.Error" Class="mb-4">@_loadError</MudAlert>
     }
     else
     {
-        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-4" />
+        <ListSkeleton Rows="3" />
     }
 }
 else
@@ -126,7 +122,7 @@ else
             </div>
             @if (_draftError is not null)
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mt-3">@_draftError</MudAlert>
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@_draftError</MudAlert>
             }
         </MudPaper>
     </form>
@@ -146,7 +142,7 @@ else
                 }
                 @if (_saveError is not null)
                 {
-                    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">@_saveError</MudAlert>
+                    <MudAlert Severity="Severity.Error" Dense="true">@_saveError</MudAlert>
                 }
                 <div>
                     <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Save" Disabled="_saving">
@@ -196,7 +192,6 @@ else
     public AdminSavedQuery? Editing { get; set; }
 
     private List<DraftGroup> _groups = [new DraftGroup()];
-    private List<BreadcrumbItem> _crumbs = [];
     private AdminQueryObjectKind _kind;
     private AdminQueryMatch _match;
     private string? _name;
@@ -220,7 +215,6 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        _crumbs = [new BreadcrumbItem("Queries", "/admin/queries"), new BreadcrumbItem(Heading, null, disabled: true)];
         if (Catalog is null)
         {
             var user = await GetUserAsync();

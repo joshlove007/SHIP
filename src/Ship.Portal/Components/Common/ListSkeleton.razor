@@ -1,0 +1,22 @@
+@* Placeholder rows while a list loads, shaped like the rows that will replace them, so nothing jumps. *@
+
+<div class="ship-list-skeleton @Class" aria-hidden="true">
+    @for (var i = 0; i < Rows; i++)
+    {
+        <div class="ship-list-skeleton-row">
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="32px" Height="32px" Class="ship-list-skeleton-icon" />
+            <div class="ship-list-skeleton-text">
+                <MudSkeleton SkeletonType="SkeletonType.Text" Width="@($"{40 + (i * 13 % 30)}%")" />
+                <MudSkeleton SkeletonType="SkeletonType.Text" Width="@($"{25 + (i * 7 % 20)}%")" Height="12px" />
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int Rows { get; set; } = 5;
+
+    [Parameter]
+    public string? Class { get; set; }
+}

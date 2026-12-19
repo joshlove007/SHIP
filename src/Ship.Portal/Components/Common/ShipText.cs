@@ -52,6 +52,9 @@ internal static class ShipText
     public static string Date(DateTimeOffset? time, string none = "Never") =>
         time?.ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture) ?? none;
 
+    /// <summary>"9:32 PM".</summary>
+    public static string Time(DateTimeOffset time) => time.ToLocalTime().ToString("h:mm tt", CultureInfo.InvariantCulture);
+
     /// <summary>"Dec 7, 2026, 9:32 PM".</summary>
     public static string DateTime(DateTimeOffset? time, string none = "Never") =>
         time?.ToLocalTime().ToString("MMM d, yyyy, h:mm tt", CultureInfo.InvariantCulture) ?? none;

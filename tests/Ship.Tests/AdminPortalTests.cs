@@ -62,6 +62,80 @@ public class AdminPortalTests
         Assert.Equal(again, Ship.Portal.Components.Pages.Admin.BitLockerFind.SearchesAgain(query, currentId));
     }
 
+    private sealed class TestNavigation : Microsoft.AspNetCore.Components.NavigationManager
+    {
+        public TestNavigation(string start) => Initialize("http://localhost/", "http://localhost" + start);
+
+        public void Go(string relative)
+        {
+            Uri = ToAbsoluteUri(relative).ToString();
+            NotifyLocationChanged(false);
+        }
+
+        protected override void NavigateToCore(string uri, Microsoft.AspNetCore.Components.NavigationOptions options) => Go(uri);
+    }
+
+    [Fact]
+    public void An_object_opened_from_a_list_links_back_to_that_search_and_shows_its_row_again()
+    {
+        var bob = FakeDirectory.LockedBob.Summary.Id;
+        var navigation = new TestNavigation("/admin/users?q=bob&page=1");
+        using var shell = new Ship.Portal.Components.Admin.AdminShell(navigation);
+        shell.Describe("Users");
+
+        navigation.Go($"/admin/users/{bob:D}?tab=groups");
+        shell.DescribeObject("Bob Locked", bob, AdminObjectKind.User);
+
+        Assert.Equal("/admin/users", shell.Section);
+        var back = Assert.Single(shell.Before);
+        Assert.Equal(("Users", "/admin/users?q=bob&page=1"), (back.Label, back.Url));
+
+        // A group opened from Bob's Groups section stays under Users, with the whole way back.
+        navigation.Go($"/admin/objects/{FakeDirectory.StaffGroupId:D}");
+        shell.DescribeObject("Staff", FakeDirectory.StaffGroupId, AdminObjectKind.Group);
+        Assert.Equal("/admin/users", shell.Section);
+        Assert.Equal(["/admin/users?q=bob&page=1", $"/admin/users/{bob:D}?tab=groups"], shell.Before.Select(place => place.Url));
+
+        // Back on the search (its link or the browser's Back): the same address, and Bob's row once.
+        navigation.Go("/admin/users?q=bob&page=1");
+        Assert.Empty(shell.Before);
+        Assert.Equal(bob, shell.TakeFocus());
+        Assert.Null(shell.TakeFocus());
+    }
+
+    [Fact]
+    public void An_object_page_is_in_the_section_it_was_opened_from_and_otherwise_its_kinds()
+    {
+        var workstation = FakeDirectory.WorkstationId;
+        var navigation = new TestNavigation("/admin/browse");
+        using var shell = new Ship.Portal.Components.Admin.AdminShell(navigation);
+
+        navigation.Go($"/admin/objects/{workstation:D}");
+        shell.DescribeObject("WS-ANN", workstation, AdminObjectKind.Computer);
+        Assert.Equal("/admin/browse", shell.Section);
+        Assert.True(shell.Browsing);
+
+        navigation.Go("/admin/computers?q=ws");
+        navigation.Go($"/admin/objects/{workstation:D}?tab=laps");
+        shell.DescribeObject("WS-ANN", workstation, AdminObjectKind.Computer);
+        Assert.Equal("/admin/computers", shell.Section);
+        Assert.False(shell.Browsing);
+
+        // Opened directly (a pasted link), or after leaving the console: by kind, with no way back to make up.
+        navigation.Go("/me");
+        Assert.Null(shell.Section);
+        navigation.Go($"/admin/objects/{workstation:D}");
+        shell.DescribeObject("WS-ANN", workstation, AdminObjectKind.Computer);
+        Assert.Equal("/admin/computers", shell.Section);
+        Assert.Empty(shell.Before);
+
+        navigation.Go($"/admin/objects/{FakeDirectory.StaffOuId:D}");
+        Assert.Equal("/admin/computers", shell.Section);
+        navigation.Go("/admin/new/group");
+        Assert.Equal("/admin/groups", shell.Section);
+        Assert.Empty(shell.Before);
+    }
+
     [Fact]
     public void A_container_selection_is_emptied_for_another_view_and_frozen_while_one_loads_or_after_one_failed()
     {
@@ -216,7 +290,7 @@ public class AdminPortalTests
     }
 
     [Fact]
-    public async Task Admins_get_group_and_computer_lists_and_object_pages_with_the_directory_tree()
+    public async Task Admins_get_group_and_computer_lists_and_object_pages_with_the_directory_tree_when_browsing()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
         using var browser = await SignInAsync(portal);
@@ -235,7 +309,9 @@ public class AdminPortalTests
         Assert.Contains("Universal distribution group", groups, StringComparison.Ordinal);
         Assert.DoesNotContain("SHIP Admins", groups, StringComparison.Ordinal);
         Assert.Contains("ws-ann.example.test", computers, StringComparison.Ordinal);
-        Assert.Contains("aria-label=\"Directory tree\"", group, StringComparison.Ordinal);
+        // The OU tree comes with browsing by location (an OU), not with a group opened on its own.
+        Assert.Contains("aria-label=\"Directory tree\"", ou, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-label=\"Directory tree\"", group, StringComparison.Ordinal);
         Assert.Contains("Global security group", group, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/objects/{FakeDirectory.JoshAsTarget.Summary.Id:D}\"", group, StringComparison.Ordinal);
         Assert.Contains("All attributes", group, StringComparison.Ordinal);

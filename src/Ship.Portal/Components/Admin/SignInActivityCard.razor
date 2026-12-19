@@ -19,7 +19,7 @@
     }
     else if (_error is not null)
     {
-        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">@_error</MudAlert>
+        <MudAlert Severity="Severity.Warning" Class="mt-2">@_error</MudAlert>
     }
     else if (_activity is { } activity)
     {
@@ -144,7 +144,7 @@
         }
         else if (_searchError is not null)
         {
-            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mt-3">@_searchError</MudAlert>
+            <MudAlert Severity="Severity.Error" Class="mt-3">@_searchError</MudAlert>
         }
         else if (_report is { } report)
         {

@@ -62,6 +62,7 @@ builder.Services.AddSingleton<QuestionsClient>();
 builder.Services.AddSingleton<AdminCapabilitiesCache>();
 builder.Services.AddScoped<AdminClient>();
 builder.Services.AddScoped<Ship.Portal.Components.Admin.DirectoryChanges>();
+builder.Services.AddScoped<Ship.Portal.Components.Admin.AdminShell>();
 builder.AddShipSettings(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipPeople();
 builder.AddShipQueries();

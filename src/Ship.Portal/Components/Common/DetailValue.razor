@@ -1,0 +1,19 @@
+@* A value in a details list (dl), or a quiet dash when there's none, which screen readers hear as "Not set". *@
+
+@if (string.IsNullOrWhiteSpace(Value))
+{
+    <span class="ship-empty"><span aria-hidden="true">—</span><span class="ship-sr-only">@Empty</span></span>
+}
+else
+{
+    @Value
+}
+
+@code {
+    [Parameter]
+    public string? Value { get; set; }
+
+    /// <summary>What a missing value means here, for screen readers.</summary>
+    [Parameter]
+    public string Empty { get; set; } = "Not set";
+}

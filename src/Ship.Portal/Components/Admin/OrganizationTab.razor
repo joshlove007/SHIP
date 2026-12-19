@@ -6,7 +6,7 @@
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+    <MudAlert Severity="Severity.Error">
         @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
     </MudAlert>
 }
@@ -102,22 +102,43 @@ else
                         }
                         else
                         {
-                            <dl class="ship-details">
-                                @foreach (var row in rows)
-                                {
-                                    <dt>@Label(row.Name)</dt>
-                                    <dd>
-                                        @if (string.Equals(row.Name, "manager", StringComparison.OrdinalIgnoreCase) && row.Values is [{ Link: { } manager } value, ..])
-                                        {
-                                            <a href="@AdminObjectUi.Href(manager)">@AdminObjectUi.DnName(value.Text)</a>
-                                        }
-                                        else
-                                        {
-                                            @Shown(row)
-                                        }
-                                    </dd>
-                                }
-                            </dl>
+                            @* What's set, with the empty fields behind a toggle instead of a wall of dashes. *@
+                            var empty = rows.Count(IsEmpty);
+                            var showEmpty = _showEmpty.Contains(title);
+                            @if (empty == rows.Count && !showEmpty)
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Nothing set.</MudText>
+                            }
+                            else
+                            {
+                                <dl class="ship-details">
+                                    @foreach (var row in rows.Where(row => showEmpty || !IsEmpty(row)))
+                                    {
+                                        <dt>@Label(row.Name)</dt>
+                                        <dd>
+                                            @if (string.Equals(row.Name, "manager", StringComparison.OrdinalIgnoreCase) && row.Values is [{ Link: { } manager } value, ..])
+                                            {
+                                                <a href="@AdminObjectUi.Href(manager)">@AdminObjectUi.DnName(value.Text)</a>
+                                            }
+                                            else if (IsEmpty(row))
+                                            {
+                                                <DetailValue Value="@null" />
+                                            }
+                                            else
+                                            {
+                                                @Shown(row)
+                                            }
+                                        </dd>
+                                    }
+                                </dl>
+                            }
+                            @if (empty > 0)
+                            {
+                                <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" Class="ml-n2"
+                                           OnClick="() => ToggleEmpty(title)" aria-expanded="@(showEmpty ? "true" : "false")">
+                                    @(showEmpty ? "Hide empty fields" : $"Show {empty} empty field{(empty == 1 ? null : "s")}")
+                                </MudButton>
+                            }
                         }
 
                         @if (title == "Organization")
@@ -140,7 +161,7 @@ else
                                             <a href="@AdminObjectUi.Href(report.Kind, report.Id)">@report.Name</a>
                                             @if (report.Detail is { } detail)
                                             {
-                                                <span class="ship-admin-sub"> @detail</span>
+                                                <span class="ship-admin-sub ship-dot-sep">@detail</span>
                                             }
                                         </li>
                                     }
@@ -223,6 +244,18 @@ else
         "c" => "Country code",
         _ => name,
     };
+
+    private readonly HashSet<string> _showEmpty = [];
+
+    private static bool IsEmpty(AdminAttributeRow row) => row.IsLoaded && row.Values.Count == 0;
+
+    private void ToggleEmpty(string title)
+    {
+        if (!_showEmpty.Remove(title))
+        {
+            _showEmpty.Add(title);
+        }
+    }
 
     private static string Shown(AdminAttributeRow row) =>
         !row.IsLoaded ? row.ReadOnlyReason ?? "Not shown"

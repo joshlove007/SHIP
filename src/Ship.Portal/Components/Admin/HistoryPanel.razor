@@ -13,7 +13,7 @@
 
     @if (_historyError is not null)
     {
-        <MudAlert Severity="@(_historyRetry ? Severity.Error : Severity.Info)" Variant="Variant.Outlined" Class="mb-3">
+        <MudAlert Severity="@(_historyRetry ? Severity.Error : Severity.Info)" Class="mb-3">
             @_historyError
             @if (_historyRetry)
             {
@@ -32,20 +32,20 @@
     {
         @if (history.Attributes.FirstOrDefault(change => change.Kind == AdminAttributeChangeKind.Password) is { } password)
         {
-            <MudAlert Severity="Severity.Normal" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Outlined.Password" Class="mb-3">
+            <MudAlert Severity="Severity.Normal" Dense="true" Icon="@Icons.Material.Outlined.Password" Class="mb-3">
                 Password last set @ShipText.DateTime(password.Changed, "at an unknown time")@(password.Server is { } server ? $" on {server}" : null),
                 @Times(password.Version) since the account was created.
             </MudAlert>
         }
         @if (history.Unreadable > 0)
         {
-            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
                 @history.Unreadable @(history.Unreadable == 1 ? "entry wasn't" : "entries weren't") in the format Active Directory writes, so @(history.Unreadable == 1 ? "it's" : "they're") left out.
             </MudAlert>
         }
 
         <MudTextField T="string" @bind-Value="_attributeFilter" Immediate="true" DebounceInterval="200" Placeholder="Filter attributes" Variant="Variant.Outlined"
-                      Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList" Class="mb-3 ship-history-filter"
+                      Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Class="mb-3 ship-history-filter"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter attributes", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
 
         <MudTable T="AdminAttributeChange" Items="FilteredAttributes" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm"
@@ -94,12 +94,12 @@
             </MudText>
             @if (history.ValuesTruncated)
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
                     This object has more links than SHIP reads, so some are missing here.
                 </MudAlert>
             }
             <MudTextField T="string" @bind-Value="_valueFilter" Immediate="true" DebounceInterval="200" Placeholder="Filter by name or attribute" Variant="Variant.Outlined"
-                          Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList" Class="mb-3 ship-history-filter"
+                          Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Class="mb-3 ship-history-filter"
                           UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter members and links", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
             <MudTable T="AdminValueChange" Items="FilteredValues" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm"
                       Class="ship-admin-table" RowsPerPage="25">
@@ -166,7 +166,7 @@
     </MudText>
     @if (_activityError is not null)
     {
-        <MudAlert Severity="@(_activityRetry ? Severity.Error : Severity.Info)" Variant="Variant.Outlined">
+        <MudAlert Severity="@(_activityRetry ? Severity.Error : Severity.Info)">
             @_activityError
             @if (_activityRetry)
             {
@@ -178,7 +178,7 @@
     {
         @if (ObjectActivity is { Truncated: true })
         {
-            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
                 SHIP did more in this time than it reads at once, so only the newest events were searched. The Activity page can narrow it down.
             </MudAlert>
         }

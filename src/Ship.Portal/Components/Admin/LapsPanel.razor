@@ -5,7 +5,7 @@
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">@_error</MudAlert>
+    <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
 }
 else if (Status is not { } status || Status.Computer != ComputerId)

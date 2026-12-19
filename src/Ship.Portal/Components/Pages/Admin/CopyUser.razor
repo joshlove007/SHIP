@@ -5,20 +5,16 @@
 
 <ShipPageTitle Text="@($"Copy {Template?.Source.Name ?? "user"} · Directory admin")" />
 
-<MudButton Href="@($"/admin/users/{Id:D}")" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">
-    @(Template?.Source.Name ?? "Back")
-</MudButton>
-
 <div class="ship-copy-user">
-    <PageHeader Icon="@Icons.Material.Outlined.PersonAddAlt" Title="Copy user">
+    <ShipPageHeader Title="Copy user" Crumbs="@([("Users", "/admin/users"), (Template?.Source.Name ?? "User", $"/admin/users/{Id:D}")])">
         A new user who starts out like @(Template?.Source.Name ?? "this user"): the same groups, OU, company details and profile paths.
         Nothing that belongs to one person is copied.
-    </PageHeader>
+    </ShipPageHeader>
 
     @if (_result is { } result)
     {
         <MudPaper Class="pa-6" Outlined="true">
-            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+            <MudAlert Severity="Severity.Success" Class="mb-4">
                 @result.Name (@result.SamAccountName) was created@(result.Enabled ? " and can sign in" : ", disabled").
                 @if (result.Groups.Count > 0)
                 {
@@ -40,7 +36,7 @@
     }
     else if (_loadError is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        <MudAlert Severity="Severity.Error">
             @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
         </MudAlert>
     }

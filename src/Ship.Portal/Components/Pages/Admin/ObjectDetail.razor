@@ -2,109 +2,95 @@
 
 <ShipPageTitle Text="@($"{Details?.Summary.Name ?? "Object"} · Directory admin")" />
 
-<MudButton Href="/admin/browse" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">Browse</MudButton>
-
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">@_error</MudAlert>
+    <ObjectHeader Id="Id" />
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
 }
 else if (Details is not { } details)
 {
-    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
-        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-        <MudText>Loading…</MudText>
-    </MudStack>
+    <ObjectHeader Id="Id" />
+    <ListSkeleton Rows="4" />
 }
 else
 {
     var summary = details.Summary;
-    <MudPaper Class="ship-admin-hero pa-6 mb-4" Outlined="true">
-        <div class="ship-admin-hero-row">
-            <div class="ship-object-avatar" aria-hidden="true"><MudIcon Icon="@AdminObjectUi.Icon(summary.Kind)" Size="Size.Large" /></div>
-            <div class="ship-admin-hero-text">
-                <MudText Typo="Typo.h4" HtmlTag="h1">@summary.Name</MudText>
-                <MudText Class="mud-text-secondary">@(details.Group is not null ? summary.Detail : AdminObjectUi.Label(summary.Kind))@(summary.SamAccountName is { } sam && !string.Equals(sam, summary.Name, StringComparison.OrdinalIgnoreCase) ? $" · {sam}" : null)</MudText>
-                <MudText Typo="Typo.body2" Class="mt-1">@summary.Location</MudText>
-                <div class="mt-3"><ObjectStatusChips Item="summary" IsCritical="details.IsCritical" ProtectedFromDeletion="details.Container?.ProtectedFromAccidentalDeletion" /></div>
-            </div>
-            <div class="ship-admin-actions">
-                @if (AdminCreateUi.KindsFor(summary.Kind, summary.DistinguishedName).ToList() is { Count: > 0 } kinds)
+    <ObjectHeader Id="Id" Kind="summary.Kind" Title="@summary.Name">
+        <Sub>
+            <span>@(details.Group is not null ? summary.Detail : AdminObjectUi.Label(summary.Kind))@(summary.SamAccountName is { } sam && !string.Equals(sam, summary.Name, StringComparison.OrdinalIgnoreCase) ? $" · {sam}" : null)</span>
+            @if (summary.Kind != AdminObjectKind.Domain)
+            {
+                <span class="ship-dot-sep">@summary.Location</span>
+            }
+        </Sub>
+        <Badges><ObjectStatusChips Item="summary" IsCritical="details.IsCritical" ProtectedFromDeletion="details.Container?.ProtectedFromAccidentalDeletion" /></Badges>
+        <Actions>
+            @if (AdminCreateUi.KindsFor(summary.Kind, summary.DistinguishedName).ToList() is { Count: > 0 } kinds)
+            {
+                <NewObjectMenu Container="summary.Id" ContainerName="@summary.Name" Kinds="kinds" />
+            }
+            @if (summary.Kind == AdminObjectKind.Computer && CanAct)
+            {
+                @if (summary.Enabled == true)
                 {
-                    <NewObjectMenu Container="summary.Id" ContainerName="@summary.Name" Kinds="kinds" />
+                    <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" Disabled="_busy" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
                 }
-                @if (summary.Kind == AdminObjectKind.Computer && CanAct)
+                else
                 {
-                    @if (summary.Enabled == true)
-                    {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Outlined.Block" Disabled="_busy" OnClick="() => SetEnabledAsync(false)">Disable</MudButton>
-                    }
-                    else
-                    {
-                        <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Outlined.CheckCircle" Disabled="_busy" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
-                    }
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.CheckCircle" Disabled="_busy" OnClick="() => SetEnabledAsync(true)">Enable</MudButton>
                 }
-                <LifecycleMenu Target="summary" IsCritical="details.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
-            </div>
-        </div>
+            }
+            <LifecycleMenu Target="summary" IsCritical="details.IsCritical" Disabled="_busy" OnChanged="ReloadAsync" />
+        </Actions>
+        <Notes>
+            @if (details.IsCritical)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">This object is critical to the domain, so SHIP never changes it. You can still look at everything.</MudAlert>
+            }
+            else if (summary.IsProtected && Capabilities?.AllowProtectedAccounts == false)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">This is protected (adminCount=1). Changes to protected accounts and groups are turned off on this broker.</MudAlert>
+            }
+            else if (summary.IsProtected)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">This is protected (adminCount=1). Changes to it, and to its members, need a recent sign-in.</MudAlert>
+            }
+        </Notes>
+    </ObjectHeader>
 
-        @if (details.IsCritical)
-        {
-            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">This object is critical to the domain, so SHIP never changes it. You can still look at everything.</MudAlert>
-        }
-        else if (summary.IsProtected && Capabilities?.AllowProtectedAccounts == false)
-        {
-            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">This is protected (adminCount=1). Changes to protected accounts and groups are turned off on this broker.</MudAlert>
-        }
-        else if (summary.IsProtected)
-        {
-            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-4">This is protected (adminCount=1). Changes to it, and to its members, need a recent sign-in.</MudAlert>
-        }
+    <ObjectSections Items="Tabs" Current="@CurrentTab" Label="@($"{summary.Name}: sections")" />
 
-        <div class="ship-admin-dn mt-4">
-            <code>@summary.DistinguishedName</code>
-            <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name" OnClick="() => CopyAsync(summary.DistinguishedName)" />
-        </div>
-    </MudPaper>
-
-    <MudTabs MinimumTabWidth="0px" Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
-        @foreach (var (key, label) in Tabs)
+    <div class="ship-work-area">
+        @switch (CurrentTab)
         {
-            <MudTabPanel Text="@label" ID="@key">
-                @switch (key)
-                {
-                    case "overview":
-                        @Overview(details)
-                        break;
-                    case "contents":
-                        <ContainerContents ParentId="summary.Id" />
-                        break;
-                    case "members":
-                        <GroupMembersPanel GroupId="summary.Id" GroupName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
-                        break;
-                    case "memberof":
-                        <MemberOfPanel TargetId="summary.Id" TargetName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
-                        break;
-                    case "laps":
-                        <LapsPanel ComputerId="summary.Id" IsProtected="summary.IsProtected" />
-                        break;
-                    case "bitlocker":
-                        <BitLockerPanel ComputerId="summary.Id" />
-                        break;
-                    case "attributes":
-                        <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
-                        break;
-                    case "history":
-                        <HistoryPanel TargetId="summary.Id" />
-                        break;
-                }
-            </MudTabPanel>
+            case "overview":
+                @Overview(details)
+                break;
+            case "contents":
+                <ContainerContents ParentId="summary.Id" />
+                break;
+            case "members":
+                <GroupMembersPanel GroupId="summary.Id" GroupName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+                break;
+            case "memberof":
+                <MemberOfPanel TargetId="summary.Id" TargetName="@summary.Name" IsProtected="summary.IsProtected" CanChange="CanAct" OnChanged="ReloadAsync" />
+                break;
+            case "laps":
+                <LapsPanel ComputerId="summary.Id" IsProtected="summary.IsProtected" />
+                break;
+            case "bitlocker":
+                <BitLockerPanel ComputerId="summary.Id" />
+                break;
+            case "attributes":
+                <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
+                break;
+            case "history":
+                <HistoryPanel TargetId="summary.Id" />
+                break;
         }
-    </MudTabs>
+    </div>
 }
-
 @code {
-    private const string NotSet = "Not set";
-
     [Parameter]
     public Guid Id { get; set; }
 
@@ -154,10 +140,10 @@ else
         }
     }
 
-    private int TabIndex => Math.Max(0, Tabs.FindIndex(tab => string.Equals(tab.Key, Tab, StringComparison.OrdinalIgnoreCase)));
+    private string CurrentTab => Tabs.FirstOrDefault(tab => string.Equals(tab.Key, Tab, StringComparison.OrdinalIgnoreCase)).Key ?? "overview";
 
     private RenderFragment Overview(AdminObjectDetails details) =>
-        @<MudGrid Spacing="3">
+        @<MudGrid Spacing="4">
             <MudItem xs="12" md="6">
                 <MudPaper Class="pa-6 ship-card" Outlined="true">
                     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">General</MudText>
@@ -165,7 +151,7 @@ else
                         <dt>Type</dt>
                         <dd>@AdminObjectUi.Label(details.Summary.Kind)</dd>
                         <dt>Description</dt>
-                        <dd>@(details.Summary.Description ?? NotSet)</dd>
+                        <dd><DetailValue Value="@details.Summary.Description" /></dd>
                         <dt>Managed by</dt>
                         <dd>@Link(details.ManagedBy)</dd>
                         @if (details.Summary.SamAccountName is { } sam)
@@ -183,6 +169,10 @@ else
                         <dt>Changed</dt>
                         <dd>@ShipText.DateTime(details.Modified, "Unknown")</dd>
                     </dl>
+                    <div class="ship-admin-dn">
+                        <code>@details.Summary.DistinguishedName</code>
+                        <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy distinguished name" OnClick="() => CopyAsync(details.Summary.DistinguishedName)" />
+                    </div>
                 </MudPaper>
             </MudItem>
             @if (details.Group is { } group)
@@ -196,11 +186,11 @@ else
                             <dt>Type</dt>
                             <dd>@(group.IsSecurity ? "Security" : "Distribution")</dd>
                             <dt>Email</dt>
-                            <dd>@(group.Mail ?? NotSet)</dd>
+                            <dd><DetailValue Value="@group.Mail" /></dd>
                             <dt>Direct members</dt>
                             <dd>@group.MemberCount@(group.MemberCountTruncated ? "+" : null)</dd>
                             <dt>Notes</dt>
-                            <dd class="ship-attr-text">@(group.Notes ?? NotSet)</dd>
+                            <dd class="ship-attr-text"><DetailValue Value="@group.Notes" /></dd>
                         </dl>
                     </MudPaper>
                 </MudItem>
@@ -212,11 +202,11 @@ else
                         <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Computer</MudText>
                         <dl class="ship-details">
                             <dt>DNS name</dt>
-                            <dd>@(computer.DnsHostName ?? NotSet)</dd>
+                            <dd><DetailValue Value="@computer.DnsHostName" /></dd>
                             <dt>Operating system</dt>
-                            <dd>@(computer.OperatingSystem ?? NotSet)</dd>
+                            <dd><DetailValue Value="@computer.OperatingSystem" /></dd>
                             <dt>Version</dt>
-                            <dd>@(computer.OperatingSystemVersion ?? NotSet)</dd>
+                            <dd><DetailValue Value="@computer.OperatingSystemVersion" /></dd>
                             <dt>Role</dt>
                             <dd>@(computer.IsDomainController ? "Domain controller" : "Workstation or member server")</dd>
                             <dt>Last sign-in</dt>
@@ -235,7 +225,7 @@ else
                             <dt>Password last set</dt>
                             <dd>@ShipText.DateTime(computer.PasswordLastSet)</dd>
                             <dt>Location</dt>
-                            <dd>@(computer.Location ?? NotSet)</dd>
+                            <dd><DetailValue Value="@computer.Location" /></dd>
                         </dl>
                     </MudPaper>
                 </MudItem>
@@ -272,7 +262,7 @@ else
         @<span>
             @if (link is null)
             {
-                @NotSet
+                <DetailValue Value="@null" />
             }
             else if (link.Id is { } id)
             {
@@ -323,11 +313,6 @@ else
         }
     }
 
-    private void OnTabChanged(int index)
-    {
-        var key = index >= 0 && index < Tabs.Count ? Tabs[index].Key : null;
-        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("tab", key == "overview" ? null : key), replace: true);
-    }
 
     private async Task ReloadAsync()
     {

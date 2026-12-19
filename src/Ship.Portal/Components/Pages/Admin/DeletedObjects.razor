@@ -3,28 +3,23 @@
 
 <ShipPageTitle Text="Deleted objects · Directory admin" />
 
-<div class="ship-admin-title">
-    <MudText Typo="Typo.h4" HtmlTag="h1">Deleted objects</MudText>
-    <MudText Class="mud-text-secondary">
-        Users, groups, computers, contacts and OUs that were deleted, from the AD Recycle Bin. A restored object comes back
-        exactly as it was: its attributes, groups, SID and password.
-    </MudText>
-</div>
+<ShipPageHeader Title="Deleted objects">
+    Users, groups, computers, contacts and OUs that were deleted, from the AD Recycle Bin. A restored object comes back
+    exactly as it was: its attributes, groups, SID and password.
+</ShipPageHeader>
 
 @if (Status is not { } status)
 {
     @if (_statusError is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        <MudAlert Severity="Severity.Error">
             @_statusError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
         </MudAlert>
     }
     else
     {
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
-            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-            <MudText>Checking the AD Recycle Bin…</MudText>
-        </MudStack>
+        <div class="ship-sr-only" role="status">Checking the AD Recycle Bin…</div>
+        <ListSkeleton Rows="4" />
     }
 }
 else if (status.Enabled != true)
@@ -56,7 +51,7 @@ else if (status.Enabled != true)
 }
 else
 {
-    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4">
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
         @(status.RestorableDays is { } days
             ? $"Deleted objects can be restored for {Days(days)} after they're deleted. After that they're recycled and can't come back."
             : "Deleted objects can be restored for a limited time after they're deleted (the forest's deleted object lifetime). After that they're recycled and can't come back.")
@@ -66,29 +61,23 @@ else
         }
     </MudAlert>
 
-    <MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
-        <div class="ship-deleted-filters">
-            <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Class="ship-deleted-query"
-                          Placeholder="Search by name or username" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
-                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
-                          UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search deleted objects by name or username", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-            <MudSelect T="AdminDeletedFilter" Value="Filter" ValueChanged="OnFilterChanged" Label="Type" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Class="ship-deleted-kind">
-                @foreach (var (value, label) in Filters)
-                {
-                    <MudSelectItem Value="value">@label</MudSelectItem>
-                }
-            </MudSelect>
-        </div>
-    </MudPaper>
+    <SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Search by name or username" Label="Search deleted objects by name or username" Autofocus="true">
+        <MudSelect T="AdminDeletedFilter" Value="Filter" ValueChanged="OnFilterChanged" Label="Type" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+            @foreach (var (value, label) in Filters)
+            {
+                <MudSelectItem Value="value">@label</MudSelectItem>
+            }
+        </MudSelect>
+    </SearchBar>
 
     @if (_error is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">
+        <MudAlert Severity="Severity.Error" Class="mb-4">
             @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadAsync">Try again</MudButton>
         </MudAlert>
     }
 
-    <MudTable T="AdminDeletedObject" Items="@(Results?.Items ?? [])" Outlined="true" Elevation="0" Loading="_loading" Breakpoint="Breakpoint.Sm"
+    <MudTable T="AdminDeletedObject" Items="@(Results?.Items ?? [])" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)" Breakpoint="Breakpoint.Sm"
               Class="ship-admin-table" RowsPerPage="AdminDeletedSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
         <HeaderContent>
             <MudTh>Name</MudTh>
@@ -107,7 +96,7 @@ else
                     </div>
                 </div>
             </MudTd>
-            <MudTd DataLabel="Deleted">
+            <MudTd DataLabel="Deleted" Class="ship-nowrap">
                 @if (context.DeletedAt is { } deleted)
                 {
                     <span>@ShipText.DateTime(deleted)</span>
@@ -138,42 +127,41 @@ else
                 }
             </MudTd>
             <MudTd DataLabel="Status">
-                @if (!context.Restorable)
-                {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">Recycled, can't be restored</MudChip>
-                }
-                else if (context.IsCritical)
-                {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">SHIP doesn't restore this</MudChip>
-                }
-                else
-                {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success">Restorable</MudChip>
-                    @if (RestorableUntil(context) is { } until)
+                <div class="ship-chips">
+                    @if (!context.Restorable)
                     {
-                        <div class="ship-admin-sub">Until @ShipText.Date(until)</div>
+                        <StatusBadge Text="Recycled, can't be restored" Tone="StatusTone.Neutral" />
                     }
-                }
-                @if (context.IsProtected)
+                    else if (context.IsCritical)
+                    {
+                        <StatusBadge Text="SHIP doesn't restore this" Tone="StatusTone.Neutral" />
+                    }
+                    @if (context.IsProtected)
+                    {
+                        <StatusBadge Text="Protected" Tone="StatusTone.Warning" Icon="@Icons.Material.Outlined.VerifiedUser" />
+                    }
+                </div>
+                @if (context.Restorable && !context.IsCritical)
                 {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning">Protected</MudChip>
+                    <span class="ship-admin-sub ship-nowrap">Restorable@(RestorableUntil(context) is { } until ? $" until {ShipText.Date(until)}" : null)</span>
                 }
             </MudTd>
             <MudTd DataLabel="Actions">
                 @if (status.RestoreAllowed && context.Restorable && !context.IsCritical)
                 {
-                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.RestoreFromTrash"
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.SettingsBackupRestore"
                                OnClick="() => RestoreAsync(context)" aria-label="@($"Restore {context.Name}")">Restore…</MudButton>
                 }
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            @if (!_loading && _error is null)
+            @if (_loading)
             {
-                <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
-                    <MudIcon Icon="@Icons.Material.Outlined.RestoreFromTrash" Size="Size.Large" Color="Color.Default" />
-                    <MudText>@(string.IsNullOrWhiteSpace(Query) && Filter == AdminDeletedFilter.Any ? "Nothing deleted that you can see." : "No deleted objects match.")</MudText>
-                </MudStack>
+                <ListSkeleton Rows="4" />
+            }
+            else if (_error is null)
+            {
+                <EmptyState Icon="@Icons.Material.Outlined.SettingsBackupRestore" Title="@(string.IsNullOrWhiteSpace(Query) && Filter == AdminDeletedFilter.Any ? "Nothing deleted that you can see" : "No deleted objects match")" />
             }
         </NoRecordsContent>
         <PagerContent>

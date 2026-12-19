@@ -986,11 +986,19 @@ span.ship-appbar-wide {
   height: 100%;
 }
 
+/* Labels in one column of the same width on every card, so values side by side start at the same place. */
 .ship-details {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
   gap: .5rem 1.5rem;
   margin: 0 0 1rem;
+}
+
+@media (max-width: 600px) {
+  .ship-details {
+    grid-template-columns: 7rem minmax(0, 1fr);
+    gap: .5rem 1rem;
+  }
 }
 
 .ship-details dt {
@@ -1409,43 +1417,47 @@ img.ship-avatar {
   }
 }
 
-.ship-admin-header {
+/* The console's menu (AdminRail): the same links as Settings' sidebar, under small group headings. */
+.ship-admin-rail-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: .75rem 1.5rem;
-  margin-bottom: 1.5rem;
+  min-height: 36px;
+  padding: 0 .25rem 0 .8rem;
 }
 
-.ship-admin-eyebrow {
+.ship-admin-rail-title {
   display: inline-flex;
   align-items: center;
   gap: .4rem;
-  color: var(--mud-palette-tertiary);
+  font-size: .75rem;
   font-weight: 700;
-  letter-spacing: .08em;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--mud-palette-text-secondary);
 }
 
-.ship-admin-tabs {
+.ship-admin-nav {
   display: flex;
-  gap: .25rem;
-  padding: .25rem;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-radius: 12px;
-  border: 1px solid var(--mud-palette-lines-default);
-  background: var(--mud-palette-background);
+  flex-direction: column;
+  gap: .1rem;
 }
 
-.ship-admin-tab {
-  display: inline-flex;
+.ship-admin-nav-group {
+  padding: .9rem .8rem .3rem;
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-admin-nav-link {
+  display: flex;
   align-items: center;
-  gap: .35rem;
-  padding: .4rem .9rem;
-  border-radius: 9px;
-  font-size: .875rem;
+  gap: .6rem;
+  min-height: 38px;
+  padding: .4rem .8rem;
+  border-radius: 10px;
+  font-size: .9rem;
   font-weight: 600;
   white-space: nowrap;
   color: var(--mud-palette-text-secondary);
@@ -1453,70 +1465,33 @@ img.ship-avatar {
   transition: background-color .15s ease, color .15s ease;
 }
 
-.ship-admin-tab:hover {
+.ship-admin-nav-link:hover {
   color: var(--mud-palette-text-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 6%, transparent);
 }
 
-.ship-admin-tab.active {
+.ship-admin-nav-link.active {
   color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
+}
+
+/* The OU tree, when browsing by location: under the menu, or beside it where there's room. */
+.ship-admin-side-tree {
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
   background: var(--mud-palette-surface);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, .15);
 }
 
-/* Section tabs that don't fit scroll sideways, with a thin visible scrollbar so it's clear there's more. */
-.ship-admin-tabs {
-  scrollbar-width: thin;
+.ship-admin-side-tree > .ship-admin-nav-group {
+  padding-top: .6rem;
 }
 
-/* On a phone: no "Directory admin" line (the app bar says where you are), the sections as a list to pick from, and the
-   tree as an icon button beside it. */
-@media (max-width: 600px) {
-  .ship-admin-header {
-    flex-wrap: nowrap;
-    align-items: flex-end;
-    gap: .5rem;
-    margin-bottom: 1rem;
-  }
-
-  .ship-admin-eyebrow-row,
-  .ship-admin-tabs {
-    display: none;
-  }
-
-  .ship-admin-section-picker {
-    display: flex;
-    flex: 1 1 auto;
-  }
-
-  .ship-admin-tree-button {
-    min-width: 44px;
-    height: 44px;
-    padding: 0 10px;
-  }
-
-  .ship-admin-tree-button .mud-button-icon-start {
-    margin-inline: 0;
-  }
-
-  .ship-admin-title {
-    margin-bottom: .75rem;
-  }
-
-  .ship-admin-title h1 {
-    font-size: 1.6rem;
-  }
-
-  .ship-admin-title .mud-typography-body1 {
-    font-size: .9rem;
-  }
+/* The one page header (ShipPageHeader): breadcrumbs, the title and explanation, and the page's actions on the right. */
+.ship-page-header {
+  margin-bottom: 1.5rem;
 }
 
-.ship-admin-title {
-  margin-bottom: 1rem;
-}
-
-/* A page title with an action beside it (New user, New group...), wrapping under it on narrow screens. */
-.ship-admin-title.with-action {
+.ship-page-header-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -1524,6 +1499,290 @@ img.ship-avatar {
   gap: .75rem 1.5rem;
 }
 
+.ship-page-header-text {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+
+.ship-page-header-sub {
+  margin-top: .25rem;
+  max-width: 75ch;
+}
+
+.ship-page-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.ship-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .15rem;
+  margin: 0 0 .5rem;
+  padding: 0;
+  list-style: none;
+  font-size: .875rem;
+}
+
+.ship-crumbs li {
+  display: inline-flex;
+  align-items: center;
+  gap: .15rem;
+  min-width: 0;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-crumbs a {
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ship-crumbs a:hover {
+  text-decoration: underline;
+}
+
+.ship-crumbs li[aria-current] > span {
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one object header (ObjectHeader): icon or initials, name, what and where, exceptions, then the command bar. */
+.ship-object-header {
+  margin-bottom: 1.25rem;
+}
+
+.ship-object-header-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.ship-object-header-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ship-object-header h1 {
+  overflow-wrap: anywhere;
+}
+
+.ship-object-header-sub {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: .5rem;
+  margin-top: .15rem;
+  font-size: .875rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-dot-sep::before,
+.ship-admin-menubar-here::before {
+  content: "·";
+  margin: 0 .5rem 0 0;
+}
+
+.ship-admin-menubar-here::before {
+  margin-left: .4rem;
+}
+
+.ship-object-header-badges {
+  margin-top: .5rem;
+}
+
+.ship-object-header-badges:not(:has(.ship-badge)) {
+  display: none;
+}
+
+.ship-object-header-row > .ship-avatar.ship-avatar-md,
+.ship-object-header-row > .ship-object-avatar,
+.ship-object-header-avatar-skeleton {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  font-size: 1.2rem;
+  border-radius: 14px;
+}
+
+.ship-object-header-row > .ship-avatar.ship-avatar-md {
+  border-radius: 50%;
+}
+
+/* Commands for the object: the main one filled, the rest text buttons, in one row that wraps. */
+.ship-command-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .5rem;
+  margin-top: .9rem;
+}
+
+/* An object page's sections (ObjectSections): links with an underline for the one shown, wrapping rather than scrolling. */
+.ship-object-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 .25rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-object-tab {
+  margin-bottom: -1px;
+  padding: .6rem .85rem;
+  border-bottom: 2px solid transparent;
+  font-size: .9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mud-palette-text-secondary);
+  text-decoration: none;
+}
+
+.ship-object-tab:hover {
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-object-tab.active {
+  color: var(--mud-palette-primary);
+  border-bottom-color: var(--mud-palette-primary);
+}
+
+.ship-work-area {
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .ship-page-header {
+    margin-bottom: 1rem;
+  }
+
+  .ship-page-header h1,
+  .ship-object-header h1 {
+    font-size: 1.5rem;
+  }
+
+  .ship-page-header-sub {
+    font-size: .9rem;
+  }
+
+  .ship-page-header-actions {
+    width: 100%;
+  }
+
+  .ship-object-tabs {
+    display: none;
+  }
+
+  /* What and where, one per line under the name. */
+  .ship-object-header-sub {
+    flex-direction: column;
+  }
+
+  .ship-object-header-sub .ship-dot-sep::before {
+    content: none;
+  }
+
+  .ship-object-header-row {
+    align-items: flex-start;
+  }
+
+  .ship-object-header-row > .ship-avatar.ship-avatar-md,
+  .ship-object-header-row > .ship-object-avatar {
+    width: 44px;
+    height: 44px;
+    font-size: 1rem;
+  }
+
+  .ship-object-section-picker {
+    display: flex;
+    margin-bottom: 1rem;
+  }
+
+  .ship-command-bar {
+    margin-top: .75rem;
+  }
+}
+
+/* What an empty list says (EmptyState), and placeholder rows while one loads (ListSkeleton). */
+.ship-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .25rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+
+.ship-empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: .5rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mud-palette-primary) 10%, transparent);
+  color: var(--mud-palette-primary);
+}
+
+.ship-empty-state-title {
+  font-weight: 600;
+}
+
+.ship-list-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 52px;
+  padding: .5rem 1rem;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-list-skeleton-icon {
+  flex-shrink: 0;
+  border-radius: 8px;
+}
+
+.ship-list-skeleton-text {
+  flex: 1 1 auto;
+}
+
+/* The one search field (SearchBar), with any filters for the same list beside it. */
+.ship-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  margin-bottom: 1rem;
+}
+
+.ship-search-row > .ship-search {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.ship-search-row > .mud-input-control:not(.ship-search) {
+  flex: 0 1 14rem;
+  margin: 0;
+}
+
+.ship-search .mud-input.mud-input-outlined {
+  min-height: 44px;
+}
+
+/* A missing value in a details list: a quiet dash. */
+.ship-empty {
+  color: var(--mud-palette-text-disabled);
+}
+
+/* Dates and times in tables stay on one line. */
+.ship-nowrap {
+  white-space: nowrap;
+}
 /* The New wizards */
 .ship-admin-form {
   max-width: 760px;
@@ -1566,18 +1825,6 @@ img.ship-avatar {
   overflow-wrap: anywhere;
 }
 
-.ship-admin-search {
-  border-radius: 14px;
-}
-
-.ship-admin-search:focus-within {
-  border-color: var(--mud-palette-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 18%, transparent);
-}
-
-.ship-admin-search input {
-  font-size: 1.05rem;
-}
 
 .ship-admin-table .ship-admin-row {
   cursor: pointer;
@@ -1604,6 +1851,16 @@ img.ship-avatar {
   color: var(--mud-palette-text-secondary);
 }
 
+/* Secondary columns (email, location): the table's size, in the secondary color. */
+.mud-table-cell.ship-admin-sub-cell {
+  color: var(--mud-palette-text-secondary);
+}
+
+/* A table's time under its date, so dates never wrap mid-way. */
+.ship-table-time {
+  display: block;
+}
+
 .ship-admin-group-list {
   margin: 0;
   padding-left: 1.25rem;
@@ -1614,11 +1871,15 @@ img.ship-avatar {
   margin-top: .25rem;
 }
 
+.ship-admin-group-list .ship-dot-sep {
+  margin-left: .5rem;
+}
+
 .ship-avatar.ship-avatar-sm {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  font-size: .85rem;
+  font-size: .8rem;
   box-shadow: none;
 }
 
@@ -1635,21 +1896,6 @@ img.ship-avatar {
   gap: .35rem;
 }
 
-.ship-admin-hero {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--mud-palette-tertiary) 10%, transparent), color-mix(in srgb, var(--mud-palette-primary) 8%, transparent));
-}
-
-.ship-admin-hero-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 1.25rem;
-}
-
-.ship-admin-hero-text {
-  flex: 1 1 260px;
-  min-width: 0;
-}
 
 .ship-admin-actions {
   display: flex;
@@ -1753,46 +1999,8 @@ img.ship-avatar {
     flex: 1 1 auto;
   }
 
-  /* The user or object hero: avatar and name on one row, a smaller name, less padding. */
-  .ship-admin-hero.pa-6 {
-    padding: 16px !important;
-  }
-
-  .ship-admin-hero-row {
-    gap: .75rem 1rem;
-  }
-
-  .ship-admin-hero-row > .ship-avatar.ship-avatar-md,
-  .ship-admin-hero-row > .ship-object-avatar {
-    width: 56px;
-    height: 56px;
-    font-size: 1.15rem;
-    border-radius: 16px;
-  }
-
-  .ship-admin-hero-row > .ship-avatar.ship-avatar-md {
-    border-radius: 50%;
-  }
-
-  .ship-admin-hero-text {
-    flex: 1 1 0;
-  }
-
-  .ship-admin-hero h1 {
-    font-size: 1.5rem;
-    overflow-wrap: anywhere;
-  }
-
-  /* The status chips use the full width under the avatar, not the narrow column beside it. */
-  .ship-admin-hero-text > .mt-3 {
-    margin-left: calc(-56px - 1rem);
-  }
-
-  .ship-admin-main .mud-tabs-panels.pa-4 {
-    padding: 8px !important;
-  }
-
-  .ship-admin-main .mud-tabs-panels .mud-paper.pa-6 {
+  /* Cards on an object page: less padding on a phone. */
+  .ship-work-area .mud-paper.pa-6 {
     padding: 16px !important;
   }
 }
@@ -1886,8 +2094,8 @@ img.ship-avatar {
 /* Directory admin: the tree, objects and the attribute editor */
 .ship-admin-shell {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 1.5rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2rem;
   align-items: start;
 }
 
@@ -1895,44 +2103,62 @@ img.ship-avatar {
   min-width: 0;
 }
 
-.ship-admin-tree-pane {
+/* The menu column, and the OU tree with it when browsing. It stays in view while the page scrolls. */
+.ship-admin-side {
   position: sticky;
   top: calc(var(--mud-appbar-height) + 1rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 220px;
   max-height: calc(100vh - var(--mud-appbar-height) - 2rem);
   overflow: auto;
-  border: 1px solid var(--mud-palette-lines-default);
-  border-radius: 14px;
-  background: var(--mud-palette-surface);
 }
 
-.ship-admin-tree-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: .6rem .75rem 0;
-}
-
-.ship-admin-tree-pane:focus {
+.ship-admin-side:focus {
   outline: none;
 }
 
-.ship-admin-tree-open,
-.ship-admin-tree-close,
-.ship-admin-tree-backdrop {
+@media (min-width: 1280px) {
+  .ship-admin-side.browsing {
+    display: grid;
+    grid-template-columns: 200px 260px;
+    align-items: start;
+    width: auto;
+  }
+}
+
+.ship-admin-menubar,
+.ship-admin-side-close,
+.ship-admin-side-backdrop {
   display: none !important;
 }
 
+/* Below 961 px the menu is a drawer (a modal dialog, see ship.modal in ship.js), opened by "Admin menu" above the page. */
 @media (max-width: 960px) {
   .ship-admin-shell {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
 
-  .ship-admin-tree-open,
-  .ship-admin-tree-close {
+  .ship-admin-menubar {
+    display: flex !important;
+    margin-bottom: 1rem;
+  }
+
+  .ship-admin-menubar-button {
+    min-height: 44px;
+  }
+
+  .ship-admin-side-close {
     display: inline-flex !important;
   }
 
-  .ship-admin-tree-pane {
+  .ship-admin-side-loading {
+    display: none;
+  }
+
+  .ship-admin-side {
     position: fixed;
     top: 0;
     bottom: 0;
@@ -1940,7 +2166,9 @@ img.ship-avatar {
     z-index: 1350;
     width: min(340px, 88vw);
     max-height: none;
+    padding: .75rem .5rem;
     border-radius: 0 14px 14px 0;
+    background: var(--mud-palette-surface);
     transform: translateX(-105%);
     visibility: hidden;
     transition: transform .2s ease, visibility .2s;
@@ -1948,21 +2176,25 @@ img.ship-avatar {
   }
 
   /* Visible at once when opening (so focus can move into it), hidden only after sliding out when closing. */
-  .ship-admin-tree-pane.open {
+  .ship-admin-side.open {
     transform: none;
     visibility: visible;
     transition: transform .2s ease, visibility 0s;
   }
 
-  .ship-admin-tree-backdrop {
+  .ship-admin-side-backdrop {
     display: block !important;
     position: fixed;
     inset: 0;
     z-index: 1349;
     background: rgba(15, 23, 42, .45);
   }
-}
 
+  /* Fingers need bigger targets in the drawer. */
+  .ship-admin-nav-link {
+    min-height: 44px;
+  }
+}
 .ship-tree-tools {
   display: flex;
   flex-direction: column;
@@ -2078,9 +2310,9 @@ img.ship-avatar {
 }
 
 .ship-object-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
 }
 
 .ship-object-avatar {
@@ -3223,18 +3455,6 @@ html .ship-hours-toggle:focus-visible {
 }
 
 /* Directory admin: queries and bulk actions */
-.ship-query-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.ship-query-head > div {
-  flex: 1 1 320px;
-  min-width: 0;
-}
 
 .ship-query-grid {
   display: grid;
@@ -3529,21 +3749,6 @@ html .ship-hours-toggle:focus-visible {
   color: var(--mud-palette-text-secondary);
 }
 
-/* Deleted objects: the search box and the type filter side by side, stacked on narrow screens. */
-.ship-deleted-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .5rem 1rem;
-}
-
-.ship-deleted-filters .ship-deleted-query {
-  flex: 1 1 16rem;
-}
-
-.ship-deleted-filters .ship-deleted-kind {
-  flex: 0 1 12rem;
-}
 
 /* History tab and Activity page. */
 .ship-activity-filters .ship-activity-object {

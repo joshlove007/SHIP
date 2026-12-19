@@ -106,6 +106,16 @@ window.ship = {
     return { stop: () => list.removeEventListener('change', onChange) };
   },
 
+  // Back on a list from one of its objects: that object's row in view and its link focused, so the admin carries on from
+  // where they were. The rows mark their link with data-ship-row.
+  revealRow: (id) => {
+    const link = document.querySelector(`[data-ship-row="${CSS.escape(id)}"]`);
+    if (link) {
+      link.scrollIntoView({ block: 'center' });
+      link.focus({ preventScroll: true });
+    }
+  },
+
   // Focuses the first input in a container, but only with a mouse or trackpad: on a touch screen focusing a search box
   // opens the keyboard over the list the person came to look at.
   focusIfFinePointer: (container) => {

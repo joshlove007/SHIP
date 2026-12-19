@@ -1,0 +1,44 @@
+@inject NavigationManager Navigation
+
+@* An object page's sections (Overview, Account, Groups...): a row of links that fits its labels on wide screens and a
+   list to pick from on a phone. The section is the page's ?tab= value, so every section has its own address; switching
+   replaces the address rather than adding to the browser's history. Only the page under it changes, nothing slides. *@
+
+<div class="ship-object-sections">
+    <nav class="ship-object-tabs" aria-label="@Label">
+        @foreach (var (key, label) in Items)
+        {
+            var active = key == Current;
+            <a href="@Href(key)" class="ship-object-tab @(active ? "active" : null)" aria-current="@(active ? "page" : null)"
+               @onclick="() => Go(key)" @onclick:preventDefault="true">@label</a>
+        }
+    </nav>
+    <SectionPicker Label="@Label" Class="ship-object-section-picker" Items="@(Items.Select(item => (Href(item.Key), item.Label)).ToList())" Current="@Href(Current)" />
+</div>
+
+@code {
+    /// <summary>Each section's ?tab= key and name, in order; the first is the default (no ?tab=).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<(string Key, string Label)> Items { get; set; } = [];
+
+    /// <summary>The key of the section shown now.</summary>
+    [Parameter, EditorRequired]
+    public string Current { get; set; } = default!;
+
+    [Parameter]
+    public string Label { get; set; } = "Section";
+
+    private string Href(string key)
+    {
+        var uri = Navigation.GetUriWithQueryParameter("tab", Items.Count > 0 && key == Items[0].Key ? null : key);
+        return "/" + Navigation.ToBaseRelativePath(uri);
+    }
+
+    private void Go(string key)
+    {
+        if (key != Current)
+        {
+            Navigation.NavigateTo(Href(key), replace: true);
+        }
+    }
+}

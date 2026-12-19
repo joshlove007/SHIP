@@ -5,7 +5,7 @@
 
 @if (Offered)
 {
-    <MudMenu @ref="_menu" Label="More" Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowDropDown"
+    <MudMenu @ref="_menu" Label="More" Variant="Variant.Text" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowDropDown"
              AriaLabel="@($"More actions for {Target.Name}")" Disabled="Disabled" AnchorOrigin="Origin.BottomLeft" TransformOrigin="Origin.TopLeft">
         @if (Target.Kind == AdminObjectKind.User)
         {

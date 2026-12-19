@@ -6,7 +6,7 @@
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+    <MudAlert Severity="Severity.Error">
         @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
     </MudAlert>
 }
@@ -28,7 +28,7 @@ else
         <MudTextField T="string" Value="_search" ValueChanged="OnSearchChanged" Immediate="true" DebounceInterval="200" Placeholder="Search attributes and values"
                       Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search attributes and values", ["autocomplete"] = "off", ["spellcheck"] = "false" })"
-                      Class="ship-panel-filter" />
+                      Class="ship-panel-filter ship-search" />
         <MudSwitch T="bool" Value="_onlySet" ValueChanged="v => { _onlySet = v; Filter(); }" Color="Color.Primary" Label="Only set values" />
         <MudSwitch T="bool" Value="_onlyWritable" ValueChanged="v => { _onlyWritable = v; Filter(); }" Color="Color.Primary" Label="Only ones I can change"
                    Disabled="@(sheet.EditingNote is not null)" />

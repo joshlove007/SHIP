@@ -16,7 +16,7 @@
         {
             @if (done.Restored is { } restored)
             {
-                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-3">
+                <MudAlert Severity="Severity.Success" Class="mb-3">
                     @restored.Name is back in @restored.Location.
                     @if (restored.Enabled is { } enabled)
                     {
@@ -32,11 +32,11 @@
             }
             else if (done.Objects.All(item => item.Done))
             {
-                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined">Restored. Reload the page you came from to see it.</MudAlert>
+                <MudAlert Severity="Severity.Success">Restored. Reload the page you came from to see it.</MudAlert>
             }
             else
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-2">Only part of it was restored:</MudAlert>
+                <MudAlert Severity="Severity.Warning" Class="mb-2">Only part of it was restored:</MudAlert>
                 <ul class="ship-delete-losses">
                     @foreach (var item in done.Objects)
                     {
@@ -63,7 +63,7 @@
         }
         else if (preview.Blocker is { } blocker)
         {
-            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">@blocker</MudAlert>
+            <MudAlert Severity="Severity.Warning">@blocker</MudAlert>
         }
         else
         {

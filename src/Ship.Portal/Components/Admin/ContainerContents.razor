@@ -2,50 +2,48 @@
 
 @* What's inside an OU or container (or the domain), containers first, a page at a time. *@
 
-<div class="ship-panel-tools">
-    <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Placeholder="Filter by name"
-                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
-                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+<SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Filter by name">
     <MudTooltip Text="Also show objects ADUC only shows with Advanced Features">
         <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced"><span class="ship-sr-only">: also show objects ADUC only shows with Advanced Features</span></MudSwitch>
     </MudTooltip>
-</div>
-
+</SearchBar>
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+    <MudAlert Severity="Severity.Error" Class="mb-3">
         @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => GoToAsync(0)">Try again</MudButton>
     </MudAlert>
 }
 
-<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
+<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && _list is not null)"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-card-table" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
-          MultiSelection="true" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected">
-    <ToolBarContent>
-        @if (_selection.Selected.Count > 0 && _selection.CanAct)
-        {
-            <MudText Typo="Typo.body2" Class="mr-3" aria-live="polite">@_selection.Selected.Count selected</MudText>
-            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove"
-                       Disabled="_moving" OnClick="MoveSelectedAsync">@(_moving ? "Moving…" : "Move…")</MudButton>
-            <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-1" Disabled="_moving" OnClick="() => _selection.Selected.Clear()">Clear selection</MudButton>
-        }
-    </ToolBarContent>
+          MultiSelection="true" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
+          ToolBarContent="@(_selection.Selected.Count > 0 && _selection.CanAct ? SelectionBar : null)">
     <HeaderContent>
         <MudTh>Name</MudTh>
         <MudTh>Type</MudTh>
-        <MudTh>Description</MudTh>
+        @if (Descriptions)
+        {
+            <MudTh>Description</MudTh>
+        }
         <MudTh>Status</MudTh>
     </HeaderContent>
     <RowTemplate>
         <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
-        <MudTd DataLabel="Type">@AdminObjectUi.Label(context.Kind)</MudTd>
-        <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)">@(context.Description ?? "–")</MudTd>
+        <MudTd DataLabel="Type" Class="ship-nowrap">@AdminObjectUi.Label(context.Kind)</MudTd>
+        @if (Descriptions)
+        {
+            <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)"><DetailValue Value="@context.Description" /></MudTd>
+        }
         <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        @if (!_loading && _error is null && _list is not null)
+        @if (_loading)
         {
-            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "Nothing here you can see." : $"Nothing here matches \u201c{_query}\u201d.")</MudText>
+            <ListSkeleton Rows="4" />
+        }
+        else if (_error is null && _list is not null)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.FolderOpen" Title="@(string.IsNullOrWhiteSpace(_query) ? "Nothing here you can see" : $"Nothing here matches \u201c{_query}\u201d")" />
         }
     </NoRecordsContent>
     <PagerContent>
@@ -70,6 +68,17 @@
 @code {
     private const int PageSize = 50;
 
+    private bool Descriptions => _list?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
+
+    // Only while something is selected: no empty band above the list.
+    private RenderFragment SelectionBar => __builder =>
+    {
+        <MudText Typo="Typo.body2" Class="mr-3" aria-live="polite">@_selection.Selected.Count selected</MudText>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.DriveFileMove"
+                   Disabled="_moving" OnClick="MoveSelectedAsync">@(_moving ? "Moving…" : "Move…")</MudButton>
+        <MudButton Variant="Variant.Text" Size="Size.Small" Class="ml-1" Disabled="_moving" OnClick="() => _selection.Selected.Clear()">Clear selection</MudButton>
+    };
+
     /// <summary>The container; null for the domain.</summary>
     [Parameter]
     public Guid? ParentId { get; set; }
@@ -88,6 +97,7 @@
     private Guid? _loaded = Guid.Empty;
     private int _version;
     private bool _parentSent;
+    private bool _reveal;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -96,7 +106,13 @@
             _loaded = ParentId;
             _query = null;
             await GoToAsync(0);
+            _reveal = true;
             StateHasChanged();
+        }
+        else if (_reveal && !_loading && _list is not null)
+        {
+            _reveal = false;
+            await RevealReturnedRowAsync();
         }
     }
 

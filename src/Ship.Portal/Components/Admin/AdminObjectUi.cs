@@ -124,3 +124,6 @@ internal static class AdminObjectUi
         return System.Text.Encoding.UTF8.GetString([.. bytes]);
     }
 }
+
+/// <summary>A row of <see cref="ObjectSearch"/>: the object, and whether the list shows a Description column.</summary>
+public sealed record ObjectSearchRow(AdminObjectSummary Item, bool Descriptions);

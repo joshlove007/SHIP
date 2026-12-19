@@ -15,7 +15,7 @@
     <DialogContent>
         @if (_error is not null)
         {
-            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-3">@_error</MudAlert>
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
         }
 
         @if (_step == Step.Choose)
