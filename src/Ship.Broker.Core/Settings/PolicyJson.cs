@@ -218,10 +218,11 @@ internal static class PolicyJson
         }
 
         keys = nested is null ? flattened : [nested, .. flattened];
-        return section;
+        return AsLists(section);
     }
 
-    // Puts value at name in target, merging objects, and refuses (false) where two values would land on one name.
+    // Puts value at name in target, merging objects (a list merges by its item numbers, as configuration reads
+    // "AllowedOus:1" next to "AllowedOus": [...]), and refuses (false) where two values would land on one name.
     private static bool Fold(JsonObject target, string name, JsonNode? value)
     {
         if (FindKey(target, name) is not { } existing)
@@ -230,7 +231,49 @@ internal static class PolicyJson
             return true;
         }
 
-        return target[existing] is JsonObject into && value is JsonObject from && from.All(entry => Fold(into, entry.Key, entry.Value));
+        if (target[existing] is JsonArray list)
+        {
+            target[existing] = Numbered(list);
+        }
+
+        var from = value is JsonArray items ? Numbered(items) : value as JsonObject;
+        return target[existing] is JsonObject into && from is not null && from.All(entry => Fold(into, entry.Key, entry.Value));
+    }
+
+    private static JsonObject Numbered(JsonArray list) =>
+        new(list.Select((item, index) => KeyValuePair.Create(index.ToString(CultureInfo.InvariantCulture), item?.DeepClone())));
+
+    // Objects named 0, 1, 2... (every number once, in any order) are lists, as configuration reads them, so they're arrays again.
+    private static JsonNode? AsLists(JsonNode? node) => node switch
+    {
+        JsonObject obj when ListItems(obj) is { } items => new JsonArray([.. items.Select(AsLists)]),
+        JsonObject obj => new JsonObject(obj.Select(entry => KeyValuePair.Create(entry.Key, AsLists(entry.Value)))),
+        JsonArray array => new JsonArray([.. array.Select(AsLists)]),
+        _ => node?.DeepClone(),
+    };
+
+    private static JsonNode?[]? ListItems(JsonObject obj)
+    {
+        if (obj.Count == 0)
+        {
+            return null;
+        }
+
+        var items = new JsonNode?[obj.Count];
+        var seen = new bool[obj.Count];
+        foreach (var (name, value) in obj)
+        {
+            if (!int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var index) || index >= obj.Count ||
+                index.ToString(CultureInfo.InvariantCulture) != name || seen[index])
+            {
+                return null;
+            }
+
+            seen[index] = true;
+            items[index] = value;
+        }
+
+        return items;
     }
 
     /// <summary>A short fingerprint of a section's content, so a change made meanwhile can be noticed.</summary>

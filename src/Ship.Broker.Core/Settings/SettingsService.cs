@@ -230,11 +230,12 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var updated = WriteSection(section, policy, stored as JsonObject, keep);
-            var changed = !JsonNode.DeepEquals(stored, updated) && !(stored is null && updated.Count == 0 && input.KeepWritten is null);
+            // A section written as flattened names is folded into one object by any save, even one that changes no value.
+            var flattened = keys.Any(written => !string.Equals(written, section.Name, StringComparison.OrdinalIgnoreCase));
+            var changed = (flattened || !JsonNode.DeepEquals(stored, updated)) && !(stored is null && updated.Count == 0 && input.KeepWritten is null);
             string? text = null;
             if (changed)
             {
-                // Flattened names ("Registration:Enabled") are folded into the one section object written back.
                 foreach (var written in keys)
                 {
                     document.Remove(written);

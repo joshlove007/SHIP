@@ -623,7 +623,12 @@ public class SettingsTests
     [Fact]
     public async Task Sections_written_as_flattened_names_count_as_written_and_save_back_as_one_object()
     {
-        _file.Write("""{ "Admin:Group": "SHIP Admins", "Registration:Enabled": false, "registration:MaxPerHour": 5, "Mail": { "Host": "mail.example.test" } }""");
+        _file.Write("""
+            {
+              "Admin:Group": "SHIP Admins", "Registration:Enabled": false, "registration:MaxPerHour": 5, "Mail": { "Host": "mail.example.test" },
+              "Recovery": { "AllowedOus": ["OU=Staff,DC=example,DC=test"] }, "Recovery:AllowedOus:1": "OU=Guests,DC=example,DC=test"
+            }
+            """);
         var session = await Broker.SignInAsync(_time);
 
         var registration = await SectionAsync(session, "Registration");
@@ -633,6 +638,8 @@ public class SettingsTests
         Assert.Equal(["Group"], (await SectionAsync(session, "Admin")).Written);
 
         await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["MaxPerHour"] = 7 });
+        // A save that changes nothing still writes the list back as one, both its items kept.
+        await SaveAsync(session, "Recovery", new Dictionary<string, object?>());
 
         var file = File(_file);
         Assert.False(file.ContainsKey("Registration:Enabled"));
@@ -640,6 +647,8 @@ public class SettingsTests
         Assert.False(file["Registration"]!["Enabled"]!.GetValue<bool>());
         Assert.Equal(7, file["Registration"]!["MaxPerHour"]!.GetValue<int>());
         Assert.Equal("SHIP Admins", file["Admin:Group"]!.GetValue<string>());
+        Assert.False(file.ContainsKey("Recovery:AllowedOus:1"));
+        Assert.Equal(["OU=Staff,DC=example,DC=test", "OU=Guests,DC=example,DC=test"], file["Recovery"]!["AllowedOus"]!.AsArray().Select(ou => ou!.GetValue<string>()));
 
         file = File(_file);
         file.Remove("Registration");
