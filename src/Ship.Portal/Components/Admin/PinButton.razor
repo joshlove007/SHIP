@@ -1,0 +1,109 @@
+@implements IDisposable
+@inject AdminPins Pins
+@inject ISnackbar Snackbar
+
+@* Pins an object or query to the admin's menu (and the palette), or unpins it. Only shown inside the console. *@
+
+@if (_key is not null)
+{
+    <MudTooltip Text="@(_pinned ? "Unpin from the menu" : "Pin to the menu")" Placement="Placement.Bottom">
+        <MudIconButton Icon="@(_pinned ? Icons.Material.Filled.PushPin : Icons.Material.Outlined.PushPin)" Size="Size.Small"
+                       Color="@(_pinned ? Color.Primary : Color.Default)" OnClick="Toggle" Class="ship-pin-button"
+                       aria-label="Pin to the menu" aria-pressed="@(_pinned ? "true" : "false")" />
+    </MudTooltip>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public PinKind Kind { get; set; }
+
+    /// <summary>The object's GUID, or the built-in query's id.</summary>
+    [Parameter, EditorRequired]
+    public string Target { get; set; } = default!;
+
+    /// <summary>Its name as shown now.</summary>
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = default!;
+
+    /// <summary>What it is, under the name in the menu and the palette.</summary>
+    [Parameter]
+    public string? Detail { get; set; }
+
+    private string? _key;
+    private bool _pinned;
+
+    private AdminPin Pin => new(Kind, Target, Label, Detail);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _key = AdminPins.KeyFor((await AuthenticationState).User);
+        Pins.Changed += OnPinsChanged;
+        Update();
+    }
+
+    protected override void OnParametersSet() => Update();
+
+    // Shown under a new name since it was pinned (renamed): the pin follows.
+    private void Update()
+    {
+        if (_key is not { } key)
+        {
+            return;
+        }
+
+        _pinned = Pins.IsPinned(key, Kind, Target);
+        if (_pinned)
+        {
+            Pins.Refresh(key, Pin);
+        }
+    }
+
+    private void Toggle()
+    {
+        if (_key is not { } key)
+        {
+            return;
+        }
+
+        if (_pinned)
+        {
+            if (Pins.Unpin(key, Kind, Target))
+            {
+                _pinned = false;
+            }
+            else
+            {
+                Snackbar.Add("That didn't work. Try again.", Severity.Error);
+            }
+
+            return;
+        }
+
+        switch (Pins.Pin(key, Pin))
+        {
+            case PinOutcome.Pinned or PinOutcome.AlreadyPinned:
+                _pinned = true;
+                break;
+            case PinOutcome.Full:
+                Snackbar.Add($"You can pin up to {AdminPins.MaxPins}. Unpin one first.", Severity.Warning);
+                break;
+            default:
+                Snackbar.Add("That couldn't be pinned. Try again.", Severity.Error);
+                break;
+        }
+    }
+
+    private void OnPinsChanged(string key) => _ = InvokeAsync(() =>
+    {
+        if (key == _key)
+        {
+            _pinned = Pins.IsPinned(key, Kind, Target);
+            StateHasChanged();
+        }
+    });
+
+    public void Dispose() => Pins.Changed -= OnPinsChanged;
+}

@@ -420,6 +420,180 @@ public class ShipScriptTests
             """);
     }
 
+    [Fact]
+    public void The_service_worker_only_ever_caches_the_static_shell()
+    {
+        RunInNode(Page + """
+            const path = require('path');
+            const listeners = {};
+            const store = new Map();
+            const puts = [];
+            const deleted = [];
+            const keyOf = (request) => typeof request === 'string' ? request : new URL(request.url).pathname;
+            const cache = {
+              match: async (request) => store.get(keyOf(request)),
+              put: async (request, response) => { puts.push(keyOf(request)); store.set(keyOf(request), response); },
+              keys: async () => [...store.keys()],
+              delete: async (key) => store.delete(key),
+              addAll: async (urls) => urls.forEach((url) => store.set(url, { offline: url })),
+            };
+            const headers = (values = {}) => ({ get: (name) => values[name.toLowerCase()] ?? null, has: (name) => name.toLowerCase() in values });
+            const respond = (type, status = 200) => ({ status, type: 'basic', redirected: false, headers: headers({ 'content-type': type }), clone() { return this; } });
+            let offline = false;
+            const fetched = [];
+            const self = {
+              location: { origin: 'https://ship.example' },
+              registration: {},
+              addEventListener: (type, handler) => { listeners[type] = handler; },
+              skipWaiting: () => { self.skipped = true; },
+            };
+            const workerContext = {
+              self, URL,
+              caches: { open: async () => cache, keys: async () => ['ship-shell-old', 'ship-shell-__SHIP_VERSION__', 'someone-else'], delete: async (name) => { deleted.push(name); return true; } },
+              fetch: async (request) => {
+                fetched.push(keyOf(request));
+                if (offline) {
+                  throw new TypeError('offline');
+                }
+
+                return respond(/\.(css|js|png|svg)$/.test(keyOf(request)) ? 'text/css' : 'text/html; charset=utf-8');
+              },
+              Response: { error: () => ({ error: true }) },
+            };
+            vm.createContext(workerContext);
+            vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[2]), '..', '..', 'Pwa', 'sw.js'), 'utf8'), workerContext);
+            const { shouldCache, shouldStore } = self.shipWorker;
+            const request = (url, extra = {}) => ({ url: 'https://ship.example' + url, method: 'GET', mode: 'no-cors', destination: 'script', headers: headers(), ...extra });
+
+            for (const url of ['/_framework/blazor.web.abc123.js', '/_content/MudBlazor/MudBlazor.min.x1y2.css', '/app.k3j4.css', '/Ship.Portal.styles.css',
+                               '/js/ship.js', '/icons/ship-192.png', '/ship-logo.svg']) {
+              assert.ok(shouldCache(request(url)), url);
+            }
+
+            for (const url of ['/_blazor', '/_blazor/negotiate', '/_blazor/initializers.js', '/_Blazor/x.js', '/api/x.js', '/API/v1/users', '/api',
+                               '/', '/admin/users', '/me', '/me/photo', '/people/3f1c/photo', '/branding/logo', '/app-icons/1', '/settings',
+                               '/offline.html', '/sw.js', '/manifest.webmanifest', '/js/ship.js?v=1', '/admin/queries/export', '/signin', '/admin/users/x.png']) {
+              assert.ok(!shouldCache(request(url)), url);
+            }
+
+            assert.ok(!shouldCache(request('/app.css', { mode: 'navigate', destination: 'document' })), 'a page load');
+            assert.ok(!shouldCache(request('/app.css', { method: 'POST' })), 'a post');
+            assert.ok(!shouldCache({ ...request('/app.css'), url: 'https://elsewhere.example/app.css' }), 'another site');
+            assert.ok(!shouldCache(request('/app.css', { headers: headers({ range: 'bytes=0-1' }) })), 'a partial read');
+
+            const answer = (status, type, values) => ({ status, type, redirected: false, headers: headers(values) });
+            assert.ok(shouldStore(answer(200, 'basic', { 'content-type': 'text/css' })));
+            assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/html; charset=utf-8' })), 'a page');
+            assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/css', 'cache-control': 'no-store' })), 'no-store');
+            assert.ok(!shouldStore(answer(200, 'basic', { 'content-type': 'text/css', 'cache-control': 'private, max-age=60' })), 'private');
+            assert.ok(!shouldStore(answer(200, 'opaque', {})), 'opaque');
+            assert.ok(!shouldStore(answer(404, 'basic', { 'content-type': 'text/css' })), 'not found');
+
+            const dispatch = async (incoming) => {
+              let responded = null;
+              const waits = [];
+              listeners.fetch({ request: incoming, respondWith: (promise) => { responded = promise; }, waitUntil: (promise) => waits.push(promise), preloadResponse: Promise.resolve(undefined) });
+              const result = responded ? await responded : null;
+              await Promise.all(waits);
+              return { touched: responded !== null, result };
+            };
+
+            (async () => {
+              let installing = null;
+              listeners.install({ waitUntil: (promise) => { installing = promise; } });
+              await installing;
+              puts.length = 0;
+
+              // The Blazor connection, API calls and posts are left to the browser.
+              assert.strictEqual((await dispatch(request('/_blazor/negotiate', { method: 'POST', mode: 'cors' }))).touched, false);
+              assert.strictEqual((await dispatch(request('/_blazor?id=abc', { mode: 'cors' }))).touched, false);
+              assert.strictEqual((await dispatch(request('/api/users', { mode: 'cors' }))).touched, false);
+              assert.strictEqual((await dispatch(request('/auth/signout', { method: 'POST', mode: 'navigate', destination: 'document' }))).touched, false);
+
+              // Pages come from the network and are never stored.
+              const page = await dispatch(request('/admin/users', { mode: 'navigate', destination: 'document' }));
+              assert.ok(page.touched);
+              assert.ok(fetched.includes('/admin/users'));
+              assert.deepStrictEqual(puts, []);
+
+              // The shell is stored, and answered from the cache the next time.
+              await dispatch(request('/app.k3j4.css'));
+              assert.deepStrictEqual(puts, ['/app.k3j4.css']);
+
+              // No network: a page shows the offline page; nothing else is made up.
+              offline = true;
+              const away = await dispatch(request('/me', { mode: 'navigate', destination: 'document' }));
+              assert.deepStrictEqual(away.result, { offline: '/offline.html' });
+              assert.deepStrictEqual(puts, ['/app.k3j4.css']);
+              assert.ok(![...store.keys()].some((key) => key === '/me' || key === '/admin/users'), 'no page was stored');
+
+              // A new version takes over only when a page asks it to, then drops the older caches (and only SHIP's).
+              listeners.message({ data: 'something else' });
+              assert.strictEqual(self.skipped, undefined);
+              listeners.message({ data: 'ship-activate' });
+              assert.strictEqual(self.skipped, true);
+              let activating = null;
+              listeners.activate({ waitUntil: (promise) => { activating = promise; } });
+              await activating;
+              assert.deepStrictEqual(deleted, ['ship-shell-old']);
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
+    }
+
+    [Fact]
+    public void The_page_registers_the_worker_lets_a_waiting_version_take_over_and_offers_install_where_the_browser_can()
+    {
+        RunInNode(Page + """
+            const registered = [];
+            const posted = [];
+            const worker = { register: (url, options) => { registered.push({ url, options }); return Promise.resolve({ waiting: { postMessage: (message) => posted.push(message) } }); } };
+            (async () => {
+              await context.window.ship.pwa.register(worker);
+              assert.deepStrictEqual(registered.map((entry) => [entry.url, entry.options.scope, entry.options.updateViaCache]), [['/sw.js', '/', 'none']]);
+              assert.deepStrictEqual(posted, ['ship-activate']);
+
+              assert.strictEqual(context.window.ship.pwa.canInstall(), false);
+              assert.strictEqual(await context.window.ship.pwa.install(), false);
+              let prevented = false;
+              let prompted = false;
+              windowHandlers.beforeinstallprompt({ preventDefault: () => { prevented = true; }, prompt: async () => { prompted = true; }, userChoice: Promise.resolve({ outcome: 'accepted' }) });
+              assert.ok(prevented, "the browser's own banner waits for the menu");
+              assert.strictEqual(context.window.ship.pwa.canInstall(), true);
+              assert.strictEqual(await context.window.ship.pwa.install(), true);
+              assert.ok(prompted);
+              assert.strictEqual(context.window.ship.pwa.canInstall(), false, 'a prompt is used once');
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
+    }
+
+    [Fact]
+    public void Ctrl_or_cmd_k_opens_the_palette_unless_a_dialog_is_open()
+    {
+        RunInNode(Page + """
+            const opened = [];
+            let dialogOpen = false;
+            document.querySelector = (selector) => selector === '.mud-dialog-container' && dialogOpen ? {} : null;
+            document.removeEventListener = (type) => { delete documentHandlers[type]; };
+            const listener = context.window.ship.palette.listen({ invokeMethodAsync: (name) => opened.push(name) });
+            const press = (key, modifiers = {}) => {
+              let prevented = false;
+              documentHandlers.keydown({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers, preventDefault: () => { prevented = true; } });
+              return prevented;
+            };
+            assert.ok(press('k', { ctrlKey: true }));
+            assert.ok(press('K', { metaKey: true }));
+            assert.ok(!press('k'));
+            assert.ok(!press('k', { ctrlKey: true, shiftKey: true }));
+            assert.deepStrictEqual(opened, ['OpenFromShortcut', 'OpenFromShortcut']);
+            dialogOpen = true;
+            assert.ok(!press('k', { ctrlKey: true }), 'a dialog keeps the keys');
+            assert.strictEqual(opened.length, 2);
+            listener.stop();
+            """);
+    }
+
     private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)

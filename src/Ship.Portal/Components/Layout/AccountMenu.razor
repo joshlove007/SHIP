@@ -4,6 +4,7 @@
 @inject PeopleClient People
 @inject IJSRuntime Browser
 @inject ISnackbar Snackbar
+@inject BrandingStore Branding
 
 @* The phone app bar's one account button: the name, the places the wide app bar links to, dark mode and Sign out. Which
    links show is read when the menu opens (the app bar's own links have usually asked already, so it comes from the cache). *@
@@ -81,6 +82,11 @@ else
                 <MudMenuItem Href="/settings" Icon="@Icons.Material.Outlined.Settings">Settings</MudMenuItem>
             }
             <MudDivider />
+            @if (_canInstall)
+            {
+                @* Only where the browser offered to install SHIP as an app (see ship.pwa in ship.js). *@
+                <MudMenuItem Icon="@Icons.Material.Outlined.InstallMobile" OnClick="InstallAsync">@($"Install {Branding.Current.SiteName}")</MudMenuItem>
+            }
             <MudMenuItem Icon="@Icons.Material.Outlined.DarkMode" OnClick="OnToggleDarkMode" AutoClose="false"
                          role="menuitemcheckbox" aria-checked="@(IsDarkMode ? "true" : "false")">
                 <span class="ship-account-switch-row">
@@ -122,6 +128,7 @@ else
     private bool _isAdmin;
     private bool _peopleEnabled;
     private bool _isHelpdesk;
+    private bool _canInstall;
 
     private async Task OnOpenChanged(bool open)
     {
@@ -137,12 +144,43 @@ else
             return;
         }
 
+        _canInstall = await CanInstallAsync();
         var admin = Admin.GetCapabilitiesAsync(user, CancellationToken.None);
         var people = People.GetOptionsAsync(user, CancellationToken.None);
         var helpdesk = Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None);
         _isAdmin = (await admin).Value?.IsAdmin == true;
         _peopleEnabled = (await people).Value?.Enabled == true;
         _isHelpdesk = (await helpdesk).Value?.IsHelpdesk == true;
+    }
+
+    private async Task<bool> CanInstallAsync()
+    {
+        try
+        {
+            return await Browser.InvokeAsync<bool>("ship.pwa.canInstall");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            return false;
+        }
+    }
+
+    // The browser's own install prompt; it says whether it worked.
+    private async Task InstallAsync()
+    {
+        try
+        {
+            await Browser.InvokeAsync<bool>("ship.pwa.install");
+        }
+        catch (JSException)
+        {
+            Snackbar.Add($"This browser didn't install it. Use its menu to add {Branding.Current.SiteName} to your home screen instead.", Severity.Info);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+
+        _canInstall = false;
     }
 
     // Signing out is a form post with the antiforgery token, like the wide app bar's button.

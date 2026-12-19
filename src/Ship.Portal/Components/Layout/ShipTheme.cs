@@ -21,6 +21,9 @@ internal static class ShipTheme
     /// <summary>The light page background, the lightest thing an accent focus ring or link sits on in light mode.</summary>
     internal const string LightBackground = "#f6f8fb";
 
+    /// <summary>The dark page background (also the installed app's splash screen in dark mode).</summary>
+    internal const string DarkBackground = "#0b1220";
+
     /// <summary>The dark theme's cards, the lightest thing an accent sits on in dark mode.</summary>
     internal const string DarkSurface = "#131d33";
 
@@ -99,7 +102,7 @@ internal static class ShipTheme
                 InfoContrastText = Navy,
                 AppbarBackground = "#0f172a",
                 AppbarText = "#e2e8f0",
-                Background = "#0b1220",
+                Background = DarkBackground,
                 Surface = DarkSurface,
                 DrawerBackground = "#0f172a",
                 TextPrimary = "#e2e8f0",
