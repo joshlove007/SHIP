@@ -595,6 +595,8 @@ public class AdminDelegationTests
         Assert.Single(_directory.PermissionWrites);
         Assert.Contains(Events(7530), message => message.Contains("Staff (" + StaffSid + ")", StringComparison.Ordinal) && !message.Contains("nothing new", StringComparison.Ordinal));
         Assert.Single(Events(7536));
+        // The answer says so too, so the wizard warns instead of confirming.
+        Assert.True(applied.Unverified);
 
         var staff = applied.Entries.Where(entry => entry.Removable && entry.Trustee.Sid == StaffSid).Select(entry => entry.Spec).ToList();
         _directory.AfterNextPermissionWrite = Rewrite;
@@ -604,6 +606,22 @@ public class AdminDelegationTests
         Assert.DoesNotContain(after.Entries, entry => entry.Trustee.Sid == StaffSid);
         Assert.Contains(Events(7532), message => message.Contains(StaffSid, StringComparison.Ordinal));
         Assert.Equal(2, Events(7536).Count());
+        Assert.True(after.Unverified);
+    }
+
+    [Fact]
+    public async Task A_delegation_whose_permissions_cannot_be_read_afterwards_says_it_was_saved()
+    {
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        _directory.AfterNextPermissionWrite = () => _directory.UnreadablePermissions.Add(GroupsOu);
+
+        var response = await SendAsync(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+
+        Assert.Equal(AdminErrorCodes.SavedButUnreadable, response.ErrorCode);
+        Assert.Contains(_directory.Permissions(GroupsOu).Entries, entry => entry.Sid == StaffSid);
+        Assert.Contains(Events(7530), message => message.Contains(StaffSid, StringComparison.Ordinal));
     }
 
     [Fact]

@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Questions;
 /// format. Needs a recent sign-in, so a session left open on a shared computer can't be used to plant answers.
 /// </summary>
 public sealed partial class QuestionsSaveOperation(
-    SessionResolver sessions, SecurityQuestions questions, QuestionsThrottle throttle, TimeProvider timeProvider, SecurityNotices notices, ILogger<QuestionsSaveOperation> logger) : IBrokerOperation
+    SessionResolver sessions, SecurityQuestions questions, QuestionsThrottle throttle, TimeProvider timeProvider, SecurityNotices notices, ILogger<QuestionsSaveOperation> logger) : IDirectoryWriteOperation
 {
     private const int MaxInputLength = 1000;
 

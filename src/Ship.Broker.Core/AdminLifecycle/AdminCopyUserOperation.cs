@@ -145,7 +145,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
 
         // The user exists from here on: the rest runs to the end even if the portal gives up, and a failed step removes it.
         var start = new AdminObjectCreation.UserStart(input.Password, AdminNewObjects.FinalUserFlags(input.AccountDisabled, input.PasswordNeverExpires), input.MustChangePassword);
-        if (await creation.FinishAsync(request, admin, id, dn, what, start, protect: false) is { } failed)
+        if ((await creation.FinishAsync(request, admin, id, dn, what, start, protect: false)).Failed is { } failed)
         {
             return failed;
         }

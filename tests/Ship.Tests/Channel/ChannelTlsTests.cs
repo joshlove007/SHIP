@@ -13,18 +13,14 @@ namespace Ship.Tests.Channel;
 /// <summary>The real thing: Kestrel with TLS client certificates, the channel endpoint, enrollment and pinning.</summary>
 public sealed class ChannelTlsTests : IDisposable
 {
-    private readonly int _channelPort = FreePort();
     private readonly PortalFactory _factory;
     private readonly Uri _channelUrl;
 
     public ChannelTlsTests()
     {
-        _factory = new PortalFactory(
-            ("Ship:Hosting:HttpPort", FreePort().ToString(System.Globalization.CultureInfo.InvariantCulture)),
-            ("Ship:Broker:ChannelPort", _channelPort.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-        _factory.UseKestrel();
-        _factory.StartServer();
-        _channelUrl = new Uri($"wss://127.0.0.1:{_channelPort}{ChannelProtocol.Path}");
+        int channelPort;
+        (_factory, _, channelPort) = Start(withChannel: true);
+        _channelUrl = new Uri($"wss://127.0.0.1:{channelPort}{ChannelProtocol.Path}");
     }
 
     public void Dispose() => _factory.Dispose();
@@ -98,12 +94,8 @@ public sealed class ChannelTlsTests : IDisposable
     [Fact]
     public async Task The_website_is_still_served_when_the_channel_is_turned_off()
     {
-        var httpPort = FreePort();
-        using var factory = new PortalFactory(
-            ("Ship:Hosting:HttpPort", httpPort.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-            ("Ship:Broker:ChannelPort", "0"));
-        factory.UseKestrel();
-        factory.StartServer();
+        var (factory, httpPort, _) = Start(withChannel: false);
+        using var website = factory;
         using var http = new HttpClient();
 
         var health = await http.GetStringAsync(new Uri($"http://127.0.0.1:{httpPort}/healthz"), TestContext.Current.CancellationToken);
@@ -123,11 +115,39 @@ public sealed class ChannelTlsTests : IDisposable
         Assert.Null(_factory.Services.GetRequiredService<BrokerTrustStore>().Current);
     }
 
-    private static int FreePort()
+    /// <summary>
+    /// The portal on Kestrel, on a website port and (with <paramref name="withChannel"/>) a channel port that were free a
+    /// moment ago. Another test or process can take one before Kestrel binds it, so a failed bind is tried again on new ports.
+    /// </summary>
+    private static (PortalFactory Factory, int HttpPort, int ChannelPort) Start(bool withChannel)
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        for (var attempt = 1; ; attempt++)
+        {
+            var (http, channel) = FreePorts();
+            var factory = new PortalFactory(
+                ("Ship:Hosting:HttpPort", http.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ("Ship:Broker:ChannelPort", (withChannel ? channel : 0).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            try
+            {
+                factory.UseKestrel();
+                factory.StartServer();
+                return (factory, http, channel);
+            }
+            catch (IOException) when (attempt < 5)
+            {
+                factory.Dispose();
+            }
+        }
+    }
+
+    // Both held open together, so the two can't be the same port.
+    private static (int First, int Second) FreePorts()
+    {
+        using var first = new TcpListener(IPAddress.Loopback, 0);
+        using var second = new TcpListener(IPAddress.Loopback, 0);
+        first.Start();
+        second.Start();
+        return (((IPEndPoint)first.LocalEndpoint).Port, ((IPEndPoint)second.LocalEndpoint).Port);
     }
 
     private static X509Certificate2 CreateClientCertificate()

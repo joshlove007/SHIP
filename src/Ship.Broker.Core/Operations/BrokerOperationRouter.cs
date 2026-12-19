@@ -13,12 +13,15 @@ public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
 {
     private readonly Dictionary<string, IBrokerOperation> _operations;
     private readonly DirectoryWriteLock _writes;
+    private readonly TimeProvider _time;
     private readonly ILogger _logger;
 
-    public BrokerOperationRouter(IEnumerable<IBrokerOperation> operations, DirectoryWriteLock writes, ILogger<BrokerOperationRouter> logger)
+    public BrokerOperationRouter(IEnumerable<IBrokerOperation> operations, DirectoryWriteLock writes, TimeProvider time, ILogger<BrokerOperationRouter> logger)
     {
         ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(time);
         _writes = writes;
+        _time = time;
         _logger = logger;
         _operations = new Dictionary<string, IBrokerOperation>(StringComparer.Ordinal);
         foreach (var operation in operations)
@@ -53,6 +56,8 @@ public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // The object of a bulk action being worked on when it threw was dropped from the scope as the exception unwound.
+            AuditScope.AddTargetsThrownWith(ex);
             LogFailed(_logger, ex, operation.Name, request.Id);
             BrokerRequestFailure.MarkLogged(ex);
             throw;
@@ -66,9 +71,9 @@ public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
             return await operation.HandleAsync(request, cancellationToken);
         }
 
-        // At most half the request's lifetime (as the portal set it, so clock skew doesn't matter): a change that got the lock
-        // late would otherwise still run after the portal stopped waiting and told the user it failed.
-        using var held = await _writes.TryEnterAsync((request.ExpiresAt - request.IssuedAt) / 2, cancellationToken);
+        // Never longer than the request has left, and checked again once held: a change that got the lock late would
+        // otherwise still run after the portal stopped waiting and told the user it failed.
+        using var held = await _writes.TryEnterAsync(request, _time, cancellationToken);
         if (held is null)
         {
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");

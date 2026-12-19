@@ -7,9 +7,10 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// <summary>
 /// <see cref="PasswordPolicyOperations.Delete"/>: deletes a fine-grained password policy as the admin (S4U), after the admin
 /// typed its name. The people it applied to fall back to the next policy by precedence, or the domain's rules, so a policy
-/// that reaches protected accounts follows the rules for those. One protected from accidental deletion isn't deleted.
+/// that reaches protected accounts follows the rules for those. One protected from accidental deletion isn't deleted, nor
+/// one whose going would make the admin's own password expire at once (<see cref="PasswordPolicySelfGuard"/>).
 /// </summary>
-public sealed class PasswordPolicyDeleteOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
+public sealed class PasswordPolicyDeleteOperation(PasswordSettingsObjects policies, PasswordPolicySelfGuard selfGuard) : IDirectoryWriteOperation
 {
     private const string Action = "delete";
 
@@ -62,6 +63,11 @@ public sealed class PasswordPolicyDeleteOperation(PasswordSettingsObjects polici
             return policies.Refuse(request, admin, Action, pso.Label, PasswordPolicyErrorCodes.ProtectedFromDeletion,
                 "This policy is protected from accidental deletion. Clear that in Active Directory Administrative Center first, then delete it here.",
                 "protected from accidental deletion");
+        }
+
+        if (await selfGuard.CheckDeleteAsync(admin, pso, cancellationToken) is { } self)
+        {
+            return policies.Refuse(request, admin, Action, pso.Label, self.Code, self.Message, self.Reason);
         }
 
         var outcome = await policies.Lifecycle.DeleteAsync(admin.Account, pso.Id, subtree: false, cancellationToken);

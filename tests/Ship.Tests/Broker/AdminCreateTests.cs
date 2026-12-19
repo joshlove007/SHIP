@@ -370,6 +370,20 @@ public class AdminCreateTests
     }
 
     [Fact]
+    public async Task Protection_written_but_not_read_back_keeps_the_OU_and_says_it_wasnt_checked()
+    {
+        var session = await SignInAsync();
+        _directory.FailSteps["protect"] = AdminChangeOutcome.Unverified;
+        _directory.FailSteps["protect-parent"] = AdminChangeOutcome.Unverified;
+
+        var created = await CreateAsync(new(session, AdminNewObjectKind.OrganizationalUnit, Id(FakeDirectory.StaffOuId), "Team C", Ou: new AdminNewOu()));
+
+        Assert.Contains(_directory.ObjectDistinguishedNames(), dn => dn.StartsWith("OU=Team C,", StringComparison.Ordinal));
+        Assert.Equal(2, created.Notes.Count(note => note.Contains("couldn't read its permissions back", StringComparison.Ordinal)));
+        Assert.Contains("written, not checked", Logs(7250)[0].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task What_decides_where_objects_may_go_cannot_be_hidden_by_the_policy()
     {
         _policy["Admin:HiddenAttributes:0"] = "showInAdvancedViewOnly";

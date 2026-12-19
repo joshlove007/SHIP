@@ -160,7 +160,9 @@ Beyond:
 - [~] C10 "Wasn't me" link in security emails (`SecureAccount`): broker-made, single-use, 7 days by default, signs the account
       out everywhere and asks for a password change (5201, Critical); same answer for every link that can't be used
 - [~] One change at a time: every directory-changing broker operation (admin console, helpdesk, bulk, registration, Settings save and
-      reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+      reset, users' own profile, security questions, authenticator and recovery reset) runs under one broker-wide lock
+      (`DirectoryWriteLock`, 30 s wait bounded by what's left of the request, then "busy"); reads, sign-in and changing a
+      password with the current one never wait
 - [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
       before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
       challenges, difficulty that adapts to load and failures, events 1400 to 1405
@@ -176,24 +178,18 @@ Beyond:
 The ones found in the PR #21 reviews are tracked as GitHub issues (label known-issue). Below are beta-prep's own,
 non-blockers under the beta triage rule, not filed yet:
 
-- Changes users make to their own account (password change, recovery reset, My profile, security questions,
-  authenticator) don't take the directory write lock, so one can interleave with an admin's change to that account.
 - Changes made outside SHIP (ADUC, scripts, another broker) aren't ordered with SHIP's; checks see them only if they land
   before the check runs (a tree delete re-reads what's inside just before it, the rest don't).
 - The lock is per broker process: two brokers serving one domain don't share it.
 - A long bulk apply or tree delete holds the lock; other changes wait up to 30 s (or half the request's lifetime), then are
   refused as busy. A change that gets the lock can still outlast the portal's wait if it runs long itself.
 - Writes waiting for the lock each hold one of the broker channel's 16 request slots, which sign-in and recovery share
-  (needs about 16 queued writes within 30 s to matter).
-- Registration's password checks (including the breached-password lookup, up to 5 s) now run under the lock.
-- The router's lock wait is half the request's original lifetime, not what's left of it, so a queued write can still
-  start after the portal timed out. Bound it by the remaining time plus clock skew and check again after acquiring.
+  (needs about 16 queued writes within 30 s to matter; users' own changes count, a recovery reset only once its token
+  checks out).
+- Registration's and recovery resets' password checks (including the breached-password lookup, up to 5 s) run under the
+  lock.
 - With the admin's own objectSid unreadable, the portal can't open their user page (ActiveDirectory.cs ToAccount
   throws). Use the SID already resolved for the session when the objectGUID matches.
-- Account tab: a permission write that succeeds but can't be verified on read-back (DaclWrite.Apply) is reported as a
-  failure; it should be SavedButUnreadable.
-- Organization tab: a save that succeeds but fails on reload returns NotFound or an error; give it the same
-  SavedButUnreadable handling as the Account and All attributes tabs.
 - Reconfiguring direct LDAP disposes the old provider, lock included, while a write may still hold it; that write then
   reports a failure although its change was made (registration's own lock had the same issue).
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
@@ -217,13 +213,6 @@ Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-bl
 - A rogue host on the LAN answering LDAP on 389 can show up as a DC card (documented: check the name before entering a
   domain admin's password).
 - The DNS SRV client doesn't check that the UDP reply came from the server it asked (only the query id).
-
-Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
-
-- Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
-  (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
-- The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
-  lost access the way the wave 4 dialogs do; they show it as an error message.
 
 From the sessions and "Wasn't me" review (feature/sessions), non-blockers:
 

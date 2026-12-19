@@ -35,6 +35,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
 
         specs = [.. specs.Distinct()];
         AdminObjectState? state = null;
+        var unverified = false;
         for (var attempt = 1; attempt <= AdminDelegationActions.MaxAttempts; attempt++)
         {
             // Read on every attempt, before anything else: a retry checks the settings as they are now, and a section that
@@ -140,6 +141,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
                 if (outcome == AdminChangeOutcome.Unverified)
                 {
                     actions.Unverified(admin, state, Action);
+                    unverified = true;
                 }
 
                 break;
@@ -151,8 +153,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
             }
         }
 
-        var (after, unreadable2) = await actions.ReadSecurityAsync(request, admin, state!, Action, cancellationToken);
-        return after is null ? unreadable2! : BrokerResponse.Ok(request.Id, await actions.PermissionsAsync(admin, state!, after, cancellationToken));
+        return await actions.AfterWriteAsync(request, admin, state!, unverified, cancellationToken);
     }
 
     /// <summary>The entry exactly as the portal named it (an explicit or inherited one; whether it may go is checked separately).</summary>

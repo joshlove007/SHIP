@@ -26,6 +26,34 @@ public class ProfileTests
     private async Task<BrokerResponse> SetPhotoAsync(byte[] photo, byte[] thumbnail) =>
         await SendAsync(ProfileOperations.SetPhoto, new ProfilePhotoRequest(await SignInAsync(), photo, thumbnail));
 
+    [Theory]
+    [InlineData(ProfileOperations.Update, BrokerErrorCodes.Busy)]
+    [InlineData(ProfileOperations.SetPhoto, BrokerErrorCodes.Busy)]
+    [InlineData(ProfileOperations.RemovePhoto, BrokerErrorCodes.Busy)]
+    [InlineData(ContactVerificationOperations.ConfirmProfile, BrokerErrorCodes.Busy)]
+    [InlineData(QuestionsOperations.Save, BrokerErrorCodes.Busy)]
+    [InlineData(AuthenticatorOperations.ConfirmSetup, BrokerErrorCodes.Busy)]
+    [InlineData(AuthenticatorOperations.NewRecoveryCodes, BrokerErrorCodes.Busy)]
+    [InlineData(AuthenticatorOperations.Remove, BrokerErrorCodes.Busy)]
+    // The directory checks the current password itself, and wrong ones mustn't hold up everyone else's changes.
+    [InlineData(BrokerOperations.ChangePassword, BrokerErrorCodes.InvalidRequest)]
+    public async Task Changes_users_make_to_their_own_account_wait_for_other_directory_changes(string operation, string expected)
+    {
+        // Another change holds the lock, and this request may wait no time at all for it.
+        IDisposable? held = null;
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, built: provider =>
+            held = provider.GetService(typeof(Ship.Broker.Core.Operations.DirectoryWriteLock)) is Ship.Broker.Core.Operations.DirectoryWriteLock writes
+                ? writes.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken).GetAwaiter().GetResult()
+                : null);
+        var now = _time.GetUtcNow();
+
+        var response = await broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now, null), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(held);
+        Assert.Equal(expected, response.ErrorCode);
+        held.Dispose();
+    }
+
     [Fact]
     public async Task Allowed_attributes_are_validated_and_written_as_the_user_to_their_own_entry()
     {
