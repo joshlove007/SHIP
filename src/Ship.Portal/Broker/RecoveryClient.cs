@@ -27,13 +27,18 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
             QueueLimit = 0,
         }));
 
-    /// <summary>Starts (or restarts, for a new code) a recovery; needs a solved bot check, refused like any other failure without one.</summary>
-    public Task<BrokerResult<RecoveryStartResult>> StartAsync(string? client, string username, string portalSessionId, BotCheckProof? proof, CancellationToken cancellationToken) =>
-        CallAsync<RecoveryStartResult>(client, RecoveryOperations.Start, new RecoveryStartRequest(username, portalSessionId), cancellationToken,
+    /// <summary>
+    /// Starts (or restarts, for a new code) a recovery; needs a solved bot check, refused like any other failure without one.
+    /// With <paramref name="via"/> <see cref="RecoveryCodeVia.Push"/> the code goes to the push channel instead of email.
+    /// </summary>
+    public Task<BrokerResult<RecoveryStartResult>> StartAsync(
+        string? client, string username, string portalSessionId, BotCheckProof? proof, CancellationToken cancellationToken, string? via = null) =>
+        CallAsync<RecoveryStartResult>(client, RecoveryOperations.Start, new RecoveryStartRequest(username, portalSessionId, via), cancellationToken,
             () => botChecks.PassesAsync(BotCheckPurpose.Recovery, client, proof, cancellationToken));
 
-    public Task<BrokerResult<RecoveryVerifyResult>> VerifyAsync(string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken) =>
-        CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Verify, new RecoveryVerifyRequest(username, code, portalSessionId), cancellationToken);
+    public Task<BrokerResult<RecoveryVerifyResult>> VerifyAsync(
+        string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken, string? via = null) =>
+        CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Verify, new RecoveryVerifyRequest(username, code, portalSessionId, via), cancellationToken);
 
     public Task<BrokerResult<RecoveryQuestionsResult>> QuestionsAsync(string? client, string username, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<RecoveryQuestionsResult>(client, RecoveryOperations.Questions, new RecoveryQuestionsRequest(username, portalSessionId), cancellationToken);

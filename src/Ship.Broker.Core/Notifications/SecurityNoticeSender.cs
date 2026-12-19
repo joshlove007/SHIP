@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.PushChannels;
 
 namespace Ship.Broker.Core.Notifications;
 
@@ -17,6 +18,7 @@ public sealed partial class SecurityNoticeSender(
     ContactCodeThrottle throttle,
     IOptionsMonitor<NotificationsPolicy> policy,
     MailComposer composer,
+    PushNotices push,
     TimeProvider timeProvider,
     ILogger<SecurityNoticeSender> logger)
 {
@@ -39,10 +41,15 @@ public sealed partial class SecurityNoticeSender(
             return;
         }
 
+        // A changed push channel is told by email only: whoever changed it just confirmed the new one.
+        var pushOn = push.On && notice.Kind != SecurityEvent.PushChannelChanged;
         if (!mailer.IsConfigured)
         {
             LogNotSent(logger, notice.Kind, notice.SamAccountName, "mail isn't set up");
-            return;
+            if (!pushOn)
+            {
+                return;
+            }
         }
 
         NotificationContact? contact;
@@ -62,6 +69,21 @@ public sealed partial class SecurityNoticeSender(
             return;
         }
 
+        if (mailer.IsConfigured)
+        {
+            await SendMailAsync(notice, contact, current, cancellationToken);
+        }
+
+        if (pushOn)
+        {
+            var (subject, what) = NotificationMail.Describe(notice, contact.Account.SamAccountName);
+            var advice = notice.Admin is null ? "If it wasn't you, change your password and contact your administrator." : "If you didn't expect this, contact your administrator.";
+            await push.SendAsync(contact.Account, new PushMessage(subject, what + " " + advice), notice.Kind.ToString(), cancellationToken);
+        }
+    }
+
+    private async Task SendMailAsync(SecurityNotice notice, NotificationContact contact, NotificationsPolicy current, CancellationToken cancellationToken)
+    {
         // A changed recovery email isn't announced to itself (whoever changed it just set it; the old one is told by
         // Profile:NotifyPreviousRecoveryEmail), so the notice goes where it would if the account had none.
         var recoveryEmail = notice.Kind == SecurityEvent.RecoveryEmailChanged ? null : contact.RecoveryEmail;

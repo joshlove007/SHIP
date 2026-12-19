@@ -15,6 +15,9 @@ public enum RecoveryStep
     /// <summary>Enter a code from the authenticator app (or a recovery code).</summary>
     Authenticator,
 
+    /// <summary>Enter the code sent to the push channel the user confirmed (ntfy, Gotify, Pushover, Telegram, Signal).</summary>
+    Push,
+
     /// <summary>The profile asks for a method this account can't use (no recovery email, no answers or authenticator set up).</summary>
     Impossible,
 }

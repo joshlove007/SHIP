@@ -20,4 +20,7 @@ public interface ISettingSecret
     void Save(string value, object policy);
 
     void Clear();
+
+    /// <summary>Why <paramref name="value"/> can't be this secret (a token of the wrong shape), or null. Never repeats the value.</summary>
+    string? Problem(string value) => null;
 }

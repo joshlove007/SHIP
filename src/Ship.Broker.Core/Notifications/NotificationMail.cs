@@ -19,29 +19,9 @@ public static class NotificationMail
         ArgumentNullException.ThrowIfNull(contact);
         ArgumentNullException.ThrowIfNull(policy);
         var account = contact.Account;
-        var when = notice.At.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
         var name = account.SamAccountName;
-        var by = notice.Admin is { } admin ? (notice.ByHelpdesk ? $" by the helpdesk ({admin})" : $" by an administrator ({admin})") : string.Empty;
-        var from = notice.Admin is null && notice.ClientAddress is { } ip ? $" from {ip}" : string.Empty;
-        var (subject, what) = notice.Kind switch
-        {
-            SecurityEvent.PasswordChanged => ("Your password was changed", $"The password of your account {name} was changed on {when}{from}."),
-            SecurityEvent.RecoveryEmailChanged => ("Your recovery email was changed", $"The recovery email of your account {name} was changed or removed on {when}{from}."),
-            SecurityEvent.MobileChanged => ("Your mobile phone number was changed", $"The mobile phone number of your account {name} was changed or removed on {when}{from}."),
-            SecurityEvent.AuthenticatorAdded => ("An authenticator app was set up", $"An authenticator app was set up for your account {name} on {when}{from}. It now gives the codes your account asks for."),
-            SecurityEvent.AuthenticatorRemoved => ("Your authenticator app was removed", $"The authenticator app of your account {name} was removed on {when}{from}, together with its recovery codes."),
-            SecurityEvent.AuthenticatorReset => ("Your authenticator app was reset", $"The authenticator app of your account {name} was reset on {when}{by}. You'll set up a new one the next time you sign in, or in My profile."),
-            SecurityEvent.RecoveryCodesReplaced => ("New recovery codes were made", $"New recovery codes were made for the authenticator app of your account {name} on {when}{from}. The old ones no longer work."),
-            SecurityEvent.SecurityQuestionsSaved => ("Your security questions were changed", $"The security questions of your account {name} were saved on {when}{from}."),
-            SecurityEvent.SecurityQuestionsCleared => ("Your security questions were cleared", $"The security questions of your account {name} were cleared on {when}{by}. You can set new ones in My profile."),
-            SecurityEvent.AccountUnlocked => ("Your account was unlocked", $"Your account {name} was unlocked on {when}{by}."),
-            SecurityEvent.NewSignIn => ("New sign-in to your account",
-                $"Someone signed in to your account {name} on {when}{from} with a browser it hasn't been used with before{(notice.Browser is { } browser ? $" ({browser})" : string.Empty)}."),
-            SecurityEvent.PasswordReset => ("Your password was reset", $"The password of your account {name} was reset on {when}{by}."),
-            SecurityEvent.PasswordSetWithLink => ("Your password was set",
-                $"The password of your account {name} was set on {when}{(notice.ClientAddress is { } owner ? $" from {owner}" : string.Empty)} with a set-password link{(notice.Admin is { } sender ? $" the helpdesk ({sender}) sent" : string.Empty)}."),
-            _ => throw new ArgumentOutOfRangeException(nameof(notice), notice.Kind, "Not a security notice."),
-        };
+        var when = notice.At.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        var (subject, what) = Describe(notice, name);
 
         var forgot = policy.Portal is { } portal ? new Uri(portal, "forgot").ToString() : null;
         var advice = notice.Admin is not null
@@ -62,6 +42,35 @@ public static class NotificationMail
             [MailTemplates.ResetLink] = notice.Admin is null ? forgot : null,
             [MailTemplates.ContactText] = contactText,
         });
+    }
+
+    /// <summary>The notice's subject and what happened, in one sentence: for the email, and for a push channel.</summary>
+    internal static (string Subject, string What) Describe(SecurityNotice notice, string name)
+    {
+        ArgumentNullException.ThrowIfNull(notice);
+        var when = notice.At.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        var by = notice.Admin is { } admin ? (notice.ByHelpdesk ? $" by the helpdesk ({admin})" : $" by an administrator ({admin})") : string.Empty;
+        var from = notice.Admin is null && notice.ClientAddress is { } ip ? $" from {ip}" : string.Empty;
+        return notice.Kind switch
+        {
+            SecurityEvent.PasswordChanged => ("Your password was changed", $"The password of your account {name} was changed on {when}{from}."),
+            SecurityEvent.RecoveryEmailChanged => ("Your recovery email was changed", $"The recovery email of your account {name} was changed or removed on {when}{from}."),
+            SecurityEvent.PushChannelChanged => ("Your push notifications were changed", $"The place your account {name} gets codes and notices besides email (a push channel) was changed or removed on {when}{from}."),
+            SecurityEvent.MobileChanged => ("Your mobile phone number was changed", $"The mobile phone number of your account {name} was changed or removed on {when}{from}."),
+            SecurityEvent.AuthenticatorAdded => ("An authenticator app was set up", $"An authenticator app was set up for your account {name} on {when}{from}. It now gives the codes your account asks for."),
+            SecurityEvent.AuthenticatorRemoved => ("Your authenticator app was removed", $"The authenticator app of your account {name} was removed on {when}{from}, together with its recovery codes."),
+            SecurityEvent.AuthenticatorReset => ("Your authenticator app was reset", $"The authenticator app of your account {name} was reset on {when}{by}. You'll set up a new one the next time you sign in, or in My profile."),
+            SecurityEvent.RecoveryCodesReplaced => ("New recovery codes were made", $"New recovery codes were made for the authenticator app of your account {name} on {when}{from}. The old ones no longer work."),
+            SecurityEvent.SecurityQuestionsSaved => ("Your security questions were changed", $"The security questions of your account {name} were saved on {when}{from}."),
+            SecurityEvent.SecurityQuestionsCleared => ("Your security questions were cleared", $"The security questions of your account {name} were cleared on {when}{by}. You can set new ones in My profile."),
+            SecurityEvent.AccountUnlocked => ("Your account was unlocked", $"Your account {name} was unlocked on {when}{by}."),
+            SecurityEvent.NewSignIn => ("New sign-in to your account",
+                $"Someone signed in to your account {name} on {when}{from} with a browser it hasn't been used with before{(notice.Browser is { } browser ? $" ({browser})" : string.Empty)}."),
+            SecurityEvent.PasswordReset => ("Your password was reset", $"The password of your account {name} was reset on {when}{by}."),
+            SecurityEvent.PasswordSetWithLink => ("Your password was set",
+                $"The password of your account {name} was set on {when}{(notice.ClientAddress is { } owner ? $" from {owner}" : string.Empty)} with a set-password link{(notice.Admin is { } sender ? $" the helpdesk ({sender}) sent" : string.Empty)}."),
+            _ => throw new ArgumentOutOfRangeException(nameof(notice), notice.Kind, "Not a security notice."),
+        };
     }
 
     /// <summary>
