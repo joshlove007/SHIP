@@ -149,6 +149,7 @@ public sealed record HelpdeskSearchRequest(SessionRequest Session, string? Query
 public sealed record HelpdeskSearchResult(IReadOnlyList<HelpdeskUserSummary> Users, bool Truncated);
 
 /// <summary>A user as the helpdesk sees them in a list. <see cref="Id"/> (the objectGUID) names them in later requests.</summary>
+/// <param name="Mail">The email, only when <c>Helpdesk:ProfileFields</c> lets the helpdesk see it; null otherwise.</param>
 /// <param name="Location">The OU path, the way ADUC shows it (example.test/Staff).</param>
 public sealed record HelpdeskUserSummary(Guid Id, string DisplayName, string SamAccountName, string? Mail, string Location, bool Enabled, bool LockedOut);
 
@@ -247,7 +248,8 @@ public sealed record HelpdeskPasswordRules(PasswordPolicy Policy, bool FineGrain
 /// <param name="Password">The generated password, to tell the caller; shown once. Null for the other modes.</param>
 /// <param name="LinkSentTo">Where the link went, partly hidden; null for the other modes.</param>
 /// <param name="PartiallyApplied">The password was set, but "must change" or the unlock wasn't. Check the account.</param>
-public sealed record HelpdeskResetResult(HelpdeskUserCard User, string? Password, string? LinkSentTo, DateTimeOffset? LinkExpiresAt, bool PartiallyApplied)
+/// <param name="Sid">The account's SID, so the portal ends its sessions even under an earlier name; null from an older broker.</param>
+public sealed record HelpdeskResetResult(HelpdeskUserCard User, string? Password, string? LinkSentTo, DateTimeOffset? LinkExpiresAt, bool PartiallyApplied, string? Sid = null)
 {
     public override string ToString() =>
         $"{nameof(HelpdeskResetResult)} {{ User = {User.Summary.SamAccountName}, LinkSentTo = {LinkSentTo}, PartiallyApplied = {PartiallyApplied} }}";
@@ -262,7 +264,11 @@ public sealed record HelpdeskLinkRequest(string Token)
 }
 
 /// <summary>Who a working link is for, so the page can greet them and check the new password against their names.</summary>
-public sealed record HelpdeskLinkInfo(string SamAccountName, string DisplayName, DateTimeOffset ExpiresAt);
+/// <param name="Policy">
+/// The rules their new password must meet: their fine-grained password policy's (never named) or the domain's, and SHIP's.
+/// Null when they couldn't be read (or from an older broker); the page then asks again.
+/// </param>
+public sealed record HelpdeskLinkInfo(string SamAccountName, string DisplayName, DateTimeOffset ExpiresAt, PasswordPolicy? Policy = null);
 
 /// <summary>Payload of <see cref="HelpdeskOperations.LinkReset"/>.</summary>
 public sealed record HelpdeskLinkResetRequest(string Token, string NewPassword)
@@ -270,4 +276,7 @@ public sealed record HelpdeskLinkResetRequest(string Token, string NewPassword)
     public override string ToString() => nameof(HelpdeskLinkResetRequest);
 }
 
-public sealed record HelpdeskLinkResetResult(string SamAccountName);
+/// <summary>What setting a password with a link did.</summary>
+/// <param name="Sid">The account's SID, so the portal ends its sessions even under an earlier name; null from an older broker.</param>
+/// <param name="StillLockedOut">The password was set, but the account is still locked out (unlocking it wasn't allowed, or didn't work).</param>
+public sealed record HelpdeskLinkResetResult(string SamAccountName, string? Sid = null, bool StillLockedOut = false);

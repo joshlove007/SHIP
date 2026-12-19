@@ -160,7 +160,8 @@ public sealed partial class HelpdeskResetPasswordOperation(
                 mode == HelpdeskResetMode.Generated ? password : null,
                 issued is not null && target.RecoveryEmail is { } address ? ContactMail.Mask(address) : null,
                 issued?.Link.ExpiresAt,
-                outcome == AdminChangeOutcome.PartiallyApplied));
+                outcome == AdminChangeOutcome.PartiallyApplied,
+                target.Sid));
 
         return actions.RunAsync(request, input.Session, input.Target, needed, what, ScreenAsync, ChangeAsync, RespondAsync, cancellationToken);
     }

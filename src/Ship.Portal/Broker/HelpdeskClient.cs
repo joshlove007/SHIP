@@ -84,7 +84,7 @@ internal sealed class HelpdeskClient(
             new HelpdeskResetRequest(Session(user), Target(id), mode, password, mustChange, unlock), cancellationToken);
         if (result.Value is { LinkSentTo: null } reset && reset.User.Summary.Id == id)
         {
-            revocations.PasswordResetByAdmin(user, null, reset.User.Summary.SamAccountName);
+            revocations.PasswordResetByAdmin(user, reset.Sid, reset.User.Summary.SamAccountName);
         }
 
         return result;
@@ -107,13 +107,17 @@ internal sealed class HelpdeskClient(
     public Task<BrokerResult<HelpdeskLinkInfo>> CheckLinkAsync(string token, CancellationToken cancellationToken) =>
         broker.CallAsync<HelpdeskLinkInfo>(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token), cancellationToken);
 
-    /// <summary>Sets the password with a set-password link; once set, every SHIP session of the account ends.</summary>
+    /// <summary>
+    /// Sets the password with a set-password link; once set, every SHIP session of the account ends. The browser's address goes
+    /// into the notice the account's owner gets.
+    /// </summary>
     public async Task<BrokerResult<HelpdeskLinkResetResult>> UseLinkAsync(string token, string newPassword, CancellationToken cancellationToken)
     {
-        var result = await broker.CallAsync<HelpdeskLinkResetResult>(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, newPassword), cancellationToken);
+        var result = await broker.CallAsync<HelpdeskLinkResetResult>(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, newPassword), cancellationToken,
+            clientAddress: address.Value);
         if (result.Value is { } set)
         {
-            revocations.PasswordSetWithLink(set.SamAccountName);
+            revocations.PasswordSetWithLink(set.Sid, set.SamAccountName);
         }
 
         return result;
