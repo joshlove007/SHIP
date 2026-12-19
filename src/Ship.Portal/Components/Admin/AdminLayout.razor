@@ -23,10 +23,9 @@
                 </div>
             </div>
             <div class="ship-admin-main">
-                <div class="ship-sr-only" role="status">Opening the directory admin console…</div>
                 <MudSkeleton SkeletonType="SkeletonType.Text" Width="220px" Height="44px" />
                 <MudSkeleton SkeletonType="SkeletonType.Text" Width="60%" Class="mb-4" />
-                <ListSkeleton />
+                <ListSkeleton Status="Opening the directory admin console…" />
             </div>
         </div>
         break;
@@ -166,11 +165,14 @@
         };
 
         // The menu offers the helpdesk only to its members (the broker decides; anything but a clear yes leaves it out).
-        _isHelpdesk = _state == State.Allowed && (await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsHelpdesk == true;
+        // An older check finishing late never changes it.
+        var isHelpdesk = _state == State.Allowed && (await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsHelpdesk == true;
         if (check != _checks)
         {
             return;
         }
+
+        _isHelpdesk = isHelpdesk;
 
         // A plain page load gets a real status code, not a 200 with a "no access" message.
         if (_state != State.Allowed && HttpContext is { Response.HasStarted: false } http)

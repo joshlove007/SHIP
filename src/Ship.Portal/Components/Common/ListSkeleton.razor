@@ -1,5 +1,7 @@
-@* Placeholder rows while a list loads, shaped like the rows that will replace them, so nothing jumps. *@
+@* Placeholder rows while a list loads, shaped like the rows that will replace them, so nothing jumps. Screen readers hear
+   what's loading instead of the shapes. *@
 
+<div class="ship-sr-only" role="status">@Status</div>
 <div class="ship-list-skeleton @Class" aria-hidden="true">
     @for (var i = 0; i < Rows; i++)
     {
@@ -19,4 +21,8 @@
 
     [Parameter]
     public string? Class { get; set; }
+
+    /// <summary>What screen readers hear while it shows.</summary>
+    [Parameter]
+    public string Status { get; set; } = "Loading…";
 }
