@@ -216,6 +216,8 @@ public class AppTilesPortalTests
     [InlineData("https://10.0.0.5/", false)]
     [InlineData("https://[::1]/", true)]
     [InlineData("https://[::ffff:127.0.0.1]/", true)]
+    [InlineData("http://[fd00:ec2::254]/latest/meta-data/", true)]
+    [InlineData("https://100.100.100.200/latest/meta-data/", true)]
     public async Task The_icon_fetcher_never_asks_loopback_link_local_or_private_addresses_unless_allowed(string url, bool allowPrivateNetwork)
     {
         var handler = new FakeSite();
@@ -233,6 +235,8 @@ public class AppTilesPortalTests
         var refused = await Assert.ThrowsAsync<FaviconRefusedException>(() => FaviconFetcher.AllowedAddressesAsync("localhost", allowPrivateNetwork: true, https: true, Ct));
 
         Assert.Contains("doesn't fetch from that address", refused.Message, StringComparison.Ordinal);
+        // Cloud metadata on an address that otherwise counts as private: never, even with private networks allowed.
+        await Assert.ThrowsAsync<FaviconRefusedException>(() => FaviconFetcher.AllowedAddressesAsync("fd00:ec2::254", allowPrivateNetwork: true, https: false, Ct));
     }
 
     [Fact]

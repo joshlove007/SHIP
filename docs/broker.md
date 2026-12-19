@@ -2213,7 +2213,8 @@ Who sees what, and what can't go wrong:
 - **"Use the site's icon" is fetched once, by the portal, safely.** Only an admin who signed in recently can ask, and the
   portal reads `AllowPrivateNetwork` as saved (not what's on screen). It fetches over https (plain http only to a home address
   with the setting on), checks every address a name resolves to when it connects (never loopback, link-local such as cloud
-  metadata, or reserved addresses; private ones only with the setting on), follows at most 3 redirects by hand and checks
+  metadata, the cloud metadata addresses that look private (`fd00:ec2::254`, `100.100.100.200`), or reserved addresses;
+  private ones only with the setting on, and on connections of their own), follows at most 3 redirects by hand and checks
   each, uses no proxy or cookies, reads at most 512 KB of the page and 128 KB per icon, tries at most 4 icons (those the page
   names, then `/favicon.ico`), gives up after 15 seconds, and runs at most two fetches at once (events 8212, 8213).
 - **The password change never waits on tiles for long.** The list of apps that use the password is worked out after the

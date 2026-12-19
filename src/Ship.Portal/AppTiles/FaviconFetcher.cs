@@ -109,7 +109,7 @@ internal sealed partial class FaviconFetcher : IDisposable
     internal static async Task<IPAddress[]> AllowedAddressesAsync(string host, bool allowPrivateNetwork, bool https, CancellationToken cancellationToken)
     {
         var addresses = IPAddress.TryParse(host.Trim('[', ']'), out var literal) ? [literal] : await Dns.GetHostAddressesAsync(host, cancellationToken);
-        var usable = addresses.Where(address => PushServerAddress.IsAllowed(address, allowPrivateNetwork, https)).ToArray();
+        var usable = addresses.Where(address => IsAllowed(address, allowPrivateNetwork, https)).ToArray();
         return usable.Length > 0
             ? usable
             : throw new FaviconRefusedException("SHIP doesn't fetch from that address (loopback, link-local, reserved, or a private network that isn't allowed).");
@@ -300,10 +300,17 @@ internal sealed partial class FaviconFetcher : IDisposable
             return "SHIP doesn't fetch from that address (loopback, link-local, reserved, or a private network that isn't allowed).";
         }
 
-        return IPAddress.TryParse(host, out var literal) && !PushServerAddress.IsAllowed(literal, allowPrivateNetwork, https)
+        return IPAddress.TryParse(host, out var literal) && !IsAllowed(literal, allowPrivateNetwork, https)
             ? "SHIP doesn't fetch from that address (loopback, link-local, reserved, or a private network that isn't allowed)."
             : null;
     }
+
+    // Cloud metadata services that sit on addresses which otherwise count as private (the link-local ones, such as
+    // 169.254.169.254, are refused anyway): never, whatever the setting.
+    private static readonly IPAddress[] MetadataAddresses = [IPAddress.Parse("fd00:ec2::254"), IPAddress.Parse("100.100.100.200")];
+
+    private static bool IsAllowed(IPAddress address, bool allowPrivateNetwork, bool https) =>
+        !MetadataAddresses.Contains(Ship.Core.Network.NetworkRanges.Normalize(address)) && PushServerAddress.IsAllowed(address, allowPrivateNetwork, https);
 
     // Icons the page names, the kinds most likely to be large and sharp first. Only http(s) links count.
     internal static IEnumerable<Uri> IconLinks(string html, Uri page)
