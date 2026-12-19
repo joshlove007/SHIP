@@ -157,7 +157,7 @@ public sealed partial class RecoveryUsernameOperation(
             }
 
             var match = await profiles.MatchAsync(candidate, cancellationToken);
-            if (match.Undecided || GroupsCouldChangeTheAnswer(candidate, profiles.Policy))
+            if (match.Undecided || MightGetReminderWithItsGroups(candidate, profiles.Policy))
             {
                 // Maybe a second account that may use recovery: "exactly one" can't be known, so nobody gets a reminder.
                 return (null, $"{candidate.Account.SamAccountName} has that recovery email too and whether it may use recovery couldn't be decided ({match.Refusal ?? "its groups couldn't be read"})");
@@ -185,20 +185,28 @@ public sealed partial class RecoveryUsernameOperation(
     }
 
     /// <summary>
-    /// Unreadable groups make an account count as protected, and leave group-based profiles unmatched; with them, it might
-    /// have been allowed (or matched another profile). Only refusals that don't depend on groups settle it: it can't use
-    /// SHIP, it's outside the allowed OUs, or it's protected by adminCount and no group-based profile that allows protected
-    /// accounts covers it and sends email codes.
+    /// Whether an account whose groups couldn't be read might, with them, be one that may get a reminder. Unreadable groups
+    /// make it count as protected and leave group-based profiles unmatched, so the profile it got says nothing either way.
+    /// It might when it can use SHIP, is inside the allowed OUs, and some profile it could fall under covers its OU and
+    /// sends email codes: any profile while adminCount doesn't mark it protected (or the default one), otherwise only
+    /// profiles that name accounts and allow protected ones. Erring towards "might" only ever means no reminder.
     /// </summary>
-    private bool GroupsCouldChangeTheAnswer(RecoveryAccount candidate, RecoveryPolicy policy) =>
-        candidate.GroupSids is null &&
-        AccountPolicy.CanSignIn(candidate.Account) &&
-        RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, policy.AllowedOus) &&
-        (candidate.AdminCount == 0 || policy.Profiles.Any(profile =>
-            profile is { AllowProtectedAccounts: true } &&
-            profile.Groups.Any(group => !string.IsNullOrWhiteSpace(group)) &&
-            RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, profile.Ous) &&
-            flow.CanUseEmail(candidate, profile)));
+    private bool MightGetReminderWithItsGroups(RecoveryAccount candidate, RecoveryPolicy policy)
+    {
+        var dn = candidate.Account.DistinguishedName;
+        if (candidate.GroupSids is not null || !AccountPolicy.CanSignIn(candidate.Account) || !RecoveryEligibility.IsInAllowedOus(dn, policy.AllowedOus))
+        {
+            return false;
+        }
+
+        var maybeUnprotected = candidate.AdminCount == 0;
+        return policy.Profiles.Any(profile =>
+                   profile is not null &&
+                   (maybeUnprotected || profile is { AllowProtectedAccounts: true, IsExplicit: true }) &&
+                   RecoveryEligibility.IsInAllowedOus(dn, profile.Ous) &&
+                   flow.CanUseEmail(candidate, profile)) ||
+               (maybeUnprotected && flow.CanUseEmail(candidate, policy.DefaultProfile));
+    }
 
     private Task SendInBackground(BrokerMail mail, string account) =>
         Task.Run(async () =>
