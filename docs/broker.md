@@ -737,7 +737,9 @@ Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 has that address (at most 10 are read; with more, nobody gets one) and emails the username, and every name the account can sign in with, to it when
 exactly **one** of them may use recovery: the same rules as a forgotten password (enabled, inside `AllowedOus`, protected
 accounts only through a profile that allows them), a profile that uses email codes, and that address being the recovery
-email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing.
+email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing,
+and so does an address shared with an account SHIP can't decide on (its groups couldn't be read, or a profile's group couldn't be found or looked up):
+that one might be a second account that may use recovery.
 The answer on screen is always the same ("If that address belongs to an account, we've sent the username to it"), after
 the same minimum time as other recovery answers, and the mail goes out in the background. Limits: the portal's per-client
 budget for recovery calls, recovery's per-account attempts, and at most 3 reminders per address per hour; past them nothing
@@ -1041,7 +1043,7 @@ needs JavaScript for it, and says so when it's off.
   restart just runs the check again.
 - The difficulty adapts: one address asking for more than 6 challenges in 10 minutes gets a bit more work for each doubling,
   so do all visitors together past 60 challenges a minute, and so does sign-in for every two failures past
-  `SignInAfterFailures` from that address, never above `MaxDifficulty`.
+  `SignInAfterFailures` from that address (with `0`, for every two failures), never above `MaxDifficulty`.
 - It comes on top of the existing limits, never instead: the per-address limits in the portal, the broker's per-account
   limits and `Registration:MaxPerHour` all still apply. A missing, wrong, reused or expired answer is refused before the
   broker is asked, with the answer the form gives anyway (sign-in: "That username and password didn't work"; the others:
@@ -1752,7 +1754,8 @@ admin through the broker.
 **The Activity page** lists SHIP's own events: the broker's entries in the DC's Application log (source *SHIP Broker*, IDs
 1000 to 9999), which the broker reads itself when an admin asks; the portal never reads the log. Admins filter by time
 (days in the portal's time zone; a week unless they choose), part of SHIP (the ranges in [Event IDs](#7-event-ids)), outcome
-(information, warning or error), performed by (part of a username or a SID), an affected object, and event text (words in the message), and can download
+(information, warning or error), performed by (part of a username or a SID), an object involved (events about it or performed by
+it), and event text (words in the whole message, also past what's shown), and can download
 the result as CSV (at most 5,000 events, quoted and formula-safe like query results). Each object's History tab lists the
 newest 20 events about that object or done by it, as far back as `ActivityDays`.
 
@@ -1761,7 +1764,12 @@ newest 20 events about that object or done by it, as far back as `ActivityDays`.
   request's events carry (see [Event IDs](#7-event-ids)), never by message text, and the object is read as the admin first,
   so it must exist and be visible to them. Events written before this version don't carry those lines; find them by words.
 - Messages are passed on without the error details the event log keeps (stack traces stay on the DC), and cut at 1,000
-  characters.
+  characters. When an event is too long for one entry, the event log keeps the rest in entries of their own that start with
+  `...`; those are listed with a note that the event log has the rest, never their text, since they can start inside the
+  error details.
+- Every page of a search holds the same events as its first page: the portal passes on the first page's time range and the
+  newest record it read, and the broker leaves out anything logged since (such as the search's own event 7500). A start that
+  has since slipped past `ActivityDays` is moved up to it. Searching again starts afresh.
 - At most two searches read the log at once; others wait a few seconds and are then told to try again.
 - Each search and download is recorded (events 7500 and 7501), with the filters, so the log shows who looked at it.
 - In direct LDAP mode there's no broker and the portal keeps no log of its own to browse (its events go to the container's
@@ -2502,7 +2510,7 @@ an object's history or activity doesn't name it as a target.
 | 2003 | Warning | Too many requests in progress; one was refused |
 | 2004 | Warning | Unexpected message from the portal, ignored |
 | 2005 | Warning | Request rejected because it was expired or replayed |
-| 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read) |
+| 2006 | Error | A request failed with an error, including the exception (also when a `policy.json` setting can't be read). Written with the request's actor and targets, so the activity log finds it |
 | **3000s** | | **Service** (3100s: the installer) |
 | 3001 | Error | The settings folder could be changed by other users, so its contents were discarded. Pair again |
 | 3002 | Warning | Not paired with a portal yet |

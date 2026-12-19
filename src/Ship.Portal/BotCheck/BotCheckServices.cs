@@ -23,7 +23,7 @@ internal static class BotCheckServices
             try
             {
                 return await botCheck.IssueAsync(BotCheckPurpose.SignIn, context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted) is { } challenge
-                    ? Results.Json(new { token = challenge.Token, nonce = challenge.NonceHex, difficulty = challenge.Difficulty, expires = challenge.ExpiresAt.ToUnixTimeMilliseconds() })
+                    ? Results.Json(new { token = challenge.Token, nonce = challenge.NonceHex, difficulty = challenge.Difficulty, validFor = (long)challenge.ValidFor.TotalMilliseconds })
                     : Results.NotFound();
             }
             catch (BotCheckUnavailableException)

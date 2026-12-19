@@ -51,7 +51,7 @@ internal sealed class EventLogAuditReader : IAuditLogReader
         }, cancellationToken);
     }
 
-    /// <summary>The event log query: the broker's source, the event ID ranges, the levels and the time range.</summary>
+    /// <summary>The event log query: the broker's source, the event ID ranges, the levels, the newest record and the time range.</summary>
     internal static string XPath(AuditLogQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -64,7 +64,8 @@ internal sealed class EventLogAuditReader : IAuditLogReader
         var levels = query.Levels is { Count: > 0 } wanted
             ? " and (" + string.Join(" or ", wanted.SelectMany(LevelsOf).Select(level => string.Create(CultureInfo.InvariantCulture, $"Level = {level}"))) + ")"
             : string.Empty;
-        return $"*[System[Provider[@Name='{EventLogSource.Name}'] and ({ids}){levels} and TimeCreated[@SystemTime >= '{Time(query.From)}' and @SystemTime < '{Time(query.To)}']]]";
+        var through = query.MaxRecordId is { } newest ? string.Create(CultureInfo.InvariantCulture, $" and EventRecordID <= {newest}") : string.Empty;
+        return $"*[System[Provider[@Name='{EventLogSource.Name}'] and ({ids}){levels}{through} and TimeCreated[@SystemTime >= '{Time(query.From)}' and @SystemTime < '{Time(query.To)}']]]";
     }
 
     private static AuditLogRecord? ToRecord(EventRecord record)

@@ -33,9 +33,13 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         string Description)
     {
         public AdminObjectState? Target { get; init; }
+
+        /// <summary>The newest record to include: the one an earlier page of the same search read last, so pages hold the same events.</summary>
+        public long? Through { get; init; }
     }
 
-    public sealed record Found(IReadOnlyList<AdminActivityEvent> Matches, bool Truncated);
+    /// <param name="Through">The newest record this search read (or the one it was limited to), for the following pages.</param>
+    public sealed record Found(IReadOnlyList<AdminActivityEvent> Matches, bool Truncated, long? Through);
 
     /// <summary>The filters as the broker uses them, or why they can't be used (for the admin).</summary>
     public (Filter? Filter, string? Problem) Check(AdminActivityRequest input, HistoryPolicy policy)
@@ -45,8 +49,10 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         var now = timeProvider.GetUtcNow();
         var earliest = now.AddDays(-policy.ActivityDays);
         var tooOld = $"SHIP looks back at most {policy.ActivityDays} days. Choose a later start.";
-        // Before any arithmetic on them: a time from the request may be anything DateTimeOffset holds.
-        if ((input.To is { } requestedEnd && requestedEnd < earliest) || (input.From is { } requestedStart && requestedStart < earliest))
+        // Before any arithmetic on them: a time from the request may be anything DateTimeOffset holds. A later page of a search
+        // (with Through) repeats the start its first page used, which may since have slipped past what SHIP looks back at:
+        // it starts there instead.
+        if ((input.To is { } requestedEnd && requestedEnd < earliest) || (input.From is { } requestedStart && requestedStart < earliest && input.Through is null))
         {
             return (null, tooOld);
         }
@@ -55,7 +61,7 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         var latest = now.AddMinutes(1);
         var to = input.To is { } end && end < latest ? end : latest;
         // An object's activity goes back as far as SHIP looks; a search of everything covers a week unless asked for more.
-        var from = input.From ?? Later(to.AddDays(input.Target is null ? -AdminActivityRequest.DefaultDays : -policy.ActivityDays), earliest);
+        var from = input.From is { } start ? Later(start, earliest) : Later(to.AddDays(input.Target is null ? -AdminActivityRequest.DefaultDays : -policy.ActivityDays), earliest);
         if (from >= to)
         {
             return (null, "The start has to be before the end.");
@@ -128,7 +134,10 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
             description.Append(CultureInfo.InvariantCulture, $", containing \"{text}\"");
         }
 
-        return (new Filter(from, to, ranges, level, actor.Length == 0 ? null : actor, text.Length == 0 ? null : text, description.ToString()), null);
+        return (new Filter(from, to, ranges, level, actor.Length == 0 ? null : actor, text.Length == 0 ? null : text, description.ToString())
+        {
+            Through = input.Through,
+        }, null);
     }
 
     /// <summary>
@@ -147,7 +156,7 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         try
         {
             read = await reader.ReadAsync(
-                new AuditLogQuery(filter.From, filter.To, filter.Ranges, filter.Level is { } level ? [level] : null, maxScanned), cancellationToken);
+                new AuditLogQuery(filter.From, filter.To, filter.Ranges, filter.Level is { } level ? [level] : null, maxScanned, filter.Through), cancellationToken);
         }
         finally
         {
@@ -158,19 +167,24 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         var sid = filter.Target?.Details.Sid;
         var matches = read.Records
             .Where(record => record.Time >= filter.From && record.Time < filter.To && filter.Ranges.Any(range => record.EventId >= range.First && record.EventId <= range.Last) &&
-                (filter.Level is not { } wanted || record.Level == wanted))
+                (filter.Level is not { } wanted || record.Level == wanted) && (filter.Through is not { } through || record.RecordId <= through))
             .DistinctBy(record => record.RecordId)
-            .Select(ToEvent)
-            .Where(item => Matches(item, filter, guid, sid))
+            .Select(record => (Record: record, Fields: AuditRecordText.Parse(record.Text)))
+            .Where(item => Matches(item.Fields, filter, guid, sid))
+            .Select(item => ToEvent(item.Record, item.Fields))
             .ToList();
-        return new Found(matches, read.More);
+        var newest = read.Records.Count > 0 ? read.Records.Max(record => record.RecordId) : filter.Through;
+        return new Found(matches, read.More, filter.Through is { } limit && newest > limit ? limit : newest);
     }
 
     public static AdminActivityEvent ToEvent(AuditLogRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
-        var fields = AuditRecordText.Parse(record.Text);
-        return new AdminActivityEvent(
+        return ToEvent(record, AuditRecordText.Parse(record.Text));
+    }
+
+    private static AdminActivityEvent ToEvent(AuditLogRecord record, AuditRecordFields fields) =>
+        new(
             record.RecordId,
             record.Time,
             record.EventId,
@@ -186,11 +200,11 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
             fields.ActorSid,
             fields.Targets,
             fields.Message);
-    }
 
     public void Dispose() => _reads.Dispose();
 
-    private static bool Matches(AdminActivityEvent item, Filter filter, string? guid, string? sid)
+    // Words are looked for in the whole message, not only the part that's shown.
+    private static bool Matches(AuditRecordFields item, Filter filter, string? guid, string? sid)
     {
         if (filter.Actor is { } actor && item.Actor?.Contains(actor, StringComparison.OrdinalIgnoreCase) != true &&
             !string.Equals(item.ActorSid, actor, StringComparison.OrdinalIgnoreCase))
@@ -198,7 +212,7 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
             return false;
         }
 
-        if (filter.Text is { } text && !item.Message.Contains(text, StringComparison.OrdinalIgnoreCase) &&
+        if (filter.Text is { } text && !item.Text.Contains(text, StringComparison.OrdinalIgnoreCase) &&
             item.Operation?.Contains(text, StringComparison.OrdinalIgnoreCase) != true)
         {
             return false;
@@ -207,8 +221,8 @@ public sealed class ActivityLog(IAuditLogReader reader, TimeProvider timeProvide
         // About the object, or done by it, as the request's scope names them. Message text never counts: it can hold what
         // someone typed, such as a username that looks like an objectGUID.
         return guid is null ||
-               item.Objects.Contains(guid, StringComparer.OrdinalIgnoreCase) ||
-               (sid is not null && (item.Objects.Contains(sid, StringComparer.OrdinalIgnoreCase) || string.Equals(item.ActorSid, sid, StringComparison.OrdinalIgnoreCase)));
+               item.Targets.Contains(guid, StringComparer.OrdinalIgnoreCase) ||
+               (sid is not null && (item.Targets.Contains(sid, StringComparer.OrdinalIgnoreCase) || string.Equals(item.ActorSid, sid, StringComparison.OrdinalIgnoreCase)));
     }
 
     // Trimmed text, or null when it's too long or spans lines; empty when there's none.
