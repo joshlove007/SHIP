@@ -767,22 +767,30 @@ public class AdminLifecycleTests
         Assert.Equal(["unprotect", "delete"], _directory.LifecycleCalls.Select(call => call.Split(' ')[0]));
     }
 
-    [Fact]
-    public async Task Cleared_protection_whose_object_cannot_be_read_again_says_it_was_saved()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cleared_protection_whose_object_cannot_be_read_again_says_it_was_saved(bool connectionDrops)
     {
         var empty = _directory.AddOu($"OU=Empty,{Domain}", protectedFromDeletion: true);
         var session = await SignInAsync();
-        // The reads before clearing find it protected; the connection drops before the one after clearing.
-        void DropAfterClearing() => _directory.BeforeProtectionRead = () =>
+        // The reads before clearing find it protected; the one after clearing fails, or can't tell.
+        void FailAfterClearing() => _directory.BeforeProtectionRead = () =>
         {
-            if (_directory.LifecycleCalls.Any(call => call.StartsWith("unprotect", StringComparison.Ordinal)))
+            if (!_directory.LifecycleCalls.Any(call => call.StartsWith("unprotect", StringComparison.Ordinal)))
+            {
+                FailAfterClearing();
+            }
+            else if (connectionDrops)
             {
                 throw new InvalidOperationException("The connection to the DC dropped.");
             }
-
-            DropAfterClearing();
+            else
+            {
+                _directory.Object(empty).ProtectedFromDeletion = null;
+            }
         };
-        DropAfterClearing();
+        FailAfterClearing();
 
         var cleared = await SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(empty)));
 

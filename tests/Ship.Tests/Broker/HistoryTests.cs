@@ -445,24 +445,20 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
-    public async Task A_request_that_throws_while_working_on_one_object_of_many_names_that_object()
+    public async Task A_bulk_preview_that_fails_reading_one_object_names_that_object_in_the_failure()
     {
-        var broker = TestBroker.Create(_directory, _time, policy: _policy, services: collection =>
-        {
-            _log.Register(collection);
-            collection.AddSingleton<IBrokerOperation>(new ThrowsInItem());
-        });
-        var session = await broker.SignInAsync(_time);
+        var session = await Broker.SignInAsync(_time);
+        _directory.AdminReadThrows.Add(BobId);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, ThrowsInItem.Operation, null));
-        var ann = await broker.SendAsync(_time, AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: AnnId.ToString("D"), Outcome: AdminActivityOutcome.Failed));
-        var bob = await broker.SendAsync(_time, AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: BobId.ToString("D"), Outcome: AdminActivityOutcome.Failed));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SendAsync(AdminQueryOperations.BulkPreview, new AdminBulkPreviewRequest(session, AdminBulkAction.Disable, [AnnId.ToString("D"), BobId.ToString("D")])));
+        _directory.AdminReadThrows.Clear();
+        var bob = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: BobId.ToString("D"), Outcome: AdminActivityOutcome.Failed));
+        var ann = await OkAsync<AdminActivityPage>(AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: AnnId.ToString("D"), Outcome: AdminActivityOutcome.Failed));
 
-        var failed = Assert.Single(ann.PayloadAs<AdminActivityPage>()!.Events);
-        Assert.Equal(2006, failed.EventId);
-        Assert.Contains(FakeDirectory.StaffGroupId.ToString("D"), failed.Objects);
-        // The item finished before it isn't part of the failure.
-        Assert.Empty(bob.PayloadAs<AdminActivityPage>()!.Events);
+        Assert.Equal(2006, Assert.Single(bob.Events).EventId);
+        // Ann was done with before Bob failed, so the failure isn't hers.
+        Assert.Empty(ann.Events);
     }
 
     [Fact]
@@ -529,31 +525,6 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(BobId.ToString("D"), focused);
 
         static Dictionary<string, string> Lines() => AuditScope.Current!.ToDictionary(pair => pair.Key, pair => pair.Value.ToString() ?? string.Empty);
-    }
-
-    /// <summary>Works on Ann as one item of many, like a bulk preview, and throws while doing so.</summary>
-    private sealed class ThrowsInItem : IBrokerOperation
-    {
-        public const string Operation = "test.throws-in-item";
-
-        public string Name => Operation;
-
-        public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
-        {
-            AuditScope.SetActor(FakeDirectory.Josh);
-            AuditScope.AddTarget(FakeDirectory.StaffGroupId, null);
-            using (AuditScope.Item())
-            {
-                AuditScope.AddTarget(BobId, null);
-            }
-
-            using (AuditScope.Item())
-            {
-                AuditScope.AddTarget(AnnId, null);
-                await Task.Yield();
-                throw new InvalidOperationException("Something went wrong with this one.");
-            }
-        }
     }
 
     private sealed class Throws : IBrokerOperation
