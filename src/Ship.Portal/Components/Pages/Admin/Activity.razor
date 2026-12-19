@@ -153,7 +153,8 @@ else
     private int _version;
     private string? _loadingKey;
 
-    // The newest event the first page of a search read, so its next pages hold the same events (each search logs one itself).
+    // The newest event the first page of a search read, so its other pages (forward or back) hold the same events, however
+    // many were logged since (each search logs one itself). Only a new search or searching again starts afresh.
     private string? _throughKey;
     private long? _through;
 
@@ -229,7 +230,7 @@ else
         var key = Key;
         var filter = Filter;
         var page = PageNumber;
-        var through = page > 0 && _throughKey == filter.Key ? _through : null;
+        var through = _throughKey == filter.Key ? _through : null;
         _loadingKey = key;
         _loading = true;
         _error = null;
@@ -291,6 +292,8 @@ else
             _target,
             Blank(_text?.Trim()));
         var url = ActivityEndpoints.Url(filter);
+        // A search starts afresh, even for the filters already shown.
+        _throughKey = null;
         if (!_invalidAddress && filter.Key == Filter.Key && PageNumber == 0)
         {
             // The same search again: read the log again for what happened since.
