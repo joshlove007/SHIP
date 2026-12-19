@@ -53,12 +53,15 @@ internal sealed partial class SessionRevocations(SessionActivity activity, ILogg
     /// <summary>After a reset with "Forgot password": every session of the account ends (by username when an older broker sent no SID).</summary>
     public int PasswordRecovered(string? sid, string account) => PasswordSetSignedOut(sid, account, "Forgot password");
 
-    /// <summary>After someone set their password with a set-password link from the helpdesk: every session of the account ends.</summary>
-    public int PasswordSetWithLink(string account) => PasswordSetSignedOut(null, account, "a set-password link from the helpdesk");
+    /// <summary>
+    /// After someone set their password with a set-password link from the helpdesk: every session of the account ends (by
+    /// username when an older broker sent no SID).
+    /// </summary>
+    public int PasswordSetWithLink(string? sid, string account) => PasswordSetSignedOut(sid, account, "a set-password link from the helpdesk");
 
     /// <summary>
     /// After an admin or the helpdesk reset the account's password: its sessions end (the admin's own stays when they reset
-    /// their own). The helpdesk's answers name the account only by username, so <paramref name="sid"/> may be null.
+    /// their own). By username only when an older broker sent no SID (<paramref name="sid"/> null).
     /// </summary>
     public int PasswordResetByAdmin(ClaimsPrincipal admin, string? sid, string account)
     {

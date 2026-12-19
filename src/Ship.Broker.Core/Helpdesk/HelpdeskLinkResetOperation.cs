@@ -116,10 +116,10 @@ public sealed partial class HelpdeskLinkResetOperation(
             }
 
             AdminChangeOutcome outcome;
+            var unlock = current!.AllowUnlock && link.MayUnlock && user.Summary.LockedOut;
             try
             {
-                outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false,
-                    unlock: current!.AllowUnlock && link.MayUnlock && user.Summary.LockedOut, cancellationToken);
+                outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false, unlock, cancellationToken);
             }
             catch
             {
@@ -136,7 +136,9 @@ public sealed partial class HelpdeskLinkResetOperation(
                     spent = true;
                     LogReset(logger, target.Label, helpdesk.SamAccountName, outcome == AdminChangeOutcome.Done ? string.Empty : " Unlocking it didn't work.");
                     notices.ByHelpdesk(SecurityEvent.PasswordSetWithLink, target.Sid, user.Summary.SamAccountName, helpdesk, request);
-                    return (BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName)), false);
+                    // Unlocking wasn't allowed, or it didn't work: the page mustn't tell them they can sign in now.
+                    var stillLocked = user.Summary.LockedOut && (!unlock || outcome == AdminChangeOutcome.PartiallyApplied);
+                    return (BrokerResponse.Ok(request.Id, new HelpdeskLinkResetResult(user.Summary.SamAccountName, target.Sid, stillLocked)), false);
                 case AdminChangeOutcome.PasswordRejected:
                     usedATry = true;
                     LogRefused(logger, link.SamAccountName, "the new password breaks a domain rule");

@@ -17,10 +17,13 @@ public sealed partial class HelpdeskCards(
     private static readonly HelpdeskVerificationMethod[] Methods =
         [HelpdeskVerificationMethod.EmailCode, HelpdeskVerificationMethod.Authenticator, HelpdeskVerificationMethod.SecurityQuestions];
 
-    public static HelpdeskUserSummary Summarize(AdminUserSummary user)
+    /// <summary>A user as a list or card shows them; the email only when <see cref="HelpdeskPolicy.ProfileFields"/> lets the helpdesk see it.</summary>
+    public static HelpdeskUserSummary Summarize(AdminUserSummary user, HelpdeskPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(user);
-        return new HelpdeskUserSummary(user.Id, user.DisplayName, user.SamAccountName, user.Mail, user.OrganizationalUnit, user.Enabled, user.LockedOut);
+        ArgumentNullException.ThrowIfNull(policy);
+        var mail = policy.ProfileFields.Any(name => string.Equals(name?.Trim(), "mail", StringComparison.OrdinalIgnoreCase)) ? user.Mail : null;
+        return new HelpdeskUserSummary(user.Id, user.DisplayName, user.SamAccountName, mail, user.OrganizationalUnit, user.Enabled, user.LockedOut);
     }
 
     public async Task<HelpdeskUserCard> BuildAsync(DirectoryAccount helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, CancellationToken cancellationToken)
@@ -30,7 +33,7 @@ public sealed partial class HelpdeskCards(
         ArgumentNullException.ThrowIfNull(target);
         var user = target.User;
         var card = new HelpdeskUserCard(
-            Summarize(user.Summary), [], user.PasswordLastSet, user.PasswordExpires, user.PasswordNeverExpires, user.PasswordMustChange,
+            Summarize(user.Summary, policy), [], user.PasswordLastSet, user.PasswordExpires, user.PasswordNeverExpires, user.PasswordMustChange,
             user.LockedOutSince, null, null, target.RecoveryEmail is not null, target.Refusal, [], [], [], null);
         if (target.Refusal is not null)
         {
@@ -66,7 +69,8 @@ public sealed partial class HelpdeskCards(
 
         var reset = policy.AllowPasswordReset
             ? new HelpdeskResetOptions(
-                policy.LinkAddress is not null && mailer.IsConfigured && address is not null,
+                // As the reset itself requires: with no last-set time (it must be changed already), a link can't be tied to the password.
+                policy.LinkAddress is not null && mailer.IsConfigured && address is not null && user.PasswordLastSet is not null,
                 address is null ? null : ContactMail.Mask(address),
                 policy.SetPasswordLinkLifetime,
                 policy.AllowGeneratedPassword,
