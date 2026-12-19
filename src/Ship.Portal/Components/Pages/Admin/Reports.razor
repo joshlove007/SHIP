@@ -182,6 +182,16 @@
                                StartIcon="@Icons.Material.Outlined.Download" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
                 </div>
             </div>
+            @if (stale.Truncated)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">More objects match than SHIP looks at, so these counts are incomplete. Review them to narrow it down with longer periods.</MudAlert>
+            }
+
+            @if (stale.Unreadable > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@stale.Unreadable more matched, but SHIP couldn't read their ID, so they aren't counted.</MudAlert>
+            }
+
             <MudSimpleTable Dense="true" Outlined="true" Elevation="0">
                 <thead><tr><th>Why</th><th>Users</th><th>Computers</th></tr></thead>
                 <tbody>

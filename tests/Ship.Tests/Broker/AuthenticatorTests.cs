@@ -417,6 +417,19 @@ public class AuthenticatorTests
         Assert.False((await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!.SetupRequired);
     }
 
+    [Fact]
+    public async Task A_code_sent_before_the_set_up_started_is_one_refused_attempt()
+    {
+        _policy["Authenticator:SignIn"] = "RequiredForEveryone";
+        var challenge = (await PasswordSignInAsync()).PayloadAs<SignInResult>()!.SecondFactor!;
+
+        var refused = await SendAsync(AuthenticatorOperations.SignInVerify, new AuthenticatorSignInRequest(challenge.Token, PortalSession, "123456"));
+
+        Assert.Equal(AuthenticatorErrorCodes.InvalidCode, refused.ErrorCode);
+        // The usage report counts each 1202 as a refused sign-in.
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 1202);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("RequiredForEveryone")]
