@@ -150,10 +150,21 @@ public sealed partial class RecoveryUsernameOperation(
         {
             // Recovery's own rules (enabled, allowed OUs, protected accounts, profiles), and the address must be the one
             // recovery would send codes to, not just one of the attribute's other values.
+            if (!string.Equals(candidate.RecoveryEmail?.Trim(), address, StringComparison.OrdinalIgnoreCase))
+            {
+                refused.Add($"{candidate.Account.SamAccountName} (it's not the recovery email codes go to)");
+                continue;
+            }
+
             var match = await profiles.MatchAsync(candidate, cancellationToken);
+            if (match.Undecided)
+            {
+                // Maybe a second account that may use recovery: "exactly one" can't be known, so nobody gets a reminder.
+                return (null, $"{candidate.Account.SamAccountName} has that recovery email too and whether it may use recovery couldn't be decided ({match.Refusal})");
+            }
+
             var why = match.Refusal
-                ?? (!flow.CanUseEmail(candidate, match.Profile!) ? $"its recovery profile '{match.Profile!.Name}' doesn't use email codes" : null)
-                ?? (!string.Equals(candidate.RecoveryEmail?.Trim(), address, StringComparison.OrdinalIgnoreCase) ? "it's not the recovery email codes go to" : null);
+                ?? (!flow.CanUseEmail(candidate, match.Profile!) ? $"its recovery profile '{match.Profile!.Name}' doesn't use email codes" : null);
             if (why is null)
             {
                 eligible.Add(candidate);

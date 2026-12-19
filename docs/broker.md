@@ -726,7 +726,9 @@ Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 has that address (at most 10 are read; with more, nobody gets one) and emails the username, and every name the account can sign in with, to it when
 exactly **one** of them may use recovery: the same rules as a forgotten password (enabled, inside `AllowedOus`, protected
 accounts only through a profile that allows them), a profile that uses email codes, and that address being the recovery
-email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing.
+email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing,
+and so does an address shared with an account SHIP can't decide on (its groups or a profile's groups couldn't be read):
+that one might be a second account that may use recovery.
 The answer on screen is always the same ("If that address belongs to an account, we've sent the username to it"), after
 the same minimum time as other recovery answers, and the mail goes out in the background. Limits: the portal's per-client
 budget for recovery calls, recovery's per-account attempts, and at most 3 reminders per address per hour; past them nothing
@@ -1030,7 +1032,7 @@ needs JavaScript for it, and says so when it's off.
   restart just runs the check again.
 - The difficulty adapts: one address asking for more than 6 challenges in 10 minutes gets a bit more work for each doubling,
   so do all visitors together past 60 challenges a minute, and so does sign-in for every two failures past
-  `SignInAfterFailures` from that address, never above `MaxDifficulty`.
+  `SignInAfterFailures` from that address (with `0`, for every two failures), never above `MaxDifficulty`.
 - It comes on top of the existing limits, never instead: the per-address limits in the portal, the broker's per-account
   limits and `Registration:MaxPerHour` all still apply. A missing, wrong, reused or expired answer is refused before the
   broker is asked, with the answer the form gives anyway (sign-in: "That username and password didn't work"; the others:

@@ -464,23 +464,37 @@ const runFormBotCheck = (answer) => {
     bar.hidden = false;
     bar.value = 0;
     try {
-      if (Date.now() > expires - 30000) {
-        const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
-        if (!response.ok) {
-          throw new Error('No new challenge.');
+      // A held submit only goes once the answer's challenge still has time left: a tab suspended while solving can wake
+      // up after it ran out, and the server would refuse it, so that one gets a fresh challenge and is solved again.
+      for (let tries = 0; ; tries++) {
+        if (Date.now() > expires - 30000) {
+          const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
+          if (!response.ok) {
+            throw new Error('No new challenge.');
+          }
+
+          const fresh = await response.json();
+          challenge.value = fresh.token;
+          answer.dataset.shipBotCheck = fresh.nonce;
+          answer.dataset.difficulty = String(fresh.difficulty);
+          expires = fresh.expires;
         }
 
-        const fresh = await response.json();
-        challenge.value = fresh.token;
-        answer.dataset.shipBotCheck = fresh.nonce;
-        answer.dataset.difficulty = String(fresh.difficulty);
-        expires = fresh.expires;
+        const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
+          bar.value = percent;
+        }).done;
+        if (!submitting || Date.now() < expires - 5000) {
+          answer.value = counter;
+          break;
+        }
+
+        if (tries >= 2) {
+          throw new Error('The challenge keeps running out.');
+        }
+
+        bar.value = 0;
       }
 
-      const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
-        bar.value = percent;
-      }).done;
-      answer.value = counter;
       solved = true;
       bar.value = 100;
       bar.hidden = true;

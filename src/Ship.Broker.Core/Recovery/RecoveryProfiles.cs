@@ -32,7 +32,7 @@ public sealed partial class RecoveryProfiles(
         {
             // Refused rather than matched without the group: falling through to another profile could mean weaker methods.
             LogGroupLookupFailed(logger, ex, candidate!.Account.SamAccountName);
-            return RecoveryMatch.Refused("looking up a recovery profile's groups failed");
+            return RecoveryMatch.Unknown("looking up a recovery profile's groups failed");
         }
 
         return RecoveryEligibility.Match(candidate, current, groupSids);

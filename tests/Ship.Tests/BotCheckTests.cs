@@ -175,6 +175,21 @@ public partial class BotCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task Asking_on_every_sign_in_still_makes_the_check_harder_as_failures_pile_up()
+    {
+        var checks = Create(Quick with { SignInAfterFailures = 0 });
+        var first = (await checks.IssueAsync(BotCheckPurpose.SignIn, Client, CancellationToken.None))!.Difficulty;
+        for (var i = 0; i < 4; i++)
+        {
+            checks.SignInFailed(Client, $"someone{i}");
+        }
+
+        Assert.Equal(10, first);
+        Assert.Equal(12, (await checks.IssueAsync(BotCheckPurpose.SignIn, Client, CancellationToken.None))!.Difficulty);
+        Assert.Equal(10, (await checks.IssueAsync(BotCheckPurpose.Registration, Client, CancellationToken.None))!.Difficulty);
+    }
+
+    [Fact]
     public async Task A_password_try_without_a_session_needs_a_proof_only_after_failures_and_counts_a_refusal()
     {
         var checks = Create();

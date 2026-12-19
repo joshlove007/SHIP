@@ -442,6 +442,20 @@ public class RecoveryTests
     }
 
     [Fact]
+    public async Task An_account_on_the_address_whose_groups_cant_be_read_stops_the_reminder()
+    {
+        var twin = _directory.Add("1212", "josh.unread", FakeDirectory.JoshRecoveryEmail);
+        _directory.Recovery[twin.Sid] = (FakeDirectory.JoshRecoveryEmail, 0, null);
+
+        var response = await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+
+        Assert.True(response.Success);
+        Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6301 && record.Message.Contains("josh.unread", StringComparison.Ordinal) &&
+            record.Message.Contains("couldn't be decided", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_address_on_more_accounts_than_the_limit_gets_no_reminder_and_the_lookup_is_bounded()
     {
         for (var i = 0; i < RecoveryUsernameOperation.MaxMatches; i++)

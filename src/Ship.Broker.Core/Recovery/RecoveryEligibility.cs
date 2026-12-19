@@ -62,7 +62,7 @@ public static class RecoveryEligibility
             var couldApply = !isProtected || profile is { AllowProtectedAccounts: true, IsExplicit: true };
             if (couldApply && MissingGroup(profile, groupSids) is { } missing)
             {
-                return RecoveryMatch.Refused($"the group '{missing}' in the recovery profile '{profile.Name}' wasn't found");
+                return RecoveryMatch.Unknown($"the group '{missing}' in the recovery profile '{profile.Name}' wasn't found");
             }
 
             if (couldApply && Matches(profile, candidate, groupSids))
@@ -71,9 +71,10 @@ public static class RecoveryEligibility
             }
         }
 
-        return isProtected
-            ? RecoveryMatch.Refused("protected (administrative) account, and no recovery profile allows it")
-            : new RecoveryMatch(policy.DefaultProfile, null);
+        // Unreadable groups make an account count as protected; with them it might not have been.
+        return !isProtected ? new RecoveryMatch(policy.DefaultProfile, null)
+            : candidate.GroupSids is null && candidate.AdminCount == 0 ? RecoveryMatch.Unknown("its groups couldn't be read, so it counts as protected")
+            : RecoveryMatch.Refused("protected (administrative) account, and no recovery profile allows it");
     }
 
     /// <summary>

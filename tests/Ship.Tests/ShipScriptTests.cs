@@ -230,7 +230,119 @@ public class ShipScriptTests
             """);
     }
 
-    private static void RunInNode(string script)
+    [Fact]
+    public void A_held_sign_in_whose_challenge_ran_out_while_solving_gets_a_fresh_one_before_it_is_sent()
+    {
+        RunInNode(Page + """
+            let clock = 1000000000;
+            const workers = [];
+            class Worker { constructor(url) { this.url = url; workers.push(this); } postMessage(message) { this.message = message; } terminate() {} }
+            const fetched = [];
+            const fetchFresh = async (url) => {
+              fetched.push(url);
+              return { ok: true, json: async () => ({ token: 'fresh-token', nonce: '22'.repeat(16), difficulty: 11, expires: clock + 600000 }) };
+            };
+            const challengeField = { value: 'first-token' };
+            const text = { textContent: '' };
+            const bar = { hidden: false, value: 0 };
+            const status = { hidden: true, classList: { toggle: () => {} },
+              querySelector: (selector) => selector === '[data-ship-bot-check-text]' ? text : selector === 'progress' ? bar : null };
+            const button = { disabled: false };
+            let submitted = [];
+            let onSubmit;
+            const answer = { value: '', dataset: { expires: String(clock + 600000), refresh: '/signin/bot-check', worker: '/js/bot-check-worker.js', shipBotCheck: '11'.repeat(16), difficulty: '10' } };
+            answer.form = {
+              querySelector: (selector) => ({ 'input[name="botCheck"]': challengeField, '[data-ship-bot-check-status]': status, 'button[type="submit"]': button })[selector] || null,
+              addEventListener: (type, handler) => { if (type === 'submit') onSubmit = handler; },
+              submit: () => submitted.push([challengeField.value, answer.value]),
+            };
+            const formDocument = Object.assign({}, document, { querySelectorAll: (selector) => selector === 'input[data-ship-bot-check]' ? [answer] : [] });
+            const formContext = { window: { addEventListener: () => {} }, document: formDocument, MutationObserver, HTMLImageElement: class {},
+              setTimeout: () => {}, Number, Worker, fetch: fetchFresh, Date: { now: () => clock } };
+            vm.createContext(formContext);
+            vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), formContext);
+            const settle = () => new Promise((resolve) => setImmediate(resolve));
+            (async () => {
+              assert.strictEqual(workers.length, 1);
+              let prevented = false;
+              onSubmit({ preventDefault: () => { prevented = true; } });
+              assert.ok(prevented, 'held until the check is done');
+
+              // The tab slept past the challenge's expiry while the worker ran.
+              clock += 11 * 60000;
+              workers[0].onmessage({ data: { counter: '42' } });
+              await settle();
+              assert.deepStrictEqual(submitted, [], 'an answer to an expired challenge is never sent');
+              assert.deepStrictEqual(fetched, ['/signin/bot-check']);
+              assert.strictEqual(workers.length, 2);
+              assert.strictEqual(workers[1].message.nonce[0], 0x22);
+              assert.strictEqual(workers[1].message.difficulty, 11);
+
+              workers[1].onmessage({ data: { counter: '7' } });
+              await settle();
+              assert.deepStrictEqual(submitted, [['fresh-token', '7']]);
+              console.log('passed');
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """, reportsItself: true);
+    }
+
+    [Fact]
+    public void The_bot_check_worker_finds_the_first_counter_node_s_own_sha256_accepts()
+    {
+        RunInNode(Page + """
+            const crypto = require('crypto');
+            const path = require('path');
+            const posted = [];
+            const self = { postMessage: (message) => posted.push(message) };
+            const workerContext = { self };
+            vm.createContext(workerContext);
+            vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[2]), 'bot-check-worker.js'), 'utf8'), workerContext);
+            const zeroBits = (hash) => {
+              let bits = 0;
+              for (const value of hash) {
+                if (value !== 0) {
+                  return bits + Math.clz32(value) - 24;
+                }
+
+                bits += 8;
+              }
+
+              return bits;
+            };
+            const bits = (nonce, counter) => {
+              const message = Buffer.alloc(24);
+              Buffer.from(nonce).copy(message);
+              message.writeBigUInt64BE(counter, 16);
+              return zeroBits(crypto.createHash('sha256').update(message).digest());
+            };
+            const nonces = [
+              Array(16).fill(0),
+              Array(16).fill(255),
+              Array.from({ length: 16 }, (_, i) => (i * 37 + 11) & 255),
+              [...crypto.createHash('sha256').update('ship').digest().subarray(0, 16)],
+            ];
+            for (const nonce of nonces) {
+              for (const difficulty of [1, 4, 8, 12]) {
+                posted.length = 0;
+                self.onmessage({ data: { nonce, difficulty } });
+                const answer = posted.find((message) => 'counter' in message);
+                assert.ok(answer, 'answered');
+                const counter = BigInt(answer.counter);
+                assert.ok(bits(nonce, counter) >= difficulty, `counter ${counter} for difficulty ${difficulty}`);
+                for (let earlier = 0n; earlier < counter; earlier++) {
+                  assert.ok(bits(nonce, earlier) < difficulty, `the first answer is ${earlier}, not ${counter}`);
+                }
+              }
+            }
+
+            posted.length = 0;
+            self.onmessage({ data: { nonce: [1, 2, 3], difficulty: 8 } });
+            assert.strictEqual(posted.length, 1);
+            assert.strictEqual(posted[0].error, 'bad challenge');
+            """);
+    }
+
+    private static void RunInNode(string script, bool reportsItself = false)
     {
         var node = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(directory => Path.Combine(directory, OperatingSystem.IsWindows() ? "node.exe" : "node"))
@@ -250,7 +362,7 @@ public class ShipScriptTests
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         })!;
-        process.StandardInput.Write(script + "\nconsole.log('passed');\n");
+        process.StandardInput.Write(reportsItself ? script : script + "\nconsole.log('passed');\n");
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         var errors = process.StandardError.ReadToEnd();
