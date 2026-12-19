@@ -40,7 +40,8 @@
 
         @if (_entraEnabled)
         {
-            <a class="ship-auth-microsoft" href="@EntraStartUrl">
+            @* A full page load: Blazor's enhanced navigation would fetch() this and the redirect to Microsoft would fail. *@
+            <a class="ship-auth-microsoft" href="@EntraStartUrl" data-enhance-nav="false">
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 21 21" aria-hidden="true">
                     <rect x="1" y="1" width="9" height="9" fill="#f25022" />
                     <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
