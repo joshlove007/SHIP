@@ -284,7 +284,7 @@ public sealed partial class CleanupRuns(
             // Changes need every DC's word, so at least the ones a run could change are asked about.
             current.Acts ? ordered => [.. ordered.Take(current.MaxChangesPerRun * 2)] : null,
             cancellationToken);
-        return (new Plan(rules, scan, ous, moveTo), null);
+        return (new Plan(rules, scan, ous, moveTo, names), null);
     }
 
     /// <summary>What a run that changes accounts does with one: warn, wait, change, or leave it, and why.</summary>
@@ -345,14 +345,23 @@ public sealed partial class CleanupRuns(
             return Skip("It doesn't exist anymore.", "it disappeared");
         }
 
-        var found = await directory.SearchAsync(plan.Ous, $"(&(distinguishedName={LdapFilter.Escape(PlainDn(located))}){plan.Rules.Filter()})", Attributes, 2, cancellationToken);
+        // The excluded groups (the admin group included) are resolved again too: a group nested into one since the search
+        // brings its primary-group members, which memberOf doesn't show.
+        var (groups, _) = await StaleScanner.ResolveGroupsAsync(plan.GroupNames, (filter, max) => directory.SearchAsync([], filter, ["objectSid", "sAMAccountName"], max, cancellationToken));
+        if (groups is null)
+        {
+            return Skip("The groups it must never touch couldn't all be read again, so it was left alone.", "the excluded groups couldn't be resolved again");
+        }
+
+        var rules = plan.Rules with { ExcludedGroups = groups };
+        var found = await directory.SearchAsync(plan.Ous, $"(&(distinguishedName={LdapFilter.Escape(PlainDn(located))}){rules.Filter()})", Attributes, 2, cancellationToken);
         var fresh = found.Entries.FirstOrDefault(entry => AdminObjects.Id(entry) == item.Id);
-        var (verdict, again) = fresh is null ? (StaleVerdict.NotStale, null) : plan.Rules.Classify(fresh);
+        var (verdict, again) = fresh is null ? (StaleVerdict.NotStale, null) : rules.Classify(fresh);
         if (verdict == StaleVerdict.Stale && again!.Reasons.Any(reason => reason != AdminStaleReason.Expired))
         {
             var recheck = await exact.ReadAsync([again], localRead: true, ExactBudget, cancellationToken);
             (verdict, again) = recheck.LastSignIns.TryGetValue(item.Id, out var newest)
-                ? plan.Rules.Classify(fresh!, newest, exactKnown: true)
+                ? rules.Classify(fresh!, newest, exactKnown: true)
                 : again.Reasons.Contains(AdminStaleReason.Expired) ? (verdict, again with { Reasons = [AdminStaleReason.Expired] }) : (StaleVerdict.NotStale, null);
         }
 
@@ -521,7 +530,7 @@ public sealed partial class CleanupRuns(
         }
     }
 
-    private sealed record Plan(StaleRules Rules, StaleScan Scan, IReadOnlyList<string> Ous, string? MoveTo);
+    private sealed record Plan(StaleRules Rules, StaleScan Scan, IReadOnlyList<string> Ous, string? MoveTo, IReadOnlyList<string> GroupNames);
 
     [LoggerMessage(EventId = 7642, Level = LogLevel.Information, Message = "Stale account cleanup ({Trigger}, {Mode}): {Count} stale accounts found.")]
     private static partial void LogStarted(ILogger logger, AdminCleanupTrigger trigger, AdminCleanupMode mode, int count);

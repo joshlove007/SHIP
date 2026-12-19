@@ -460,6 +460,10 @@ public class HygieneTests
         var first = _directory.AddStale(2, "OLD-PC", "old-pc", Now.AddDays(-900), Now.AddDays(-300), computer: true);
         var joins = _directory.AddStale(3, "JOIN-PC", "join-pc", Now.AddDays(-900), Now.AddDays(-200), computer: true);
         var returns = _directory.AddStale(4, "BACK-PC", "back-pc", Now.AddDays(-900), Now.AddDays(-150), computer: true);
+        // NEW-PC's primary group joins the admin group mid-run.
+        var newHelpers = _directory.AddGroup(7030, "New Helpers");
+        var promoted = _directory.AddStale(5, "NEW-PC", "new-pc", Now.AddDays(-900), Now.AddDays(-100), computer: true);
+        promoted.Values["primaryGroupID"] = ["7030"];
         _policy["Cleanup:ScheduleEnabled"] = "true";
         _policy["Cleanup:ScheduledAction"] = "Disable";
         _policy["Cleanup:Ous:0"] = Staff;
@@ -468,6 +472,7 @@ public class HygieneTests
         {
             _directory.Object(helpers).Values["member"] = [joins.DistinguishedName];
             returns.Values["lastLogon"] = [FileTime(Now)];
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(_directory.Object(newHelpers).DistinguishedName);
         };
 
         var report = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
@@ -476,6 +481,7 @@ public class HygieneTests
         Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(report, first.Id));
         Assert.Equal(AdminCleanupOutcome.Skipped, Outcome(report, joins.Id));
         Assert.Equal(AdminCleanupOutcome.Skipped, Outcome(report, returns.Id));
+        Assert.Equal(AdminCleanupOutcome.Skipped, Outcome(report, promoted.Id));
         Assert.Equal([$"disable {first.Id:D}"], _directory.CleanupCalls);
         Assert.Equal("512", primary.Text("userAccountControl"));
     }
