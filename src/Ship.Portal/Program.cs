@@ -9,6 +9,7 @@ using Ship.Portal.Components;
 using Ship.Portal.Components.Layout;
 using Ship.Portal.DirectLdap;
 using Ship.Portal.History;
+using Ship.Portal.Metrics;
 using Ship.Portal.Hosting;
 using Ship.Portal.People;
 using Ship.Portal.Profile;
@@ -49,6 +50,7 @@ builder.Services.AddRazorComponents()
 builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader = true);
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
+builder.AddShipMetrics();
 builder.AddShipBrokerChannel(hosting, channel);
 builder.AddShipDirectLdap(hosting);
 builder.Services.AddSingleton(services => new EnrolledAuthenticators(
@@ -99,6 +101,7 @@ app.UseAntiforgery();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30), KeepAliveTimeout = TimeSpan.FromSeconds(30) });
 
 app.MapHealthChecks("/healthz");
+app.MapShipMetrics();
 app.MapShipBrokerChannel();
 app.MapShipAuthentication();
 app.MapShipBotCheck();

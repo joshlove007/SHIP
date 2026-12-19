@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Observability;
 
 namespace Ship.Broker.Core.PushChannels;
 
@@ -75,7 +76,8 @@ public sealed class PushHttp : IDisposable
 /// pause when the failure may pass (no answer, a 5xx or 429). Failures come back as <see cref="PushSendException"/> with a
 /// reason that's safe to log (never the token, the destination or the text).
 /// </summary>
-public sealed partial class PushSender(PushHttp http, PushSecrets secrets, IOptionsMonitor<PushChannelsPolicy> policy, TimeProvider timeProvider, ILogger<PushSender> logger)
+public sealed partial class PushSender(
+    PushHttp http, PushSecrets secrets, IOptionsMonitor<PushChannelsPolicy> policy, TimeProvider timeProvider, DeliveryCounters counters, ILogger<PushSender> logger)
 {
     public static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(10);
 
@@ -136,6 +138,7 @@ public sealed partial class PushSender(PushHttp http, PushSecrets secrets, IOpti
                 using var response = await http.SendAsync(request, timeout.Token);
                 if (response.IsSuccessStatusCode)
                 {
+                    counters.Push(sent: true);
                     return;
                 }
 
@@ -165,6 +168,7 @@ public sealed partial class PushSender(PushHttp http, PushSecrets secrets, IOpti
             }
         }
 
+        counters.Push(sent: false);
         LogNotDelivered(logger, destination.Kind, last!.Message);
         throw last;
     }

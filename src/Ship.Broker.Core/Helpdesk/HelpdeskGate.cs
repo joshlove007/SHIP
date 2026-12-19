@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
+using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
 
@@ -37,6 +38,7 @@ public sealed partial class HelpdeskGate(
             return (HelpdeskAccess.InvalidSession, null);
         }
 
+        AuditScope.SetClientAddress(AdminNetworks.ParseAddress(session!.ClientAddress)?.ToString());
         var access = await AccessAsync(resolved.Account, Policy, cancellationToken);
         // Checked for helpdesk users only, as the console checks admins only. A set-password link isn't a session and never
         // comes here: the person it was sent to uses it from wherever they are.

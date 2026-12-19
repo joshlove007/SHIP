@@ -62,7 +62,8 @@ public sealed class AdminEffectiveAccessOperation(AdminDelegationActions actions
 
         var sids = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sid, SecurityIdentifiers.Everyone, SecurityIdentifiers.AuthenticatedUsers };
         sids.UnionWith(groups.Select(SecurityIdentifiers.Canonical).OfType<string>());
-        if (principal.Id == state.Id)
+        // AD puts the object's own SID in place of SELF, so SELF entries apply to the object itself and, on a group, to its members.
+        if (principal.Id == state.Id || (SecurityIdentifiers.Canonical(state.Details.Sid) is { } targetSid && sids.Contains(targetSid)))
         {
             sids.Add(SecurityIdentifiers.PrincipalSelf);
         }

@@ -1,0 +1,80 @@
+{
+  "title": "SHIP",
+  "uid": "ship-overview",
+  "description": "SHIP's Prometheus metrics (/metrics). Import it and pick your Prometheus data source.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": { "from": "now-24h", "to": "now" },
+  "refresh": "1m",
+  "templating": {
+    "list": [
+      { "name": "datasource", "label": "Prometheus", "type": "datasource", "query": "prometheus" }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Broker connected",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [ { "refId": "A", "expr": "ship_broker_connected" } ],
+      "fieldConfig": { "defaults": { "mappings": [ { "type": "value", "options": { "0": { "text": "No", "color": "red" }, "1": { "text": "Yes", "color": "green" } } } ] }, "overrides": [] }
+    },
+    {
+      "id": 2, "type": "stat", "title": "Active sessions",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [ { "refId": "A", "expr": "ship_active_sessions" } ]
+    },
+    {
+      "id": 3, "type": "stat", "title": "Audit events dropped (1h)",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [ { "refId": "A", "expr": "sum(increase(ship_audit_events_dropped_total[1h]))" } ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Broker round trip (p50, p95)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "legendFormat": "p50", "expr": "histogram_quantile(0.5, sum by (le) (rate(ship_broker_request_duration_seconds_bucket[5m])))" },
+        { "refId": "B", "legendFormat": "p95", "expr": "histogram_quantile(0.95, sum by (le) (rate(ship_broker_request_duration_seconds_bucket[5m])))" }
+      ]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Sign-ins by outcome",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [ { "refId": "A", "legendFormat": "{{method}} {{outcome}}", "expr": "sum by (method, outcome) (increase(ship_sign_ins_total[$__rate_interval]))" } ]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Forgotten passwords",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{method}} {{outcome}}", "expr": "sum by (method, outcome) (increase(ship_recoveries_total[$__rate_interval]))" },
+        { "refId": "B", "legendFormat": "reset {{outcome}}", "expr": "sum by (outcome) (increase(ship_recovery_resets_total[$__rate_interval]))" }
+      ]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Bot check and registrations",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "refId": "A", "legendFormat": "bot check {{form}} {{result}}", "expr": "sum by (form, result) (increase(ship_bot_checks_total[$__rate_interval]))" },
+        { "refId": "B", "legendFormat": "registration {{outcome}}", "expr": "sum by (outcome) (increase(ship_registrations_total[$__rate_interval]))" }
+      ]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Mail, push and audit forwarding",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "refId": "A", "legendFormat": "mail {{outcome}}", "expr": "sum by (outcome) (increase(ship_mail_sends_total[$__rate_interval]))" },
+        { "refId": "B", "legendFormat": "push {{outcome}}", "expr": "sum by (outcome) (increase(ship_push_sends_total[$__rate_interval]))" },
+        { "refId": "C", "legendFormat": "audit forwarded", "expr": "sum(increase(ship_audit_events_forwarded_total[$__rate_interval]))" }
+      ]
+    }
+  ]
+}
