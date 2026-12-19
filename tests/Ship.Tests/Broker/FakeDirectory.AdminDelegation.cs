@@ -37,6 +37,9 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
     /// <summary>When set, the next permissions write returns this instead of being applied.</summary>
     public AdminChangeOutcome? NextPermissionOutcome { get; set; }
 
+    /// <summary>Runs once, right after the next permissions write lands and before it's read back, like AD rewriting an entry.</summary>
+    public Action? AfterNextPermissionWrite { get; set; }
+
     public int AccessNameReads { get; private set; }
 
     /// <summary>Leaves Windows LAPS and legacy LAPS out of the schema.</summary>
@@ -90,6 +93,10 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
     public void SetPermissions(Guid id, string owner, params AccessEntry[] entries) =>
         _descriptors[id] = SecurityDescriptorData.Build(0, owner, entries);
 
+    /// <summary>Replaces an object's owner and DACL, with DACL flags (such as inheritance blocked).</summary>
+    public void SetPermissions(Guid id, ushort control, string owner, params AccessEntry[] entries) =>
+        _descriptors[id] = SecurityDescriptorData.Build(control, owner, entries);
+
     /// <summary>
     /// The DACL a new OU gets in a fresh domain, roughly: Domain Admins and SYSTEM full control, Authenticated Users read,
     /// then Enterprise Admins' full control inherited from the domain. Protected OUs deny Everyone deleting them first.
@@ -123,7 +130,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
         return Task.FromResult(UnreadablePermissions.Contains(target) || _objects.All(item => item.Id != target) ? null : Descriptor(target));
     }
 
-    Task<AdminChangeOutcome> IAdminDelegationDirectory.WriteDaclAsync(DirectoryAccount admin, Guid target, byte[] expectedDacl, byte[] descriptor, CancellationToken cancellationToken)
+    Task<AdminChangeOutcome> IAdminDelegationDirectory.WriteDaclAsync(DirectoryAccount admin, Guid target, SecurityDescriptorData expected, byte[] descriptor, CancellationToken cancellationToken)
     {
         PermissionWrites.Add($"permissions {target} by {admin.SamAccountName}");
         if (BeforeNextPermissionWrite is { } meanwhile)
@@ -144,7 +151,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
         }
 
         var current = Permissions(target);
-        if (!current.Dacl.AsSpan().SequenceEqual(expectedDacl))
+        if (!expected.SameDacl(current))
         {
             return Task.FromResult(AdminChangeOutcome.Conflict);
         }
@@ -152,7 +159,14 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
         // Only the DACL is written (the SD flags control): the owner stays.
         var written = SecurityDescriptorData.Parse(descriptor);
         _descriptors[target] = SecurityDescriptorData.Build(written.Control, current.Owner, written.Entries);
-        return Task.FromResult(AdminChangeOutcome.Done);
+        if (AfterNextPermissionWrite is { } rewrite)
+        {
+            AfterNextPermissionWrite = null;
+            rewrite();
+        }
+
+        // Read back like DaclWrite: the object's own entries must be what was written.
+        return Task.FromResult(DaclWrite.SameOwnEntries(Descriptor(target), descriptor) ? AdminChangeOutcome.Done : AdminChangeOutcome.Unverified);
     }
 
     Task<AccessNames> IAdminDelegationDirectory.ReadAccessNamesAsync(DirectoryAccount admin, CancellationToken cancellationToken)

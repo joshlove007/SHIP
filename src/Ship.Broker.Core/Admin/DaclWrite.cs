@@ -6,7 +6,8 @@ namespace Ship.Broker.Core.Admin;
 /// Each attempt therefore reads the DACL right before writing, makes the edit on that fresh copy (keeping every entry it
 /// doesn't mean to change), writes only when the edit changes the object's own entries, and reads the result back. When
 /// the object's own entries aren't what was written (someone wrote over it at the same moment), it starts again from a
-/// fresh read, up to <see cref="MaxAttempts"/> times, and then reports a conflict. Within this broker, changes to one
+/// fresh read, up to <see cref="MaxAttempts"/> times, and then reports a conflict (or, for a caller that asks, answers
+/// right away that the write couldn't be verified). Within this broker, changes to one
 /// object's permissions (cannot change password, deletion protection) take turns, so one can't write back a copy read
 /// before another's write and undo it unseen; another tool writing at the same moment still can.
 /// </summary>
@@ -22,18 +23,25 @@ public static class DaclWrite
     /// <param name="write">Writes the whole DACL.</param>
     /// <param name="unreadable">What to answer when <paramref name="read"/> finds nothing.</param>
     /// <param name="target">The object whose permissions change.</param>
-    public static AdminChangeOutcome Apply(Guid target, Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable)
+    /// <param name="unverified">
+    /// When set, what to answer right away when a write's read-back is missing, differs or fails, instead of trying again from a
+    /// fresh read: for an edit that only applies to the DACL it was planned on, where a fresh read after its own write would
+    /// look like someone else's change.
+    /// </param>
+    public static AdminChangeOutcome Apply(
+        Guid target, Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable, AdminChangeOutcome? unverified = null)
     {
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(edit);
         ArgumentNullException.ThrowIfNull(write);
         lock (Stripes[(target.GetHashCode() & int.MaxValue) % Stripes.Length])
         {
-            return ApplyLocked(read, edit, write, unreadable);
+            return ApplyLocked(read, edit, write, unreadable, unverified);
         }
     }
 
-    private static AdminChangeOutcome ApplyLocked(Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable)
+    private static AdminChangeOutcome ApplyLocked(
+        Func<byte[]?> read, Func<byte[], DaclEdit> edit, Action<byte[]> write, AdminChangeOutcome unreadable, AdminChangeOutcome? unverified)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -54,6 +62,20 @@ public static class DaclWrite
             }
 
             write(updated);
+            if (unverified is { } answer)
+            {
+                // The write was made, so reading it back failing (a dropped connection, the object deleted meanwhile, a
+                // descriptor that doesn't parse) is still "written but not verified", never a failure.
+                try
+                {
+                    return read() is { } readBack && SameOwnEntries(readBack, updated) ? AdminChangeOutcome.Done : answer;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    return answer;
+                }
+            }
+
             if (read() is { } written && SameOwnEntries(written, updated))
             {
                 return AdminChangeOutcome.Done;
