@@ -508,6 +508,7 @@ public partial class HelpdeskTests
         var info = (await SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token))).PayloadAs<HelpdeskLinkInfo>()!;
 
         Assert.Equal((null, true), (info.Policy, info.RulesUnavailable));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7581 && record.Message.Contains("ann.example", StringComparison.Ordinal));
     }
 
     [Fact]

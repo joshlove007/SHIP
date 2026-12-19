@@ -53,6 +53,7 @@ public sealed partial class HelpdeskLinkCheckOperation(
     {
         if (quality.Rules is not { } rules)
         {
+            LogRulesUnreadable(logger, null, link.SamAccountName);
             return null;
         }
 
