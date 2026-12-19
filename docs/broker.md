@@ -1165,9 +1165,9 @@ sessions ended the file is removed rather than left to bring them back.
   portal remembers that moment for an hour, in the same file, and refuses sign-ins that started before it. A session list
   that can't be read refuses every sign-in that started before the portal did.
 - **A password change** (My profile, or the change password page before signing in) ends every other session of the
-  account; **a reset with Forgot password** or **by an admin** ends all of them (an admin resetting their own keeps the
-  one they're using). This covers changes made through SHIP: one made in ADUC isn't seen until the broker refuses the
-  session's ticket.
+  account; **a reset with Forgot password**, **by an admin** or **by the helpdesk** (a password it sets, or one set with
+  its set-password link) ends all of them (an admin resetting their own in the console keeps the one they're using). This
+  covers changes made through SHIP: one made in ADUC isn't seen until the broker refuses the session's ticket.
 - **The admin console** shows a user's SHIP sessions on their page, with **Sign out all sessions**. The broker checks it like
   any change to the user (the admin group, `Admin:AllowedNetworks`, protected accounts and a recent sign-in for them,
   never krbtgt) and records it (event 5200, and 7001); the portal then ends the sessions of the account the broker named.
@@ -2335,8 +2335,8 @@ an object's history or activity doesn't name it as a target.
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |
-| 5213 | Information | A reset with Forgot password ended the account's sessions (portal) |
-| 5214 | Information | An admin's password reset ended the user's sessions (portal) |
+| 5213 | Information | A password set without signing in (Forgot password, or a helpdesk set-password link) ended the account's sessions, with how (portal) |
+| 5214 | Information | A password reset by an admin or the helpdesk ended the user's sessions (portal) |
 | 5215 | Warning | An admin signed a user out everywhere, with how many sessions ended (portal) |
 | 5216 | Warning | A "Wasn't me" link ended the account's sessions (portal) |
 | 5217 | Warning | The portal's session list couldn't be read, so everyone signs in again (portal) |
