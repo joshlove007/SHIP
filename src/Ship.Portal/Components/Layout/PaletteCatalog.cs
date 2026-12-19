@@ -1,4 +1,5 @@
 using MudBlazor;
+using Ship.Broker.Core.Admin;
 using Ship.Channel;
 using Ship.Portal.Components.Admin;
 using Ship.Portal.Components.Settings;
@@ -177,7 +178,10 @@ public static class PaletteCatalog
         }
 
         var users = directory.Users.Take(MaxPerKind).ToList();
-        var actionable = users.Where(user => !user.IsProtected || access.AllowProtectedAccounts).ToList();
+        // krbtgt and the per-RODC krbtgt accounts are never changed, whatever the protected-account setting says.
+        var actionable = users
+            .Where(user => !AdminDirectoryText.IsCriticalAccount(user.Sid, user.SamAccountName) && (!user.IsProtected || access.AllowProtectedAccounts))
+            .ToList();
         IEnumerable<PaletteItem> actions = action switch
         {
             PaletteUserAction.ResetPassword => actionable.Select(ResetItem),

@@ -294,10 +294,24 @@ window.ship.palette = {
 
 // SHIP as an installable app. The service worker (/sw.js) only keeps the static shell; a newer one installed during an
 // earlier visit is told to take over on this page load. Browsers that can install SHIP say so with beforeinstallprompt,
-// which is kept for the account menu's "Install" item.
+// which is kept for the "Install" item in the account menu and the wide app bar's Install button.
 let installPrompt = null;
+const installWatchers = new Set();
+const setInstallPrompt = (prompt) => {
+  installPrompt = prompt;
+  installWatchers.forEach((watcher) => {
+    Promise.resolve(watcher.invokeMethodAsync('InstallChanged', prompt !== null)).catch(() => {});
+  });
+};
 window.ship.pwa = {
   canInstall: () => installPrompt !== null,
+
+  // Tells a component (with an InstallChanged(bool) method) whenever installing becomes possible or stops being so; the
+  // browser may say so well after the page loaded. Returns { stop } to remove it when the component goes.
+  watch: (watcher) => {
+    installWatchers.add(watcher);
+    return { stop: () => installWatchers.delete(watcher) };
+  },
 
   install: async () => {
     const prompt = installPrompt;
@@ -305,7 +319,7 @@ window.ship.pwa = {
       return false;
     }
 
-    installPrompt = null;
+    setInstallPrompt(null);
     await prompt.prompt();
     const choice = await prompt.userChoice;
     return !!choice && choice.outcome === 'accepted';
@@ -323,10 +337,10 @@ window.ship.pwa = {
 };
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
-  installPrompt = event;
+  setInstallPrompt(event);
 });
 window.addEventListener('appinstalled', () => {
-  installPrompt = null;
+  setInstallPrompt(null);
 });
 if (typeof navigator !== 'undefined' && navigator.serviceWorker && window.isSecureContext) {
   const registerWorker = () => window.ship.pwa.register(navigator.serviceWorker);

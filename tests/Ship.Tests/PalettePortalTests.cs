@@ -1,7 +1,11 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ship.Channel;
 using Ship.Portal.Components.Layout;
 using Ship.Portal.Favorites;
+using Ship.Tests.Broker;
+using Ship.Tests.Hosting;
 
 namespace Ship.Tests;
 
@@ -68,6 +72,13 @@ public class PalettePortalTests
 
         var allowed = PaletteCatalog.Build(Admin with { AllowProtectedAccounts = true }, "reset password for da", [], Found("da"));
         Assert.Equal(["Reset password for Jane Doe", "Reset password for Dana Admin"], allowed.Select(item => item.Label));
+
+        // krbtgt and the RODC ones never get quick actions, even where protected accounts may be changed.
+        var krbtgt = Dana with { Id = Guid.NewGuid(), Sid = "S-1-5-21-1-2-3-502", DisplayName = "krbtgt", SamAccountName = "krbtgt" };
+        var rodc = Dana with { Id = Guid.NewGuid(), Sid = "S-1-5-21-1-2-3-1201", DisplayName = "krbtgt_41234", SamAccountName = "krbtgt_41234" };
+        var system = PaletteCatalog.Build(Admin with { AllowProtectedAccounts = true }, "krbtgt", [], new PaletteDirectory("krbtgt", [krbtgt, rodc], [], []));
+        Assert.DoesNotContain(system, item => item.Group == PaletteCatalog.ActionsGroup);
+        Assert.Equal(2, system.Count(item => item.Group == PaletteCatalog.UsersGroup));
 
         // Results of an older search never show for what's typed now.
         Assert.DoesNotContain(PaletteCatalog.Build(Admin, "jane", [], Found("jan")), item => item.Group is PaletteCatalog.UsersGroup or PaletteCatalog.ActionsGroup);
@@ -158,5 +169,22 @@ public class PalettePortalTests
             """);
         var kept = Assert.Single(new AdminPins(data.Path, NullLogger<AdminPins>.Instance).List(key));
         Assert.Equal("/admin/queries/run/locked-out-users", kept.Href);
+    }
+
+    [Fact]
+    public async Task Every_pin_in_the_console_menu_can_be_unpinned_there_even_when_its_target_is_gone()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?> { ["Admin:Group"] = FakeDirectory.AdminGroup });
+        var pins = portal.Factory.Services.GetRequiredService<AdminPins>();
+        var key = AdminPins.KeyFor(FakeDirectory.Josh.Sid)!;
+        Assert.Equal(PinOutcome.Pinned, pins.Pin(key, new AdminPin(PinKind.User, Guid.NewGuid().ToString("D"), "Deleted user", "User")));
+        Assert.Equal(PinOutcome.Pinned, pins.Pin(key, new AdminPin(PinKind.SavedQuery, Guid.NewGuid().ToString("D"), "Unshared query")));
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/admin/users", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("aria-label=\"Unpin Deleted user\"", page, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Unpin Unshared query\"", page, StringComparison.Ordinal);
     }
 }
