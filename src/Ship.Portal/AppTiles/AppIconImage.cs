@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Ship.Broker.Core.Profile;
 
 namespace Ship.Portal.AppTiles;
 
@@ -41,13 +42,12 @@ internal static class AppIconImage
 
         if (span.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]))
         {
-            return (data, "jpg", null);
+            return JpegImage.TryReadSize(span, out _, out _) ? (data, "jpg", null) : (null, null, "This JPEG can't be read.");
         }
 
-        if (span.Length > 12 && span[..4].SequenceEqual("RIFF"u8) && span[8..12].SequenceEqual("WEBP"u8) &&
-            (long)BinaryPrimitives.ReadUInt32LittleEndian(span[4..8]) + 8 <= span.Length)
+        if (span.Length >= 12 && span[..4].SequenceEqual("RIFF"u8) && span[8..12].SequenceEqual("WEBP"u8))
         {
-            return (data, "webp", null);
+            return IsWebP(span) ? (data, "webp", null) : (null, null, "This WebP image can't be read.");
         }
 
         if (SvgSanitizer.Sanitize(data) is { } svg)
@@ -98,6 +98,104 @@ internal static class AppIconImage
         }
 
         return false;
+    }
+
+    // The RIFF header covering exactly the file, then whole, padded chunks ending exactly at its end: a lone VP8 or VP8L
+    // image, or a VP8X header followed by one (or by animation frames that each hold one).
+    private static bool IsWebP(ReadOnlySpan<byte> data)
+    {
+        if ((long)BinaryPrimitives.ReadUInt32LittleEndian(data[4..8]) + 8 != data.Length ||
+            !TryReadChunk(data, 12, out var type, out var payload, out var offset))
+        {
+            return false;
+        }
+
+        if (!type.SequenceEqual("VP8X"u8))
+        {
+            // The simple format: the image is the only chunk.
+            return IsImageChunk(type, payload) && offset == data.Length;
+        }
+
+        if (payload.Length < 10)
+        {
+            return false;
+        }
+
+        var image = false;
+        while (offset < data.Length)
+        {
+            if (!TryReadChunk(data, offset, out type, out var chunk, out offset))
+            {
+                return false;
+            }
+
+            image |= IsImageChunk(type, chunk) || (type.SequenceEqual("ANMF"u8) && IsFrame(chunk));
+        }
+
+        return image && offset == data.Length;
+    }
+
+    // One chunk at `offset`: its type, its content, and where the next one starts (chunks are padded to an even size).
+    private static bool TryReadChunk(ReadOnlySpan<byte> data, int offset, out ReadOnlySpan<byte> type, out ReadOnlySpan<byte> payload, out int next)
+    {
+        type = payload = default;
+        next = offset;
+        if ((long)offset + 8 > data.Length)
+        {
+            return false;
+        }
+
+        var size = (long)BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 4)..]);
+        var end = offset + 8 + size + (size & 1);
+        if (end > data.Length)
+        {
+            return false;
+        }
+
+        type = data.Slice(offset, 4);
+        payload = data.Slice(offset + 8, (int)size);
+        next = (int)end;
+        return true;
+    }
+
+    private static bool IsImageChunk(ReadOnlySpan<byte> type, ReadOnlySpan<byte> payload)
+    {
+        if (type.SequenceEqual("VP8 "u8))
+        {
+            if (payload.Length < 10)
+            {
+                return false;
+            }
+
+            // The frame tag: a key frame of a known version that's shown, with its whole first partition after the header;
+            // then the start code, and a width and height that aren't zero.
+            var tag = payload[0] | (payload[1] << 8) | (payload[2] << 16);
+            return (tag & 1) == 0 && ((tag >> 1) & 7) <= 3 && ((tag >> 4) & 1) == 1 && 10 + (tag >> 5) <= payload.Length &&
+                   payload[3..6].SequenceEqual((ReadOnlySpan<byte>)[0x9D, 0x01, 0x2A]) &&
+                   (BinaryPrimitives.ReadUInt16LittleEndian(payload[6..]) & 0x3FFF) != 0 &&
+                   (BinaryPrimitives.ReadUInt16LittleEndian(payload[8..]) & 0x3FFF) != 0;
+        }
+
+        // The signature, the size and flags with version 0, and some image data after them.
+        return type.SequenceEqual("VP8L"u8) && payload.Length > 5 && payload[0] == 0x2F && payload[4] >> 5 == 0;
+    }
+
+    // An animation frame: its 16-byte header, then whole chunks filling it, one of them an image.
+    private static bool IsFrame(ReadOnlySpan<byte> payload)
+    {
+        var offset = 16;
+        var image = false;
+        while (offset < payload.Length)
+        {
+            if (!TryReadChunk(payload, offset, out var type, out var chunk, out offset))
+            {
+                return false;
+            }
+
+            image |= IsImageChunk(type, chunk);
+        }
+
+        return image && offset == payload.Length;
     }
 
     // The ICONDIR header and its entries, each pointing at a PNG or a bitmap inside the file.

@@ -306,11 +306,32 @@ internal sealed partial class FaviconFetcher : IDisposable
     }
 
     // Cloud metadata services that sit on addresses which otherwise count as private (the link-local ones, such as
-    // 169.254.169.254, are refused anyway): never, whatever the setting.
+    // 169.254.169.254, are refused anyway): never, whatever the setting, also as the IPv4 address inside a NAT64 or 6to4 one.
     private static readonly IPAddress[] MetadataAddresses = [IPAddress.Parse("fd00:ec2::254"), IPAddress.Parse("100.100.100.200")];
 
     private static bool IsAllowed(IPAddress address, bool allowPrivateNetwork, bool https) =>
-        !MetadataAddresses.Contains(Ship.Core.Network.NetworkRanges.Normalize(address)) && PushServerAddress.IsAllowed(address, allowPrivateNetwork, https);
+        !IsMetadata(address) && PushServerAddress.IsAllowed(address, allowPrivateNetwork, https);
+
+    private static bool IsMetadata(IPAddress address)
+    {
+        address = Ship.Core.Network.NetworkRanges.Normalize(address);
+        if (MetadataAddresses.Contains(address))
+        {
+            return true;
+        }
+
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return false;
+        }
+
+        // The same forms the shared classifier unwraps: NAT64 (64:ff9b::/96) and 6to4 (2002::/16).
+        var bytes = address.GetAddressBytes();
+        var embedded = bytes is [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, ..] ? bytes[12..16]
+            : bytes is [0x20, 0x02, ..] ? bytes[2..6]
+            : null;
+        return embedded is not null && MetadataAddresses.Contains(new IPAddress(embedded));
+    }
 
     // Icons the page names, the kinds most likely to be large and sharp first. Only http(s) links count.
     internal static IEnumerable<Uri> IconLinks(string html, Uri page)
