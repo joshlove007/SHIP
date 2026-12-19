@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ship.Channel;
+using Ship.Portal.Components.Layout;
 
 namespace Ship.Portal.Settings;
 
@@ -46,7 +47,7 @@ internal sealed partial class BrandingStore
         try
         {
             if (File.Exists(_path) && JsonSerializer.Deserialize<PortalBranding>(File.ReadAllBytes(_path), ChannelProtocol.JsonOptions) is { } stored &&
-                Check(stored.SiteName, stored.Tagline, stored.AccentColor) is null)
+                CheckShape(stored.SiteName, stored.Tagline, stored.AccentColor) is null)
             {
                 _current = stored with { LogoFile = stored.LogoFile is { } logo && IsLogoName(logo) && File.Exists(Path.Combine(_logoFolder, logo)) ? logo : null };
             }
@@ -72,6 +73,12 @@ internal sealed partial class BrandingStore
 
     /// <summary>What's wrong with these values, or null when they can be saved.</summary>
     public static string? Check(string? siteName, string? tagline, string? accentColor) =>
+        CheckShape(siteName, tagline, accentColor)
+        // Focus rings, links and highlights are drawn in the accent, so one that barely shows on the page hides them.
+        ?? (accentColor is not null && !ShipTheme.IsVisibleAccent(accentColor) ? "That color is too light to see on the page. Choose a darker one." : null);
+
+    // A saved accent from before Settings refused light ones still loads: the theme shades it until it shows.
+    private static string? CheckShape(string? siteName, string? tagline, string? accentColor) =>
         string.IsNullOrWhiteSpace(siteName) ? "Enter a site name."
         : siteName.Trim().Length > PortalBranding.MaxSiteNameLength ? $"Keep the site name to {PortalBranding.MaxSiteNameLength} characters."
         : (tagline?.Trim().Length ?? 0) > PortalBranding.MaxTaglineLength ? $"Keep the tagline to {PortalBranding.MaxTaglineLength} characters."

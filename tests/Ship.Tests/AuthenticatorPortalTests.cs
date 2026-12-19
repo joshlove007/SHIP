@@ -192,6 +192,8 @@ public partial class AuthenticatorPortalTests
 
         Assert.Equal(10, RecoveryCode().Count(codes));
         Assert.Contains("href=\"/me\"", codes, StringComparison.Ordinal);
+        // The theme button posts and reloads the page, which would lose the codes, so it isn't offered there.
+        Assert.DoesNotContain("action=\"/theme\"", codes, StringComparison.Ordinal);
         Assert.Equal(0, RecoveryCode().Count(again));
         Assert.True(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
     }

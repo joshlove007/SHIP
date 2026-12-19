@@ -134,9 +134,13 @@
         }
     }
 
-    /// <summary>The value the action needs, an empty string when it needs none, or null when the admin backed out.</summary>
+    /// <summary>
+    /// The value the action needs, an empty string when it needs none, or null when the admin backed out. Real work asks
+    /// "are you sure" as well, after its value.
+    /// </summary>
     private async Task<string?> AskAsync(SettingsPanelAction action)
     {
+        var value = string.Empty;
         if (action.InputLabel is { } label)
         {
             var dialog = await Dialogs.ShowAsync<ActionInputDialog>(action.Label,
@@ -148,7 +152,12 @@
                     { x => x.ConfirmText, action.Label },
                 },
                 new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
-            return await dialog.Result is { Canceled: false, Data: string value } ? value : null;
+            if (await dialog.Result is not { Canceled: false, Data: string entered })
+            {
+                return null;
+            }
+
+            value = entered;
         }
 
         if (action.Live && await Dialogs.ShowMessageBoxAsync($"{action.Label}?",
@@ -158,7 +167,7 @@
             return null;
         }
 
-        return string.Empty;
+        return value;
     }
 
     private async Task CopyAsync(string text)

@@ -26,10 +26,11 @@
         up to @(PwmImportRequest.MaxBytes / (1024 * 1024)) MB. Reading it changes nothing yet.
     </MudText>
     <div class="ship-settings-logo">
-        <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-medium ship-upload-button" for="@_inputId">
+        @* A real button opens the picker, so keyboard focus shows on what people see; the input itself stays out of the tab order. *@
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PickFileAsync" Disabled="_uploading">
             @(_uploading ? "Reading…" : "Choose PwmConfiguration.xml")
-        </label>
-        <input id="@_inputId" type="file" accept=".xml,text/xml,application/xml" class="ship-sr-only" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
+        </MudButton>
+        <input type="file" accept=".xml,text/xml,application/xml" class="ship-sr-only" tabindex="-1" aria-hidden="true" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
     </div>
     @if (_error is not null)
     {
@@ -166,7 +167,6 @@
         (PwmImportNoteKind.AlreadyMatches, "Already the same in SHIP", false),
     ];
 
-    private readonly string _inputId = $"ship-pwm-{Guid.NewGuid():N}";
     private readonly HashSet<string> _picked = new(StringComparer.Ordinal);
     private ElementReference _input;
     private PwmImportPreview? _preview;
@@ -223,6 +223,18 @@
     }
 
     private void PickNone() => _picked.Clear();
+
+    private async Task PickFileAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.openFilePicker", _input);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("This browser didn't open the file picker. Reload the page and try again.", Severity.Error);
+        }
+    }
 
     private async Task UploadAsync()
     {

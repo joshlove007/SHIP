@@ -111,6 +111,19 @@ public class ShipScriptTests
     }
 
     [Fact]
+    public void A_secret_that_arrives_while_the_page_is_hidden_is_masked_at_once()
+    {
+        RunInNode(Page + """
+            document.visibilityState = 'hidden';
+            const late = secret('late-secret');
+            observed([{ addedNodes: [late] }]);
+            assert.strictEqual(late.text, '****');
+            assert.ok(late.classes.includes('masked'));
+            assert.strictEqual(timers.length, 0);
+            """);
+    }
+
+    [Fact]
     public void The_tree_pane_as_a_modal_makes_the_rest_of_the_layout_inert_closes_on_escape_and_gives_focus_back()
     {
         RunInNode(Page + """

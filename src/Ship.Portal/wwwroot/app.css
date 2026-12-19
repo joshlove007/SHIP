@@ -701,7 +701,7 @@ span.ship-appbar-wide {
 
 /* Phones: less space above the page, and a page title that doesn't push everything below the fold. */
 @media (max-width: 600px) {
-  .mud-main-content > .mud-container.py-8 {
+  .mud-main-content > main > .mud-container.py-8 {
     padding-top: 16px !important;
   }
 }
@@ -2977,16 +2977,18 @@ img.ship-avatar {
   border-color: color-mix(in srgb, var(--mud-palette-warning) 55%, transparent);
 }
 
-/* One link style for links in running text: the accent color, a little heavier, underlined on hover. */
+/* One link style for links in running text: the accent color, a little heavier and underlined, so it stands out from the
+   text around it whatever accent the admin chose. */
 .ship-link,
 a.ship-link {
   color: var(--mud-palette-primary);
   font-weight: 600;
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: .15em;
 }
 
 .ship-link:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 .ship-settings-changes {
   margin: 0;
@@ -3102,10 +3104,6 @@ a.ship-link {
   border-radius: 12px;
   background: var(--mud-palette-background-gray);
   object-fit: contain;
-}
-
-.ship-upload-button {
-  cursor: pointer;
 }
 
 .ship-color-input {

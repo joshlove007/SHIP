@@ -34,7 +34,7 @@
                         <MudTextField T="string" @bind-Value="_accent" Label="Color" Variant="Variant.Outlined" Immediate="true" Margin="Margin.Dense" MaxLength="7" Disabled="_saving" />
                     </div>
                 }
-                <div class="ship-setting-help"><span>Buttons, links and highlights. Dark mode uses a lighter shade of it.</span><span class="ship-setting-default">Default: SHIP blue</span></div>
+                <div class="ship-setting-help"><span>Buttons, links, focus outlines and highlights, so it needs to stand out on a light page. Dark mode uses a lighter shade of it.</span><span class="ship-setting-default">Default: SHIP blue</span></div>
             </div>
         </div>
 
@@ -66,10 +66,11 @@
     </MudText>
     <div class="ship-settings-logo">
         <img src="@Branding.Current.LogoUrl" alt="Current logo" width="56" height="56" />
-        <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-medium ship-upload-button" for="@_inputId">
+        @* A real button opens the picker, so keyboard focus shows on what people see; the input itself stays out of the tab order. *@
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PickFileAsync" Disabled="_uploading">
             @(_uploading ? "Uploading…" : "Upload a logo")
-        </label>
-        <input id="@_inputId" type="file" accept="image/png,image/jpeg,image/webp" class="ship-sr-only" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
+        </MudButton>
+        <input type="file" accept="image/png,image/jpeg,image/webp" class="ship-sr-only" tabindex="-1" aria-hidden="true" @ref="_input" @onchange="UploadAsync" disabled="@_uploading" />
         @if (Branding.Current.LogoFile is not null)
         {
             <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="RemoveLogoAsync" Disabled="_uploading">Use SHIP's logo</MudButton>
@@ -78,7 +79,6 @@
 </MudPaper>
 
 @code {
-    private readonly string _inputId = $"ship-logo-{Guid.NewGuid():N}";
     private ElementReference _input;
     private string? _siteName;
     private string? _tagline;
@@ -138,6 +138,18 @@
         finally
         {
             _saving = false;
+        }
+    }
+
+    private async Task PickFileAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ship.openFilePicker", _input);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("This browser didn't open the file picker. Reload the page and try again.", Severity.Error);
         }
     }
 
