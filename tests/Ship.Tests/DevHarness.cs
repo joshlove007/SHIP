@@ -28,12 +28,16 @@ namespace Ship.Tests.Hosting;
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
 /// "Password123!" and "Brand-New-Pass-1" as breached. The Activity page lists what the broker logged since it started (as it
 /// would read the Application log on a DC), and the History tabs of Ann Example and the Staff group have replication metadata.
+/// Security notices (a sign-in from a new browser too) and password expiry reminders (pat.expiring and sam.soon) are written
+/// to the mail file; Settings, Notifications previews them.
 /// </summary>
 public class DevHarness
 {
     [Fact(Explicit = true)]
     public async Task Serve_the_portal_for_manual_testing()
     {
+        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
+        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
         var policy = new Dictionary<string, string?>
         {
             ["Admin:Group"] = FakeDirectory.AdminGroup,
@@ -94,9 +98,12 @@ public class DevHarness
             ["AdminTemplates:Templates:1:GroupScope"] = "Universal",
             // Copy, rename, move and delete: an OU can be deleted with what's inside, to click through that too.
             ["AdminLifecycle:AllowSubtreeDelete"] = "true",
+            // Notifications: security notices (a new browser too) and password expiry reminders go to the mail file.
+            ["Notifications:NewSignIn"] = "true",
+            ["Notifications:RemindersEnabled"] = "true",
+            ["Notifications:ReminderOus:0"] = "OU=Staff,DC=example,DC=test",
+            ["Notifications:PortalAddress"] = $"http://127.0.0.1:{port}",
         };
-        // SHIP_DEV_PORT lets several worktrees run a harness at once; the channel uses the next port up.
-        var port = int.TryParse(Environment.GetEnvironmentVariable("SHIP_DEV_PORT"), out var configured) ? configured : 5400;
         var factory = new PortalFactory(
             ("Ship:Hosting:HttpPort", port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
@@ -115,7 +122,8 @@ public class DevHarness
                 services.AddSingleton<Ship.Broker.Core.PasswordQuality.IPwnedPasswordsRange>(
                     new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));
             },
-            factory: factory);
+            factory: factory,
+            brokerBuilt: provider => _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken));
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
         // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.
@@ -127,6 +135,9 @@ public class DevHarness
             "654321-765432-876543-987654-098765-109876-210987-321098");
         portal.Directory.AddBitLockerKey(FakeDirectory.DomainControllerId, Guid.Parse("0badc0de-0000-4000-8000-000000000001"), now.AddDays(-400),
             "111111-222222-333333-444444-555555-666666-777777-888888");
+        // Two passwords expire soon (Settings, Notifications, Preview reminders).
+        portal.Directory.AddExpiring("3101", "pat.expiring", now.AddDays(3));
+        portal.Directory.AddExpiring("3102", "sam.soon", now.AddHours(20));
         // The Queries page finds a locked-out user, an expiring password, an old Windows, an inactive account and so on.
         portal.Directory.AddQuerySamples(DateTimeOffset.UtcNow);
         // Ann has details a copy takes (Copy on her page), and an empty OU and a small one can be deleted.

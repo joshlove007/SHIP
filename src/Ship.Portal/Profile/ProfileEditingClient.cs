@@ -14,8 +14,9 @@ internal sealed class ProfileEditingClient(BrokerClient broker)
     public Task<BrokerResult<ProfileEditingOptions>> GetOptionsAsync(ClaimsPrincipal user, CancellationToken cancellationToken) =>
         broker.CallAsync<ProfileEditingOptions>(ProfileOperations.GetOptions, ShipClaims.ToSessionRequest(user), cancellationToken);
 
-    public Task<BrokerResult<ProfileChangeResult>> UpdateAsync(ClaimsPrincipal user, IReadOnlyDictionary<string, string?> values, CancellationToken cancellationToken) =>
-        broker.CallAsync<ProfileChangeResult>(ProfileOperations.Update, new ProfileUpdateRequest(ShipClaims.ToSessionRequest(user), values), cancellationToken);
+    /// <param name="clientAddress">The browser's address, for the notice the owner may get about a changed recovery email or phone.</param>
+    public Task<BrokerResult<ProfileChangeResult>> UpdateAsync(ClaimsPrincipal user, IReadOnlyDictionary<string, string?> values, string? clientAddress, CancellationToken cancellationToken) =>
+        broker.CallAsync<ProfileChangeResult>(ProfileOperations.Update, new ProfileUpdateRequest(ShipClaims.ToSessionRequest(user), values), cancellationToken, clientAddress: clientAddress);
 
     public Task<BrokerResult<ProfileChangeResult>> SetPhotoAsync(ClaimsPrincipal user, byte[] photo, byte[] thumbnail, CancellationToken cancellationToken) =>
         broker.CallAsync<ProfileChangeResult>(ProfileOperations.SetPhoto, new ProfilePhotoRequest(ShipClaims.ToSessionRequest(user), photo, thumbnail), cancellationToken);
@@ -29,9 +30,9 @@ internal sealed class ProfileEditingClient(BrokerClient broker)
             new ContactCodeRequest(ShipClaims.ToSessionRequest(user), ProfileAttributes.RecoveryEmail, address), cancellationToken, SendCodeTimeout);
 
     /// <summary>Saves <paramref name="address"/> as the recovery email if <paramref name="code"/> is the one sent to it.</summary>
-    public Task<BrokerResult<ProfileChangeResult>> ConfirmRecoveryEmailAsync(ClaimsPrincipal user, string address, string code, CancellationToken cancellationToken) =>
+    public Task<BrokerResult<ProfileChangeResult>> ConfirmRecoveryEmailAsync(ClaimsPrincipal user, string address, string code, string? clientAddress, CancellationToken cancellationToken) =>
         broker.CallAsync<ProfileChangeResult>(ContactVerificationOperations.ConfirmProfile,
-            new ContactConfirmRequest(ShipClaims.ToSessionRequest(user), ProfileAttributes.RecoveryEmail, address, code), cancellationToken);
+            new ContactConfirmRequest(ShipClaims.ToSessionRequest(user), ProfileAttributes.RecoveryEmail, address, code), cancellationToken, clientAddress: clientAddress);
 
     /// <summary>What to tell the user when a change didn't go through (the session case is handled by the caller).</summary>
     public static string Explain<T>(BrokerResult<T> result)

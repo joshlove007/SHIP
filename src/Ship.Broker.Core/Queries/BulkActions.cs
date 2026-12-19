@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminLifecycle;
+using Ship.Broker.Core.Notifications;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Queries;
@@ -26,6 +27,7 @@ internal sealed partial class BulkActions(
     AdminMoves moves,
     AdminGroupRoutes routes,
     IEnumerable<ILapsPasswordExpiry> laps,
+    SecurityNotices notices,
     ILogger<BulkActions> logger)
 {
     private const long AccountDisabled = 0x2;
@@ -261,6 +263,11 @@ internal sealed partial class BulkActions(
                 if (outcome == AdminChangeOutcome.Done)
                 {
                     LogDone(logger, account, target.Description, label, planId);
+                    if (target.Request.Action == AdminBulkAction.Unlock && AdminObjectText.SidText(evaluation.Entry?.Bytes("objectSid")) is { } unlocked)
+                    {
+                        notices.ByAdmin(SecurityEvent.AccountUnlocked, unlocked, evaluation.Entry!.Text("sAMAccountName") ?? evaluation.Name, admin.Account);
+                    }
+
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Done, Done(target.Request.Action));
                 }
 

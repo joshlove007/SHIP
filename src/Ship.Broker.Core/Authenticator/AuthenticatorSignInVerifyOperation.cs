@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
@@ -17,6 +18,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
     SignInSecondStep secondStep,
     PendingSetups setups,
     IAccountDirectory directory,
+    SecurityNotices notices,
     ILogger<AuthenticatorSignInVerifyOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Enter the newest code from your authenticator app, or one of your recovery codes.";
@@ -172,6 +174,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         challenges.ForgetSetupsFor(account.Sid);
         setups.RemoveAll(account.Sid);
         LogSetUpAtSignIn(logger, account.SamAccountName, authenticators.Policy.Storage, record.Format);
+        notices.ByOwner(SecurityEvent.AuthenticatorAdded, account, request);
         return secondStep.Ticket(request, account, input.PortalSessionId, pending.Method, pending.SignedInAt, codes, authenticatorConfirmed: true);
     }
 
