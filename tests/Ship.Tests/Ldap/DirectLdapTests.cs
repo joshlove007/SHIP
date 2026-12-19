@@ -244,6 +244,29 @@ public class DirectLdapTests
         Assert.Contains(server.SidOf($"CN=Family Admins,{LdapBroker.Other}"), jane.GroupSids!);
     }
 
+    [Theory]
+    [InlineData(DirectoryFlavor.ActiveDirectory)]
+    [InlineData(DirectoryFlavor.OpenLdap)]
+    public async Task A_lookup_by_recovery_email_says_when_it_was_cut_short_counting_the_service_account(DirectoryFlavor flavor)
+    {
+        var server = LdapBroker.Sample(flavor);
+        var attribute = server.IsAd ? "otherMailbox" : "description";
+        foreach (var dn in new[] { server.ServiceDn, LdapBroker.Jane(server), LdapBroker.Ann(server) })
+        {
+            server[dn].Set(attribute, "Shared@Personal.Example");
+        }
+
+        var broker = LdapBroker.Create(server, server.IsAd ? null : new Dictionary<string, string?> { ["DirectLdap:RecoveryEmailAttribute"] = attribute });
+        var ct = TestContext.Current.CancellationToken;
+
+        var cut = await broker.Directory.FindRecoveryAccountsByEmailAsync("shared@personal.example", 2, ct);
+        var whole = await broker.Directory.FindRecoveryAccountsByEmailAsync("shared@personal.example", 3, ct);
+
+        Assert.True(cut.Truncated);
+        Assert.False(whole.Truncated);
+        Assert.Equal(["ann.other", "jane.doe"], whole.Accounts.Select(account => account.Account.SamAccountName).Order());
+    }
+
     [Fact]
     public async Task Groups_nested_past_the_limit_make_membership_unknown_rather_than_shorter()
     {

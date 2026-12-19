@@ -228,7 +228,7 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 
 - [ ] Registration create/password/enable/delete, name collisions with other UPN suffixes
 - [ ] Recovery reset with password history, unlock, notice mail; questions from pwmResponseSet; ship1 write
-- [ ] Forgotten username: the otherMailbox search (case, several values, a shared address, more than 11 matches), the
+- [ ] Forgotten username: the otherMailbox search (case, several values, a shared address, more than 10 matches), the
       reminder mail in Outlook/Gmail; a custom email wording (Settings, Emails) and Send me a test through the real SMTP server
 - [ ] Profile writes as the user (S4U) with broker fallback; photo upload
 - [ ] Admin console: reset rejections (0000052D), must-change on a never-expires account, atomic enable/disable

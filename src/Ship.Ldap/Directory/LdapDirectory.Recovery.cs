@@ -29,20 +29,21 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
 
     // The address comes from an anonymous form, so it's escaped and the search is bounded; RecoveryUsernameOperation decides
     // who gets a reminder. Without a recovery email attribute (OpenLDAP with none configured) nobody has one.
-    public Task<IReadOnlyList<RecoveryAccount>> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken) =>
+    public Task<RecoveryEmailMatches> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken) =>
         Map("otherMailbox") is not { } attribute
-            ? Task.FromResult<IReadOnlyList<RecoveryAccount>>([])
-            : AsServiceAccount<IReadOnlyList<RecoveryAccount>>(async session =>
+            ? Task.FromResult(new RecoveryEmailMatches([], Truncated: false))
+            : AsServiceAccount(async session =>
             {
+                // One more than asked for, counted before the service account is left out, says whether the list is complete.
                 var entries = await session.SearchAsync(
-                    BaseDn, LdapScope.Subtree, $"(&{UsersFilter}({attribute}={LdapFilter.Escape(address)}))", RecoveryAttributes, limit, cancellationToken);
+                    BaseDn, LdapScope.Subtree, $"(&{UsersFilter}({attribute}={LdapFilter.Escape(address)}))", RecoveryAttributes, limit + 1, cancellationToken);
                 var found = new List<RecoveryAccount>();
-                foreach (var entry in entries.Where(entry => !IsServiceAccount(entry)).Take(limit))
+                foreach (var entry in entries.Take(limit).Where(entry => !IsServiceAccount(entry)))
                 {
                     found.Add(await ToRecoveryAccountAsync(session, entry, cancellationToken));
                 }
 
-                return found;
+                return new RecoveryEmailMatches(found, entries.Count > limit);
             }, cancellationToken);
 
     public async Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)

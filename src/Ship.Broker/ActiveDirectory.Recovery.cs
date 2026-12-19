@@ -32,25 +32,26 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
             : null, cancellationToken);
 
     // The address comes from an anonymous form, so it's escaped and the search is bounded; RecoveryUsernameOperation decides who gets a reminder.
-    public Task<IReadOnlyList<RecoveryAccount>> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken) =>
-        Task.Run(() => AsBroker<IReadOnlyList<RecoveryAccount>>(connection =>
+    public Task<RecoveryEmailMatches> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
         {
             var request = new SearchRequest(
                 _baseDn.Value, $"(&(objectCategory=person)(objectClass=user)(otherMailbox={LdapFilter.Escape(address)}))", SearchScope.Subtree, RecoveryAttributes)
             {
-                SizeLimit = limit,
+                SizeLimit = limit + 1,
             };
             SearchResponse response;
             try
             {
                 response = (SearchResponse)connection.SendRequest(request);
             }
-            catch (DirectoryOperationException ex) when (ex.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded } partial)
+            catch (DirectoryOperationException ex) when (ex.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded })
             {
-                response = partial;
+                return new RecoveryEmailMatches([], Truncated: true);
             }
 
-            return [.. response.Entries.Cast<SearchResultEntry>().Take(limit).Select(entry => ToRecoveryAccount(connection, entry))];
+            var entries = response.Entries.Cast<SearchResultEntry>().ToList();
+            return new RecoveryEmailMatches([.. entries.Take(limit).Select(entry => ToRecoveryAccount(connection, entry))], entries.Count > limit);
         }), cancellationToken);
 
     public Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken) =>

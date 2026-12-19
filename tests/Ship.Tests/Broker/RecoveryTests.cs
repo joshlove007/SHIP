@@ -452,7 +452,7 @@ public class RecoveryTests
         Assert.True((await UsernameAsync(FakeDirectory.JoshRecoveryEmail)).Success);
 
         Assert.Equal(0, await _mailer.CountAfterSettlingAsync());
-        Assert.Equal(RecoveryUsernameOperation.MaxMatches + 1, _directory.LastEmailLookupLimit);
+        Assert.Equal(RecoveryUsernameOperation.MaxMatches, _directory.LastEmailLookupLimit);
     }
 
     [Fact]

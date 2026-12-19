@@ -53,7 +53,7 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
 
     public int LastEmailLookupLimit { get; private set; }
 
-    public Task<IReadOnlyList<RecoveryAccount>> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken)
+    public Task<RecoveryEmailMatches> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken)
     {
         EmailLookups++;
         LastEmailLookupLimit = limit;
@@ -61,14 +61,13 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
             .Where(account => (Recovery.TryGetValue(account.Sid, out var details) && string.Equals(details.Email, address, StringComparison.OrdinalIgnoreCase)) ||
                 (OtherMailboxes.TryGetValue(account.Sid, out var others) && others.Contains(address, StringComparer.OrdinalIgnoreCase)))
             .OrderBy(account => account.Sid, StringComparer.Ordinal)
-            .Take(limit)
             .ToList();
         if (FailRecoveryLookups && matches.Count > 0)
         {
             throw new InvalidOperationException("The group lookup failed.");
         }
 
-        return Task.FromResult<IReadOnlyList<RecoveryAccount>>([.. matches.Select(account => ToRecovery(account)!)]);
+        return Task.FromResult(new RecoveryEmailMatches([.. matches.Take(limit).Select(account => ToRecovery(account)!)], matches.Count > limit));
     }
 
     /// <summary>When set, a reset is applied but then fails the way a lost LDAP response would.</summary>

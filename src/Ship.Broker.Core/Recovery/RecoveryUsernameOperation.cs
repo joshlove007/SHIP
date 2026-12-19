@@ -28,7 +28,7 @@ public sealed partial class RecoveryUsernameOperation(
 
     public const string UnavailableMessage = "Username reminders aren't available right now. Contact your administrator for your username.";
 
-    /// <summary>The most accounts read for one address; more than this counts as shared, so nobody gets a reminder.</summary>
+    /// <summary>The most accounts read for one address; any more counts as shared, so nobody gets a reminder.</summary>
     public const int MaxMatches = 10;
 
     /// <summary>Reminders one address may get per hour, whoever asks.</summary>
@@ -124,10 +124,10 @@ public sealed partial class RecoveryUsernameOperation(
     /// <summary>The one account to remind, or why there's none (for the event log only).</summary>
     private async Task<(RecoveryAccount? Chosen, string Reason)> ChooseAsync(string address, CancellationToken cancellationToken)
     {
-        IReadOnlyList<RecoveryAccount> found;
+        RecoveryEmailMatches found;
         try
         {
-            found = await directory.FindRecoveryAccountsByEmailAsync(address, MaxMatches + 1, cancellationToken);
+            found = await directory.FindRecoveryAccountsByEmailAsync(address, MaxMatches, cancellationToken);
         }
 #pragma warning disable CA1031 // Any directory failure gets the same answer as an unknown address.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -137,8 +137,9 @@ public sealed partial class RecoveryUsernameOperation(
             return (null, "the directory lookup failed");
         }
 
-        var accounts = found.Where(account => account is not null).DistinctBy(account => account.Account.Sid, StringComparer.OrdinalIgnoreCase).ToList();
-        if (accounts.Count > MaxMatches)
+        // A list cut short can't say there's only one: the next entry could be another account that may use recovery.
+        var accounts = found.Accounts.Where(account => account is not null).DistinctBy(account => account.Account.Sid, StringComparer.OrdinalIgnoreCase).ToList();
+        if (found.Truncated || accounts.Count > MaxMatches)
         {
             return (null, $"more than {MaxMatches} accounts have that recovery email");
         }

@@ -689,7 +689,7 @@ Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 #### Forgotten usernames
 
 "Forgot your username?" on the sign-in page asks for a recovery email. The broker looks for accounts whose `otherMailbox`
-has that address (at most 11 are read) and emails the username, and every name the account can sign in with, to it when
+has that address (at most 10 are read; with more, nobody gets one) and emails the username, and every name the account can sign in with, to it when
 exactly **one** of them may use recovery: the same rules as a forgotten password (enabled, inside `AllowedOus`, protected
 accounts only through a profile that allows them), a profile that uses email codes, and that address being the recovery
 email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing.
