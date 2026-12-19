@@ -1,0 +1,554 @@
+@page "/admin/objects/{Id:guid}/delegate"
+
+<ShipPageTitle Text="@($"Delegate control of {Options?.Target.Name ?? "an OU"} · Directory admin")" />
+
+<MudButton Href="@BackHref" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">
+    @(Options?.Target.Name ?? "Back")
+</MudButton>
+
+<div class="ship-delegate">
+    <PageHeader Icon="@Icons.Material.Outlined.AdminPanelSettings" Title="Delegate control">
+        Give users or groups permissions on @(Options?.Target.Name ?? "this OU") and everything in it, such as resetting passwords, without making them admins.
+        You'll see exactly what's added before anything changes.
+    </PageHeader>
+
+    @if (_loadError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else if (Options is not { } options || options.Target.Id != Id)
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Loading…</MudText>
+        </MudStack>
+    }
+    else
+    {
+        @foreach (var note in options.Notes)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@note</MudAlert>
+        }
+
+        <MudPaper Class="pa-6 mb-4" Outlined="true">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Who gets the permissions</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">Pick groups where you can: it's easier to see and change later who can do what.</MudText>
+            @if (_trustees.Count == 0)
+            {
+                <MudText Class="mb-3">Nobody yet.</MudText>
+            }
+            else
+            {
+                <div class="ship-chips mb-3">
+                    @foreach (var trustee in _trustees)
+                    {
+                        <MudChip T="string" Color="@(trustee.Broad ? Color.Warning : Color.Default)" Variant="Variant.Outlined" Icon="@TrusteeIcon(trustee)"
+                                 OnClose="() => RemoveTrustee(trustee)" Disabled="_applying" CloseIcon="@Icons.Material.Outlined.Close">@trustee.Name</MudChip>
+                    }
+                </div>
+            }
+            <div class="ship-admin-actions">
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd" Disabled="@(_applying || _trustees.Count >= AdminDelegationRequest.MaxTrustees)"
+                           OnClick="AddTrusteesAsync">Add users or groups</MudButton>
+                @if (options.BroadTrusteesAllowed)
+                {
+                    <MudMenu Label="Add a built-in group" Variant="Variant.Text" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowDropDown" Disabled="_applying">
+                        <MudMenuItem OnClick="() => AddBroad(AdminDelegationRequest.AuthenticatedUsers, AuthenticatedUsersName)">@AuthenticatedUsersName</MudMenuItem>
+                        <MudMenuItem OnClick="() => AddBroad(AdminDelegationRequest.Everyone, EveryoneName)">@EveryoneName</MudMenuItem>
+                    </MudMenu>
+                }
+            </div>
+        </MudPaper>
+
+        <MudPaper Class="pa-6 mb-4" Outlined="true">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">What they can do</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">Common tasks, the same as ADUC's wizard offers, and Helpdesk: exactly what SHIP's helpdesk needs, as its settings are now. They apply to the objects in this OU and in every OU below it.</MudText>
+            @foreach (var task in options.Tasks)
+            {
+                <div class="ship-delegate-task">
+                    <MudCheckBox T="bool" Value="@_tasks.Contains(task.Key)" ValueChanged="on => ToggleTask(task.Key, on)" Color="Color.Primary" Dense="true"
+                                 Disabled="@(_applying || task.Unavailable is not null)" Label="@task.Name" />
+                    <MudText Typo="Typo.caption" Class="d-block mud-text-secondary ship-delegate-help">@(task.Unavailable ?? task.Description)</MudText>
+                    @if (task.Warning is { } warning && _tasks.Contains(task.Key))
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block ship-ace-danger ship-delegate-help">@warning</MudText>
+                    }
+                </div>
+            }
+
+            @if (options.CustomAllowed)
+            {
+                <MudSwitch T="bool" Value="_custom" ValueChanged="SetCustom" Color="Color.Primary" Label="Custom permissions" Disabled="_applying" Class="mt-4" />
+                @if (_custom)
+                {
+                    <div class="ship-delegate-custom">
+                        <MudSelect T="string" Value="_appliesTo" ValueChanged="SetAppliesTo" Label="Apply to" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_applying">
+                            @foreach (var choice in options.AppliesTo)
+                            {
+                                <MudSelectItem T="string" Value="choice.Key">@choice.Label</MudSelectItem>
+                            }
+                        </MudSelect>
+
+                        <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">General</MudText>
+                        <div class="ship-delegate-rights">
+                            @foreach (var right in options.GeneralRights)
+                            {
+                                <div>
+                                    <MudCheckBox T="bool" Value="@_general.Contains(right.Key)" ValueChanged="on => ToggleGeneral(right.Key, on)" Color="Color.Primary" Dense="true"
+                                                 Disabled="_applying" Label="@right.Label" />
+                                    @if (right.Warning is { } warning && _general.Contains(right.Key))
+                                    {
+                                        <MudText Typo="Typo.caption" Class="d-block ship-ace-danger ship-delegate-help">@warning</MudText>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <MudText Typo="Typo.subtitle2" Class="mt-4 mb-1">Attributes, objects and extended rights</MudText>
+                        <div class="ship-delegate-add">
+                            <MudSelect T="string" @bind-Value="_kind" Label="Permission" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_applying">
+                                @foreach (var (key, label) in Kinds)
+                                {
+                                    <MudSelectItem T="string" Value="key">@label</MudSelectItem>
+                                }
+                            </MudSelect>
+                            @if (_kind is "right" or "validated")
+                            {
+                                <MudSelect T="string" @bind-Value="_named" Label="@(_kind == "right" ? "Extended right" : "Validated write")" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_applying">
+                                    @foreach (var choice in options.ExtendedRights.Where(choice => choice.Key.StartsWith(_kind + ":", StringComparison.Ordinal)))
+                                    {
+                                        <MudSelectItem T="string" Value="choice.Key">@choice.Label</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            }
+                            else
+                            {
+                                <MudTextField T="string" @bind-Value="_named" Label="@(_kind is "create" or "delete" ? "Class, for example user" : "Attribute or property set, for example telephoneNumber")"
+                                              Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_applying" MaxLength="128" Immediate="true" OnKeyDown="OnNameKeyDown"
+                                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+                            }
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" Disabled="@(_applying || string.IsNullOrWhiteSpace(_named))" OnClick="AddSpecific">Add</MudButton>
+                        </div>
+                        @if (_specific.Count > 0)
+                        {
+                            <div class="ship-chips mt-2">
+                                @foreach (var (key, label) in _specific)
+                                {
+                                    <MudChip T="string" Variant="Variant.Outlined" OnClose="() => RemoveSpecific(key)" Disabled="_applying" CloseIcon="@Icons.Material.Outlined.Close">@label</MudChip>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </MudPaper>
+
+        <MudPaper Class="pa-6" Outlined="true">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Review and apply</MudText>
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+            }
+
+            @if (_preview is not { } preview)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">Pick who and what, then review exactly which permissions would be added.</MudText>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Preview" Disabled="@(!CanReview || _reviewing)" OnClick="ReviewAsync">
+                    @(_reviewing ? "Working it out…" : "Review")
+                </MudButton>
+            }
+            else
+            {
+                @if (preview.Entries.Count == 0)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">They already have all of this here. Nothing would be added.</MudAlert>
+                }
+                else
+                {
+                    <MudText Class="mb-2">
+                        @(preview.Entries.Count == 1 ? "This permission entry is" : $"These {preview.Entries.Count} permission entries are") added to @options.Target.Name@(preview.AlreadyThere > 0 ? $" ({preview.AlreadyThere} more {(preview.AlreadyThere == 1 ? "is" : "are")} there already)" : null):
+                    </MudText>
+                    <MudTable T="AdminAccessEntry" Items="preview.Entries" Dense="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm" Class="ship-admin-table mb-3">
+                        <HeaderContent>
+                            <MudTh>Who</MudTh>
+                            <MudTh>Access</MudTh>
+                            <MudTh>Applies to</MudTh>
+                            <MudTh>From</MudTh>
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd DataLabel="Who"><span title="@context.Trustee.Sid">@context.Trustee.Name</span></MudTd>
+                            <MudTd DataLabel="Access">
+                                @string.Join(", ", context.Rights)
+                                @if (context.Danger is { } danger)
+                                {
+                                    <div class="ship-ace-danger">@danger</div>
+                                }
+                            </MudTd>
+                            <MudTd DataLabel="Applies to">@context.AppliesTo</MudTd>
+                            <MudTd DataLabel="From">@context.Task</MudTd>
+                        </RowTemplate>
+                    </MudTable>
+                }
+
+                @if (preview.Warnings.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
+                        <MudText Typo="Typo.subtitle2" Class="mb-1">Read this before applying</MudText>
+                        <ul class="ship-delegation-entries">
+                            @foreach (var warning in preview.Warnings)
+                            {
+                                <li>@warning</li>
+                            }
+                        </ul>
+                    </MudAlert>
+                    <MudCheckBox T="bool" @bind-Value="_confirmed" Color="Color.Warning" Disabled="_applying"
+                                 Label="I understand the risks and want to give these permissions" />
+                }
+
+                <div class="ship-admin-actions mt-3">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Check" OnClick="ApplyAsync"
+                               Disabled="@(_applying || (preview.Warnings.Count > 0 && !_confirmed))">
+                        @(_applying ? "Applying…" : preview.Entries.Count == 0 ? "Done" : "Apply")
+                    </MudButton>
+                    <MudButton Variant="Variant.Text" Disabled="_applying" OnClick="ClearPreview">Change the choices</MudButton>
+                </div>
+                <MudText Typo="Typo.caption" Class="d-block mt-2 mud-text-secondary">Applying needs a recent sign-in. Everything is recorded in the broker's event log.</MudText>
+            }
+        </MudPaper>
+    }
+</div>
+
+@code {
+    private const string EveryoneName = "Everyone";
+    private const string AuthenticatedUsersName = "Authenticated Users";
+
+    private static readonly (string Key, string Label)[] Kinds =
+    [
+        ("read", "Read an attribute"), ("write", "Write an attribute"), ("create", "Create objects of a class"), ("delete", "Delete objects of a class"),
+        ("right", "Extended right"), ("validated", "Validated write"),
+    ];
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [PersistentState]
+    public AdminDelegationOptions? Options { get; set; }
+
+    private sealed record Trustee(string Key, string Name, bool Broad, AdminObjectKind? Kind);
+
+    private readonly List<Trustee> _trustees = [];
+    private readonly HashSet<string> _tasks = [];
+    private readonly HashSet<string> _general = [];
+    private readonly List<(string Key, string Label)> _specific = [];
+    private bool _custom;
+    private string? _appliesTo;
+    private string _kind = "read";
+    private string? _named;
+    private AdminDelegationPreview? _preview;
+    private bool _confirmed;
+    private bool _reviewing;
+    private bool _applying;
+    private string? _loadError;
+    private string? _error;
+    private int _version;
+    private int _choices;
+    private Guid? _prepared;
+
+    private string BackHref => $"/admin/objects/{Id:D}?tab=permissions";
+
+    private bool CanReview => _trustees.Count > 0 && (_tasks.Count > 0 || (_custom && _appliesTo is not null && _general.Count + _specific.Count > 0)) && !_applying;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Options?.Target.Id == Id)
+        {
+            Prepare(Options);
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        // Each load gets a number; an answer for an older one (another OU, or this one asked for again) is dropped.
+        var id = Id;
+        var version = ++_version;
+        Options = null;
+        _loadError = null;
+        _error = null;
+        _preview = null;
+        _reviewing = _applying = false;
+        var principal = await GetUserAsync();
+        var result = await Admin.GetDelegationOptionsAsync(principal, id, CancellationToken.None);
+        if (version != _version || id != Id)
+        {
+            return;
+        }
+
+        if (result.Value is { } options && options.Target.Id == id)
+        {
+            Options = options;
+            Prepare(options);
+        }
+        else if (!TryHandleSessionError(principal, result.ErrorCode))
+        {
+            _loadError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    /// <summary>Starts the choices afresh once per OU shown.</summary>
+    private void Prepare(AdminDelegationOptions options)
+    {
+        if (_prepared == options.Target.Id)
+        {
+            return;
+        }
+
+        _prepared = options.Target.Id;
+        _trustees.Clear();
+        _tasks.Clear();
+        _general.Clear();
+        _specific.Clear();
+        _custom = false;
+        _appliesTo = options.AppliesTo.FirstOrDefault()?.Key;
+        _named = null;
+        Changed();
+    }
+
+    // Any change to the choices makes an earlier review (or one still being worked out) stale.
+    private void Changed()
+    {
+        _choices++;
+        _preview = null;
+        _confirmed = false;
+        _error = null;
+    }
+
+    private async Task AddTrusteesAsync()
+    {
+        var version = _version;
+        var picked = await PickAsync("Who gets the permissions", "Add", [AdminObjectFilter.Group, AdminObjectFilter.User, AdminObjectFilter.Computer], multiple: true,
+            exclude: _trustees.Select(trustee => Guid.TryParse(trustee.Key, out var id) ? id : Guid.Empty).ToHashSet());
+        if (version != _version || _applying)
+        {
+            return;
+        }
+
+        foreach (var item in picked.Where(item => _trustees.All(trustee => trustee.Key != item.Id.ToString("D"))).Take(AdminDelegationRequest.MaxTrustees - _trustees.Count))
+        {
+            _trustees.Add(new Trustee(item.Id.ToString("D"), item.SamAccountName ?? item.Name, false, item.Kind));
+        }
+
+        Changed();
+    }
+
+    private void AddBroad(string key, string name)
+    {
+        if (_applying || _trustees.Any(trustee => trustee.Key == key) || _trustees.Count >= AdminDelegationRequest.MaxTrustees)
+        {
+            return;
+        }
+
+        _trustees.Add(new Trustee(key, name, true, null));
+        Changed();
+    }
+
+    private void RemoveTrustee(Trustee trustee)
+    {
+        if (!_applying && _trustees.Remove(trustee))
+        {
+            Changed();
+        }
+    }
+
+    private void ToggleTask(string key, bool on)
+    {
+        if (on ? _tasks.Add(key) : _tasks.Remove(key))
+        {
+            Changed();
+        }
+    }
+
+    private void SetCustom(bool on)
+    {
+        _custom = on;
+        Changed();
+    }
+
+    private void SetAppliesTo(string? value)
+    {
+        _appliesTo = value;
+        Changed();
+    }
+
+    private void ToggleGeneral(string key, bool on)
+    {
+        if (on ? _general.Add(key) : _general.Remove(key))
+        {
+            Changed();
+        }
+    }
+
+    private void AddSpecific()
+    {
+        var name = _named?.Trim();
+        if (_applying || string.IsNullOrEmpty(name) || Options is not { } options)
+        {
+            return;
+        }
+
+        string key;
+        string label;
+        if (_kind is "right" or "validated")
+        {
+            if (options.ExtendedRights.FirstOrDefault(choice => choice.Key == name) is not { } choice)
+            {
+                return;
+            }
+
+            (key, label) = (choice.Key, choice.Label);
+        }
+        else
+        {
+            key = $"{_kind}:{name}";
+            label = $"{Kinds.First(kind => kind.Key == _kind).Label.Split(' ')[0]} {name}{(_kind is "create" or "delete" ? " objects" : null)}";
+        }
+
+        if (_specific.All(item => item.Key != key) && _general.Count + _specific.Count < AdminDelegationCustom.MaxRights && key.Length <= AdminDelegationCustom.MaxRightLength)
+        {
+            _specific.Add((key, label));
+            Changed();
+        }
+
+        _named = null;
+    }
+
+    private void OnNameKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            AddSpecific();
+        }
+    }
+
+    private void RemoveSpecific(string key)
+    {
+        if (!_applying && _specific.RemoveAll(item => item.Key == key) > 0)
+        {
+            Changed();
+        }
+    }
+
+    private void ClearPreview()
+    {
+        if (!_applying)
+        {
+            Changed();
+        }
+    }
+
+    private AdminDelegationRequest Request(string? plan = null) => new(
+        new SessionRequest(string.Empty, string.Empty),
+        Id.ToString("D"),
+        [.. _trustees.Select(trustee => trustee.Key)],
+        [.. _tasks],
+        _custom && _appliesTo is not null && _general.Count + _specific.Count > 0 ? new AdminDelegationCustom(_appliesTo, [.. _general, .. _specific.Select(item => item.Key)]) : null,
+        plan,
+        _confirmed);
+
+    private async Task ReviewAsync()
+    {
+        if (!CanReview || _reviewing)
+        {
+            return;
+        }
+
+        var (version, choices, request) = (_version, _choices, Request());
+        _reviewing = true;
+        _error = null;
+        try
+        {
+            var principal = await GetUserAsync();
+            var result = await Admin.PreviewDelegationAsync(principal, request, CancellationToken.None);
+            if (version != _version || choices != _choices)
+            {
+                return;
+            }
+
+            if (result.Value is { } preview && preview.Target.Id == Id)
+            {
+                _preview = preview;
+                _confirmed = false;
+            }
+            else if (!TryHandleSessionError(principal, result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _version)
+            {
+                _reviewing = false;
+            }
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_preview is not { } preview || _applying || (preview.Warnings.Count > 0 && !_confirmed))
+        {
+            return;
+        }
+
+        var (version, choices) = (_version, _choices);
+        if (preview.Entries.Count == 0)
+        {
+            Navigation.NavigateTo(BackHref);
+            return;
+        }
+
+        if (!await EnsureRecentSignInAsync(required: true) || version != _version || choices != _choices)
+        {
+            return;
+        }
+
+        var request = Request(preview.Plan);
+        _applying = true;
+        _error = null;
+        try
+        {
+            var principal = await GetUserAsync();
+            var result = await Admin.ApplyDelegationAsync(principal, request, CancellationToken.None);
+            if (version != _version)
+            {
+                return;
+            }
+
+            if (result.Value is { } permissions && permissions.Target.Id == Id)
+            {
+                Snackbar.Add($"Permissions on {permissions.Target.Name} were added.", Severity.Success);
+                Navigation.NavigateTo(BackHref);
+            }
+            else if (!TryHandleSessionError(principal, result.ErrorCode))
+            {
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                // The broker didn't take this plan: review again before applying anything.
+                _preview = null;
+                _confirmed = false;
+            }
+        }
+        finally
+        {
+            if (version == _version)
+            {
+                _applying = false;
+            }
+        }
+    }
+
+    private static string TrusteeIcon(Trustee trustee) => trustee.Kind is { } kind ? AdminObjectUi.Icon(kind) : Icons.Material.Outlined.Public;
+}

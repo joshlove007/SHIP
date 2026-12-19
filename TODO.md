@@ -73,7 +73,10 @@ ADUC replacement:
       change-password checklist
 - [~] A39 Per-attribute change history from replication metadata (M), with C25's audit viewer: a History tab on every object page
       (attribute changes, linked values added and removed, the object's SHIP activity) and an Activity page with filters and CSV
-- [ ] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M)
+- [~] A42 Delegation of Control wizard (the enabler for helpdesk roles without new broker rights) (M): common tasks and custom
+      permissions on OUs, exact preview, apply as the admin with a recheck on concurrent changes, taking delegations back; with A40
+      basics (a Permissions tab decoding owner and DACL, risky entries highlighted) and A41 basics (an effective access estimate);
+      a Helpdesk preset granting exactly what SHIP's helpdesk does, as its settings are
 
 PWM parity:
 - [~] B1 Helpdesk module and B2 caller verification (M + M): a helpdesk group helps users in chosen OUs (search, a limited
@@ -144,6 +147,12 @@ non-blockers under the beta triage rule, not filed yet:
 
 Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
 
+- Taking back delegated permissions refuses entries for the admin, the admin group or a group in it, and also entries
+  whose account SHIP can't follow (deleted accounts, other domains, memberOf hidden): those need ADUC. The Permissions tab
+  still shows them as removable and only the removal says no.
+- A delegation write whose read-back doesn't match (Active Directory rewrote an entry) is retried from a fresh read, which
+  then looks like someone else's change: the apply logs the entries as already there, a removal is refused as "isn't there
+  anymore" although it was made.
 - Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
   (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
 - The helpdesk doesn't follow `Admin:AllowedNetworks` (it has its own groups and scope, and admins, helpdesk members and
@@ -151,7 +160,7 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
 - A helpdesk reset with "must change at next sign-in" doesn't check that the user may change their password (the admin
   reset's `PasswordChangeAllowed` rule), so a user with "cannot change password" can be left unable to sign in until the
   helpdesk resets again without it.
-- The Deleted objects and Password policies dialogs don't treat "only available from your network" as
+- The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
   lost access the way the wave 4 dialogs do; they show it as an error message.
 
 ## Backlog
@@ -162,9 +171,10 @@ PowerShell equivalent of each action · A16 deep links by GUID · A18 profile ta
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
 duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
 domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A35 CSV/LDIF import and export · A38
-domain policy view · A40 ACL viewer · A41 effective permissions · A43 replication status · A44 sites, subnets, roles ·
-A45 GPO links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50
-multi-domain · A51 authentication policies and silos.
+domain policy view · A40 ACL viewer (beyond the Permissions tab: inherited from, editing any entry) · A41 effective
+permissions (beyond the estimate: privileges, claims) · A43 replication status · A44 sites, subnets, roles · A45 GPO
+links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50 multi-domain ·
+A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
@@ -269,6 +279,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       extended DN's GUID, a value from a deleted object, a removed DC as the originating DSA), password changes showing as one
       row, the Activity page reading the Application log as LocalSystem (XPath on a big log, information events at level 4 or 0,
       long messages split into parts), Actor/ActorSid/Targets lines in real events, CSV in Excel, events 7500 to 7505
+- [ ] Permissions and Delegate control: the Permissions tab as a domain admin and as a delegated admin without Read permissions
+      (refused), SID names for Builtin and other-domain SIDs, schemaIDGUID / attributeSecurityGUID / CN=Extended-Rights names on a
+      real forest (with and without the Windows LAPS and legacy LAPS schemas), each common task compared with what ADUC's wizard
+      writes (then a helpdesk account resetting a password, unlocking, joining a computer, reading LAPS and BitLocker keys), the DACL
+      written with only the DACL SD flag (owner and SACL unchanged), a concurrent ADUC change between read and write, a
+      non-canonical DACL, an OU with a DC moved into it, removing delegations, tokenGroups as a delegated admin, events 7530 to 7535
 - [ ] Helpdesk with the rest of wave 5: the Helpdesk preset applied to a helpdesk group on a user OU, then as a member of it (S4U)
       a search, a code by email, a generated, a typed and a link reset (must change at next sign-in honored, AD's own refusal of a
       weak typed password), an unlock, clearing answers kept in pwmResponseSet and resetting an authenticator kept in an attribute;

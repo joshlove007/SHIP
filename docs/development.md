@@ -47,6 +47,7 @@ Ship.Broker.Core/
   RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
   PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
   History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
+  AdminDelegation/ the Permissions tab, effective access estimates and the Delegate control wizard (security descriptors read and written by SHIP itself)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -147,7 +148,7 @@ it's about.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 

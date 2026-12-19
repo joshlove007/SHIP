@@ -230,6 +230,9 @@ else
             <MudTabPanel Text="History" ID="@("history")">
                 <HistoryPanel TargetId="user.Summary.Id" />
             </MudTabPanel>
+            <MudTabPanel Text="Permissions" ID="@("permissions")">
+                <PermissionsPanel TargetId="user.Summary.Id" />
+            </MudTabPanel>
         }
     </MudTabs>
 }
@@ -246,10 +249,10 @@ else
     [PersistentState]
     public AdminUserDetails? User { get; set; }
 
-    private static readonly string[] AllTabs = ["overview", "account", "organization", "groups", "attributes", "history"];
+    private static readonly string[] AllTabs = ["overview", "account", "organization", "groups", "attributes", "history", "permissions"];
 
-    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization, All attributes or History
-    // tabs (they all need to act as the admin).
+    // Brokers that don't report it offer everything; direct LDAP mode has no Account, Organization, All attributes, History or
+    // Permissions tabs (they all need to act as the admin).
     private bool ObjectsOffered => Capabilities?.DirectoryObjects != false;
 
     private string[] Tabs => ObjectsOffered ? AllTabs : ["overview", "groups"];

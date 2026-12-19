@@ -421,6 +421,12 @@ Here is a complete example with every section. Copy the parts you need:
     "AllowChanges": true,
     "ShowOwnPolicy": true
   },
+  "AdminDelegation": {
+    "AllowDelegation": true,
+    "AllowCustomPermissions": true,
+    "AllowBroadTrustees": false,
+    "MaxEntriesPerChange": 100
+  },
   "Helpdesk": {
     "Enabled": true,
     "Groups": [ "Helpdesk" ],
@@ -1178,9 +1184,9 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
 deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
-password policies), the helpdesk's changes (password resets, including one made with a set-password link, unlocks,
-clearing security answers and authenticator resets), bulk actions, registration, and saving or resetting any Settings
-section. Each one
+password policies, delegating control and taking it back), the helpdesk's changes (password resets, including one made with
+a set-password link, unlocks, clearing security answers and authenticator resets), bulk actions, registration, and saving
+or resetting any Settings section. Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
 into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
 other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
@@ -1235,7 +1241,7 @@ What the console never does, whatever AD would allow:
   attribute (`pwmResponseSet` and `SecurityQuestions:Attribute`), the authenticator attribute (`pwmOtpSecret` and
   `Authenticator:Attribute`, whether or not authenticators are kept there now) and `HiddenAttributes` are never requested
   from the directory; they're listed but can't be edited. Authenticators kept in the broker's files aren't attributes, so
-  the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read either.
+  the console can't reach them at all; only **Reset authenticator app** clears one. Permissions (`nTSecurityDescriptor`) and most constructed attributes aren't read there either (the Permissions tab reads owner and DACL on its own; see AdminDelegation below).
 - **Edit identifiers or what AD keeps itself:** `objectClass`, `objectCategory`, `objectGUID`, `objectSid`, the name and
   RDN attribute (change those with **Rename**, below), `instanceType`, `whenCreated`, `uSN*`, `sAMAccountType`, `systemFlags`,
   constructed, system-only and back-link attributes (`memberOf` changes from the group's side), `member` (changed in the
@@ -1590,14 +1596,95 @@ note, and a change Active Directory refuses says so.
   the page shows policies without offering changes, every change is refused (event 2006), and the change-password
   checklist shows the domain's rules; changing a password itself never depends on it.
 
+### AdminDelegation: permissions and Delegate control
+
+Every object page in the console has a **Permissions** tab, and OUs have **Delegate control**, SHIP's version of ADUC's
+Delegation of Control wizard: the way to give a helpdesk group exactly the rights it needs (resetting passwords,
+unlocking accounts) without giving SHIP or anyone else more rights. Everything runs as the signed-in admin (S4U), so the
+admin must be allowed to read (and, to delegate, change) the object's permissions in Active Directory; these settings only
+narrow that. None of it is offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowDelegation` | `true` | Offers Delegate control on OUs, and taking back permissions given that way. `false` leaves the Permissions tab read-only |
+| `AllowCustomPermissions` | `true` | Lets admins choose their own permissions (attributes, extended rights, creating and deleting objects) as well as the common tasks |
+| `AllowBroadTrustees` | `true` | Lets admins give permissions to Everyone, Authenticated Users, Domain Users, Domain Computers and similar groups, always with a strong warning to confirm and a recent sign-in. `false` refuses them |
+| `MaxEntriesPerChange` | `100` | The most permission entries one delegation adds (counted after duplicates are dropped), or one removal takes away; 1 to 200 |
+
+- **Permissions tab.** The owner and every entry of the object's DACL, read as the admin with the SD flags control
+  (owner and DACL only; auditing is never read), decoded the way ADUC's Advanced Security Settings shows them: who (SIDs
+  named from the domain as the admin can see it, and the well-known and Builtin names), allow or deny, the rights ("Full
+  control", "Read", "Reset Password", "Read and write pwdLastSet", "Create user objects"; property, property set,
+  extended right and class GUIDs named from the schema's schemaIDGUID and attributeSecurityGUID and the forest's
+  CN=Extended-Rights, read once an hour), which objects it applies to (this object, descendants, descendant user objects
+  and so on), and whether it's inherited. Entries that give full control, change the permissions or the owner, or
+  replicate directory changes (DCSync, or all extended rights on the domain) to an account that isn't an admin or the
+  system are highlighted. "Inherited from" isn't worked out; inherited entries are marked as such.
+- **Check effective access** estimates what a user, group or computer may do on the object: the common rights (full
+  control, read and write all properties, delete, read and change permissions and owner, creating child objects, reset
+  and change password, pwdLastSet, lockoutTime, userAccountControl, group membership, LAPS passwords, replicating
+  directory changes), each with the entry that decided it. It uses the principal's SID, its groups (tokenGroups, read as
+  the admin, so nested and primary groups count), Everyone, Authenticated Users and SELF on their own object; deny
+  entries before allow ones in the order Windows evaluates them; and the owner's implicit right to read and change the
+  permissions (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
+  conditional entries aren't considered. Each estimate is recorded (event 7535).
+- **Delegate control** (an OU's Permissions tab): pick users, groups or computers (or Everyone or Authenticated Users),
+  then the **Helpdesk** preset (exactly what SHIP's helpdesk does as the helpdesk user, following the `Helpdesk` section as it
+  is now: Reset Password and read and write `pwdLastSet` when it may reset passwords, read and write `lockoutTime` when it
+  may unlock, read `userAccountControl` and its `ProfileFields`, and write the security answers or authenticator attribute,
+  never read it, only when SHIP keeps them in one and the helpdesk may clear or reset them, with a warning; unavailable
+  while that section can't be used), or common tasks: reset passwords and force a change at next sign-in, unlock accounts, read all user information,
+  create, delete and manage user accounts or groups, modify group membership, join computers to the domain, read LAPS
+  passwords (Windows LAPS and legacy LAPS, whichever the schema has) and read BitLocker recovery keys; or custom
+  permissions (which objects they apply to, general rights, reading and writing attributes or property sets, creating
+  and deleting objects of a class, extended rights and validated writes). Every name is resolved against the forest's
+  schema and extended rights; one that doesn't resolve refuses the task (for example LAPS when neither schema is there)
+  instead of granting something else. Custom permissions never give rights on secrets (passwords, LAPS and BitLocker
+  attributes, `pwm*`, the security answers and authenticator attributes and everything the console never reads, or a
+  property set that includes one, such as Private Information), nor write msDS-GroupMSAMembership, which decides who may
+  read gMSA passwords; the LAPS and BitLocker tasks do that on purpose.
+- **Review, then apply.** The wizard shows exactly the entries it would add (each inherited by everything below the OU,
+  or only by descendant objects of one class) and the ones already there. Risky choices come with warnings to confirm:
+  groups that hold everyone, full control, changing permissions or the owner, all extended rights, writing attributes
+  that let someone take over accounts (such as servicePrincipalName or msDS-KeyCredentialLink, or a property set holding
+  one, such as Public Information), DCSync rights, and the LAPS, BitLocker and joining computers tasks (joining writes
+  account restrictions, which include resource-based delegation). A task that writes such an attribute is warned about
+  the same way. Applying needs a recent sign-in, the warnings confirmed and the same plan the admin reviewed: the broker
+  works it out again from a fresh read with every check, and refuses if it differs. The new entries go after the OU's
+  own entries and before inherited ones, as Windows orders them; an OU whose permissions aren't in that order is refused
+  (ADUC offers to fix it). The DACL is written the way every SHIP permissions change is (the same helper as "User cannot
+  change password" and deletion protection): read again as the admin right before writing, written only if it's still
+  exactly what was read, and read back afterwards. If someone changed it meanwhile, the broker reads and checks everything
+  again (the OU, what's inside it, the trustees, the plan) and tries again, up to three times, so their change is kept.
+- **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything
+  Windows marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's
+  rights so objects the admin can't see count too, is refused; protected accounts inside are mentioned, since
+  AdminSDHolder keeps them from inheriting. SHIP never gives permissions to krbtgt, domain controllers or their groups
+  (Domain Controllers, Read-only Domain Controllers, Enterprise Read-only Domain Controllers, Cloneable Domain
+  Controllers, ENTERPRISE DOMAIN CONTROLLERS), guests, anonymous or distribution groups (which never get into anyone's
+  token).
+- **Taking it back.** The Permissions tab lists what was delegated on the OU: its own allow entries that what's below
+  inherits, for accounts that aren't admins, the system or part of how Windows works (CREATOR OWNER, SELF, ENTERPRISE
+  DOMAIN CONTROLLERS and the like), grouped by account and named after the common task when every entry of one is there.
+  Removing them needs a recent sign-in and is refused if the permissions changed since the admin opened them; each entry
+  must still match exactly. Deny entries, inherited entries and anything else are never removed here, and neither are
+  entries for the admin themselves, the admin group (`Admin:Group`) or a security group in it, directly or through other
+  groups: those can be an admin's own access to the OU (their route into the console), so they're changed in ADUC. An
+  account whose groups SHIP can't follow (memberOf hidden or unreadable, an account that no longer exists) counts as one.
+- Events 7530 to 7535 record each delegation (with every entry added: who, rights, where it applies), removal, refusal
+  and risky grant. If this section can't be used (it breaks its rules), delegating and removing are refused (event
+  2006); the Permissions tab and effective access keep working without the Delegate control button.
+
 ### Helpdesk: helping callers
 
 Members of a helpdesk group get a **Helpdesk** page: they find the person who called, check it's really them, and then
 reset their password, unlock their account, or clear their security questions or authenticator app. It replaces PWM's
 Helpdesk, with the caller check built in. Every change runs as the helpdesk user (S4U), so what Active Directory
-delegated to them decides; these settings only narrow it, never widen it. Delegate "Reset password" and "Read and write
-lockoutTime" on the helpdesk's OUs to the helpdesk group (and write access to the answers or authenticator attribute when
-SHIP keeps them in an attribute), and nothing more.
+delegated to them decides; these settings only narrow it, never widen it. On each of the helpdesk's OUs, use **Delegate
+control** with the **Helpdesk** preset for the helpdesk group: it grants exactly what the actions turned on here need, on
+user accounts (Reset Password and pwdLastSet for resets, lockoutTime for unlocking, reading `userAccountControl` and the
+`ProfileFields`, and writing the answers or authenticator attribute only when SHIP keeps them in one and the helpdesk
+may clear or reset them), and nothing more.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -2118,6 +2205,13 @@ an object's history or activity doesn't name it as a target.
 | 7503 | Warning | Looking at attribute history or SHIP activity was refused, with the reason (turned off, direct LDAP mode, filters that can't be used, no such object, the log busy with other searches) |
 | 7504 | Error | The broker couldn't read its own event log for the Activity page, including the exception |
 | 7505 | Warning | Replication metadata values of an object weren't in the format Active Directory writes, so they were left out of its history, with how many |
+| **7530s** | | **Permissions and Delegate control** |
+| 7530 | Information | An admin delegated control of an OU: the OU, who got permissions, and each entry added (who, the rights, which objects it applies to), or that every entry was already there |
+| 7531 | Warning | Reading permissions, an effective access estimate, Delegate control or removing delegated permissions was refused, with the reason (can't read the permissions, not an OU SHIP changes, something critical inside, an entry for the admin, the admin group or a group in it, a trustee SHIP never gives permissions to, turned off in the policy, a task the schema can't support, a secret attribute, too many entries, warnings not confirmed, a plan or permissions that changed meanwhile, an entry SHIP doesn't remove, old sign-in) |
+| 7532 | Information | An admin removed delegated permissions from an OU, with each entry removed |
+| 7533 | Warning | Active Directory refused writing an OU's permissions for Delegate control or a removal (with its result code and message), or SHIP couldn't read the permissions it read back |
+| 7534 | Warning | An admin confirmed warnings and gave risky permissions on an OU (to a group that holds everyone, full control, changing permissions, DCSync rights, LAPS or BitLocker secrets), with the warnings |
+| 7535 | Information | An admin estimated the effective access of a user, group or computer on an object |
 | **7560 to 7599** | | **Helpdesk** |
 | 7560 | Information | A helpdesk user did something for a caller (reset a password, sent a set-password link, unlocked, cleared security questions, reset an authenticator app), with how the caller was checked |
 | 7561 | Warning | A helpdesk action was refused, with the reason (not allowed, outside the helpdesk's OUs, protected, caller not checked, no recent sign-in, hourly limit, Active Directory denied it) |
