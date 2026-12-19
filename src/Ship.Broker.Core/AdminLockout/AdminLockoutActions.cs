@@ -39,9 +39,10 @@ public sealed partial class AdminLockoutActions(
     /// <summary>
     /// The admin and the user, once the session, the admin group, the directory connection and the AdminLockout section allow
     /// it and the admin can see the user; otherwise the refusal. A section that can't be used throws, so nothing runs on defaults.
+    /// With <paramref name="recordTarget">, the request's events name the user in its SHIP activity (a search does; only looking doesn't).
     /// </summary>
     public async Task<(Entered? Entered, BrokerResponse? Refusal)> EnterAsync(
-        BrokerRequest request, SessionRequest? session, string? targetText, string action, CancellationToken cancellationToken)
+        BrokerRequest request, SessionRequest? session, string? targetText, string action, bool recordTarget, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (AdminTarget.Parse(targetText) is not { } target)
@@ -71,6 +72,11 @@ public sealed partial class AdminLockoutActions(
         {
             LogRefused(logger, admin.Account.SamAccountName, action, target.ToString(), "no such user, or not visible to the admin");
             return (null, AdminActions.NotFound(request));
+        }
+
+        if (recordTarget)
+        {
+            AuditScope.AddTarget(user.Summary.Id, user.Summary.Sid);
         }
 
         return (new Entered(admin, user, current), null);

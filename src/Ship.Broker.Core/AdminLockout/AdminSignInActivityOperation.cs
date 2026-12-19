@@ -31,7 +31,7 @@ public sealed class AdminSignInActivityOperation(AdminLockoutActions actions) : 
             return BrokerRequests.InvalidRequest(request);
         }
 
-        var (entered, refusal) = await actions.EnterAsync(request, input.Session, input.Target, Action, cancellationToken);
+        var (entered, refusal) = await actions.EnterAsync(request, input.Session, input.Target, Action, recordTarget: false, cancellationToken);
         if (entered is null)
         {
             return refusal!;
