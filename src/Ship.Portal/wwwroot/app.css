@@ -3518,3 +3518,63 @@ html .ship-hours-toggle:focus-visible {
   }
 }
 
+/* Sign-ins and lockouts on a user's page: the search's controls side by side (stacked on narrow screens), and one block per
+   place the failures come from. */
+.ship-signins-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.ship-lockout-search {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+
+.ship-lockout-search .ship-lockout-hours {
+  width: 10rem;
+}
+
+.ship-lockout-sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .75rem;
+}
+
+.ship-lockout-source {
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: var(--mud-default-borderradius, 8px);
+  padding: .75rem 1rem;
+}
+
+.ship-lockout-source-head {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.ship-lockout-events summary {
+  cursor: pointer;
+  color: var(--mud-palette-primary);
+  font-size: .875rem;
+}
+
+.ship-lockout-events ul {
+  margin: .5rem 0 0;
+  padding-left: 1.25rem;
+  font-size: .875rem;
+}
+
+@media (max-width: 599.98px) {
+  .ship-lockout-search .ship-lockout-hours {
+    width: 100%;
+  }
+}

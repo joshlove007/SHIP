@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminLifecycle;
+using Ship.Broker.Core.AdminLockout;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
@@ -98,6 +99,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddRecycleBin(policy);
         services.AddPasswordPolicies(policy);
         services.AddHistory(policy);
+        services.AddAdminLockout(policy);
         services.AddPeople(policy);
         services.AddSettings();
         services.AddSetup();
