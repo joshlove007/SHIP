@@ -1,0 +1,54 @@
+@* The one search field: outlined, 44 px, a magnifier in front, and any filters for the same list after it on one row
+   (stacked on a phone). The visible placeholder is also its accessible name. *@
+
+@if (Autofocus)
+{
+    <DesktopAutofocus Class="@RowClass">@Row</DesktopAutofocus>
+}
+else
+{
+    <div class="@RowClass">@Row</div>
+}
+
+@code {
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Placeholder { get; set; } = default!;
+
+    /// <summary>The accessible name when it should say more than the placeholder.</summary>
+    [Parameter]
+    public string? Label { get; set; }
+
+    /// <summary>Put the cursor here on desktops (the page's main search).</summary>
+    [Parameter]
+    public bool Autofocus { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public int DebounceInterval { get; set; } = 300;
+
+    /// <summary>Filters for the same list (a type select, a switch), after the field.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private string RowClass => $"ship-search-row {Class}";
+
+    private RenderFragment Row => __builder =>
+    {
+        <MudTextField T="string" Value="Value" ValueChanged="ValueChanged" Immediate="true" DebounceInterval="DebounceInterval"
+                      Placeholder="@Placeholder" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Disabled="Disabled"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" Class="ship-search"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = Label ?? Placeholder, ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        @ChildContent
+    };
+}

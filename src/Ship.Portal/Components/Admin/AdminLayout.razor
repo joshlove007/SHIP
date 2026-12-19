@@ -1,97 +1,66 @@
 @inherits LayoutComponentBase
-@implements IAsyncDisposable
+@implements IDisposable
 @layout MainLayout
 @inject AdminClient Admin
 @inject BrokerHub Hub
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject ClientAddress Address
-@inject IJSRuntime Browser
+@inject AdminShell Shell
+@inject HelpdeskClient Helpdesk
 
 @switch (_state)
 {
     case State.Loading:
-        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
-            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-            <MudText>Opening the directory admin console…</MudText>
-        </MudStack>
+        @* The shell's shape at once, with placeholders: no links until the broker says this person may use the console. *@
+        <div class="ship-admin-shell" aria-busy="true">
+            <div class="ship-admin-side ship-admin-side-loading" aria-hidden="true">
+                <div class="ship-admin-rail">
+                    @for (var i = 0; i < 6; i++)
+                    {
+                        <MudSkeleton SkeletonType="SkeletonType.Text" Height="36px" Class="mx-2" />
+                    }
+                </div>
+            </div>
+            <div class="ship-admin-main">
+                <MudSkeleton SkeletonType="SkeletonType.Text" Width="220px" Height="44px" />
+                <MudSkeleton SkeletonType="SkeletonType.Text" Width="60%" Class="mb-4" />
+                <ListSkeleton Status="Opening the directory admin console…" />
+            </div>
+        </div>
         break;
 
     case State.Allowed:
-        <div class="ship-admin-header">
-            <div class="ship-admin-eyebrow-row">
-                <MudText Typo="Typo.overline" Class="ship-admin-eyebrow">
-                    <MudIcon Icon="@Icons.Material.Outlined.AdminPanelSettings" Size="Size.Small" /> Directory admin
-                </MudText>
-            </div>
-            <nav class="ship-admin-tabs" aria-label="Directory admin sections">
-                @foreach (var (href, label, icon, prefixes) in VisibleSections)
-                {
-                    var active = prefixes.Any(IsActive);
-                    <a href="@href" class="ship-admin-tab @(active ? "active" : null)" aria-current="@(active ? "page" : null)">
-                        <MudIcon Icon="@icon" Size="Size.Small" /> @label
-                    </a>
-                }
-            </nav>
-            @* On a phone the sections are a list to pick from, and the tree is an icon button beside it. *@
-            <SectionPicker Label="Directory admin section" Class="ship-admin-section-picker"
-                           Items="@(VisibleSections.Select(section => (section.Href, section.Label)).ToList())"
-                           Current="@VisibleSections.FirstOrDefault(section => section.Prefixes.Any(IsActive)).Href" />
-            @if (ObjectsOffered)
-            {
-                <span class="ship-admin-tree-open">
-                    <MudTooltip Text="Browse the directory">
-                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AccountTree" Class="ship-admin-tree-button"
-                                   OnClick="OpenTree" aria-controls="ship-admin-tree" aria-expanded="@(_treeOpen ? "true" : "false")"
-                                   aria-label="Browse the directory" id="@TreeOpenerId">
-                            <span class="ship-hide-sm">Browse the directory</span>
-                        </MudButton>
-                    </MudTooltip>
-                </span>
-            }
-        </div>
         <BrokerUpdateNotice Hello="@(Hub.Status.IsDirectLdap ? null : Hub.Status.Hello)" Class="mb-4" />
-        @if (!ObjectsOffered)
-        {
-            @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
-            <CascadingValue Value="_capabilities">
-                @if (Sections.Where(section => !OfferedWithoutObjects.Contains(section.Href)).Any(section => section.Prefixes.Any(IsActive)))
-                {
-                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
-                        Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
-                        changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
-                    </MudAlert>
-                }
-                else
-                {
-                    @Body
-                }
-            </CascadingValue>
-        }
-        else
-        {
-            <div class="ship-admin-shell">
-                @if (_treeOpen)
-                {
-                    <div class="ship-admin-tree-backdrop" @onclick="CloseTree" aria-hidden="true" data-ship-modal-keep></div>
-                }
-                @* Below 960 px the tree is a modal pane over the page (see ship.modal in ship.js); beside the page it's a plain aside. *@
-                <aside id="ship-admin-tree" class="ship-admin-tree-pane @(_treeOpen ? "open" : null)" @ref="_treePane"
-                       role="@(_treeOpen ? "dialog" : null)" aria-modal="@(_treeOpen ? "true" : null)" aria-labelledby="@(_treeOpen ? "ship-admin-tree-title" : null)">
-                    <div class="ship-admin-tree-head">
-                        <MudText Typo="Typo.subtitle2" id="ship-admin-tree-title">Directory</MudText>
-                        <MudIconButton Class="ship-admin-tree-close" Icon="@Icons.Material.Outlined.Close" aria-label="Close the directory tree"
-                                       OnClick="CloseTree" />
-                    </div>
-                    <DirectoryTree />
-                </aside>
-                <div class="ship-admin-main">
-                    <CascadingValue Value="_capabilities">
+        <div class="ship-admin-shell">
+            <AdminRail Sections="VisibleSections" ObjectsOffered="ObjectsOffered">
+                <More>
+                    @if (_isHelpdesk)
+                    {
+                        <a href="/helpdesk" class="ship-admin-nav-link"><MudIcon Icon="@Icons.Material.Outlined.SupportAgent" Size="Size.Small" aria-hidden="true" /> Helpdesk</a>
+                    }
+                    <a href="/settings" class="ship-admin-nav-link"><MudIcon Icon="@Icons.Material.Outlined.Settings" Size="Size.Small" aria-hidden="true" /> Settings</a>
+                </More>
+            </AdminRail>
+            <div class="ship-admin-main">
+                <CascadingValue Value="Shell" IsFixed="true">
+                <CascadingValue Value="_capabilities">
+                    @if (!ObjectsOffered && NeedsObjects)
+                    {
+                        @* Direct LDAP mode: users only. Groups, computers, OUs and the attribute editor need the broker (it acts as the admin). *@
+                        <MudAlert Severity="Severity.Info">
+                            Groups, computers, OUs, password policies and the attribute editor need the SHIP broker on a domain controller, because it makes
+                            changes as you so Active Directory's own permissions apply. In direct LDAP mode the console manages users only.
+                        </MudAlert>
+                    }
+                    else
+                    {
                         @Body
-                    </CascadingValue>
-                </div>
+                    }
+                </CascadingValue>
+                </CascadingValue>
             </div>
-        }
+        </div>
         break;
 
     default:
@@ -105,7 +74,6 @@
         </div>
         break;
 }
-
 @code {
     private enum State
     {
@@ -117,28 +85,20 @@
         OutsideNetworks,
     }
 
-    private static readonly (string Href, string Label, string Icon, string[] Prefixes)[] Sections =
-    [
-        ("/admin/users", "Users", Icons.Material.Outlined.Person, ["admin/users"]),
-        ("/admin/groups", "Groups", Icons.Material.Outlined.Groups, ["admin/groups"]),
-        ("/admin/computers", "Computers", Icons.Material.Outlined.Computer, ["admin/computers"]),
-        ("/admin/queries", "Queries", Icons.Material.Outlined.ManageSearch, ["admin/queries"]),
-        ("/admin/password-policies", "Password policies", Icons.Material.Outlined.Policy, ["admin/password-policies"]),
-        ("/admin/activity", "Activity", Icons.Material.Outlined.History, ["admin/activity"]),
-        ("/admin/browse", "Browse", Icons.Material.Outlined.AccountTree, ["admin/browse", "admin/objects"]),
-        ("/admin/deleted", "Deleted", Icons.Material.Outlined.RestoreFromTrash, ["admin/deleted"]),
-    ];
-
-    private bool _treeOpen;
-
     // Brokers that don't report it offer everything.
     private bool ObjectsOffered => _capabilities?.DirectoryObjects != false;
 
     // Direct LDAP mode: users, and the Activity page, which says why there's no activity log to show.
     private static readonly string[] OfferedWithoutObjects = ["/admin/users", "/admin/activity"];
 
-    private IEnumerable<(string Href, string Label, string Icon, string[] Prefixes)> VisibleSections =>
-        ObjectsOffered ? Sections : Sections.Where(section => OfferedWithoutObjects.Contains(section.Href));
+    // The pages that need the broker; in direct LDAP mode they say why instead.
+    private static readonly string[] NeedObjects =
+        ["admin/groups", "admin/computers", "admin/queries", "admin/password-policies", "admin/browse", "admin/objects", "admin/deleted"];
+
+    private IReadOnlyList<AdminSection> VisibleSections =>
+        ObjectsOffered ? AdminShell.Sections : AdminShell.Sections.Where(section => OfferedWithoutObjects.Contains(section.Href)).ToList();
+
+    private bool NeedsObjects => NeedObjects.Any(prefix => Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -148,6 +108,7 @@
 
     private State _state;
     private AdminCapabilities? _capabilities;
+    private bool _isHelpdesk;
 
     private string GateIcon => _state switch
     {
@@ -202,10 +163,16 @@
             not null => State.NotAdmin,
             null => State.Unavailable,
         };
-        if (_state != State.Allowed || !ObjectsOffered)
+
+        // The menu offers the helpdesk only to its members (the broker decides; anything but a clear yes leaves it out).
+        // An older check finishing late never changes it.
+        var isHelpdesk = _state == State.Allowed && (await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsHelpdesk == true;
+        if (check != _checks)
         {
-            _treeOpen = false;
+            return;
         }
+
+        _isHelpdesk = isHelpdesk;
 
         // A plain page load gets a real status code, not a 200 with a "no access" message.
         if (_state != State.Allowed && HttpContext is { Response.HasStarted: false } http)
@@ -213,70 +180,6 @@
             http.Response.StatusCode = _state == State.Unavailable ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
         }
     }
-
-    private bool IsActive(string prefix) =>
-        Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-
-    private const string TreeOpenerId = "ship-admin-tree-open";
-
-    private ElementReference _treePane;
-    private DotNetObjectReference<AdminLayout>? _self;
-
-    // Whether ship.modal holds the tree open, and whether closing it gives focus back to the button (not after a link in
-    // the tree was followed: the new page's heading gets it then).
-    private bool _treeModal;
-    private bool _returnFocus;
-
-    private void OpenTree() => _treeOpen = true;
-
-    private void CloseTree()
-    {
-        _treeOpen = false;
-        _returnFocus = true;
-    }
-
-    /// <summary>Escape, or the window growing wide enough to show the tree beside the page.</summary>
-    [JSInvokable]
-    public Task CloseFromScript() => InvokeAsync(() =>
-    {
-        if (_treeOpen)
-        {
-            CloseTree();
-            StateHasChanged();
-        }
-    });
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        // The pane is only there while the console is shown with objects (a reconnect can swap it for a "no access" page).
-        var modal = _treeOpen && _state == State.Allowed && ObjectsOffered;
-        try
-        {
-            if (modal && !_treeModal)
-            {
-                _treeModal = true;
-                _self ??= DotNetObjectReference.Create(this);
-                await Browser.InvokeVoidAsync("ship.modal.open", _treePane, _self, TreeOpenerId, "(min-width: 961px)");
-            }
-            else if (!modal && _treeModal)
-            {
-                _treeModal = false;
-                await Browser.InvokeVoidAsync("ship.modal.close", _returnFocus);
-            }
-        }
-        catch (JSException)
-        {
-            // The tree still opens and closes; only the focus handling is missing.
-        }
-    }
-
-    // Following a link in the tree on a phone closes it, so the page it opened is visible.
-    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => _ = InvokeAsync(() =>
-    {
-        _treeOpen = false;
-        _returnFocus = false;
-        StateHasChanged();
-    });
 
     // The connection may now come from another network: ask the broker again, not the cache, and swap the console for the
     // reason when it says no. (Every console page gets its data from the broker, which checks each request itself.)
@@ -287,30 +190,7 @@
         StateHasChanged();
     });
 
-    protected override void OnInitialized()
-    {
-        Navigation.LocationChanged += OnLocationChanged;
-        Address.Reconnected += OnReconnected;
-    }
+    protected override void OnInitialized() => Address.Reconnected += OnReconnected;
 
-    public async ValueTask DisposeAsync()
-    {
-        Navigation.LocationChanged -= OnLocationChanged;
-        Address.Reconnected -= OnReconnected;
-        if (_treeModal)
-        {
-            // Leaving the console with the tree open: the app bar must not stay inert.
-            _treeModal = false;
-            try
-            {
-                await Browser.InvokeVoidAsync("ship.modal.close", false);
-            }
-            catch (Exception e) when (e is JSDisconnectedException or JSException)
-            {
-                // The page is gone anyway, or never had the script.
-            }
-        }
-
-        _self?.Dispose();
-    }
+    public void Dispose() => Address.Reconnected -= OnReconnected;
 }

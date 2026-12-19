@@ -1,0 +1,31 @@
+@* What an empty list or panel says: an icon in a soft circle, a short title, one sentence and maybe an action. *@
+
+<div class="ship-empty-state @Class">
+    <span class="ship-empty-state-icon" aria-hidden="true"><MudIcon Icon="@Icon" /></span>
+    <MudText Typo="Typo.subtitle1" HtmlTag="p" Class="ship-empty-state-title">@Title</MudText>
+    @if (ChildContent is not null)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@ChildContent</MudText>
+    }
+    @if (Action is not null)
+    {
+        <div class="mt-3">@Action</div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string Icon { get; set; } = Icons.Material.Outlined.Search;
+
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = default!;
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    [Parameter]
+    public RenderFragment? Action { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+}

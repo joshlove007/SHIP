@@ -2,35 +2,26 @@
 
 <ShipPageTitle Text="Users · Directory admin" />
 
-<div class="ship-admin-title with-action">
-    <div>
-        <MudText Typo="Typo.h4" HtmlTag="h1">Users</MudText>
-        <MudText Class="mud-text-secondary">Find someone by name, username, sign-in name or email, then open them to manage the account.</MudText>
-    </div>
-    @if (Capabilities?.DirectoryObjects != false)
-    {
-        <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">New user</MudButton>
-    }
-</div>
+<ShipPageHeader Title="Users">
+    <ChildContent>Find someone by name, username, sign-in name or email, then open them to manage the account.</ChildContent>
+    <Actions>
+        @if (Capabilities?.DirectoryObjects != false)
+        {
+            <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.User)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd">New user</MudButton>
+        }
+    </Actions>
+</ShipPageHeader>
 
-<DesktopAutofocus>
-    <MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
-        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
-                      Placeholder="Search users" Variant="Variant.Text" Underline="false" Clearable="true"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
-                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search users", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-    </MudPaper>
-</DesktopAutofocus>
-
+<SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Search users" Autofocus="true" />
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+    <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
 }
 
 @* Screen readers hear how many matched as the results change. *@
 <div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Results is { } found ? ShipText.Found(found.Users.Count, found.HasMore, "user") : null))</div>
 
-<MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
+<MudTable T="AdminUserSummary" Items="@(Results?.Users ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table ship-card-table" RowsPerPage="AdminUserSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>Name</MudTh>
@@ -45,24 +36,27 @@
             <div class="ship-admin-name">
                 <div class="ship-avatar ship-avatar-initials ship-avatar-sm" aria-hidden="true">@ShipText.Initials(context.DisplayName)</div>
                 <div>
-                    <a href="/admin/users/@context.Id.ToString("D")">@context.DisplayName</a>
+                    <a href="/admin/users/@context.Id.ToString("D")" data-ship-row="@context.Id.ToString("D")">@context.DisplayName</a>
                     <div class="ship-admin-sub ship-card-hide">@context.UserPrincipalName</div>
                     <div class="ship-admin-sub ship-card-only">@context.SamAccountName · @context.OrganizationalUnit</div>
                 </div>
             </div>
         </MudTd>
         <MudTd DataLabel="Username" Class="ship-card-hide">@context.SamAccountName</MudTd>
-        <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide">@(context.Mail ?? "–")</MudTd>
-        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide"><span class="ship-admin-sub">@context.OrganizationalUnit</span></MudTd>
+        <MudTd DataLabel="Email" Class="ship-col-wide ship-card-hide ship-admin-sub-cell"><DetailValue Value="@context.Mail" /></MudTd>
+        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.OrganizationalUnit</MudTd>
         <MudTd DataLabel="Status"><UserStatusChips Summary="context" /></MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        @if (!_loading && _error is null)
+        @if (_loading)
         {
-            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
-                <MudIcon Icon="@Icons.Material.Outlined.PersonSearch" Size="Size.Large" Color="Color.Default" />
-                <MudText>@(string.IsNullOrWhiteSpace(_query) ? "No users you can see." : $"No users match \u201c{_query}\u201d.")</MudText>
-            </MudStack>
+            <ListSkeleton />
+        }
+        else if (_error is null)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.PersonSearch" Title="@(string.IsNullOrWhiteSpace(_query) ? "No users you can see" : $"No users match \u201c{_query}\u201d")">
+                @(string.IsNullOrWhiteSpace(_query) ? "Your account can't read any users here." : "Try part of their name, username or email.")
+            </EmptyState>
         }
     </NoRecordsContent>
     <PagerContent>
@@ -101,6 +95,17 @@
     private string Key => $"{Query?.Trim()}\n{PageQuery ?? 0}";
 
     protected override void OnInitialized() => _query = Query;
+
+    private bool _revealed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_revealed && !_loading && Results is not null && ResultsKey == Key)
+        {
+            _revealed = true;
+            await RevealReturnedRowAsync();
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {

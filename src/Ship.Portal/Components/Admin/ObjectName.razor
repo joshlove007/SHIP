@@ -3,7 +3,7 @@
 <div class="ship-admin-name">
     <div class="ship-object-icon" aria-hidden="true"><MudIcon Icon="@AdminObjectUi.Icon(Item.Kind)" Size="Size.Small" /></div>
     <div>
-        <a href="@AdminObjectUi.Href(Item.Kind, Item.Id)" title="@Item.DistinguishedName">@Item.Name</a>
+        <a href="@AdminObjectUi.Href(Item.Kind, Item.Id)" title="@Item.DistinguishedName" data-ship-row="@Item.Id.ToString("D")">@Item.Name</a>
         @if (!string.IsNullOrEmpty(Sub) && !string.Equals(Sub, Item.Name, StringComparison.OrdinalIgnoreCase))
         {
             <div class="ship-admin-sub">@Sub</div>

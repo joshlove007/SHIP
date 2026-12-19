@@ -106,6 +106,16 @@ window.ship = {
     return { stop: () => list.removeEventListener('change', onChange) };
   },
 
+  // Back on a list from one of its objects: that object's row in view and its link focused, so the admin carries on from
+  // where they were. The rows mark their link with data-ship-row.
+  revealRow: (id) => {
+    const link = document.querySelector(`[data-ship-row="${CSS.escape(id)}"]`);
+    if (link) {
+      link.scrollIntoView({ block: 'center' });
+      link.focus({ preventScroll: true });
+    }
+  },
+
   // Focuses the first input in a container, but only with a mouse or trackpad: on a touch screen focusing a search box
   // opens the keyboard over the list the person came to look at.
   focusIfFinePointer: (container) => {
@@ -287,6 +297,19 @@ document.addEventListener('click', async (event) => {
     announce("Copying didn't work here. Select the text and copy it yourself.");
   }
 });
+
+// Links marked data-ship-replace (a page's sections, as ?tab= addresses) replace the history entry on a plain click, so Back
+// still leaves the page; a click with Ctrl, Cmd, Shift or Alt, or another button, keeps the browser's own behavior. This
+// runs while the click travels down, before Blazor's own link handling, which leaves prevented clicks alone.
+document.addEventListener('click', (event) => {
+  const link = event.target instanceof Element ? event.target.closest('a[data-ship-replace][href]') : null;
+  if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !window.Blazor) {
+    return;
+  }
+
+  event.preventDefault();
+  window.Blazor.navigateTo(link.getAttribute('href'), { replaceHistoryEntry: true });
+}, true);
 
 // People photos sit on top of the person's initials. When someone has no photo (or it can't be read), the image is hidden
 // so the initials show. Error events don't bubble, so this listens while they travel down instead.

@@ -8,27 +8,26 @@
 
 <ShipPageTitle Text="@($"{Title} · Directory admin")" />
 
-<MudButton Href="@BackHref" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">@BackLabel</MudButton>
-
 @if (_kind is not { } kind)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+    <ShipPageHeader Title="New object" Crumbs="@([(BackLabel, BackHref)])" />
+    <MudAlert Severity="Severity.Error">
         SHIP can't create that. Choose a user, group, OU, contact or computer from a New menu.
     </MudAlert>
 }
 else
 {
     <div class="ship-admin-form">
-        <PageHeader Icon="@AdminCreateUi.Icon(kind)" Title="@Title">@Intro</PageHeader>
+        <ShipPageHeader Title="@Title" Crumbs="@([(BackLabel, BackHref)])">@Intro</ShipPageHeader>
 
         @if (_created is { } created)
         {
-            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
+            <MudAlert Severity="Severity.Success" Class="mb-4">
                 @created.Created.Name was created in @created.Created.Location.
             </MudAlert>
             @foreach (var group in created.Groups.Where(group => !group.Done))
             {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-2">
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">
                     It couldn't join @group.Name: @ShipText.Describe(group.ErrorCode, group.ErrorMessage)
                 </MudAlert>
             }
@@ -48,7 +47,7 @@ else
         }
         else if (_loadError is not null)
         {
-            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+            <MudAlert Severity="Severity.Error">
                 @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="ReloadOptionsAsync">Try again</MudButton>
             </MudAlert>
         }
@@ -83,7 +82,7 @@ else
 
             @if (_error is not null)
             {
-                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+                <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
             }
 
             <MudPaper Class="pa-6" Outlined="true">

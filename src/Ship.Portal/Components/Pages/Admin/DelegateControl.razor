@@ -2,28 +2,21 @@
 
 <ShipPageTitle Text="@($"Delegate control of {Options?.Target.Name ?? "an OU"} · Directory admin")" />
 
-<MudButton Href="@BackHref" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">
-    @(Options?.Target.Name ?? "Back")
-</MudButton>
-
 <div class="ship-delegate">
-    <PageHeader Icon="@Icons.Material.Outlined.AdminPanelSettings" Title="Delegate control">
+    <ShipPageHeader Title="Delegate control" Crumbs="@([("Browse", "/admin/browse"), (Options?.Target.Name ?? "Back", BackHref)])">
         Give users or groups permissions on @(Options?.Target.Name ?? "this OU") and everything in it, such as resetting passwords, without making them admins.
         You'll see exactly what's added before anything changes.
-    </PageHeader>
+    </ShipPageHeader>
 
     @if (_loadError is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined">
+        <MudAlert Severity="Severity.Error">
             @_loadError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
         </MudAlert>
     }
     else if (Options is not { } options || options.Target.Id != Id)
     {
-        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-8" Spacing="3">
-            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-            <MudText>Loading…</MudText>
-        </MudStack>
+        <ListSkeleton Rows="3" />
     }
     else
     {
@@ -194,7 +187,7 @@
 
                 @if (preview.Warnings.Count > 0)
                 {
-                    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-3">
+                    <MudAlert Severity="Severity.Warning" Class="mb-3">
                         <MudText Typo="Typo.subtitle2" Class="mb-1">Read this before applying</MudText>
                         <ul class="ship-delegation-entries">
                             @foreach (var warning in preview.Warnings)

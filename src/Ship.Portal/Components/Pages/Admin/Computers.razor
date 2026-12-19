@@ -2,26 +2,31 @@
 
 <ShipPageTitle Text="Computers · Directory admin" />
 
-<div class="ship-admin-title with-action">
-    <div>
-        <MudText Typo="Typo.h4" HtmlTag="h1">Computers</MudText>
-        <MudText Class="mud-text-secondary">Find a computer by name or DNS name, then open it to see its details, groups, LAPS password, BitLocker keys and attributes.</MudText>
-        <MudButton Href="/admin/computers/bitlocker" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Key" Class="mt-1 ml-n2">Find a BitLocker recovery key by ID</MudButton>
-    </div>
-    <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Computer)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddToQueue">New computer</MudButton>
-</div>
+<ShipPageHeader Title="Computers">
+    <ChildContent>Find a computer by name or DNS name, then open it to see its details, groups, LAPS password, BitLocker keys and attributes.</ChildContent>
+    <Actions>
+        <MudButton Href="/admin/computers/bitlocker" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Key">Find a BitLocker key</MudButton>
+        <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Computer)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddToQueue">New computer</MudButton>
+    </Actions>
+</ShipPageHeader>
 
 <ObjectSearch Filter="AdminObjectFilter.Computer" Placeholder="Search computers" EmptyIcon="@Icons.Material.Outlined.Computer" Noun="computers">
     <Header>
         <MudTh>Name</MudTh>
-        <MudTh>Description</MudTh>
+        @if (context)
+        {
+            <MudTh>Description</MudTh>
+        }
         <MudTh Class="ship-col-wide">Location</MudTh>
         <MudTh>Status</MudTh>
     </Header>
     <Row>
-        <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
-        <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)">@(context.Description ?? "–")</MudTd>
-        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide"><span class="ship-admin-sub">@context.Location</span></MudTd>
-        <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
+        <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context.Item" Sub="@context.Item.Detail" /></MudTd>
+        @if (context.Descriptions)
+        {
+            <MudTd DataLabel="Description" Class="@(context.Item.Description is null ? "ship-card-hide" : null)"><DetailValue Value="@context.Item.Description" /></MudTd>
+        }
+        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.Item.Location</MudTd>
+        <MudTd DataLabel="Status"><ObjectStatusChips Item="context.Item" /></MudTd>
     </Row>
 </ObjectSearch>

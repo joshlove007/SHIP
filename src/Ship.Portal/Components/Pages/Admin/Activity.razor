@@ -4,20 +4,17 @@
 
 <ShipPageTitle Text="Activity · Directory admin" />
 
-<div class="ship-admin-title">
-    <MudText Typo="Typo.h4" HtmlTag="h1">Activity</MudText>
-    <MudText Class="mud-text-secondary">
-        What SHIP did: sign-ins, password resets, changes made in this console and more, from the broker's event log on the domain
-        controller. Each search here is recorded too.
-    </MudText>
-</div>
+<ShipPageHeader Title="Activity">
+    What SHIP did: sign-ins, password resets, changes made in this console and more, from the broker's event log on the domain
+    controller. Each search here is recorded too.
+</ShipPageHeader>
 
 <MudPaper Outlined="true" Class="pa-3 mb-4">
-    <form @onsubmit="SearchAsync" @onsubmit:preventDefault="true" class="ship-query-parameters ship-activity-filters" aria-label="Filter the activity">
-        <MudDatePicker Label="From" Date="_from" DateChanged="date => _from = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
-                       Editable="true" Clearable="true" HelperText="First day included" />
-        <MudDatePicker Label="To" Date="_to" DateChanged="date => _to = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
-                       Editable="true" Clearable="true" HelperText="Last day included" />
+    <form @onsubmit="SearchAsync" @onsubmit:preventDefault="true" class="ship-activity-filters" aria-label="Filter the activity">
+        <MudDatePicker Label="First day" Date="_from" DateChanged="date => _from = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
+                       Editable="true" Clearable="true" />
+        <MudDatePicker Label="Last day" Date="_to" DateChanged="date => _to = date" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="MMM d, yyyy"
+                       Editable="true" Clearable="true" />
         <MudSelect T="string" @bind-Value="_feature" Label="Part of SHIP" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Dense="true">
             @foreach (var feature in AdminActivityFeatures.All)
             {
@@ -30,10 +27,10 @@
                 <MudSelectItem T="AdminActivityOutcome?" Value="@outcome">@ActivityCsv.Outcome(outcome)</MudSelectItem>
             }
         </MudSelect>
-        <MudTextField T="string" @bind-Value="_actor" Label="Who" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
-                      HelperText="Part of a username" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-        <MudTextField T="string" @bind-Value="_text" Label="Words" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
-                      HelperText="In what happened" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
+        <MudTextField T="string" @bind-Value="_actor" Label="Who" Placeholder="Part of a username" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+        <MudTextField T="string" @bind-Value="_text" Label="Words" Placeholder="In what happened" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
+                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
         <div class="ship-activity-object">
             @if (_target is { } target)
             {
@@ -45,16 +42,16 @@
                 <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync">About an object…</MudButton>
             }
         </div>
-        <div class="ship-admin-actions">
-            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search">Search</MudButton>
+        <div class="ship-activity-actions">
             <MudButton Href="@ActivityEndpoints.PagePath" Variant="Variant.Text">Clear filters</MudButton>
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Search">Search</MudButton>
         </div>
     </form>
 </MudPaper>
 
 @if (_invalidAddress)
 {
-    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+    <MudAlert Severity="Severity.Warning" Class="mb-4">
         This address has filters SHIP doesn't understand. Choose them again above, or clear them.
     </MudAlert>
 }
@@ -71,14 +68,14 @@ else
 
     @if (Result is { Truncated: true })
     {
-        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
             More events happened in this time than SHIP reads at once, so only the newest are searched. Choose a shorter time, a part of SHIP or an outcome.
         </MudAlert>
     }
 
     @if (_error is not null)
     {
-        <MudAlert Severity="@(_canRetry ? Severity.Error : Severity.Info)" Variant="Variant.Outlined" Class="mb-3">
+        <MudAlert Severity="@(_canRetry ? Severity.Error : Severity.Info)" Class="mb-3">
             @_error
             @if (_canRetry)
             {

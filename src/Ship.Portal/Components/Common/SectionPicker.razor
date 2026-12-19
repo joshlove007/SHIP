@@ -33,6 +33,10 @@
     [Parameter]
     public string? Class { get; set; }
 
+    /// <summary>Replace the current history entry (sections of one page) instead of adding one.</summary>
+    [Parameter]
+    public bool Replace { get; set; }
+
     // The section just picked, rendered once so the list matches what the browser shows. The render after that goes back to
     // Current: the new section after a navigation, or the same one when leaving was cancelled (Settings asks first when
     // there are unsaved changes), which puts the list back.
@@ -46,7 +50,7 @@
         _picked = href;
         if (href != Current && Items.Any(item => item.Href == href))
         {
-            Navigation.NavigateTo(href);
+            Navigation.NavigateTo(href, replace: Replace);
         }
     }
 }

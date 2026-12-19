@@ -1,0 +1,57 @@
+@* The heading block every console and settings page starts with: an optional breadcrumb line, the h1, a short explanation,
+   and the page's main actions on the right (under the heading on a phone). On a console page it also names the page for
+   the back links of anything opened from it (AdminShell). *@
+
+<header class="ship-page-header @Class">
+    @if (Crumbs is { Count: > 0 })
+    {
+        <ShipBreadcrumbs Items="Crumbs" Current="@(CrumbCurrent ?? Title)" />
+    }
+    <div class="ship-page-header-row">
+        <div class="ship-page-header-text">
+            <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
+            @if (ChildContent is not null)
+            {
+                <MudText Class="mud-text-secondary ship-page-header-sub">@ChildContent</MudText>
+            }
+            @Meta
+        </div>
+        @if (Actions is not null)
+        {
+            <div class="ship-page-header-actions">@Actions</div>
+        }
+    </div>
+</header>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = default!;
+
+    /// <summary>The pages above this one, each with its address, oldest first.</summary>
+    [Parameter]
+    public IReadOnlyList<(string Label, string Href)>? Crumbs { get; set; }
+
+    /// <summary>This page's name in the breadcrumb line, when it's shorter than the heading.</summary>
+    [Parameter]
+    public string? CrumbCurrent { get; set; }
+
+    /// <summary>The explanation under the heading.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The page's main actions (New user, Run...), the primary one filled.</summary>
+    [Parameter]
+    public RenderFragment? Actions { get; set; }
+
+    /// <summary>Anything else under the heading (links to related pages, badges).</summary>
+    [Parameter]
+    public RenderFragment? Meta { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    [CascadingParameter]
+    private Ship.Portal.Components.Admin.AdminShell? Shell { get; set; }
+
+    protected override void OnParametersSet() => Shell?.Describe(Title);
+}

@@ -2,25 +2,30 @@
 
 <ShipPageTitle Text="Groups · Directory admin" />
 
-<div class="ship-admin-title with-action">
-    <div>
-        <MudText Typo="Typo.h4" HtmlTag="h1">Groups</MudText>
-        <MudText Class="mud-text-secondary">Find a group by name, then open it to see and change its members.</MudText>
-    </div>
-    <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Group)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd">New group</MudButton>
-</div>
+<ShipPageHeader Title="Groups">
+    <ChildContent>Find a group by name, then open it to see and change its members.</ChildContent>
+    <Actions>
+        <MudButton Href="@AdminCreateUi.Href(AdminNewObjectKind.Group)" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.GroupAdd">New group</MudButton>
+    </Actions>
+</ShipPageHeader>
 
 <ObjectSearch Filter="AdminObjectFilter.Group" Placeholder="Search groups" EmptyIcon="@Icons.Material.Outlined.Groups" Noun="groups">
     <Header>
         <MudTh>Name</MudTh>
         <MudTh>Type</MudTh>
-        <MudTh>Description</MudTh>
+        @if (context)
+        {
+            <MudTh>Description</MudTh>
+        }
         <MudTh Class="ship-col-wide">Location</MudTh>
     </Header>
     <Row>
-        <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context" Sub="@context.SamAccountName" /></MudTd>
-        <MudTd DataLabel="Type">@context.Detail</MudTd>
-        <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)">@(context.Description ?? "–")</MudTd>
-        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide"><span class="ship-admin-sub">@context.Location</span></MudTd>
+        <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context.Item" Sub="@context.Item.SamAccountName" /></MudTd>
+        <MudTd DataLabel="Type" Class="ship-nowrap">@context.Item.Detail</MudTd>
+        @if (context.Descriptions)
+        {
+            <MudTd DataLabel="Description" Class="@(context.Item.Description is null ? "ship-card-hide" : null)"><DetailValue Value="@context.Item.Description" /></MudTd>
+        }
+        <MudTd DataLabel="Location" Class="ship-col-wide ship-card-hide ship-admin-sub-cell">@context.Item.Location</MudTd>
     </Row>
 </ObjectSearch>

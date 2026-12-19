@@ -1,0 +1,136 @@
+@inject AdminShell Shell
+
+@* The top of every object's page (user, group, computer, OU...): the way back, the object's icon or initials, its name, a
+   line saying what it is and where, the states worth noticing, then a command bar with its actions, the main one filled.
+   While the object loads, the same shape in placeholders. *@
+
+<header class="ship-object-header">
+    <ShipBreadcrumbs Items="@(Crumbs ?? Trail)" Current="@(Title ?? (Failed ? "Not found" : "Loading"))" />
+    @if (Title is null && Failed)
+    {
+        @* The page shows why under the heading. *@
+        <MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-3">@($"Can't show this {(Kind is { } kind ? AdminObjectUi.Label(kind).ToLowerInvariant() : "object")}")</MudText>
+    }
+    else if (Title is null)
+    {
+        <div class="ship-object-header-row" aria-hidden="true">
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="56px" Height="56px" Class="ship-object-header-avatar-skeleton" />
+            <div class="ship-object-header-text">
+                <MudSkeleton SkeletonType="SkeletonType.Text" Width="260px" Height="40px" />
+                <MudSkeleton SkeletonType="SkeletonType.Text" Width="200px" />
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="ship-object-header-row">
+            @if (Avatar is not null)
+            {
+                @Avatar
+            }
+            else
+            {
+                <div class="ship-object-avatar" aria-hidden="true"><MudIcon Icon="@(Icon ?? AdminObjectUi.Icon(Kind ?? AdminObjectKind.Container))" /></div>
+            }
+            <div class="ship-object-header-text">
+                <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
+                @if (Sub is not null)
+                {
+                    <div class="ship-object-header-sub">@Sub</div>
+                }
+                @if (Badges is not null)
+                {
+                    <div class="ship-object-header-badges">@Badges</div>
+                }
+            </div>
+        </div>
+        @if (Actions is not null)
+        {
+            <div class="ship-command-bar" role="toolbar" aria-label="@($"Actions for {Title}")">@Actions</div>
+        }
+        @Notes
+    }
+</header>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid Id { get; set; }
+
+    /// <summary>It couldn't be read (the page says why): a plain heading instead of the loading placeholders.</summary>
+    [Parameter]
+    public bool Failed { get; set; }
+
+    /// <summary>The object's name; null while it loads.</summary>
+    [Parameter]
+    public string? Title { get; set; }
+
+    /// <summary>What it is; null while an object page doesn't know yet.</summary>
+    [Parameter]
+    public AdminObjectKind? Kind { get; set; }
+
+    /// <summary>For pages that aren't a directory object found from a list (a password policy): a fixed way back.</summary>
+    [Parameter]
+    public IReadOnlyList<(string Label, string Href)>? Crumbs { get; set; }
+
+    /// <summary>Instead of the kind's icon.</summary>
+    [Parameter]
+    public string? Icon { get; set; }
+
+    /// <summary>Instead of the kind's icon (a person's initials).</summary>
+    [Parameter]
+    public RenderFragment? Avatar { get; set; }
+
+    /// <summary>What it is and where: "Global security group · example.test/Staff".</summary>
+    [Parameter]
+    public RenderFragment? Sub { get; set; }
+
+    [Parameter]
+    public RenderFragment? Badges { get; set; }
+
+    /// <summary>The command bar: the main action filled, the others text buttons, then the More menu.</summary>
+    [Parameter]
+    public RenderFragment? Actions { get; set; }
+
+    /// <summary>Alerts about the object as a whole (protected, critical, authenticator lost).</summary>
+    [Parameter]
+    public RenderFragment? Notes { get; set; }
+
+    // The way back: the list it was opened from (with its search and page) and any objects in between, or the section
+    // for its kind when the page was opened directly.
+    private IReadOnlyList<(string Label, string Href)> Trail
+    {
+        get
+        {
+            var before = Shell.Before;
+            if (before.Count == 0)
+            {
+                if (Kind is not { } kind)
+                {
+                    return [];
+                }
+
+                var section = AdminShell.SectionFor(kind);
+                return [(AdminShell.LabelOf(section), section)];
+            }
+
+            return before.TakeLast(3).Select(place => (place.Label, place.Url)).ToList();
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Title is null)
+        {
+            return;
+        }
+
+        if (Crumbs is not null)
+        {
+            Shell.Describe(Title);
+        }
+        else if (Kind is { } kind)
+        {
+            Shell.DescribeObject(Title, Id, kind);
+        }
+    }
+}
