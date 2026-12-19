@@ -69,16 +69,17 @@ public sealed partial class SecurityNoticeSender(
             return;
         }
 
-        if (mailer.IsConfigured)
-        {
-            await SendMailAsync(notice, contact, current, cancellationToken);
-        }
-
+        // Push first: its tries take seconds, while a failing mail server holds the email back for minutes of retries.
         if (pushOn)
         {
             var (subject, what) = NotificationMail.Describe(notice, contact.Account.SamAccountName);
             var advice = notice.Admin is null ? "If it wasn't you, change your password and contact your administrator." : "If you didn't expect this, contact your administrator.";
             await push.SendAsync(contact.Account, new PushMessage(subject, what + " " + advice), notice.Kind.ToString(), cancellationToken);
+        }
+
+        if (mailer.IsConfigured)
+        {
+            await SendMailAsync(notice, contact, current, cancellationToken);
         }
     }
 

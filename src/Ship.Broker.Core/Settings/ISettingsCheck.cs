@@ -21,4 +21,7 @@ public sealed record SettingsChange(string Section, object Policy, AdminSession 
 
     /// <summary>The write-only settings this save stores or clears, by key.</summary>
     public IReadOnlyCollection<string> ChangedSecrets { get; init; } = [];
+
+    /// <summary>The write-only settings this save clears, by key (also in <see cref="ChangedSecrets"/>).</summary>
+    public IReadOnlyCollection<string> ClearedSecrets { get; init; } = [];
 }

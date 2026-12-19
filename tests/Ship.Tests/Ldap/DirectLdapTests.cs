@@ -1070,6 +1070,22 @@ public class DirectLdapTests
         Assert.DoesNotContain(server.Changes, change => change.Contains("pwmOtpSecret", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task Push_destinations_are_never_kept_in_an_attribute_in_direct_ldap_mode()
+    {
+        var server = LdapBroker.Sample(DirectoryFlavor.ActiveDirectory);
+        var file = new Ship.Broker.Core.Settings.InMemoryPolicyFile("""{ "Admin": { "Group": "SHIP Admins" } }""");
+        var broker = LdapBroker.Create(server, policyFile: file);
+        var admin = await broker.SignInAsync();
+        var version = (await broker.SendAsync(SettingsOperations.Get, new SettingsGetRequest(admin, "PushChannels"))).PayloadAs<SettingsOverview>()!.Details[0].Version;
+
+        var saved = (await broker.SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(admin, "PushChannels", version,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { Storage = "DirectoryAttribute", Attribute = "extensionAttribute10" })))).PayloadAs<SettingsUpdateResult>()!;
+
+        Assert.False(saved.Saved);
+        Assert.Contains(saved.Errors, error => error.Field == "Storage" && error.Message.Contains("direct LDAP", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Theory]
     [InlineData(DirectoryFlavor.ActiveDirectory, "otherMailbox")]
     [InlineData(DirectoryFlavor.OpenLdap, "mailAlternateAddress")]
