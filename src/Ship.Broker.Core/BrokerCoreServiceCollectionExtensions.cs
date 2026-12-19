@@ -8,6 +8,7 @@ using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.PasswordQuality;
@@ -87,6 +88,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddRecovery(policy);
         services.AddProfile(policy);
         services.AddContactVerification();
+        services.AddNotifications(policy);
         services.AddAdmin(policy);
         services.AddAdminCreate(policy);
         services.AddQueries(policy);

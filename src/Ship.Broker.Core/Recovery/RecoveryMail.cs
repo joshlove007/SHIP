@@ -33,11 +33,12 @@ public static class RecoveryMail
     }
 
     /// <param name="how">How the reset was authorized, for example "using a code sent to this address".</param>
-    public static BrokerMail ResetNotice(RecoveryAccount account, DateTimeOffset resetAt, string how = "using a code sent to this address")
+    /// <param name="clientAddress">The IP address the reset came from, as the portal saw it, when known.</param>
+    public static BrokerMail ResetNotice(RecoveryAccount account, DateTimeOffset resetAt, string how = "using a code sent to this address", string? clientAddress = null)
     {
         ArgumentNullException.ThrowIfNull(account);
         var name = account.Account.DisplayName;
-        var when = resetAt.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        var when = resetAt.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) + (clientAddress is null ? string.Empty : " from " + clientAddress);
         var text =
             $"Hi {name},\n\n" +
             $"The password of the account {account.Account.SamAccountName} was reset on {when} {how}.\n\n" +

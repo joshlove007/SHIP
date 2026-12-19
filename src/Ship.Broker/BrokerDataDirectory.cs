@@ -7,7 +7,7 @@ namespace Ship.Broker;
 /// <c>C:\ProgramData\SHIP Broker</c>, which holds the portal address, its certificate pin, the broker's certificate
 /// thumbprint, the policy, the encrypted mail password, answer pepper and authenticator key, and (if configured) the
 /// <c>responses</c> folder of encrypted security answers and the <c>authenticators</c> folder of encrypted authenticators,
-/// and admins' saved queries (<c>queries.json</c>).
+/// admins' saved queries (<c>queries.json</c>) and which password expiry reminders went out (<c>reminders.json</c>).
 /// The LocalSystem service trusts these files, so only SYSTEM and Administrators may change them.
 /// </summary>
 internal static class BrokerDataDirectory

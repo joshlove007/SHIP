@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
 using System.Text.Json;
 using Ship.Channel;
 
@@ -41,6 +42,15 @@ public static class BrokerRequests
     // Windows' password APIs and LDAP unicodePwd writes stop at a NUL, so "Good-1!\0rest" would quietly become "Good-1!".
     public static bool IsValidPassword(string? password) =>
         !string.IsNullOrEmpty(password) && password.Length <= MaxPasswordLength && !password.Contains('\0', StringComparison.Ordinal);
+
+    /// <summary>
+    /// The browser's address a request may carry (<see cref="BrokerRequest.ClientAddress"/>): none, or an IPv4 or IPv6 address
+    /// written the way .NET writes it, so nothing but an address can reach a notice.
+    /// </summary>
+    public static bool IsValidClientAddress(string? address) =>
+        address is null ||
+        (address.Length is > 0 and <= BrokerRequest.MaxClientAddressLength &&
+         IPAddress.TryParse(address, out var parsed) && string.Equals(parsed.ToString(), address, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The portal's id for a browser session, which tickets and reset tokens are bound to.</summary>
     public static bool IsValidPortalSession(string? portalSessionId) => portalSessionId is { Length: >= 16 and <= 128 };
