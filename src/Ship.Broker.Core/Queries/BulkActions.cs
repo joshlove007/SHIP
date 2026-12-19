@@ -212,8 +212,8 @@ internal sealed partial class BulkActions(
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Skipped, changed, AdminErrorCodes.ChangedMeanwhile);
                 }
 
-                // A user added to a group may lose the right to change a password they must change; see MustChangeMembers.
-                var watch = target.Request.Action == AdminBulkAction.AddToGroup && evaluation.Kind == AdminObjectKind.User
+                // A user added to (or removed from) a group may lose the right to change a password they must change; see MustChangeMembers.
+                var watch = target.Request.Action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup && evaluation.Kind == AdminObjectKind.User
                     ? await mustChange.WatchAsync(admin.Account, [evaluation.Id], cancellationToken)
                     : null;
                 var outcome = await ChangeAsync(admin, target, evaluation, cancellationToken);
@@ -246,7 +246,7 @@ internal sealed partial class BulkActions(
 
                 // Taken out again only when this add made them a member: the preview found them outside the group, or their
                 // permissions now certainly deny the change they could make before.
-                if (outcome == AdminChangeOutcome.Done && watch is not null &&
+                if (outcome == AdminChangeOutcome.Done && watch is not null && target.Request.Action == AdminBulkAction.AddToGroup &&
                     (await watch.StrandedAsync()).Any(item => item.Denied || evaluation.MemberConfirmed))
                 {
                     var undo = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
@@ -257,6 +257,21 @@ internal sealed partial class BulkActions(
                     LogFailed(logger, account, target.Description, label, planId, undo == AdminChangeOutcome.Done
                         ? "the user must change their password and might not be allowed to in the group, so they were taken out again"
                         : "the user must change their password and might not be allowed to in the group, and couldn't be taken out again");
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible);
+                }
+
+                // The strict removal succeeded, so this removed them: putting them back adds nothing that wasn't there.
+                if (outcome == AdminChangeOutcome.Done && watch is not null && target.Request.Action == AdminBulkAction.RemoveFromGroup &&
+                    (await watch.StrandedAsync()).Count > 0)
+                {
+                    var back = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
+                        [new AdminModification("member", [], [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)])], permissive: true, CancellationToken.None);
+                    var why = back == AdminChangeOutcome.Done
+                        ? "They must change their password at next sign-in, and outside this group might not be allowed to (the group is what allows it, or SHIP couldn't tell), so they couldn't sign in. They were put back in it."
+                        : "They must change their password at next sign-in, and outside this group might not be allowed to (the group is what allows it, or SHIP couldn't tell), so they couldn't sign in. SHIP couldn't put them back in it; add them again, or clear \"must change password\".";
+                    LogFailed(logger, account, target.Description, label, planId, back == AdminChangeOutcome.Done
+                        ? "the user must change their password and might not be allowed to outside the group, so they were put back"
+                        : "the user must change their password and might not be allowed to outside the group, and couldn't be put back");
                     return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible);
                 }
 
@@ -511,6 +526,12 @@ internal sealed partial class BulkActions(
             return result(AdminBulkItemState.Change, add
                 ? $"Will be added to {group.Details.Summary.Name}, unless it's already a member (it's in more groups than SHIP reads)."
                 : $"Will be removed from {group.Details.Summary.Name}, if it's a direct member (it's in more groups than SHIP reads).", null);
+        }
+
+        // No groups at all may also be groups the admin isn't allowed to read, so that confirms nothing either.
+        if (!isMember && entry.Raw("memberOf").Count == 0)
+        {
+            return result(AdminBulkItemState.Change, add ? $"Will be added to {group.Details.Summary.Name}, unless it's already a member." : $"Will be removed from {group.Details.Summary.Name}, if it's a direct member.", null);
         }
 
         return (add, isMember) switch

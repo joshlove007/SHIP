@@ -682,6 +682,38 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task A_bulk_removal_puts_back_a_user_who_must_change_their_password_when_the_group_was_their_only_allow()
+    {
+        var carlDn = $"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}";
+        var carl = _directory.AddObjectUser(carlDn, "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.Object(FakeDirectory.StaffGroupId).Values["member"].Add(carlDn);
+        _directory.GroupAllowsChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [carl], group: FakeDirectory.StaffGroupId);
+        var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
+
+        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.Contains(carlDn, Values(FakeDirectory.StaffGroupId, "member"));
+    }
+
+    [Fact]
+    public async Task A_bulk_removal_still_removes_a_member_whose_groups_the_admin_cant_read()
+    {
+        // Ann is in Staff, but the admin can't read her memberOf.
+        _directory.AttributesUnreadable.Add("memberOf");
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Ann], group: FakeDirectory.StaffGroupId);
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.Equal(AdminBulkItemState.Change, Item(plan, Ann).State);
+        Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
+        Assert.DoesNotContain(Values(FakeDirectory.StaffGroupId, "member"), member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";

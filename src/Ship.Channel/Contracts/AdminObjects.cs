@@ -202,10 +202,12 @@ public sealed record AdminMembershipChangeRequest(SessionRequest Session, IReadO
     public const int MaxMembers = 100;
 }
 
-/// <summary>What happened to each group. Each group changes in one step, so a group is either fully changed or not at all.</summary>
+/// <summary>What happened to each group.</summary>
 public sealed record AdminMembershipChangeResult(IReadOnlyList<AdminMembershipOutcome> Groups);
 
-public sealed record AdminMembershipOutcome(Guid Group, string Name, bool Done, string? ErrorCode = null, string? ErrorMessage = null);
+/// <param name="Done">Every member was added or removed.</param>
+/// <param name="PartlyDone">Not done, but some members were added or removed (others were taken out or put back again, or a removal stopped part way), so the group did change.</param>
+public sealed record AdminMembershipOutcome(Guid Group, string Name, bool Done, string? ErrorCode = null, string? ErrorMessage = null, bool PartlyDone = false);
 
 /// <summary>How an attribute's values are stored, from its attributeSyntax and oMSyntax in the schema.</summary>
 public enum AdminAttributeSyntax
