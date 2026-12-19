@@ -90,6 +90,11 @@ public static class SettingsMenu
         return words.All(word => texts.Any(text => text?.Contains(word, StringComparison.OrdinalIgnoreCase) == true));
     }
 
+    /// <summary>Whether at least one word of the search appears in one of the texts.</summary>
+    public static bool MatchesAny(string? search, params string?[] texts) =>
+        (search ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(word => texts.Any(text => text?.Contains(word, StringComparison.OrdinalIgnoreCase) == true));
+
     private static int IndexOf(this IReadOnlyList<string> list, string value)
     {
         for (var i = 0; i < list.Count; i++)

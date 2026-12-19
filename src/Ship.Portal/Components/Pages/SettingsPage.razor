@@ -52,10 +52,14 @@
                               Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
                               Class="ship-settings-search"
                               UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search settings by name or description", ["aria-controls"] = "ship-settings-nav", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-                @{ var menu = Menu; }
-                <span class="ship-sr-only" role="status">@(Searching ? (menu.Count == 0 ? "No settings match." : $"{menu.Count} section{(menu.Count == 1 ? "" : "s")} match.") : null)</span>
-                <nav class="ship-settings-nav" id="ship-settings-nav" aria-label="Settings sections">
-                    @if (Searching && menu.Count == 0)
+                @{ var menu = Menu; var stillLooking = Searching && _fieldsLoading; }
+                <span class="ship-sr-only" role="status">@(!Searching || stillLooking ? null : menu.Count == 0 ? "No settings match." : $"{menu.Count} section{(menu.Count == 1 ? "" : "s")} match.")</span>
+                <nav class="ship-settings-nav" id="ship-settings-nav" aria-label="Settings sections" aria-busy="@(stillLooking ? "true" : null)">
+                    @if (stillLooking)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">Looking through every setting…</MudText>
+                    }
+                    else if (Searching && menu.Count == 0)
                     {
                         <MudText Typo="Typo.body2" Class="mud-text-secondary px-3 py-2">No settings match &ldquo;@_search!.Trim()&rdquo;. Try another word.</MudText>
                     }
@@ -406,8 +410,12 @@
             {
                 var fields = entry.Key is not { } key ? []
                     : PortalFields.GetValueOrDefault(key) ?? _fields?.GetValueOrDefault(key) ?? [];
-                var hits = fields.Where(setting => SettingsMenu.Matches(_search, setting.Label, setting.Description)).Select(setting => setting.Label).Distinct().ToList();
-                if (hits.Count > 0 || SettingsMenu.Matches(_search, entry.Title, entry.Description, entry.Group, entry.Key is { } k ? SettingsMenu.WordsOf(k) : null))
+                var section = new[] { entry.Title, entry.Description, entry.Group, entry.Key is { } k ? SettingsMenu.WordsOf(k) : null };
+                // A setting matches when it has some of the words and its section has the rest ("SMTP port" finds Port under Mail).
+                var hits = fields.Where(setting => SettingsMenu.Matches(_search, [setting.Label, setting.Description, .. section]) &&
+                                                   SettingsMenu.MatchesAny(_search, setting.Label, setting.Description))
+                    .Select(setting => setting.Label).Distinct().ToList();
+                if (hits.Count > 0 || SettingsMenu.Matches(_search, section))
                 {
                     matches.Add(entry with { Hits = hits.Count > 3 ? [.. hits.Take(3), $"{hits.Count - 3} more"] : hits });
                 }

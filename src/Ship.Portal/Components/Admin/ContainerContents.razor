@@ -96,6 +96,7 @@
     private bool _loading = true;
     private Guid? _loaded = Guid.Empty;
     private int _version;
+    private bool _shownAdvanced;
     private bool _parentSent;
     private bool _reveal;
 
@@ -117,14 +118,33 @@
     }
 
     // This list shows the one Advanced switch; while it's on screen the tree beside it doesn't.
-    protected override void OnInitialized() => Shell.AddAdvancedSwitch();
+    protected override void OnInitialized()
+    {
+        Shell.AdvancedChanged += OnAdvancedSwitched;
+        Shell.AddAdvancedSwitch();
+    }
 
-    public void Dispose() => Shell.RemoveAdvancedSwitch();
+    public void Dispose()
+    {
+        Shell.AdvancedChanged -= OnAdvancedSwitched;
+        Shell.RemoveAdvancedSwitch();
+    }
+
+    // Changed in the tree's drawer (narrow screens): show the list again with it.
+    private void OnAdvancedSwitched() => _ = InvokeAsync(async () =>
+    {
+        if (_shownAdvanced != Shell.Advanced && _loaded == ParentId)
+        {
+            await GoToAsync(0);
+            StateHasChanged();
+        }
+    });
 
     private async Task GoToAsync(int page)
     {
         var version = ++_version;
         var advanced = Shell.Advanced;
+        _shownAdvanced = advanced;
         var view = $"{ParentId}|{advanced}|{_query?.Trim()}|{page}";
         _loading = true;
         _error = null;
@@ -165,9 +185,9 @@
 
     private Task OnAdvancedChanged(bool value)
     {
-        // The tree beside the list follows the same switch.
+        // The tree beside the list follows the same switch, and so does this list (OnAdvancedSwitched).
         Shell.Advanced = value;
-        return GoToAsync(0);
+        return Task.CompletedTask;
     }
 
     private async Task MoveSelectedAsync()

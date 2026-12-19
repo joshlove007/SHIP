@@ -11,13 +11,13 @@
                       Placeholder="Find an OU or container" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true"
                       Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-        @if (Shell.AdvancedSwitches == 0)
-        {
-            @* Only where no list beside the tree shows the switch (an OU's other tabs, an object opened from here). *@
+        @* Beside a list that has the switch (Browse, an OU's contents) it's hidden on wide screens, so there's one; on narrow
+           ones the tree is a drawer that covers that list, so it keeps its own. *@
+        <div class="@($"ship-tree-advanced{(Shell.AdvancedSwitches > 0 ? " listed" : null)}")">
             <MudTooltip Text="Also show objects and containers ADUC only shows with Advanced Features, such as System">
                 <MudSwitch T="bool" Value="Shell.Advanced" ValueChanged="value => Shell.Advanced = value" Color="Color.Primary" Size="Size.Small" Label="Advanced" Class="ml-1"><span class="ship-sr-only">: also show objects and containers ADUC only shows with Advanced Features, such as System</span></MudSwitch>
             </MudTooltip>
-        }
+        </div>
 
     </div>
 
@@ -273,6 +273,10 @@
         if (_rootLoad > 0 && _shownAdvanced != Shell.Advanced)
         {
             _refreshVersion++;
+            // The old tree goes at once; the loading state shows until the new one arrives.
+            _root = null;
+            _branches.Clear();
+            StateHasChanged();
             await LoadRootAsync();
         }
 

@@ -29,7 +29,7 @@ else
             {
                 <NewObjectMenu Container="summary.Id" ContainerName="@summary.Name" Kinds="kinds" />
             }
-            @if (summary.Kind == AdminObjectKind.OrganizationalUnit && !details.IsCritical)
+            @if (summary.Kind == AdminObjectKind.OrganizationalUnit && !details.IsCritical && !AdminObjectUi.IsInSystemArea(summary.DistinguishedName))
             {
                 @* The wizard checks everything itself, and says why when it can't be used here. *@
                 <MudButton Href="@($"/admin/objects/{summary.Id:D}/delegate")" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.HowToReg"

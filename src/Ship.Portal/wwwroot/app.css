@@ -217,7 +217,8 @@ html .ship-tile-link:focus-visible {
 }
 
 .ship-tile:hover .ship-tile-link {
-  color: var(--mud-palette-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .ship-tile-icon {
@@ -2340,6 +2341,12 @@ img.ship-avatar {
   padding: .5rem .75rem;
 }
 
+@media (min-width: 961px) {
+  .ship-tree-advanced.listed {
+    display: none;
+  }
+}
+
 .ship-tree-list {
   list-style: none;
   margin: 0;
@@ -3739,10 +3746,18 @@ html .ship-hours-toggle:focus-visible {
 
 .ship-query-name {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .ship-query-row:not(.unavailable):hover .ship-query-name {
-  color: var(--mud-palette-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Without a Run link there's no page with the full text, so it's all shown here. */
+.ship-query-row.unavailable .ship-query-description {
+  display: block;
+  -webkit-line-clamp: unset;
 }
 
 .ship-query-description {
@@ -3776,9 +3791,9 @@ html .ship-hours-toggle:focus-visible {
   align-items: center;
   gap: .25rem;
   padding: .3rem .8rem .3rem .55rem;
-  border: 1px solid color-mix(in srgb, var(--mud-palette-primary) 50%, transparent);
+  border: 1px solid var(--mud-palette-lines-inputs);
   border-radius: 8px;
-  color: var(--mud-palette-primary);
+  color: var(--mud-palette-text-primary);
   font-size: .85rem;
   font-weight: 600;
   text-decoration: none;

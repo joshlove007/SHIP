@@ -214,12 +214,15 @@ public class AdminPortalTests
         var contents = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}");
         var overview = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}?tab=overview");
 
-        Assert.Equal(1, Switches(browse));
-        Assert.Equal(1, Switches(contents));
-        Assert.Contains("here and in the tree", contents, StringComparison.Ordinal);
-        // No list on this tab: the tree beside it has the switch.
+        // Beside a list with the switch, the tree's own is only for its drawer on narrow screens.
+        Assert.Equal(2, Switches(browse));
+        Assert.Contains("here and in the tree", browse, StringComparison.Ordinal);
+        Assert.Contains("ship-tree-advanced listed", browse, StringComparison.Ordinal);
+        Assert.Contains("ship-tree-advanced listed", contents, StringComparison.Ordinal);
+        // No list on this tab: the tree's switch is the one.
         Assert.Equal(1, Switches(overview));
         Assert.DoesNotContain("here and in the tree", overview, StringComparison.Ordinal);
+        Assert.DoesNotContain("ship-tree-advanced listed", overview, StringComparison.Ordinal);
     }
 
     [Fact]

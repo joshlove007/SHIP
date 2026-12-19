@@ -46,7 +46,7 @@
             {
                 <MudButton Variant="Variant.Outlined" Color="@(action.Live ? Color.Warning : Color.Primary)"
                            StartIcon="@(action.Live ? Icons.Material.Outlined.Send : Icons.Material.Outlined.FactCheck)"
-                           Disabled="@(_running is not null || NeedsSignIn || (action.NeedsSavedSettings && HasUnsavedChanges))" OnClick="() => RunAsync(action)">
+                           Disabled="@(_running is not null || _asking || NeedsSignIn || (action.NeedsSavedSettings && HasUnsavedChanges))" OnClick="() => RunAsync(action)">
                     @(_running == action ? "Working…" : action.Label)
                 </MudButton>
             }
@@ -96,9 +96,47 @@
     private SettingsPanelAction? _running;
     private SettingsActionResult? _result;
 
+    // While a question about an action is open (its input, or "are you sure"), so a double click can't ask twice.
+    private bool _asking;
+
     private async Task RunAsync(SettingsPanelAction action)
     {
-        string? input = null;
+        if (_running is not null || _asking)
+        {
+            return;
+        }
+
+        _asking = true;
+        string? input;
+        try
+        {
+            input = await AskAsync(action);
+        }
+        finally
+        {
+            _asking = false;
+        }
+
+        if (input is null)
+        {
+            return;
+        }
+
+        _running = action;
+        _result = null;
+        try
+        {
+            _result = await action.RunAsync(Context, action.InputLabel is null ? null : input, CancellationToken.None);
+        }
+        finally
+        {
+            _running = null;
+        }
+    }
+
+    /// <summary>The value the action needs, an empty string when it needs none, or null when the admin backed out.</summary>
+    private async Task<string?> AskAsync(SettingsPanelAction action)
+    {
         if (action.InputLabel is { } label)
         {
             var dialog = await Dialogs.ShowAsync<ActionInputDialog>(action.Label,
@@ -110,30 +148,17 @@
                     { x => x.ConfirmText, action.Label },
                 },
                 new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseOnEscapeKey = true });
-            if (await dialog.Result is not { Canceled: false, Data: string value })
-            {
-                return;
-            }
-
-            input = value;
-        }
-        else if (action.Live && await Dialogs.ShowMessageBoxAsync($"{action.Label}?",
-                     $"{action.Description ?? "This does the real thing."} It isn't a test and can't be undone.",
-                     yesText: action.Label, cancelText: "Cancel") != true)
-        {
-            return;
+            return await dialog.Result is { Canceled: false, Data: string value } ? value : null;
         }
 
-        _running = action;
-        _result = null;
-        try
+        if (action.Live && await Dialogs.ShowMessageBoxAsync($"{action.Label}?",
+                $"{action.Description ?? "This does the real thing."} It isn't a test and can't be undone.",
+                yesText: action.Label, cancelText: "Cancel") != true)
         {
-            _result = await action.RunAsync(Context, input, CancellationToken.None);
+            return null;
         }
-        finally
-        {
-            _running = null;
-        }
+
+        return string.Empty;
     }
 
     private async Task CopyAsync(string text)
