@@ -516,8 +516,20 @@ public class FamilyTests
         Assert.Empty(_directory.BedtimeCalls);
         Assert.True(Disabled(_emma));
         var known = FamilyState.Parse(_store.Read()).Kids[_emma];
-        Assert.False(known.AtBedtime || known.BedtimePending);
-        Assert.NotNull(known.Problem);
+        Assert.False(known.AtBedtime);
+        Assert.Equal(FamilyScheduler.PendingProblem, known.Problem);
+
+        // The problem stays until someone enables the account, even when something else clears it meanwhile.
+        var cleared = FamilyState.Parse(_store.Read());
+        cleared.Kids[_emma].Problem = null;
+        _store.Write(cleared.ToJson());
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(FamilyScheduler.PendingProblem, FamilyState.Parse(_store.Read()).Kids[_emma].Problem);
+        _directory.Object(_emma).Values["userAccountControl"] = ["512"];
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        known = FamilyState.Parse(_store.Read()).Kids[_emma];
+        Assert.False(known.BedtimePending);
+        Assert.Null(known.Problem);
     }
 
     [Fact]

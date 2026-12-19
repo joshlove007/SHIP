@@ -41,6 +41,9 @@ public sealed partial class FamilyScheduler(
     /// <summary>What the Family page shows while one of a kid's schedules is gone from the settings.</summary>
     public const string ScheduleGoneProblem = "One of its schedules isn't in the settings anymore, so SHIP can't work out its hours and leaves the account as it is. Choose its schedule again.";
 
+    /// <summary>What the Family page shows while bedtime can't tell whether it disabled a kid (the broker stopped mid-change).</summary>
+    public const string PendingProblem = "Bedtime may have disabled the account just as the broker stopped, so SHIP left it disabled. Enable it by hand if it should be able to sign in.";
+
     /// <summary>A change that failed isn't tried again sooner than this, so the event log isn't written every minute.</summary>
     public static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(15);
 
@@ -189,19 +192,27 @@ public sealed partial class FamilyScheduler(
     {
         if (kid.BedtimePending)
         {
-            // A disable bedtime started never saved its outcome (the broker stopped, or the save after it failed). An enabled
-            // account wasn't disabled; a disabled one may have been by someone else, so it's left disabled and never claimed.
-            kid.BedtimePending = false;
-            if (entry.UserAccountControl is null || entry.Disabled)
+            // A disable bedtime started never saved its outcome (the broker stopped, or the save after it failed). A disabled
+            // account may have been disabled by someone else, so it's never claimed: it stays disabled, and the mark (with the
+            // problem, put back if something else cleared it) stays until someone enables it.
+            if (entry.UserAccountControl is not null && !entry.Disabled)
             {
-                const string Unsure = "it may have been disabled while the broker stopped, so it's left disabled";
-                LogBedtimeSkipped(logger, entry.Label, Unsure);
-                if (!kid.HoursStopped)
+                kid.BedtimePending = false;
+                if (kid.Problem == PendingProblem)
                 {
-                    kid.Problem = "Bedtime may have disabled the account just as the broker stopped, so SHIP left it disabled. Enable it by hand if it should be able to sign in.";
+                    kid.Problem = null;
                 }
+
+                return true;
             }
 
+            if (kid.HoursStopped || kid.Problem == PendingProblem)
+            {
+                return false;
+            }
+
+            LogBedtimeSkipped(logger, entry.Label, "it may have been disabled while the broker stopped, so it's left disabled");
+            kid.Problem = PendingProblem;
             return true;
         }
 
