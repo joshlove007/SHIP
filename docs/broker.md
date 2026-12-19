@@ -144,7 +144,10 @@ your directory account, and `/setup/wizard` walks through:
    administrator can choose it here: the broker (`setup.claim-admin`) writes `Admin:Group` only while `policy.json` names
    no admin group at all (a missing file counts as none), for a valid session with a recent sign-in whose own token on the
    DC (S4U, as every admin check reads it) holds BUILTIN\Administrators (S-1-5-32-544) and the chosen group, nested groups
-   included, and from inside `Admin:AllowedNetworks` if that's already set. It checks all of that again while holding the
+   included, and from inside `Admin:AllowedNetworks` if that's already set. A group that takes in everyone or every
+   computer is refused, told by its SID, never its name: Everyone, Authenticated Users, Interactive, Network and the other
+   well-known logon groups, BUILTIN\Users and BUILTIN\Guests, and the domain's Domain Users, Domain Guests, Domain
+   Computers and Domain Controllers (RIDs 513 to 516, and the read-only and cloneable DC groups). It checks all of that again while holding the
    lock every directory and policy change takes, reads `policy.json` again right before writing, and refuses whatever it
    can't tell (events 3400 to 3402, and 8001 for the change). Once `Admin:Group` is there, this always refuses, and only
    Settings changes it, with its rules against locking yourself out. Direct LDAP mode can't tell domain administrators
@@ -322,6 +325,8 @@ How Settings is protected:
 - A change made from an older copy is refused (someone else saved meanwhile, or the file was edited by hand).
 - Actions such as Send test email need a recent sign-in too.
 - Admins can't lock themselves out: the admin group can only be changed to a group they're in, and can't be removed there.
+  Nor can it become a group that takes in everyone or every computer (Domain Users, Authenticated Users and the like, told
+  by SID), as in [the setup wizard](#finishing-setup-the-setup-wizard).
 - Event 8001 records who changed which settings, with the new values; write-only settings (the SMTP password) are only
   recorded as changed or cleared, never their value. Event 8002 records refusals.
 - The broker writes the file in one step (a new file moved over the old one), so it keeps the folder's SYSTEM and

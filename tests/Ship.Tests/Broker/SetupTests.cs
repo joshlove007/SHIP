@@ -123,6 +123,39 @@ public class SetupTests
         AssertRefused(await ClaimAsync(session, "Staff"), SetupErrorCodes.NotInGroup, null);
     }
 
+    [Theory]
+    [InlineData("Domain Users")]
+    [InlineData("Domain Computers")]
+    [InlineData("Users")]
+    public async Task A_group_that_takes_in_everyone_is_refused_even_for_a_member(string group)
+    {
+        _directory.GroupMembers[group] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+
+        var refused = await ClaimAsync(session, group);
+
+        AssertRefused(refused, SetupErrorCodes.BroadGroup, null);
+        Assert.Equal(Ship.Broker.Core.Admin.BroadGroups.Refusal, refused.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("S-1-1-0", true)]
+    [InlineData("S-1-5-11", true)]
+    [InlineData("S-1-5-4", true)]
+    [InlineData("S-1-5-2", true)]
+    [InlineData("S-1-5-32-545", true)]
+    [InlineData("S-1-5-32-546", true)]
+    [InlineData("S-1-5-21-1-2-3-513", true)]
+    [InlineData("S-1-5-21-1-2-3-514", true)]
+    [InlineData("S-1-5-21-1-2-3-515", true)]
+    [InlineData("S-1-5-21-1-2-3-516", true)]
+    [InlineData("S-1-5-21-1-2-3-512", false)]
+    [InlineData("S-1-5-32-544", false)]
+    [InlineData("S-1-5-21-1-2-3-1513", false)]
+    [InlineData("S-1-5-21-1-2-513", false)]
+    public void Broad_groups_are_told_by_SID_never_by_name(string sid, bool broad) =>
+        Assert.Equal(broad, Ship.Broker.Core.Admin.BroadGroups.IsBroad(sid));
+
     [Fact]
     public async Task A_group_that_does_not_exist_is_refused()
     {

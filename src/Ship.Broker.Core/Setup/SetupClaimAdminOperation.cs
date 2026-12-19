@@ -80,7 +80,24 @@ public sealed partial class SetupClaimAdminOperation(SessionResolver sessions, S
     // Runs under the Settings lock, so nothing changes policy.json between this and the write.
     private async Task<AdminGroupClaim?> VerifyAsync(DirectoryAccount account, string group, CancellationToken cancellationToken)
     {
-        return await access.CheckCallerAsync(account, group, cancellationToken) switch
+        var caller = await access.CheckCallerAsync(account, group, cancellationToken);
+        if (caller is { Administrator: SetupAdministrator.Yes })
+        {
+            // Told by SID, never by name; a group whose SID can't be read can't be shown to be a narrow one.
+            switch (await access.GroupSidAsync(account, group, cancellationToken))
+            {
+                case null:
+                    caller = null;
+                    break;
+                case "":
+                    // No such group: the membership check below says so.
+                    break;
+                case var sid when BroadGroups.IsBroad(sid):
+                    return AdminGroupClaim.Refused(SetupErrorCodes.BroadGroup, BroadGroups.Refusal, $"{sid} takes in everyone or every computer");
+            }
+        }
+
+        return caller switch
         {
             null => AdminGroupClaim.Refused(SetupErrorCodes.CheckFailed,
                 "SHIP couldn't check your account on the domain controller, so nothing was changed. Try again.", "the directory couldn't be checked"),

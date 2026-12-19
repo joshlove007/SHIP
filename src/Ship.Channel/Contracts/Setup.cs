@@ -33,6 +33,9 @@ public static class SetupErrorCodes
     /// <summary>The signed-in account isn't a member of the chosen group, so choosing it would lock them out.</summary>
     public const string NotInGroup = "setup_not_in_group";
 
+    /// <summary>The group takes in everyone or every computer (Domain Users, Authenticated Users and the like), so it can't be the admin group.</summary>
+    public const string BroadGroup = "setup_broad_group";
+
     /// <summary>The directory has no group by that name.</summary>
     public const string GroupNotFound = "setup_group_not_found";
 

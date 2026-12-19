@@ -575,6 +575,22 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task The_admin_group_cant_become_one_that_takes_in_everyone_but_an_old_one_doesnt_block_other_changes()
+    {
+        _directory.GroupMembers["Domain Users"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+
+        var broad = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Domain Users" });
+        Assert.Equal("Group", Assert.Single(broad.Errors).Field);
+        Assert.Contains("everyone", broad.Errors[0].Message, StringComparison.Ordinal);
+        Assert.Equal("SHIP Admins", File(_file)["Admin"]!["Group"]!.GetValue<string>());
+
+        // Written by hand before this rule: other admin settings can still be saved.
+        _file.Edit("""{ "Admin": { "Group": "Domain Users" } }""");
+        Assert.True((await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowSelfChanges"] = true })).Saved);
+    }
+
+    [Fact]
     public async Task A_choice_kept_at_its_default_stays_written_so_the_section_counts_as_set_up()
     {
         var session = await Broker.SignInAsync(_time);

@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.Setup;
 /// What every setup operation checks: the caller, whether policy.json names an admin group yet, and whether the caller is a
 /// domain administrator (their own token on the DC, never anything the portal says). Anything that can't be told refuses.
 /// </summary>
-public sealed partial class SetupAccess(ISetupDirectory directory, SettingsService settings, IOptionsMonitor<AdminPolicy> admin, ILogger<SetupAccess> logger)
+public sealed partial class SetupAccess(ISetupDirectory directory, Recovery.IRecoveryDirectory groups, SettingsService settings, IOptionsMonitor<AdminPolicy> admin, ILogger<SetupAccess> logger)
 {
     public ISetupDirectory Directory => directory;
 
@@ -40,6 +40,23 @@ public sealed partial class SetupAccess(ISetupDirectory directory, SettingsServi
 #pragma warning restore CA1031
         {
             LogCheckFailed(logger, ex, account.SamAccountName, group ?? "(none)");
+            return null;
+        }
+    }
+
+    /// <summary>The group's SID, "" when there's no such group, or null (logged) when the directory couldn't be asked.</summary>
+    public async Task<string?> GroupSidAsync(DirectoryAccount account, string group, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        try
+        {
+            return await groups.FindGroupSidAsync(group, cancellationToken) ?? string.Empty;
+        }
+#pragma warning disable CA1031 // Whatever went wrong, the group can't be shown to be a narrow one, so setup refuses.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            LogCheckFailed(logger, ex, account.SamAccountName, group);
             return null;
         }
     }
