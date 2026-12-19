@@ -51,13 +51,27 @@ public static class DaclWrite
 
         for (var attempt = 1; ; attempt++)
         {
-            var change = edit(current);
-            if (change.Updated is not { } updated)
+            DaclEdit change;
+            bool unchanged;
+            try
             {
-                return change.Outcome;
+                change = edit(current);
+                unchanged = change.Updated is { } planned && SameOwnEntries(current, planned);
+            }
+            catch (Exception ex) when (attempt > 1 && ex is not OperationCanceledException)
+            {
+                // A retry's fresh copy that can't be edited (a descriptor that doesn't parse, say): the earlier write was made,
+                // so it's "written but not verified", never a failure.
+                return AdminChangeOutcome.Unverified;
             }
 
-            if (SameOwnEntries(current, updated))
+            if (change.Updated is not { } updated)
+            {
+                // The same when the edit itself answers that it failed on that copy.
+                return attempt > 1 && change.Outcome == AdminChangeOutcome.Failed ? AdminChangeOutcome.Unverified : change.Outcome;
+            }
+
+            if (unchanged)
             {
                 return AdminChangeOutcome.Done;
             }

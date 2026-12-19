@@ -13,11 +13,25 @@ namespace Ship.Broker.Core.Mail;
 public sealed class PortalAddress(IOptionsMonitor<NotificationsPolicy> notifications, IOptionsMonitor<MailTemplatesPolicy> templates, WrittenPolicy written)
 {
     /// <summary>The address with a trailing slash, ready for relative links, or null when none is set or usable.</summary>
-    public Uri? Current =>
-        (notifications.CurrentOrNull() is { } usable
+    public Uri? Current => FromNotifications ?? FromTemplates;
+
+    /// <summary>
+    /// What <see cref="Current"/> would be once <paramref name="change"/> (a new <see cref="NotificationsPolicy"/> or
+    /// <see cref="MailTemplatesPolicy"/>, already valid on its own) is saved; <see cref="Current"/> for anything else.
+    /// </summary>
+    public Uri? After(object change) => change switch
+    {
+        NotificationsPolicy saved => saved.Portal ?? FromTemplates,
+        MailTemplatesPolicy saved => FromNotifications ?? Parse(saved.EffectivePortalAddress),
+        _ => Current,
+    };
+
+    private Uri? FromNotifications =>
+        notifications.CurrentOrNull() is { } usable
             ? usable.Portal
-            : Parse(written.Setting(NotificationsPolicy.SectionName, nameof(NotificationsPolicy.PortalAddress)).Text)) ??
-        Parse(templates.CurrentOrNull()?.EffectivePortalAddress);
+            : Parse(written.Setting(NotificationsPolicy.SectionName, nameof(NotificationsPolicy.PortalAddress)).Text);
+
+    private Uri? FromTemplates => Parse(templates.CurrentOrNull()?.EffectivePortalAddress);
 
     private static Uri? Parse(string? address) =>
         !string.IsNullOrWhiteSpace(address) && NotificationsPolicy.PortalAddressProblem(address) is null &&

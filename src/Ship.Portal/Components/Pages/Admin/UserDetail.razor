@@ -356,9 +356,19 @@ else
 
         var principal = await GetUserAsync();
         var result = await Admin.GetUserAsync(principal, id, CancellationToken.None);
-        if (KeepsRefresh(shown, User, _busy, id, Id) && result.Value is { } value && value.Summary.Id == id)
+        if (!KeepsRefresh(shown, User, _busy, id, Id))
+        {
+            return;
+        }
+
+        if (result.Value is { } value && value.Summary.Id == id)
         {
             User = value;
+        }
+        else if (result.Value is null && !TryHandleSessionError(principal, result.ErrorCode))
+        {
+            // The card's DC values refreshed, but the Locked out badge is still the old read.
+            Snackbar.Add($"Couldn't check whether the account is locked out now, so what the page shows may be out of date. {ShipText.Describe(result.ErrorCode, result.ErrorMessage)}", Severity.Warning);
         }
     }
 

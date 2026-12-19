@@ -6,6 +6,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Questions;
@@ -170,6 +171,25 @@ public partial class HelpdeskTests
         Assert.All(found.Users, user => Assert.Null(user.Mail));
         Assert.Null(card.Summary.Mail);
         Assert.Equal(["Engineer"], card.Fields.Select(field => field.Value));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Search_matches_email_addresses_only_when_the_profile_fields_show_them(bool shown)
+    {
+        _directory.UpdateAdminUser(FakeDirectory.Ann.Summary.Id, user => user with { Summary = user.Summary with { Mail = "sunflower@personal.example" } });
+        if (!shown)
+        {
+            _policy["Helpdesk:ProfileFields:0"] = "title";
+        }
+
+        var kim = await SignInAsync();
+        var found = (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(kim, "sunflower@"))).PayloadAs<HelpdeskSearchResult>()!;
+        var byName = (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(kim, "ann.ex"))).PayloadAs<HelpdeskSearchResult>()!;
+
+        Assert.Equal(shown ? ["ann.example"] : [], found.Users.Select(user => user.SamAccountName));
+        Assert.Equal(["ann.example"], byName.Users.Select(user => user.SamAccountName));
     }
 
     [Fact]
@@ -526,13 +546,15 @@ public partial class HelpdeskTests
         Assert.StartsWith(expected + "h1.", LinkToken().Match((await _mailer.NextAsync()).TextBody).Value, StringComparison.Ordinal);
     }
 
-    private async Task<SettingsUpdateResult> SaveHelpdeskAsync(object values)
+    private async Task<SettingsUpdateResult> SaveHelpdeskAsync(object values) => await SaveSectionAsync(HelpdeskPolicy.SectionName, values);
+
+    private async Task<SettingsUpdateResult> SaveSectionAsync(string section, object values)
     {
         var josh = await SignInAsync("josh.lovelace");
-        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, HelpdeskPolicy.SectionName));
+        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, section));
         Assert.True(get.Success, get.ErrorMessage);
         var version = Assert.Single(get.PayloadAs<SettingsOverview>()!.Details).Version;
-        var saved = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(josh, HelpdeskPolicy.SectionName, version, System.Text.Json.JsonSerializer.SerializeToElement(values)));
+        var saved = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(josh, section, version, System.Text.Json.JsonSerializer.SerializeToElement(values)));
         Assert.True(saved.Success, saved.ErrorMessage);
         return saved.PayloadAs<SettingsUpdateResult>()!;
     }
@@ -584,6 +606,61 @@ public partial class HelpdeskTests
         Assert.Equal(portal, saved.Saved);
         string[] expected = portal ? [] : ["AllowGeneratedPassword"];
         Assert.Equal(expected, saved.Errors.Select(error => error.Field));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_portal_address_stays_while_links_are_the_helpdesks_only_way_to_reset(bool otherWays)
+    {
+        _policy["Helpdesk:AllowGeneratedPassword"] = otherWays.ToString();
+        _policy["Helpdesk:AllowTypedPassword"] = "false";
+
+        var other = await SaveSectionAsync(NotificationsPolicy.SectionName, new { PortalAddress = "https://passwords.example.test/", NewSignIn = true });
+        var clear = await SaveSectionAsync(NotificationsPolicy.SectionName, new { PortalAddress = (string?)null });
+
+        Assert.True(other.Saved);
+        Assert.Equal(otherWays, clear.Saved);
+        string[] expected = otherWays ? [] : ["PortalAddress"];
+        Assert.Equal(expected, clear.Errors.Select(error => error.Field));
+    }
+
+    private async Task<SettingsUpdateResult> ResetSectionAsync(string section)
+    {
+        var josh = await SignInAsync("josh.lovelace");
+        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, section));
+        var version = Assert.Single(get.PayloadAs<SettingsOverview>()!.Details).Version;
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(josh, section, version));
+        Assert.True(reset.Success, reset.ErrorMessage);
+        return reset.PayloadAs<SettingsUpdateResult>()!;
+    }
+
+    [Fact]
+    public async Task Either_address_may_go_while_the_other_stays_for_a_links_only_helpdesk_but_not_the_last()
+    {
+        _policy["Helpdesk:AllowGeneratedPassword"] = "false";
+        _policy["Helpdesk:AllowTypedPassword"] = "false";
+        _policy["MailTemplates:PortalAddress"] = "https://old.example.test/";
+
+        Assert.True((await ResetSectionAsync(NotificationsPolicy.SectionName)).Saved);
+        Assert.False((await SaveSectionAsync(MailTemplatesPolicy.SectionName, new { PortalAddress = (string?)null })).Saved);
+        Assert.False((await ResetSectionAsync(MailTemplatesPolicy.SectionName)).Saved);
+        Assert.True((await SaveSectionAsync(NotificationsPolicy.SectionName, new { PortalAddress = "https://passwords.example.test/" })).Saved);
+        Assert.True((await ResetSectionAsync(MailTemplatesPolicy.SectionName)).Saved);
+        var last = await ResetSectionAsync(NotificationsPolicy.SectionName);
+
+        Assert.False(last.Saved);
+        Assert.Equal(["PortalAddress"], last.Errors.Select(error => error.Field));
+    }
+
+    [Fact]
+    public async Task A_links_only_helpdesk_without_an_address_doesnt_block_other_notification_changes()
+    {
+        _policy["Helpdesk:AllowGeneratedPassword"] = "false";
+        _policy["Helpdesk:AllowTypedPassword"] = "false";
+        _policy.Remove("Notifications:PortalAddress");
+
+        Assert.True((await SaveSectionAsync(NotificationsPolicy.SectionName, new { NewSignIn = true })).Saved);
     }
     [Fact]
     public async Task Without_a_portal_address_the_helpdesk_offers_no_links()

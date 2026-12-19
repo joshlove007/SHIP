@@ -55,6 +55,22 @@ internal sealed partial class FakeMailer : IBrokerMailer
         return _sent.Count;
     }
 
+    /// <summary>
+    /// How many messages sent match, once at least <paramref name="expected"/> did (or 10 seconds passed) and any more had a
+    /// moment to follow: background sends can take a while on a busy machine.
+    /// </summary>
+    public async Task<int> CountAfterSettlingAsync(Func<BrokerMail, bool> match, int expected)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (_sent.Count(match) < expected && waited.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            await Task.Delay(20);
+        }
+
+        await Task.Delay(100);
+        return _sent.Count(match);
+    }
+
     public static string CodeIn(BrokerMail mail) => Code().Match(mail.TextBody).Value;
 
     [GeneratedRegex(@"\b\d{8}\b")]
