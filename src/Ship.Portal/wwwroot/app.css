@@ -644,6 +644,50 @@ span.ship-appbar-wide {
   color: var(--mud-palette-text-primary);
 }
 
+/* The bot check's status line on sign-in, Create an account and Forgot password: a sentence and a thin progress bar */
+.ship-bot-check {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  margin-top: .75rem;
+  font-size: .85rem;
+  color: var(--mud-palette-text-secondary);
+  text-align: left;
+}
+
+.ship-bot-check[hidden] {
+  display: none;
+}
+
+.ship-bot-check progress {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: var(--mud-palette-lines-default);
+  accent-color: var(--mud-palette-primary);
+}
+
+.ship-bot-check progress::-webkit-progress-bar {
+  background: var(--mud-palette-lines-default);
+  border-radius: 2px;
+}
+
+.ship-bot-check progress::-webkit-progress-value {
+  background: var(--mud-palette-primary);
+  border-radius: 2px;
+}
+
+.ship-bot-check progress::-moz-progress-bar {
+  background: var(--mud-palette-primary);
+  border-radius: 2px;
+}
+
+.ship-bot-check.ship-bot-check-failed {
+  color: var(--mud-palette-error);
+}
+
 /* "Sign in with Microsoft": Microsoft's logo on a plain outlined button, as their branding asks */
 .ship-auth-microsoft {
   display: flex;
