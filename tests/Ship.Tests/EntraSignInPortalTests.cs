@@ -60,7 +60,7 @@ public sealed class EntraSignInPortalTests : IDisposable
 
         var page = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
         Assert.Contains("Sign in with Microsoft", page, StringComparison.Ordinal);
-        Assert.Contains("href=\"/auth/entra/start?returnUrl=%2F\"", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/auth/entra/start?returnUrl=%2F\" data-enhance-nav=\"false\"", page, StringComparison.Ordinal);
 
         var authorize = await StartSignInAsync(browser);
         var request = Query(authorize);
@@ -176,7 +176,7 @@ public sealed class EntraSignInPortalTests : IDisposable
         var authorize = await StartSignInAsync(browser, "?returnUrl=%2Fadmin&reauth=1");
         var request = Query(authorize);
 
-        Assert.Contains("href=\"/auth/entra/start?returnUrl=%2Fadmin&amp;reauth=1\"", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/auth/entra/start?returnUrl=%2Fadmin&amp;reauth=1\" data-enhance-nav=\"false\"", page, StringComparison.Ordinal);
         Assert.Equal("login", request["prompt"]);
         Assert.Equal("0", request["max_age"]);
     }

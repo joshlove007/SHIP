@@ -18,8 +18,10 @@ ID or in Microsoft Graph: the app registration only lets SHIP ask Microsoft who 
    and receives an ID token.
 4. The portal hands the raw ID token to the broker. **The broker checks it itself** and trusts nothing the portal says about
    it:
-   - the signature, against the tenant's published signing keys, which the broker fetches over HTTPS from
-     `login.microsoftonline.com`, caches for 12 hours, and fetches again (at most every 5 minutes) when a token names a key
+   - the signature, against the signing keys Entra publishes for the app (the tenant's keys, or the app's own key when it
+     has one, for example after SAML single sign-on or a claims-mapping policy was set up on it), which the broker fetches
+     over HTTPS from `login.microsoftonline.com` (the metadata with `?appid=<client id>`), caches for 12 hours, and fetches
+     again (at most every 5 minutes) when a token names a key
      it doesn't have yet;
    - the issuer (`https://login.microsoftonline.com/<tenant id>/v2.0`) and `tid` match the configured tenant, and the
      audience matches the configured client ID;
@@ -187,7 +189,7 @@ actions instead.
 |---|---|---|
 | Microsoft shows *AADSTS50011* (redirect URI mismatch) | Microsoft's error page | The registered redirect URI isn't exactly SHIP's address plus `/auth/entra/callback`. Set `Ship__EntraSignIn__PublicBaseUrl` |
 | "Microsoft couldn't complete the sign-in" | container log: *Microsoft refused to redeem a sign-in code ... AADSTS700027* or *AADSTS7000215* | The certificate isn't uploaded (or was replaced), or the client secret is wrong or expired |
-| "Your Microsoft account isn't linked to an account that can sign in here" | event **1102** on the DC | *no AD account matches its on-premises SID*: the `onprem_sid` optional claim is missing or the user isn't synced. Otherwise the account is disabled, built-in, expired, locked out, not in `AllowedGroups`, or a protected account matched by name |
+| "Your Microsoft account isn't linked to an account that can sign in here" | event **1102** on the DC | *the token has no on-premises SID*: add the `onprem_sid` optional claim (Token configuration › Add optional claim › ID) or the user isn't synced from AD. *No AD account matches its on-premises SID*: the user is synced from a different domain. Otherwise the account is disabled, built-in, expired, locked out, not in `AllowedGroups`, or a protected account matched by name |
 | "Your Microsoft sign-in couldn't be verified" | event **1103** on the DC | Wrong `TenantId` or `ClientId` in policy.json, the DC's clock is off, or a guest account |
 | "SHIP couldn't reach Microsoft to check your sign-in" | event **1104** on the DC | The DC can't reach `login.microsoftonline.com` over HTTPS (firewall, proxy, DNS) |
 | No button on the sign-in page | `EntraSignIn` in policy.json, event 1107 or 2006 on the DC | `Enabled` is off, `TenantId` or `ClientId` isn't a GUID, name matching without `AllowedGroups`, or a setting can't be read |
