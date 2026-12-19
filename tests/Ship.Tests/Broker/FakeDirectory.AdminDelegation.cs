@@ -54,6 +54,8 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
         [
             new("pwdLastSet", PwdLastSetAttribute, new("4c164200-20c0-11d0-a768-00aa006e0529")),
             new("lockoutTime", new("28630ebf-41d5-11d1-a9c1-0000f80367c1")),
+            new("logonHours", new("bf9679ab-0de6-11d0-a285-00aa003049e2"), new("5f202010-79a5-11d0-9020-00c04fc2d4cf")),
+            new("lastLogonTimestamp", new("c0e20a04-0e5a-4ff3-9482-5efeaecd7060"), new("5f202010-79a5-11d0-9020-00c04fc2d4cf")),
             new("member", MemberAttribute, new("bc0ac240-79a9-11d0-9020-00c04fc2d4cf")),
             new("userAccountControl", new("bf967a68-0de6-11d0-a285-00aa003049e2"), new("4c164200-20c0-11d0-a768-00aa006e0529")),
             new("telephoneNumber", new("bf967a49-0de6-11d0-a285-00aa003049e2"), PersonalInformationSet),
@@ -79,6 +81,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
             new("DS-Replication-Get-Changes-All", "Replicating Directory Changes All", ReplicationGetChangesAll, 0x100),
             new("User-Account-Restrictions", "Account Restrictions", new("4c164200-20c0-11d0-a768-00aa006e0529"), 0x30),
             new("Personal-Information", "Personal Information", PersonalInformationSet, 0x30),
+            new("User-Logon", "Logon Information", new("5f202010-79a5-11d0-9020-00c04fc2d4cf"), 0x30),
             new("Private-Information", "Private Information", PrivateInformationSet, 0x30),
             new("Public-Information", "Public Information", PublicInformationSet, 0x30),
             new("Membership", "Group Membership", new("bc0ac240-79a9-11d0-9020-00c04fc2d4cf"), 0x30),

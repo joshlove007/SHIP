@@ -3,6 +3,7 @@
 @using Ship.Portal.Profile
 @inject AdminClient Admin
 @inject HelpdeskClient Helpdesk
+@inject FamilyClient Family
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
 @inject Ship.Portal.People.PeopleClient PeopleSearch
@@ -152,6 +153,7 @@
     private static readonly Feature ChangePassword = new("Change password", "Pick a new password. We'll show the rules as you type.", Icons.Material.Outlined.Key, "/password");
     private static readonly Feature People = new("People", "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups);
     private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, "/settings");
+    private static readonly Feature FamilyTile = new("My family", "See when your kids last signed in, set their password, pause their account or give them more time.", Icons.Material.Outlined.FamilyRestroom, "/family");
     private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, "/helpdesk");
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, "/admin/users");
 
@@ -178,6 +180,11 @@
             yield return MyProfile;
             yield return ChangePassword;
             yield return View?.PeopleEnabled == true ? People with { Href = "/people" } : People;
+            if (View?.IsParent == true)
+            {
+                yield return FamilyTile;
+            }
+
             if (View?.IsHelpdesk == true)
             {
                 yield return HelpdeskTile;
@@ -202,6 +209,7 @@
         var firstName = ShipClaims.DisplayNameOf(user)?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
         var isAdmin = (await Admin.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsAdmin == true;
         var isHelpdesk = (await Helpdesk.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsHelpdesk == true;
+        var isParent = (await Family.GetCapabilitiesAsync(user, CancellationToken.None)).Value?.IsParent == true;
         // The broker's policy can ask users without enough security answers to set them up; it's a nudge, not a gate.
         var promptQuestions = (await Questions.GetMineAsync(user, CancellationToken.None)).Value?.PromptToSetUp == true;
         var peopleEnabled = (await PeopleSearch.GetOptionsAsync(user, CancellationToken.None)).Value?.Enabled == true;
@@ -210,7 +218,7 @@
         var authenticatorDue = authenticator is { Enabled: true, Required: true, IsSet: false };
         View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null,
             isHelpdesk, isAdmin ? await SetupDoneAsync(user) : null, (await AppTiles.GetMineAsync(user, CancellationToken.None)).Value?.Tiles,
-            SetupHiddenChecked: HttpContext is not null);
+            SetupHiddenChecked: HttpContext is not null, IsParent: isParent);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -274,7 +282,7 @@
     /// </param>
     public sealed record HomeView(
         string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null,
-        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null, IReadOnlyList<AppTileView>? Apps = null, bool SetupHiddenChecked = false);
+        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null, IReadOnlyList<AppTileView>? Apps = null, bool SetupHiddenChecked = false, bool IsParent = false);
 
     /// <summary>
     /// Tiles by category, in the order the admin listed them; tiles without one come first when no tile has a category, and
