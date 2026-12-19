@@ -2549,15 +2549,15 @@ Besides the Application log, the broker can send its audit events to a syslog se
 | Setting | Default | Meaning |
 |---|---|---|
 | `Enabled` | `false` | Forward events. Needs `Host` |
-| `Host` | none | The syslog server, by name (for TLS, the name on its certificate) or IP address. Loopback and private addresses are fine; link-local (such as 169.254.169.254), multicast, broadcast and unspecified addresses are refused, here and again for every address a name resolves to when the broker connects |
+| `Host` | none | The syslog server, by name (for TLS, the name on its certificate) or IP address. Loopback and private addresses are fine; link-local (such as 169.254.169.254), multicast, broadcast and unspecified addresses are refused, here and again for every address a name resolves to when the broker connects. It tries the allowed addresses in turn until one connects (for UDP too) |
 | `Port` | `6514` for TLS, `514` otherwise | The server's port |
 | `Protocol` | `Tls` | `Tls`, `Tcp` or `Udp`. TLS needs 1.2 or later and checks the server's certificate; UDP can lose messages without anyone knowing |
-| `CaCertificate` | none | TLS only. The PEM of the CA that issued the server's certificate, when the DC doesn't trust it already. The chain must lead to it and the name must match |
+| `CaCertificate` | none | TLS only. The PEM of the CA that issued the server's certificate, when the DC doesn't trust it already. The chain must lead to it, the certificate must be for server authentication (a client authentication or code signing certificate from the same CA is refused), and the name must match |
 | `CertificatePin` | none | TLS only. The SHA-256 of the server's public key (SubjectPublicKeyInfo), as 44 characters of base64 (a `sha256/` prefix is fine) or 64 hex digits. When set, only that key is accepted, whoever issued the certificate and whatever name it has. `openssl x509 -in server.pem -pubkey -noout \| openssl pkey -pubin -outform der \| openssl dgst -sha256 -binary \| base64` prints it |
 | `MinimumSeverity` | `Information` | `Information` (everything), `Warning` (refusals and problems), `Error` or `Critical` |
 | `EventIds` | `[]` (every event) | Only these IDs or ranges, such as `"7005"` or `"7000-7999"` (plain numbers, 1 to 65535) |
 | `Facility` | `AuthPriv` | The syslog facility: `Auth`, `AuthPriv`, `LogAudit` or `Local0` to `Local7` |
-| `QueueSize` | `10000` | How many events wait while the server can't be reached (100 to 100000) |
+| `QueueSize` | `10000` | How many events wait while the server can't be reached, the one being retried included (100 to 100000) |
 
 **What a message holds.** Every event with an ID from the [table below](#7-event-ids), as the event log shows it, with the
 request's lines as structured data: `<PRI>1 TIMESTAMP HOSTNAME ship-broker PROCID EVENTID [ship@32473 eventId="7005"

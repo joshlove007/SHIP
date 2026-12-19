@@ -3,8 +3,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Ship.Channel;
 using Ship.Portal.BotCheck;
+using Ship.Portal.Broker;
 using Ship.Portal.Hosting;
 using Ship.Portal.Metrics;
 
@@ -220,6 +222,84 @@ public partial class MetricsTests : IDisposable
         string[] known = [.. PortalMetrics.SignInMethods, .. PortalMetrics.RecoveryMethods, .. PortalMetrics.Outcomes, .. PortalMetrics.BotCheckResults,
             "sign_in", "registration", "recovery", "failure", "+Inf", .. PortalMetrics.LatencyBuckets.Select(bucket => bucket.ToString("R", System.Globalization.CultureInfo.InvariantCulture))];
         Assert.All(after.SelectMany(series => LabelValue().Matches(series.Labels).Select(match => match.Groups[1].Value)), value => Assert.Contains(value, known));
+    }
+
+    [Fact]
+    public void Setup_answers_are_a_next_step_and_checks_the_broker_couldnt_make_are_errors()
+    {
+        var metrics = new PortalMetrics();
+        var setup = new AuthenticatorSetup("SECRET", "otpauth://totp/x", "SHIP", "jane", 6, 30, DateTimeOffset.UnixEpoch);
+        BrokerResponse Fail(string code) => BrokerResponse.Fail(Guid.NewGuid(), code, "no");
+
+        metrics.BrokerCall(AuthenticatorOperations.SignInSetup, null, BrokerResponse.Ok(Guid.NewGuid(), setup), TimeSpan.Zero);
+        metrics.BrokerCall(AuthenticatorOperations.SignInSetup, null, Fail(AuthenticatorErrorCodes.ChallengeExpired), TimeSpan.Zero);
+        metrics.BrokerCall(AuthenticatorOperations.SignInVerify, null, Fail(AuthenticatorErrorCodes.NotSaved), TimeSpan.Zero);
+        metrics.BrokerCall(BrokerOperations.SignInWithPassword, null, Fail(AuthenticatorErrorCodes.Unavailable), TimeSpan.Zero);
+        metrics.BrokerCall(EntraOperations.SignIn, null, Fail(EntraErrorCodes.KeysUnavailable), TimeSpan.Zero);
+        metrics.BrokerCall(EntraOperations.SignIn, null, Fail(EntraErrorCodes.NoAccount), TimeSpan.Zero);
+        metrics.BrokerCall(RecoveryOperations.Verify, null, Fail(RecoveryErrorCodes.Unavailable), TimeSpan.Zero);
+        metrics.BrokerCall(RecoveryOperations.Reset, null, Fail(PasswordQualityErrorCodes.RulesUnavailable), TimeSpan.Zero);
+        metrics.BrokerCall(RegistrationOperations.Register, null, Fail(ContactVerificationErrorCodes.Unavailable), TimeSpan.Zero);
+
+        var text = metrics.Render(brokerConnected: true, activeSessions: 0, broker: null);
+
+        Assert.Contains("ship_sign_ins_total{method=\"authenticator\",outcome=\"success\"} 0\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_sign_ins_total{method=\"authenticator\",outcome=\"next_step\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_sign_ins_total{method=\"authenticator\",outcome=\"refused\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_sign_ins_total{method=\"authenticator\",outcome=\"error\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_sign_ins_total{method=\"password\",outcome=\"error\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_sign_ins_total{method=\"entra\",outcome=\"error\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_sign_ins_total{method=\"entra\",outcome=\"refused\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_recoveries_total{method=\"email_code\",outcome=\"error\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_recovery_resets_total{outcome=\"error\"} 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("ship_registrations_total{outcome=\"error\"} 1\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cancelled_scrape_still_waits_before_the_broker_is_asked_again()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 19, 12, 0, 0, TimeSpan.Zero));
+        var hub = new BrokerHub(time, NullLogger<BrokerHub>.Instance);
+        var broker = new SlowCountersBroker();
+        hub.AttachLocal(broker, new BrokerHello(ChannelProtocol.Version, "test", "dc1", "example.test"));
+        using var cache = new BrokerCountersCache(hub, time);
+
+        using (var aborted = new CancellationTokenSource())
+        {
+            var scrape = cache.GetAsync(aborted.Token);
+            await broker.FirstCall.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            await aborted.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scrape);
+        }
+
+        await cache.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, broker.Calls);
+
+        time.Advance(BrokerCountersCache.FreshFor);
+        var counters = await cache.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, broker.Calls);
+        Assert.Equal(5, counters?.MailSent);
+    }
+
+    // Takes its time with the first request (until it's cancelled), then answers at once.
+    private sealed class SlowCountersBroker : IBrokerRequestHandler
+    {
+        private int _calls;
+
+        public TaskCompletionSource FirstCall { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public async Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                FirstCall.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return BrokerResponse.Ok(request.Id, new BrokerCounters(5, 0, 0, 0, 0, 0));
+        }
     }
 
     private static List<(string Name, string Labels)> Series(string text) =>
