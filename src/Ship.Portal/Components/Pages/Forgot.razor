@@ -317,7 +317,58 @@
         {
             <div class="ship-auth-alert" role="alert">@_error</div>
         }
+        else if (FieldsToFix() is { Count: > 0 } fix)
+        {
+            <p class="ship-form-summary" role="alert">@FormProblems.Summary(fix)</p>
+        }
     };
+
+    /// <summary>The fields on this step that still need something, after its button was pressed.</summary>
+    private List<string> FieldsToFix()
+    {
+        var fields = new List<string>();
+        if (!Attempted)
+        {
+            return fields;
+        }
+
+        switch (_step)
+        {
+            case Step.Account when UsernameError is not null:
+                fields.Add("Username");
+                break;
+            case Step.Code when CodeError is not null:
+                fields.Add("Code");
+                break;
+            case Step.Authenticator when AppCodeError is not null:
+                fields.Add("Code from your authenticator app");
+                break;
+            case Step.Questions:
+                for (var index = 0; index < _questions.Count; index++)
+                {
+                    if (AnswerError(_questions[index]) is not null)
+                    {
+                        fields.Add($"Answer {index + 1}");
+                    }
+                }
+
+                break;
+            case Step.Password:
+                if (NewError is not null)
+                {
+                    fields.Add("New password");
+                }
+
+                if (ConfirmError is not null)
+                {
+                    fields.Add("New password again");
+                }
+
+                break;
+        }
+
+        return fields;
+    }
 
     // Set to the step whose button was pressed with something missing; from then on its fields say what they need.
     private Step? _attempted;

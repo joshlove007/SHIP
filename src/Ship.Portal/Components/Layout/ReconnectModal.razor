@@ -2,12 +2,13 @@
 
 @* Shown when the live connection drops, which on a phone happens every time it's locked or another app is opened. *@
 <dialog id="components-reconnect-modal" data-nosnippet aria-labelledby="components-reconnect-title">
-    <div class="components-reconnect-container" role="status" aria-live="polite">
+    <div class="components-reconnect-container">
         <div class="components-rejoining-animation" aria-hidden="true">
             <div></div>
             <div></div>
         </div>
-        <p id="components-reconnect-title" class="components-reconnect-title">
+        @* Only the state is live, so screen readers hear it change but not every second of the countdown. *@
+        <p id="components-reconnect-title" class="components-reconnect-title" role="status">
             <span class="components-reconnect-first-attempt-visible">Reconnecting…</span>
             <span class="components-reconnect-repeated-attempt-visible">Still trying to reconnect</span>
             <span class="components-reconnect-failed-visible">We couldn't reconnect</span>
