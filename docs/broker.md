@@ -22,12 +22,17 @@ The portal answers only `/broker/channel` on this port, and only to clients pres
 
 ## 2. Install and pair the broker
 
-1. Open `https://<your SHIP site>/setup` and enter the setup code from the container log (`docker logs ship`).
-2. Choose **A broker on a domain controller** (the other choice, direct LDAP, is in [ldap.md](ldap.md)).
-3. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
-   create the pairing command.
-4. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
-   PowerShell 7) and paste the command. It looks like this, all on one line:
+1. Open `https://<your SHIP site>/setup`. From your home network you go straight in; from anywhere else, enter the setup
+   code from the container log (`docker logs ship`) first ([who needs the code](#who-needs-the-setup-code)).
+2. Under **Your domain controller**, pick yours: SHIP looks for domain controllers as soon as the page opens
+   ([how](#finding-the-domain-controller)). Picking one fills it in below.
+3. Choose **A broker on a domain controller** (the other choice, direct LDAP, is in [ldap.md](ldap.md)).
+4. Choose **Install it for me** and enter a domain admin's username and password once
+   ([below](#let-ship-install-it-for-you-winrm)), or **I'll paste a command on the domain controller**. The address the DC
+   uses to reach the channel port (for example `wss://192.168.1.10:8443/broker/channel`) is under *Where the domain
+   controller reaches SHIP*; SHIP fills in its own name and channel port.
+5. To paste the command yourself: on the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell
+   5.1 is fine, so is PowerShell 7) and paste the command. It looks like this, all on one line:
 
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $s = Invoke-RestMethod 'https://github.com/joshlove007/SHIP/releases/download/v1.2.3/install-broker.ps1'; if ((Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($s)))).Hash -ne '<hash of install-broker.ps1>') { throw '...' }; & ([scriptblock]::Create($s)) -Version '1.2.3' -Sha256 '<hash of ship-broker.exe>' -Token 'SHIP1.eyJ1cmwiOi...'
@@ -80,8 +85,91 @@ What pairing does:
   code, after which the portal pins the broker's certificate;
 - saves the portal address and fingerprint (nothing secret) to `C:\ProgramData\SHIP Broker\broker.json`.
 
-Sign-in, password changes and viewing your own profile work as soon as the broker is paired. Everything else is set up in
-the policy below.
+Sign-in, password changes and viewing your own profile work as soon as the broker is paired. The setup page then moves on
+to [finishing setup](#finishing-setup-the-setup-wizard): sign in, choose the admin group, and set up the rest.
+
+### Who needs the setup code
+
+The setup code keeps a stranger on the internet from claiming a portal that isn't set up yet. On your own network it adds
+nothing, so setup skips it when the browser's address is a private one (RFC 1918, loopback, link-local, or IPv6 unique
+local) **and** SHIP can vouch for that address:
+
+- the request reached the portal directly, from a private address, with none of the headers proxies add
+  (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `Forwarded`, `X-Real-IP`, `Via`,
+  `CF-Connecting-IP`, `True-Client-IP`); or
+- it came through a proxy in an explicit `Ship__Hosting__TrustedProxyNetworks` list, whose `X-Forwarded-For` names a
+  private address (a chain of several addresses doesn't count, and an `X-Real-IP` must name the same address).
+
+The request must also name the portal by an IP address, `localhost`, the host of `Ship__Hosting__PublicUrl`, a
+`Ship__Hosting__HostRedirects` host, or a name in `Ship__Setup__TrustedHosts__0` (and so on). Any other name could be a
+stranger's, pointed at the portal's LAN address so a browser on your network opens setup for them (DNS rebinding), so
+it needs the code.
+
+Anything else needs the code: forwarding headers from anything but an explicitly trusted proxy, any proxied request while
+no proxy is trusted explicitly, a trusted proxy that doesn't say who it's for, and every internet address. For example, a
+NAS whose reverse proxy is `172.16.91.1/32` in `TrustedProxyNetworks` and whose LAN clients arrive (through hairpin NAT) as
+`192.168.0.1` gets no code from home, while internet visitors through the same proxy do. Event 3410 records each page
+opened without the code.
+
+Two things to know:
+
+- Behind Docker's published ports every browser can look like the Docker gateway (a private address), so the forwarding
+  headers are the signal. If the portal's web port is reachable from the internet **without** a reverse proxy that adds
+  any of those headers (an nginx `proxy_pass` with no `proxy_set_header` lines, Docker's userland proxy for IPv6 or
+  rootless Docker), set `Ship__Setup__RequireCode=Always` until setup is done.
+- A page opened without the code can pair a broker (by hand or with Install it for me), but can't turn on direct LDAP:
+  that sends the service account's password to the server entered, so it still needs the code from the log.
+
+`Ship__Setup__RequireCode` is `Auto` (the default, as above) or `Always` (the code is always needed); anything else stops
+the portal starting.
+
+### Finding the domain controller
+
+When the setup page opens (and whenever you choose **Find my domain controller**), SHIP looks for domain controllers and
+shows each one it finds as a card with its name, domain and address; picking one fills in Install it for me (and direct
+LDAP's server and base DN). It looks in two ways, all within about 5 seconds:
+
+- **DNS:** the `_ldap._tcp.dc._msdcs.<domain>` SRV records, asked of the container's DNS servers, for the domain you type,
+  the container's search domains and its own domain (resolv.conf), and the parent domains of `Ship__Hosting__PublicUrl`.
+- **Your network:** when the browser's address is a private one SHIP vouches for (as above), the IPv4 /24 around it is
+  scanned on port 389 (32 addresses at a time, 300 ms each), and every answer is confirmed with an anonymous read of the
+  directory's rootDSE (only `dnsHostName`, `defaultNamingContext` and what shows it's a domain controller). Public ranges
+  and loopback are never scanned.
+
+Only someone who may run setup (with the code, or on the home network) can start it, each browser at most every 10
+seconds and two searches at a time; events 3411 and 3412 record it. Nothing it sends is secret. Check the name on the card
+before you enter a domain admin's password for it.
+
+### Finishing setup: the setup wizard
+
+Once the broker is paired (or direct LDAP is on), the setup page offers **Sign in and finish setting up**. You sign in with
+your directory account, and `/setup/wizard` walks through:
+
+1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins. Only a domain
+   administrator can choose it here: the broker (`setup.claim-admin`) writes `Admin:Group` only while `policy.json` names
+   no admin group at all (a missing file counts as none), for a valid session with a recent sign-in whose own token on the
+   DC (S4U, as every admin check reads it) holds BUILTIN\Administrators (S-1-5-32-544) and the chosen group, nested groups
+   included, and from inside `Admin:AllowedNetworks` if that's already set. A group that takes in everyone or every
+   computer is refused, told by its SID, never its name: Everyone, Authenticated Users, Interactive, Network and the other
+   well-known logon groups, BUILTIN\Users and BUILTIN\Guests, and the domain's Domain Users, Domain Guests, Domain
+   Computers and Domain Controllers (RIDs 513 to 516, and the read-only and cloneable DC groups). It checks all of that again while holding the
+   lock every directory and policy change takes, reads `policy.json` again right before writing, and refuses whatever it
+   can't tell (events 3400 to 3402, and 8001 for the change). Once `Admin:Group` is there, this always refuses, and only
+   Settings changes it, with its rules against locking yourself out. Direct LDAP mode can't tell domain administrators
+   apart, so there the admin group comes from the setup page's direct LDAP form or `policy.json` in the portal's config
+   folder.
+2. **Import from PWM** (optional): the same import as Settings, Import from PWM. What you import fills the next steps.
+3. **Sign-in and authenticator**, **Admin access** (anywhere, or only the networks you pick: it shows the address SHIP sees
+   for you and suggests its /24, under the same `TrustedProxyNetworks` rules as Settings), **Password recovery**,
+   **Registration** (CN=Users works for where accounts go, and the sign-in domain is picked from the domain's UPN suffixes)
+   and **Mail** (the SMTP password is write-only, as in Settings).
+4. **More settings**, for anything else (what the PWM import set shows as set), and a **summary**.
+
+Every step saves through Settings with its checks, recent sign-in and audit; there's no second way to change the policy.
+Each can be skipped ("Do this later"). How far setup has got comes from `policy.json` itself: a step is done once its
+section (for Admin access, `Admin:AllowedNetworks`) is written there, even at its defaults, so an install set up by hand
+picks up at the right step. Until every step is done, admins see a **Finish setting up SHIP** card on Home with what's
+left; **Hide this** hides it in that browser, and Settings, Guided setup opens the wizard any time.
 
 ### Let SHIP install it for you (WinRM)
 
@@ -219,7 +307,7 @@ broker with the portal, delete `broker.json` from the portal's config folder and
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
 The easiest way to change it is **Settings** in the portal (`https://<your SHIP site>/settings`), open to members of the
-admin group (`Admin:Group`, so set that one by hand first). Settings shows every section below with its description and
+admin group (`Admin:Group`, which [the setup wizard](#finishing-setup-the-setup-wizard) sets). Settings shows every section below with its description and
 default, checks each value, and saves it here through the broker; changes apply right away, with no restart.
 
 You can still edit the file by hand from an elevated editor (only SYSTEM and Administrators can change that folder; create
@@ -227,7 +315,7 @@ the file if it doesn't exist yet). The broker notices when the file is saved and
 file can't be used (it isn't valid JSON, or a setting has the wrong type or breaks its rules), the broker keeps the last
 good settings, logs event 8003 with what's wrong, and Settings shows it at the top of the page. Until you fix or undo that
 edit, Settings saves nothing, so it never writes over it. Saving a section in Settings writes the whole file again
-(comments in it are not kept).
+(comments in it are not kept); a setting or section already in the file stays there, even when saved back to its default.
 
 A section the broker can't read when the service starts (for example a misspelled setting, or a password typed into the
 file) shows in Settings as an error with the reason, and without its settings: it can't be saved there, because that would
@@ -242,6 +330,8 @@ How Settings is protected:
 - A change made from an older copy is refused (someone else saved meanwhile, or the file was edited by hand).
 - Actions such as Send test email need a recent sign-in too.
 - Admins can't lock themselves out: the admin group can only be changed to a group they're in, and can't be removed there.
+  Nor can it become a group that takes in everyone or every computer (Domain Users, Authenticated Users and the like, told
+  by SID), as in [the setup wizard](#finishing-setup-the-setup-wizard).
 - Event 8001 records who changed which settings, with the new values; write-only settings (the SMTP password) are only
   recorded as changed or cleared, never their value. Event 8002 records refusals.
 - The broker writes the file in one step (a new file moved over the old one), so it keeps the folder's SYSTEM and
@@ -272,7 +362,7 @@ A few rules apply to every section:
   keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
   while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
   mail not configured, `Notifications` that can't be used only means no notices or reminders go out, and the admin console's user page leaves out whether security answers or an authenticator app
-  are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
+  are set (it still hides the attributes those sections name in `policy.json`). A `ProofOfWork` section that can't be used counts as its defaults (the bot check on). Recovery needs both `Recovery` and
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
   are refused while `Admin` can't be used, since nobody can be shown not to be an admin. While `PasswordRules` can't be
@@ -339,6 +429,12 @@ Here is a complete example with every section. Copy the parts you need:
     "SignIn": "RequiredForAdmins",
     "EnrollmentDeadline": "2027-03-31",
     "Storage": "BrokerFiles"
+  },
+  "ProofOfWork": {
+    "Enabled": true,
+    "BaseDifficulty": 18,
+    "MaxDifficulty": 22,
+    "SignInAfterFailures": 3
   },
   "Mail": {
     "Host": "mail.example.com",
@@ -416,6 +512,12 @@ Here is a complete example with every section. Copy the parts you need:
   "RecycleBin": {
     "AllowRestore": true,
     "MaxScanned": 2000
+  },
+  "AdminLockout": {
+    "Enabled": true,
+    "LookbackHours": 24,
+    "MaxEvents": 5000,
+    "AllDomainControllers": false
   },
   "PasswordPolicies": {
     "AllowChanges": true,
@@ -867,6 +969,38 @@ access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
 
+### ProofOfWork: the bot check on public forms
+
+SHIP's own bot check, with no CAPTCHA service and no puzzles: before **Create an account** and **Forgot password** go to the
+broker (creating an account, sending a code), and before a sign-in (or a signed-out **Change an expired password**, which tries a password the same way) after recent failures, the browser proves it spent a
+moment of work. It finds a number that, hashed with SHA-256 together with 16 random bytes from the portal, gives a hash
+starting with a number of zero bits (the difficulty). Each extra bit doubles the work. People see "Checking your browser…"
+with a progress bar for about a second, usually while they're still typing, and nothing at all once it's done. The page
+needs JavaScript for it, and says so when it's off.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Asks for the check on self-registration and forgotten passwords, and on sign-in after failures |
+| `BaseDifficulty` | `18` | Zero bits a solution needs normally, 10 to 26. 18 takes about a second on a phone and a fraction of that on a computer |
+| `MaxDifficulty` | `22` | The most it asks for, 10 to 26 and at least `BaseDifficulty`. 22 is 16 times the normal work |
+| `SignInAfterFailures` | `3` | Failed sign-ins in 15 minutes, from one address or for one username, before sign-in asks for the check too (0 asks on every sign-in). `EXAMPLE\jane`, `jane@example.com` and `jane` count as one username; a sign-in name whose part before the @ isn't the account's short name counts on its own (the address's count still applies) |
+
+- The portal does the checking, so the settings live here with the other limits. It issues each challenge signed with a key
+  kept in its data folder (`/config/bot-check/signing.key`, made on first use), bound to the form and the browser's
+  address (as seen through the trusted reverse proxy), valid for 10 minutes and accepted once. Challenges handed out before
+  the portal restarts stop working after it (the list of used answers is kept in memory only), so a page left open across a
+  restart just runs the check again.
+- The difficulty adapts: one address asking for more than 6 challenges in 10 minutes gets a bit more work for each doubling,
+  so do all visitors together past 60 challenges a minute, and so does sign-in for every two failures past
+  `SignInAfterFailures` from that address, never above `MaxDifficulty`.
+- It comes on top of the existing limits, never instead: the per-address limits in the portal, the broker's per-account
+  limits and `Registration:MaxPerHour` all still apply. A missing, wrong, reused or expired answer is refused before the
+  broker is asked, with the answer the form gives anyway (sign-in: "That username and password didn't work"; the others:
+  "Something went wrong"), whatever the username.
+- A `ProofOfWork` section that can't be used counts as its defaults, with the check on (never off), and doesn't stop
+  signing in. If the portal can't reach the broker for these settings, it uses the defaults too. If the portal can't read
+  or write its key, the forms that need the check refuse (event 1405) until it can.
+
 ### Mail: sending codes and notices
 
 The broker sends mail itself (one-time codes, notices), so the portal never sees a code. Use a dedicated, low-privilege
@@ -1008,7 +1142,7 @@ The console is off until you name the AD group whose members may use it.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Group` | none (console off) | sAMAccountName or distinguished name of the group. Nested membership counts |
-| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
+| `AllowedNetworks` | `[]` (anywhere) | Address ranges (CIDR such as `192.168.1.0/24` or `fd00::/8`, starting at the range's first address; a single address counts too) the directory admin console, the helpdesk and Settings may be used from. Needs the portal's `Ship__Hosting__TrustedProxyNetworks` set to your reverse proxy's exact address. See "Only from your network" below |
 | `ProtectedActionMaxSignInAge` | `00:15:00` | Password resets, and any change to a protected account (`adminCount=1`), need a sign-in at most this old. Older sessions are sent back through sign-in first |
 | `AllowProtectedAccounts` | `true` | Set to `false` to refuse every change to protected accounts and groups (such as Domain Admins and its members) from the console |
 | `AllowSelfChanges` | `false` | Lets an admin change their own account in a user's Account, Organization and All attributes tabs, even though it's protected and `AllowProtectedAccounts` is `false` (other protected accounts still follow `AllowProtectedAccounts`). Every such change needs a sign-in at most `ProtectedActionMaxSignInAge` old and is recorded (event 7602). The lockout guards below apply either way |
@@ -1195,9 +1329,9 @@ directory. Try again in a moment." Reading (browsing, searching, previews) never
 account (password, profile, security questions, authenticator) don't wait either. Changes made outside SHIP (ADUC,
 scripts) aren't ordered with SHIP's, but they're seen by every check that runs after them.
 
-**Only from your network.** With `AllowedNetworks` set, the directory admin console, Settings (and the portal's own settings
+**Only from your network.** With `AllowedNetworks` set, the directory admin console, the helpdesk, Settings (and the portal's own settings
 pages, the logo upload, the PWM import and query downloads) only work from those ranges; sign-in, password changes,
-forgotten passwords, registration, My profile and People keep working from anywhere. It needs the portal's
+forgotten passwords, registration, My profile, People and the helpdesk's set-password links keep working from anywhere. It needs the portal's
 `Ship__Hosting__TrustedProxyNetworks` set explicitly to your reverse proxy's exact address, and it's checked twice:
 
 - The portal only vouches for a browser's address when it can be sure of it. Without an explicit
@@ -1207,10 +1341,10 @@ forgotten passwords, registration, My profile and People keep working from anywh
   listed proxy that forwarded exactly one address. The connection's own address is recorded before the forwarded headers
   are read, so a header from anywhere else never counts. In a Blazor connection the address is the one seen when it
   connected, and again on every reconnect. Pages of the console and Settings show "The admin console is only available
-  from your network" and nothing else.
-- The broker checks what the portal sends with every admin and Settings request (`SessionRequest.ClientAddress`, and
+  from your network" and nothing else, and helpdesk pages "The helpdesk is only available from your network".
+- The broker checks what the portal sends with every admin, helpdesk and Settings request (`SessionRequest.ClientAddress`, and
   `NoTrustedProxies` when the portal has no explicit list) and refuses with `admin_outside_allowed_networks` when the
-  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin (so other
+  address is missing or outside, or the portal trusts no proxy explicitly, after checking the user is an admin or on the helpdesk (so other
   people's errors don't change). It can only check what the portal reports: a portal someone took over could claim any
   address, so this narrows who can reach the console through a working portal rather than replacing the admin group and a
   recent sign-in. Refusals are event 7600, with the reason.
@@ -1684,7 +1818,9 @@ delegated to them decides; these settings only narrow it, never widen it. On eac
 control** with the **Helpdesk** preset for the helpdesk group: it grants exactly what the actions turned on here need, on
 user accounts (Reset Password and pwdLastSet for resets, lockoutTime for unlocking, reading `userAccountControl` and the
 `ProfileFields`, and writing the answers or authenticator attribute only when SHIP keeps them in one and the helpdesk
-may clear or reset them), and nothing more.
+may clear or reset them), and nothing more. Like the admin console, the helpdesk only works from `Admin:AllowedNetworks`
+when that's set (see "Only from your network"); while the `Admin` section can't be used, it refuses every network. The
+set-password links it sends work from anywhere.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -1729,9 +1865,12 @@ How it works:
   token is in the part of the link after `#`, which browsers never send to a server; the broker keeps only a hash of it,
   in memory (restarting the broker ends every link), and a new link for the same account ends the earlier one. When the
   user opens it, everything is checked again (the helpdesk is still on with links, the helpdesk user who sent it is still
-  enabled and on the helpdesk, the account is the same one, in scope and not protected) and the password is set as the
-  helpdesk user who sent it, so Active Directory's delegation still decides. Any link that doesn't work gets the same
-  answer. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
+  enabled and on the helpdesk, the account is the same one, in scope and not protected, and its password hasn't changed
+  since the link was sent, by anyone; so no link goes to an account that must already change its password at the next sign-in,
+  whose pwdLastSet is 0 and couldn't tell a later reset apart) and the password is set as the helpdesk user who sent it, so Active Directory's
+  delegation still decides; it unlocks the account only when the caller check done before it was sent also met
+  `UnlockVerification`. Any link that doesn't work gets the same answer, after the failure floor, which it waits out
+  without holding the directory write lock. Generated and typed passwords follow SHIP's password rules strictly (the helpdesk can't accept a warning) and
   must be changed at the next sign-in unless `RequireMustChange` is off. They also follow the fine-grained password policy
   that applies to the user (`msDS-ResultantPSO`, read with the broker's rights like their own change-password checklist,
   when `PasswordPolicies:ShowOwnPolicy` is on, and never named), or the domain's rules; if it can't be read, the domain's
@@ -1746,6 +1885,51 @@ How it works:
   or links per hour from the helpdesk, and a code can be sent again after a minute.
 - If this section can't be used (it breaks its rules), every helpdesk request is refused (event 2006), and links stop
   working until it's fixed; nothing else depends on it.
+
+### AdminLockout: sign-ins and lockouts
+
+A user's **Overview** in the console has a **Sign-ins and lockouts** card, like the old LockoutStatus.exe. None of it is
+offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Shows the card: every DC's view of the user's sign-ins, and the lockout search |
+| `LookbackHours` | `24` | How far back a lockout search looks at most (1 to 168); admins can choose less |
+| `MaxEvents` | `5000` | The most Security log events one search reads (100 to 50000), newest first, shared evenly between the DCs it reads |
+| `AllDomainControllers` | `false` | Reads the Security log of every DC rather than only the PDC emulator's |
+
+- **The real last sign-in.** `lastLogon`, `badPwdCount` and `badPasswordTime` aren't replicated: each DC keeps its own. SHIP
+  finds the domain's DCs (the `nTDSDSA` objects under `CN=Sites` that hold the domain, RODCs too, and their servers'
+  `dNSHostName`, kept only when a DC computer account in the domain has that name; the PDC emulator is the one the domain's`n  `fSMORoleOwner` names), asks each for those and `lockoutTime` and
+  `lastLogonTimestamp` (eight at a time, five seconds each, 20 seconds in all, at most 50 DCs), and shows the newest
+  `lastLogon` with the DC it came from, next to `lastLogonTimestamp`, which is replicated but only updated every 9 to 14
+  days. A DC that doesn't answer is shown as such (event 7624) and the rest still count. The user is read as the admin
+  first, so only users the admin can see are looked up; the DCs are then asked with the broker's rights, for these
+  attributes only, none of them confidential. Attributes `Admin:HiddenAttributes` hides are never asked for.
+- **Where lockouts come from.** **Find where the lockouts come from** (offered prominently when the account is locked out or
+  a DC has a recent lockout or wrong password) reads the Security log of the PDC emulator, which records every lockout, or
+  of every DC with `AllDomainControllers`: event 4740 (locked out, with the caller computer), 4771 (Kerberos
+  pre-authentication failed, with the client's address), 4776 (NTLM, with the workstation's name; only failures) and 4625
+  (a failed sign-in, with the logon type, workstation and address). The query asks the DC only for those IDs in the chosen
+  hours whose `TargetUserName` is the user's username or sign-in name (as stored, in lower and in upper case) or whose
+  `TargetSid` is theirs, and SHIP then keeps only events whose SID is the user's (when they carry a domain SID) or whose name
+  matches in any case. Names typed in another mix of case are missed unless the event carries the SID (4740 and 4771 do).
+  Events are grouped by computer or address, those with lockouts and the most wrong passwords first, with counts, first
+  and last seen, the newest 20 events each and a plain guess at what it is (an old saved password on a phone, a scheduled
+  task, a service, a mapped drive, Remote Desktop, something on the DC itself such as Exchange or NPS). Names in the events
+  come from the clients, so they're only shown. **Unlock** stays where it is, in the page header.
+- **Who may search.** Reading the Security log needs Event Log Readers or Administrators. SHIP checks the admin's own
+  Windows logon (S4U) for either (on a DC these are the domain's built-in groups) and refuses when it has neither or SHIP
+  can't tell (event 7621). On the broker's own DC the log is read as the admin, so its own permissions decide too; another
+  DC can't be read as the admin (an S4U logon can't sign in elsewhere), so the broker reads it with its own rights, which
+  needs the broker DC's computer account in Event Log Readers there (otherwise that DC shows as not read, event 7622). When
+  every log refuses, the admin is told they can't read it rather than that nothing happened.
+- **Bounds.** At most `MaxEvents` events, read newest first in batches, 20 seconds of reading (25 before SHIP stops
+  waiting for a DC), four DCs at a time, and two searches at once on the broker; a search cut short says so. Each search is
+  recorded (event 7620) with the admin, the user, the hours, the DCs and how many events and sources it found, never the
+  events themselves.
+- If this section can't be used (it breaks its rules), the card says so and the rest of the user's page still works.
+
 
 ### People: finding colleagues
 
@@ -1997,6 +2181,13 @@ an object's history or activity doesn't name it as a target.
 | 1302 | Warning | The breached-password check couldn't be done (no answer in time, the service or file couldn't be read, too many checks at once), with the reason and whether the password was allowed or refused as `WhenBreachCheckFails` says |
 | 1303 | Warning | An admin chose a password that breaks the password rules after being warned (a reset, a new user or a copy), naming the admin, the account, where and the rules |
 | 1304 | Information | An admin used Test the breach check in Settings, with the result |
+| **1400s** | | **Bot check** (the portal's proof of work on the public forms, 1400 to 1419; the portal writes these to its own log) |
+| 1400 | Information | Portal: a bot check answer was refused, naming the form, the browser's address and why (`Missing`, `Malformed`, `BadSignature`, `WrongForm`, `WrongDifficulty`, `Expired`, `WrongSolution`, `Replayed`, `ReplayListFull`, `Unavailable`). The form gives its usual failure answer |
+| 1401 | Warning | Portal: the bot check remembers 100,000 recent answers, so new ones are refused until older ones expire (logged once until it has room again) |
+| 1402 | Warning | Portal: the bot check can't track more addresses or usernames (50,000 per table), so anyone it doesn't know gets the highest difficulty, and sign-in asks for the check, until older entries expire |
+| 1403 | Warning | Portal: the bot check settings couldn't be read from the broker, so the defaults apply, with the check on |
+| 1404 | Information | Portal: the bot check signing key was created (or replaced a file that wasn't a key) |
+| 1405 | Error | Portal: the bot check signing key can't be read or written, so registration, forgotten passwords and sign-in after failures refuse until it can |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -2042,6 +2233,14 @@ an object's history or activity doesn't name it as a target.
 | 3307 | Warning | A remote install was refused before connecting, with the reason (invalid name or account, a broker is already paired, another install is running, turned off) |
 | 3308 | Information | The admin cancelled a remote install |
 | 3309 | Error | A remote install failed with an unexpected error, including the exception |
+| **3400s** | | **Finishing setup** (3400 to 3403 on the DC; 3410 to 3412 in the portal's own log) |
+| 3400 | Information | Setup set the first admin group (`Admin:Group`): who chose it (a domain administrator in it), which group, from which address |
+| 3401 | Warning | Choosing the admin group during setup was refused for an account, with the group and why (no valid session, an admin group is already set, not a domain administrator, not in the group, no such group, an old sign-in, outside `Admin:AllowedNetworks`, policy.json can't be read or changed meanwhile, direct LDAP mode) |
+| 3402 | Error | Setup couldn't check whether an account is a domain administrator (or in the group), so it refused; with the exception |
+| 3403 | Warning | Setup's group picker was refused for an account, with why |
+| 3410 | Information | Setup opened without the setup code for a browser on the home network, with its address (`Ship__Setup__RequireCode=Auto`) |
+| 3411 | Information | Setup looked for domain controllers for a browser: how many it found, the domains asked about in DNS, and the network it scanned (if any) |
+| 3412 | Warning | Setup didn't look for domain controllers for a browser, with why (setup locked, a typed name that isn't a domain, asked again too soon, too many searches at once) |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |
@@ -2235,11 +2434,17 @@ an object's history or activity doesn't name it as a target.
 | 7579 | Warning | A helpdesk OU wasn't searched: it isn't in the domain, doesn't exist or can't be read |
 | 7580 | Warning | The fine-grained password policy of a user the helpdesk is resetting couldn't be read, so the generated password and the checklist followed the domain's rules |
 | **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
-| 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
+| 7600 | Warning | An admin's request to the console or Settings, or a helpdesk user's request to the helpdesk, was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | 7603 | Warning | (Portal log) Requests with X-Forwarded-For arrive from an address that isn't in an explicit `Ship__Hosting__TrustedProxyNetworks`, so the admin console can't use what they forward; written once per address, to find the proxy's address |
 | 7604 | Warning | The objectGUID of an admin couldn't be read, so SHIP tells their own account apart by SID only, and treats an account whose SID it can't read as theirs (its lockout guards apply) |
+| **7620 to 7639** | | **A user's sign-ins across domain controllers and where lockouts come from** |
+| 7620 | Information | An admin searched where a user's failed sign-ins and lockouts come from: the user (username and objectGUID), the hours, the domain controllers read, and how many events and sources were found (and whether it was cut short); never the events themselves |
+| 7621 | Warning | Reading a user's sign-ins or searching their lockouts was refused, with the reason (turned off, the domain controllers or the PDC emulator couldn't be found, the admin isn't in Event Log Readers or Administrators or SHIP can't tell, every Security log refused, too many searches at once, no such user) |
+| 7622 | Warning | A domain controller's Security log couldn't be read, or only partly (access denied, unreachable, timed out, cut short at the most events), during a lockout search |
+| 7623 | Debug | An admin read a user's sign-ins on the domain controllers, with how many didn't answer. Not written to the Application log |
+| 7624 | Warning | A domain controller didn't give a user's sign-ins (unreachable, timed out), with the reason |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

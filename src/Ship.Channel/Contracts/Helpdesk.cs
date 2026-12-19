@@ -136,7 +136,8 @@ public enum HelpdeskResetMode
 /// <summary>What the signed-in user may do in the helpdesk. The broker still checks every call.</summary>
 /// <param name="Enabled">False when the helpdesk is turned off (or not allowed in direct LDAP mode).</param>
 /// <param name="RecentSignInUntil">Until when this session counts as a recent sign-in for the actions that need one.</param>
-public sealed record HelpdeskCapabilities(bool IsHelpdesk, bool Enabled, DateTimeOffset? RecentSignInUntil);
+/// <param name="OutsideAllowedNetworks">On the helpdesk, but this connection is outside <c>Admin:AllowedNetworks</c>, so the helpdesk is refused here.</param>
+public sealed record HelpdeskCapabilities(bool IsHelpdesk, bool Enabled, DateTimeOffset? RecentSignInUntil, bool OutsideAllowedNetworks = false);
 
 /// <summary>Payload of <see cref="HelpdeskOperations.Search"/>.</summary>
 public sealed record HelpdeskSearchRequest(SessionRequest Session, string? Query)

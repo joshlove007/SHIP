@@ -94,7 +94,7 @@ public class SettingsTests
 
         var overview = await GetAsync(session);
 
-        Assert.Equal(["Admin", "AdminTemplates", "AdminLifecycle", "Queries", "RecycleBin", "PasswordPolicies", "History", "AdminDelegation", "Helpdesk", "EntraSignIn", "Registration", "PasswordRules", "Recovery", "SecurityQuestions", "Authenticator", "Profile", "People", "Notifications", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
+        Assert.Equal(["Admin", "AdminTemplates", "AdminLifecycle", "Queries", "RecycleBin", "PasswordPolicies", "History", "AdminDelegation", "Helpdesk", "AdminLockout", "EntraSignIn", "Registration", "PasswordRules", "Recovery", "SecurityQuestions", "Authenticator", "ProofOfWork", "Profile", "People", "Notifications", "Mail", TestProfilesPolicy.SectionName], overview.Sections.Select(section => section.Key));
         Assert.Equal(overview.Sections.Count, overview.Details.Count);
         Assert.Null(overview.Problem);
         Assert.Equal(_time.GetUtcNow() + TimeSpan.FromMinutes(15), overview.RecentSignInUntil);
@@ -572,6 +572,52 @@ public class SettingsTests
         Assert.Empty(home.Errors);
         Assert.Equal(2, File(_file)["Admin"]!["AllowedNetworks"]!.AsArray().Count);
         Assert.Equal(2, _logs.GetSnapshot().Count(record => record.Id.Id == 7601));
+    }
+
+    [Fact]
+    public async Task The_admin_group_cant_become_one_that_takes_in_everyone_but_an_old_one_doesnt_block_other_changes()
+    {
+        _directory.GroupMembers["Domain Users"] = [FakeDirectory.Josh.Sid];
+        var session = await Broker.SignInAsync(_time);
+
+        var broad = await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["Group"] = "Domain Users" });
+        Assert.Equal("Group", Assert.Single(broad.Errors).Field);
+        Assert.Contains("everyone", broad.Errors[0].Message, StringComparison.Ordinal);
+        Assert.Equal("SHIP Admins", File(_file)["Admin"]!["Group"]!.GetValue<string>());
+
+        // Written by hand before this rule: other admin settings can still be saved.
+        _file.Edit("""{ "Admin": { "Group": "Domain Users" } }""");
+        Assert.True((await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["AllowSelfChanges"] = true })).Saved);
+    }
+
+    [Fact]
+    public async Task A_choice_kept_at_its_default_stays_written_so_the_section_counts_as_set_up()
+    {
+        var session = await Broker.SignInAsync(_time);
+        Assert.False((await SectionAsync(session, "Registration")).IsWritten);
+        Assert.Equal(["Group"], (await SectionAsync(session, "Admin")).Written);
+
+        var anywhere = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Admin", (await SectionAsync(session, "Admin")).Version,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["AllowedNetworks"] = Array.Empty<string>() }), KeepWritten: ["AllowedNetworks"]));
+        var off = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Registration", (await SectionAsync(session, "Registration")).Version,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?> { ["Enabled"] = false }), KeepWritten: []));
+        var unknown = await SendAsync(SettingsOperations.Update, new SettingsUpdateRequest(session, "Mail", (await SectionAsync(session, "Mail")).Version,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?>()), KeepWritten: ["Nope"]));
+
+        Assert.True(anywhere.PayloadAs<SettingsUpdateResult>()!.Saved);
+        Assert.Empty(File(_file)["Admin"]!["AllowedNetworks"]!.AsArray());
+        Assert.True(off.PayloadAs<SettingsUpdateResult>()!.Section!.IsWritten);
+        Assert.Empty(File(_file)["Registration"]!.AsObject());
+        Assert.Equal("Nope", Assert.Single(unknown.PayloadAs<SettingsUpdateResult>()!.Errors).Field);
+        Assert.False(File(_file).ContainsKey("Mail"));
+
+        // Later saves keep what was written, even back at its default, and the section itself.
+        await SaveAsync(session, "Admin", new Dictionary<string, object?> { ["ProtectedActionMaxSignInAge"] = "00:10:00" });
+        await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["MaxPerHour"] = 5 });
+        await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["MaxPerHour"] = 10 });
+
+        Assert.True((await SectionAsync(session, "Admin")).IsSettingWritten("AllowedNetworks"));
+        Assert.Equal(10, File(_file)["Registration"]!["MaxPerHour"]!.GetValue<int>());
     }
 
     [Fact]

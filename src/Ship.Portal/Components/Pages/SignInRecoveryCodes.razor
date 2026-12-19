@@ -5,33 +5,27 @@
 
 <ShipPageTitle Text="Save your recovery codes" />
 
-<div class="ship-narrow">
-    <PageHeader Icon="@Icons.Material.Outlined.Key" Title="Save your recovery codes" Color="Color.Secondary">
-        Your authenticator app is set up. If you ever lose your phone, each of these codes signs you in once instead of a code
-        from the app. They're shown only now.
-    </PageHeader>
+<AuthShell Title="Save your recovery codes" Subtitle="@(_codes is { Count: > 0 } ? Explanation : null)">
+    @if (_codes is { Count: > 0 } codes)
+    {
+        <RecoveryCodeList Codes="codes" />
+        <p class="ship-auth-note">
+            Keep them somewhere safe, away from your phone, such as a password manager or a printout. You can make new ones in My profile.
+        </p>
+    }
+    else
+    {
+        <div class="ship-auth-alert ship-auth-alert-success" role="status">
+            Your authenticator app is set up. The recovery codes were already shown; you can make new ones in My profile.
+        </div>
+    }
 
-    <MudPaper Class="pa-6" Outlined="true">
-        @if (_codes is { Count: > 0 } codes)
-        {
-            <RecoveryCodeList Codes="codes" />
-            <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mt-4">
-                Keep them somewhere safe, away from your phone, such as a password manager or a printout. You can make new ones in My profile.
-            </MudAlert>
-        }
-        else
-        {
-            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                Your authenticator app is set up. The recovery codes were already shown; you can make new ones in My profile.
-            </MudAlert>
-        }
-
-        <MudButton Href="@ReturnUrl" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4"
-                   EndIcon="@Icons.Material.Outlined.ArrowForward">I've saved them, continue</MudButton>
-    </MudPaper>
-</div>
-
+    <a class="ship-auth-button" href="@ReturnUrl">I've saved them, continue</a>
+</AuthShell>
 @code {
+    private static readonly RenderFragment Explanation =
+        @<span>Your authenticator app is set up. If you ever lose your phone, each of these codes signs you in once instead of a code from the app. They're shown only now.</span>;
+
     private IReadOnlyList<string>? _codes;
 
     [CascadingParameter]

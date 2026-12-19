@@ -66,7 +66,7 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("/me", right.Headers.Location?.OriginalString);
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Contains("Authenticator app", profile, StringComparison.Ordinal);
-        Assert.Contains("On: signing in asks for a code", profile, StringComparison.Ordinal);
+        Assert.Contains("On. You'll be asked for a code when you sign in.", System.Net.WebUtility.HtmlDecode(profile), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public partial class AuthenticatorPortalTests
         var ct = TestContext.Current.CancellationToken;
         const string session = "portal-session-0123456789";
 
-        var started = await recovery.StartAsync("203.0.113.9", "josh.lovelace", session, ct);
+        var started = await recovery.StartAsync("203.0.113.9", "josh.lovelace", session, await BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, "203.0.113.9"), ct);
         var verified = await recovery.AuthenticatorAsync("203.0.113.9", "josh.lovelace", CurrentCode(secret), session, ct);
         var reset = await recovery.ResetAsync("203.0.113.9", verified.Value!.ResetToken!, session, "Brand-New-Secret-42", ct);
 
@@ -186,7 +186,7 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
     }
 
-    [GeneratedRegex(@"<code>([A-Z2-7 ]{20,})</code>")]
+    [GeneratedRegex(@"<code[^>]*>([A-Z2-7 ]{20,})</code>")]
     private static partial Regex GroupedKey();
 
     [GeneratedRegex(@"<code>[a-z2-9]{5}-[a-z2-9]{5}</code>")]

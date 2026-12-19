@@ -10,20 +10,18 @@
 
 <ShipPageTitle Text="Create an account" />
 
-<div class="ship-register">
-    <PageHeader Icon="@HeaderIcon" Color="Color.Secondary" Title="@HeaderTitle">@HeaderSubtitle</PageHeader>
-
+<AuthShell Title="@HeaderTitle" Subtitle="@HeaderSubtitle" Footer="@(Settings?.Enabled == true && _result is null ? SignInLink : null)" Wide="true">
     @if (Settings is null)
     {
         @if (_unavailable)
         {
-            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined">
-                SHIP can't reach the domain controller right now, so new accounts can't be created. Try again shortly.
-            </MudAlert>
+            <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                New accounts can't be created right now. Try again in a few minutes.
+            </div>
         }
         else
         {
-            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Spacing="3">
                 <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
                 <MudText>Loading…</MudText>
             </MudStack>
@@ -31,156 +29,144 @@
     }
     else if (!Settings.Enabled)
     {
-        <MudPaper Class="pa-6" Outlined="true">
-            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
-                Creating an account here is turned off. Ask an administrator to set one up for you.
-            </MudAlert>
-            <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
-        </MudPaper>
+        <div class="ship-auth-alert ship-auth-alert-info" role="status">
+            Creating an account here is turned off. Ask your administrator to set one up for you.
+        </div>
+        <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
     }
     else if (_result is { } result)
     {
-        <MudPaper Class="pa-6" Outlined="true">
-            <MudAlert Severity="@(result.PendingApproval ? Severity.Info : Severity.Success)" Variant="Variant.Outlined" Class="mb-4">
-                Your username is <strong>@result.SamAccountName</strong>. You can also sign in with <strong>@result.UserPrincipalName</strong>.
-                @if (result.PendingApproval)
-                {
-                    <span>An administrator needs to approve your account before you can sign in.</span>
-                }
-            </MudAlert>
+        <div class="@(result.PendingApproval ? "ship-auth-alert ship-auth-alert-info" : "ship-auth-alert ship-auth-alert-success")" role="status">
+            Your username is <strong>@result.SamAccountName</strong>. Use it to sign in.
             @if (result.PendingApproval)
             {
-                <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Back to start</MudButton>
+                <span>An administrator needs to approve your account before you can sign in.</span>
             }
-            else
-            {
-                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
-            }
-        </MudPaper>
+        </div>
+        @if (result.PendingApproval)
+        {
+            <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Back to start</MudButton>
+        }
+        else
+        {
+            <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
+        }
     }
     else
     {
-        <MudPaper Class="pa-6" Outlined="true">
-            @if (_error is not null)
+        <form @onsubmit="RegisterAsync" novalidate>
+            <h2 class="ship-register-section">About you</h2>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4">
+                    <MudTextField @ref="_givenNameField" @bind-Value="_givenName" Label="First name" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(RegistrationForm.ValidateGivenName))" Error="@(Shown(GivenNameError) is not null)" ErrorText="@Shown(GivenNameError)"
+                                  MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("given-name")" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @ref="_initialsField" @bind-Value="_initials" Label="Middle initial (optional)" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(RegistrationForm.ValidateInitials))" Error="@(Shown(InitialsError) is not null)" ErrorText="@Shown(InitialsError)"
+                                  MaxLength="6" UserAttributes="@Optional("additional-name")" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @ref="_surnameField" @bind-Value="_surname" Label="Last name" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(RegistrationForm.ValidateSurname))" Error="@(Shown(SurnameError) is not null)" ErrorText="@Shown(SurnameError)"
+                                  MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("family-name")" />
+                </MudItem>
+            </MudGrid>
+            @if (Preview is { } preview)
             {
-                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+                <p class="ship-auth-note mt-2">
+                    Your username will be <strong>@preview.SamAccountName</strong> and your email <strong>@preview.Mail</strong>
+                    (with a number added if someone already has it).
+                </p>
             }
 
-            <MudForm @ref="_form" Disabled="@(_busy || _verifying)">
-                <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">About you</MudText>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="4">
-                        <MudTextField @bind-Value="_givenName" Label="First name" Variant="Variant.Outlined" Immediate="true" Required="true"
-                                      RequiredError="Enter your first name." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateGivenName))"
-                                      MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("given-name")" />
-                    </MudItem>
-                    <MudItem xs="5" sm="3">
-                        <MudTextField @bind-Value="_initials" Label="Middle initial" Variant="Variant.Outlined" Immediate="true"
-                                      Validation="@(new Func<string?, string?>(RegistrationForm.ValidateInitials))" MaxLength="6"
-                                      UserAttributes="@Autocomplete("additional-name")" />
-                    </MudItem>
-                    <MudItem xs="7" sm="5">
-                        <MudTextField @bind-Value="_surname" Label="Last name" Variant="Variant.Outlined" Immediate="true" Required="true"
-                                      RequiredError="Enter your last name." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateSurname))"
-                                      MaxLength="RegistrationForm.MaxNameLength" UserAttributes="@Autocomplete("family-name")" />
-                    </MudItem>
-                </MudGrid>
-                @if (Preview is { } preview)
-                {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">
-                        Your username will be <strong>@preview.SamAccountName</strong> and your email <strong>@preview.Mail</strong>
-                        (with a number added if someone already has it).
-                    </MudText>
-                }
+            <h2 class="ship-register-section">Contact</h2>
+            <MudGrid Spacing="2">
+                <MudItem xs="12">
+                    <MudTextField @ref="_recoveryEmailField" @bind-Value="_recoveryEmail" Label="Recovery email" InputType="InputType.Email" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(ValidateRecoveryEmail))" Error="@(Shown(RecoveryEmailError) is not null)" ErrorText="@Shown(RecoveryEmailError)"
+                                  MaxLength="RegistrationForm.MaxEmailLength" HelperText="@RecoveryEmailHelp" UserAttributes="@Autocomplete("email")" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @ref="_mobileField" @bind-Value="_mobile" Label="Mobile phone" InputType="InputType.Telephone" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(RegistrationForm.ValidateMobilePhone))" Error="@(Shown(MobileError) is not null)" ErrorText="@Shown(MobileError)"
+                                  MaxLength="RegistrationForm.MaxPhoneLength" HelperText="Saved on your account. Your administrator can see it, and People can show it to others when it's turned on." UserAttributes="@Autocomplete("tel")" />
+                </MudItem>
+            </MudGrid>
 
-                <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">Contact</MudText>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="7">
-                        <MudTextField @bind-Value="_recoveryEmail" Label="Recovery email" InputType="InputType.Email" Variant="Variant.Outlined"
-                                      Immediate="true" Required="true" RequiredError="Enter a recovery email address."
-                                      Validation="@(new Func<string?, string?>(ValidateRecoveryEmail))" MaxLength="RegistrationForm.MaxEmailLength"
-                                      HelperText="@RecoveryEmailHelp"
-                                      UserAttributes="@Autocomplete("email")" />
-                    </MudItem>
-                    <MudItem xs="12" sm="5">
-                        <MudTextField @bind-Value="_mobile" Label="Mobile phone" InputType="InputType.Telephone" Variant="Variant.Outlined"
-                                      Immediate="true" Required="true" RequiredError="Enter your mobile phone number."
-                                      Validation="@(new Func<string?, string?>(RegistrationForm.ValidateMobilePhone))" MaxLength="RegistrationForm.MaxPhoneLength"
-                                      UserAttributes="@Autocomplete("tel")" />
-                    </MudItem>
-                </MudGrid>
+            <h2 class="ship-register-section">Address</h2>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @ref="_countryField" Value="_country" ValueChanged="CountryChanged" Label="Country / region" Variant="Variant.Outlined" Disabled="Locked"
+                               Error="@(Shown(CountryError) is not null)" ErrorText="@Shown(CountryError)" ToStringFunc="CountryName" AnchorOrigin="Origin.BottomCenter"
+                               UserAttributes="@Autocomplete("country")">
+                        @foreach (var country in RegistrationForm.Countries)
+                        {
+                            <MudSelectItem T="string" Value="@country.Code">@country.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @ref="_streetField" @bind-Value="_street" Label="Street address" HelperText="For example 123 Pine St" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(RegistrationForm.ValidateStreetAddress))" Error="@(Shown(StreetError) is not null)" ErrorText="@Shown(StreetError)"
+                                  MaxLength="RegistrationForm.MaxStreetAddressLength" UserAttributes="@Autocomplete("address-line1")" />
+                </MudItem>
+                <MudItem xs="12" sm="5">
+                    <MudTextField @ref="_cityField" @bind-Value="_city" Label="City" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(RegistrationForm.ValidateCity))" Error="@(Shown(CityError) is not null)" ErrorText="@Shown(CityError)"
+                                  MaxLength="RegistrationForm.MaxCityLength" UserAttributes="@Autocomplete("address-level2")" />
+                </MudItem>
+                <MudItem xs="7" sm="4">
+                    <MudSelect T="string" @ref="_stateField" @bind-Value="_state" Label="@StateLabel" Variant="Variant.Outlined" Disabled="Locked"
+                               Error="@(Shown(StateError) is not null)" ErrorText="@Shown(StateError)" ToStringFunc="StateName" AnchorOrigin="Origin.BottomCenter"
+                               UserAttributes="@Autocomplete("address-level1")">
+                        @foreach (var state in RegistrationForm.RegionsFor(_country))
+                        {
+                            <MudSelectItem T="string" Value="@state.Code">@state.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="5" sm="3">
+                    <MudTextField @ref="_postalCodeField" @bind-Value="_postalCode" Label="@PostalCodeLabel" Variant="Variant.Outlined" Immediate="true" Disabled="Locked"
+                                  Validation="@(new Func<string?, string?>(ValidatePostalCode))" Error="@(Shown(PostalCodeError) is not null)" ErrorText="@Shown(PostalCodeError)"
+                                  MaxLength="10" UserAttributes="@Autocomplete("postal-code")" />
+                </MudItem>
+            </MudGrid>
 
-                <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">Address</MudText>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12">
-                        <MudTextField @bind-Value="_street" Label="Street address" Placeholder="123 Pine St"
-                                      Variant="Variant.Outlined" Immediate="true" Required="true" RequiredError="Enter your street address."
-                                      Validation="@(new Func<string?, string?>(RegistrationForm.ValidateStreetAddress))"
-                                      MaxLength="RegistrationForm.MaxStreetAddressLength" UserAttributes="@Autocomplete("address-line1")" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_city" Label="City" Variant="Variant.Outlined" Immediate="true" Required="true"
-                                      RequiredError="Enter your city." Validation="@(new Func<string?, string?>(RegistrationForm.ValidateCity))"
-                                      MaxLength="RegistrationForm.MaxCityLength" UserAttributes="@Autocomplete("address-level2")" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudSelect T="string" @bind-Value="_state" Label="State / province" Variant="Variant.Outlined" Required="true"
-                                   RequiredError="Choose your state or province." ToStringFunc="StateName" AnchorOrigin="Origin.BottomCenter">
-                            @foreach (var state in RegistrationForm.RegionsFor(_country))
-                            {
-                                <MudSelectItem T="string" Value="@state.Code">@state.Name</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_postalCode" Label="ZIP / postal code" Variant="Variant.Outlined" Immediate="true" Required="true"
-                                      RequiredError="Enter your ZIP or postal code." Validation="@(new Func<string?, string?>(ValidatePostalCode))"
-                                      MaxLength="10" UserAttributes="@Autocomplete("postal-code")" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudSelect T="string" Value="_country" ValueChanged="CountryChanged" Label="Country / region" Variant="Variant.Outlined" Required="true"
-                                   RequiredError="Choose your country." ToStringFunc="CountryName" AnchorOrigin="Origin.BottomCenter">
-                            @foreach (var country in RegistrationForm.Countries)
-                            {
-                                <MudSelectItem T="string" Value="@country.Code">@country.Name</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                </MudGrid>
-
-                <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="ship-register-section">Password</MudText>
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_password" Label="Password" InputType="@(_showPassword ? InputType.Text : InputType.Password)"
-                                      Variant="Variant.Outlined" Immediate="true" Required="true" RequiredError="Choose a password."
-                                      Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
-                                      AdornmentAriaLabel="Show or hide the password" OnAdornmentClick="() => _showPassword = !_showPassword"
-                                      UserAttributes="@Autocomplete("new-password")" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_confirm" Label="Confirm password" InputType="InputType.Password" Variant="Variant.Outlined"
-                                      Immediate="true" Required="true" RequiredError="Type the password again." UserAttributes="@Autocomplete("new-password")" />
-                    </MudItem>
-                </MudGrid>
-            </MudForm>
+            <h2 class="ship-register-section">Password</h2>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudTextField @ref="_passwordField" @bind-Value="_password" Label="Password" InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                                  Variant="Variant.Outlined" Immediate="true" Disabled="Locked" Error="@(Shown(PasswordError) is not null)" ErrorText="@Shown(PasswordError)"
+                                  Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                  AdornmentAriaLabel="@(_showPassword ? "Hide the password" : "Show the password")" OnAdornmentClick="() => _showPassword = !_showPassword"
+                                  UserAttributes="@Autocomplete("new-password")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @ref="_confirmField" @bind-Value="_confirm" Label="Password again" InputType="@(_showPassword ? InputType.Text : InputType.Password)" Variant="Variant.Outlined"
+                                  Immediate="true" Disabled="Locked" Error="@(Shown(ConfirmError) is not null)" ErrorText="@Shown(ConfirmError)"
+                                  UserAttributes="@Autocomplete("new-password")" />
+                </MudItem>
+            </MudGrid>
 
             @if (!_loadingPolicy)
             {
-                <PasswordChecklist Check="Check" NameCheckedWhen="checked once you've entered your name" OnRetry="LoadPolicyAsync" />
+                <PasswordChecklist Check="Check" NamesCheckedOnSubmit="true" OnRetry="LoadPolicyAsync" />
             }
 
-            @if (PendingCode is { } pending)
+            @if (PendingCode is null)
             {
-                <div class="mt-6">
-                    <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mb-2">Confirm your recovery email</MudText>
-                    <CodeConfirmation Address="@pending.Address" CodeLength="pending.CodeLength" Lifetime="pending.Lifetime" Busy="@(_verifying || _busy)"
-                                      Error="@_verifyError" Notice="@_verifyNotice" ConfirmText="Confirm and create account" BusyText="Creating your account…"
-                                      CancelText="Change my details" OnConfirm="ConfirmCodeAsync" OnResend="ResendCodeAsync" OnCancel="CancelCode" />
-                </div>
-            }
-            else
-            {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-6" Disabled="@(!CanSubmit)" OnClick="RegisterAsync">
+                @if (_error is not null)
+                {
+                    <div class="ship-auth-alert mt-6" role="alert">@_error</div>
+                }
+                else if (_attempted && FieldsToFix() is { Count: > 0 } fix)
+                {
+                    <p class="ship-form-summary mt-6" role="alert">@FormProblems.Summary([.. fix.Select(field => field.Label)])</p>
+                }
+
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="Locked">
                     @if (_busy)
                     {
                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -192,13 +178,22 @@
                     }
                 </MudButton>
             }
-        </MudPaper>
+        </form>
 
-        <div class="ship-page-footer">
-            <MudText Typo="Typo.body2">Already have an account? <MudLink Href="/signin" Typo="Typo.body2">Sign in</MudLink></MudText>
-        </div>
+        @* Sending a code and creating the account need the bot check; it runs while the form is filled in. *@
+        <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Registration" />
+
+        @if (PendingCode is { } pending)
+        {
+            <div class="mt-6">
+                <h2 class="ship-register-section">Confirm your recovery email</h2>
+                <CodeConfirmation Address="@pending.Address" CodeLength="pending.CodeLength" Lifetime="pending.Lifetime" Busy="@(_verifying || _busy)"
+                                  Error="@_verifyError" Notice="@_verifyNotice" ConfirmText="Confirm and create account" BusyText="Creating your account…"
+                                  CancelText="Change my details" OnConfirm="ConfirmCodeAsync" OnResend="ResendCodeAsync" OnCancel="CancelCode" />
+            </div>
+        }
     }
-</div>
+</AuthShell>
 
 @code {
     [PersistentState]
@@ -207,7 +202,7 @@
     [PersistentState]
     public PasswordPolicy? Policy { get; set; }
 
-    private MudForm? _form;
+    private BotCheckStatus? _botCheck;
     private string? _givenName;
     private string? _initials;
     private string? _surname;
@@ -237,8 +232,89 @@
     private string? _verifyError;
     private string? _verifyNotice;
 
-    private string? TypedEmail => RegistrationForm.Normalize(Request()).RecoveryEmail;
+    // Set when the button was pressed with something missing; from then on every field says what it needs, not only the
+    // ones already visited.
+    private bool _attempted;
+    private MudTextField<string>? _givenNameField;
+    private MudTextField<string>? _initialsField;
+    private MudTextField<string>? _surnameField;
+    private MudTextField<string>? _recoveryEmailField;
+    private MudTextField<string>? _mobileField;
+    private MudSelect<string>? _countryField;
+    private MudTextField<string>? _streetField;
+    private MudTextField<string>? _cityField;
+    private MudSelect<string>? _stateField;
+    private MudTextField<string>? _postalCodeField;
+    private MudTextField<string>? _passwordField;
+    private MudTextField<string>? _confirmField;
 
+    private static readonly RenderFragment SignInLink = @<span>Already have an account? <a href="/signin">Sign in</a></span>;
+
+    private bool Locked => _busy || _verifying;
+
+    private string? Shown(string? error) => _attempted ? error : null;
+
+    private string? GivenNameError => RegistrationForm.ValidateGivenName(_givenName);
+
+    private string? InitialsError => RegistrationForm.ValidateInitials(_initials);
+
+    private string? SurnameError => RegistrationForm.ValidateSurname(_surname);
+
+    private string? RecoveryEmailError => ValidateRecoveryEmail(_recoveryEmail);
+
+    private string? MobileError => RegistrationForm.ValidateMobilePhone(_mobile);
+
+    private string? CountryError => RegistrationForm.ValidateCountry(_country);
+
+    private string? StreetError => RegistrationForm.ValidateStreetAddress(_street);
+
+    private string? CityError => RegistrationForm.ValidateCity(_city);
+
+    private string? StateError => RegistrationForm.ValidateState(_state, _country);
+
+    private string? PostalCodeError => ValidatePostalCode(_postalCode);
+
+    private string? PasswordError => FormProblems.NewPassword(Check);
+
+    private string? ConfirmError => PasswordError is null ? FormProblems.ConfirmPassword(Check) : null;
+
+    private string StateLabel => RegistrationForm.FindCountry(_country)?.Code switch
+    {
+        "US" => "State",
+        "CA" => "Province or territory",
+        _ => "State / province",
+    };
+
+    private string PostalCodeLabel => RegistrationForm.FindCountry(_country)?.Code == "US" ? "ZIP code" : "Postal code";
+
+    /// <summary>The fields that still need something, in the order they're on the page, with a way to focus each.</summary>
+    private List<(string Label, Func<ValueTask>? Focus)> FieldsToFix()
+    {
+        var fields = new List<(string, Func<ValueTask>?)>();
+        void Add(string? error, string label, Func<ValueTask>? focus)
+        {
+            if (error is not null)
+            {
+                fields.Add((label, focus));
+            }
+        }
+
+        Add(GivenNameError, "First name", _givenNameField is { } given ? given.FocusAsync : null);
+        Add(InitialsError, "Middle initial", _initialsField is { } initials ? initials.FocusAsync : null);
+        Add(SurnameError, "Last name", _surnameField is { } surname ? surname.FocusAsync : null);
+        Add(RecoveryEmailError, "Recovery email", _recoveryEmailField is { } email ? email.FocusAsync : null);
+        Add(MobileError, "Mobile phone", _mobileField is { } mobile ? mobile.FocusAsync : null);
+        Add(CountryError, "Country / region", _countryField is { } country ? country.FocusAsync : null);
+        Add(StreetError, "Street address", _streetField is { } street ? street.FocusAsync : null);
+        Add(CityError, "City", _cityField is { } city ? city.FocusAsync : null);
+        Add(StateError, StateLabel, _stateField is { } state ? state.FocusAsync : null);
+        Add(PostalCodeError, PostalCodeLabel, _postalCodeField is { } postal ? postal.FocusAsync : null);
+        Add(PasswordError, "Password", _passwordField is { } password ? password.FocusAsync : null);
+        Add(ConfirmError, "Password again", _confirmField is { } confirm ? confirm.FocusAsync : null);
+        return fields;
+    }
+
+    private string? TypedEmail => RegistrationForm.Normalize(Request()).RecoveryEmail;
     // The code panel only belongs to the address it was sent to; changing the address goes back to the button.
     private ContactCodeSent? PendingCode => _pendingCode is { } pending && string.Equals(pending.Address, TypedEmail, StringComparison.Ordinal) ? pending : null;
 
@@ -247,8 +323,8 @@
     private bool NeedsCode => Settings?.VerifiesRecoveryEmail == true && !HasProof;
 
     private string RecoveryEmailHelp => Settings?.VerifiesRecoveryEmail == true
-        ? $"A personal address (not an @{Settings.UpnSuffix} one) for resetting your password if you forget it. We'll email it a code to confirm it."
-        : $"A personal address (not an @{Settings?.UpnSuffix} one) for resetting your password if you forget it.";
+        ? $"A personal address, not an @{Settings.UpnSuffix} one. We'll use it if you forget your password, and email it a code now to confirm it."
+        : $"A personal address, not an @{Settings?.UpnSuffix} one. We'll use it if you forget your password.";
 
     /// <summary>What the broker will most likely generate, so people see their username and the checklist can test the password against it.</summary>
     private GeneratedAccountNames? Preview
@@ -275,12 +351,6 @@
         }
     }
 
-    private string HeaderIcon => _result switch
-    {
-        { PendingApproval: true } => Icons.Material.Outlined.HourglassTop,
-        not null => Icons.Material.Outlined.TaskAlt,
-        _ => Icons.Material.Outlined.PersonAddAlt,
-    };
 
     private string HeaderTitle => _result switch
     {
@@ -289,13 +359,12 @@
         _ => "Create an account",
     };
 
-    private string HeaderSubtitle => _result switch
+    private RenderFragment? HeaderSubtitle => _result switch
     {
-        { PendingApproval: true } => "Your account has been created and is waiting for an administrator to approve it.",
-        not null => "Your account is ready. Sign in with your new username and password.",
-        _ => "Fill in your details and choose a password. Your username and email address are made from your name." +
-             (Settings?.VerifiesRecoveryEmail == true ? " We'll email a code to your recovery email to confirm it." : string.Empty) +
-             (Settings?.RequiresApproval == true ? " An administrator approves new accounts before they can be used." : string.Empty),
+        { PendingApproval: true } => @<span>Your account has been created and is waiting for an administrator to approve it.</span>,
+        not null => @<span>Your account is ready. Sign in with your new username and password.</span>,
+        _ when Settings?.Enabled != true => null,
+        _ => @<span>Fill in your details and choose a password. Your username and email address are made from your name.@(Settings.RequiresApproval ? " An administrator approves new accounts before they can be used." : null)</span>,
     };
 
     private bool CanSubmit => !_busy && Check.AllMet;
@@ -330,19 +399,26 @@
 
     private async Task RegisterAsync()
     {
-        if (!CanSubmit || _form is null || Settings?.UpnSuffix is not { } suffix)
+        if (Locked || Settings?.UpnSuffix is not { } suffix)
         {
             return;
         }
 
-        var attempted = _password ?? string.Empty;
-        await _form.ValidateAsync();
-        var request = RegistrationForm.Normalize(Request());
-        if (!_form.IsValid)
+        if (!CanSubmit || FieldsToFix() is { Count: > 0 })
         {
-            _error = "Some details need fixing. Check the highlighted fields.";
+            // Nothing is sent: every field says what it needs, the line by the button names them, and focus goes to the first.
+            _attempted = true;
+            _error = null;
+            if (FieldsToFix().FirstOrDefault().Focus is { } focus)
+            {
+                await focus();
+            }
+
             return;
         }
+
+        var attempted = _password ?? string.Empty;
+        var request = RegistrationForm.Normalize(Request());
 
         if (RegistrationForm.Validate(request, suffix) is { Count: > 0 } errors)
         {
@@ -360,18 +436,21 @@
         _error = null;
         try
         {
-            if (NeedsCode)
+            var needsCode = NeedsCode;
+            var emailProof = HasProof ? _proof : null;
+            var proof = await TakeProofAsync();
+            if (needsCode)
             {
-                _error = await SendCodeAsync(request.RecoveryEmail);
+                _error = await SendCodeAsync(request.RecoveryEmail, proof);
                 return;
             }
 
-            if (HasProof)
+            if (emailProof is not null)
             {
-                request = request with { EmailProof = _proof!.Proof, PortalSessionId = _portalSessionId };
+                request = request with { EmailProof = emailProof.Proof, PortalSessionId = _portalSessionId };
             }
 
-            var result = await Registration.RegisterAsync(request, CancellationToken.None);
+            var result = await Registration.RegisterAsync(request, Client.Value, proof, CancellationToken.None);
             if (result.Value is not null)
             {
                 _result = result.Value;
@@ -391,7 +470,7 @@
                 // The proof expired, or the broker started asking for one after this page loaded: send a code now.
                 _proof = null;
                 Settings = Settings with { VerifiesRecoveryEmail = true };
-                _error = await SendCodeAsync(request.RecoveryEmail);
+                _error = await SendCodeAsync(request.RecoveryEmail, await TakeProofAsync());
                 return;
             }
 
@@ -406,7 +485,7 @@
             {
                 BrokerErrorCodes.PasswordRejected or RegistrationErrorCodes.InvalidFields or RegistrationErrorCodes.RateLimited or
                     RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified or PasswordQualityErrorCodes.RulesUnavailable => result.ErrorMessage,
-                _ => ShipText.Describe(result.ErrorCode, "Your account couldn't be created. Try again later, or ask an administrator."),
+                _ => ShipText.DescribeForEveryone(result.ErrorCode, "Your account couldn't be created. Try again later, or ask your administrator."),
             };
         }
         finally
@@ -416,9 +495,9 @@
     }
 
     /// <summary>Asks the broker for a code and shows the code panel; null when that worked, otherwise what to tell the user.</summary>
-    private async Task<string?> SendCodeAsync(string email)
+    private async Task<string?> SendCodeAsync(string email, BotCheckProof? proof)
     {
-        var sent = await Registration.SendEmailCodeAsync(email, _portalSessionId, CancellationToken.None);
+        var sent = await Registration.SendEmailCodeAsync(email, _portalSessionId, Client.Value, proof, CancellationToken.None);
         if (sent.Value is null)
         {
             if (sent.ErrorCode == RegistrationErrorCodes.Disabled)
@@ -429,7 +508,7 @@
             return sent.ErrorCode is RegistrationErrorCodes.InvalidFields or ContactVerificationErrorCodes.Unavailable or BrokerErrorCodes.Throttled &&
                    sent.ErrorMessage is { Length: > 0 } message
                 ? message
-                : ShipText.Describe(sent.ErrorCode, "We couldn't send a code right now. Try again in a moment.");
+                : ShipText.DescribeForEveryone(sent.ErrorCode, "We couldn't send a code right now. Try again in a moment.");
         }
 
         _pendingCode = sent.Value;
@@ -455,7 +534,7 @@
             {
                 _verifyError = result.ErrorCode == ContactVerificationErrorCodes.InvalidCode && result.ErrorMessage is { Length: > 0 } message
                     ? message
-                    : ShipText.Describe(result.ErrorCode, "Your code couldn't be checked right now. Try again in a moment.");
+                    : ShipText.DescribeForEveryone(result.ErrorCode, "Your code couldn't be checked right now. Try again in a moment.");
                 return;
             }
 
@@ -487,7 +566,7 @@
         _verifying = true;
         try
         {
-            if (await SendCodeAsync(pending.Address) is { } problem)
+            if (await SendCodeAsync(pending.Address, await TakeProofAsync()) is { } problem)
             {
                 _verifyError = problem;
             }
@@ -508,6 +587,9 @@
         _verifyError = null;
         _verifyNotice = null;
     }
+
+    // Null when the page has no check (yet): the server then refuses, unless the check is off.
+    private async Task<BotCheckProof?> TakeProofAsync() => _botCheck is null ? null : await _botCheck.TakeProofAsync();
 
     private RegistrationRequest Request() => new(
         _givenName ?? string.Empty, _initials, _surname ?? string.Empty, _recoveryEmail ?? string.Empty, _mobile ?? string.Empty,
@@ -532,5 +614,8 @@
 
     private static string CountryName(string? code) => RegistrationForm.FindCountry(code)?.Name ?? string.Empty;
 
-    private static Dictionary<string, object?> Autocomplete(string value) => new() { ["autocomplete"] = value };
+    // Every field but the middle initial is needed; screen readers hear that up front (there are no asterisks).
+    private static Dictionary<string, object?> Autocomplete(string value) => new() { ["autocomplete"] = value, ["aria-required"] = "true" };
+
+    private static Dictionary<string, object?> Optional(string value) => new() { ["autocomplete"] = value };
 }

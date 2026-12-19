@@ -67,6 +67,9 @@ ADUC replacement:
 - [~] A36 AD Recycle Bin browse and restore (M): a Deleted page in the console that explains how to turn the Recycle Bin on
       when it's off, lists deleted objects with where they were, and restores them (OUs deleted too first, or elsewhere,
       with a new name), as the admin
+- [~] A28 Accurate last sign-in across DCs (S-M) · A29 Lockout source finder (M): a user's Overview asks every DC for
+      lastLogon, badPwdCount, badPasswordTime and lockoutTime, and searches the PDC emulator's Security log (or every DC's)
+      for 4740, 4771, 4776 and 4625 to show where failed sign-ins and lockouts come from, for admins in Event Log Readers
 - [~] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M): Password
       policies page (the domain's settings and every PSO decoded), create, edit (reviewed, swapping exact values with a
       recheck on conflict), delete, apply to users and global security groups, the resultant PSO on user pages and in the
@@ -108,13 +111,22 @@ Beyond:
 - [~] Admins may change their own account in the Account, Organization and All attributes tabs (`Admin:AllowSelfChanges`,
       off by default), with a recent sign-in, event 7602 and lockout guards that are always on (never disable yourself,
       leave the admin group or take "must change" with "cannot change"; confirm expiry, logon hours, "Log on to", smart card)
-- [~] The console and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
+- [~] The console, the helpdesk and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
       (trusted proxies only) and shows "only available from your network"; the broker refuses outside (7600) and Settings
       won't save a list that leaves out the saving admin (7601)
 - [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
 - [~] One change at a time: every directory-changing broker operation (admin console, helpdesk, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+- [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
+      before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
+      challenges, difficulty that adapts to load and failures, events 1400 to 1405
+- [~] C46 household setup wizard (part): after pairing, /setup/wizard signs in and walks through the admin group
+      (`setup.claim-admin`: no Admin:Group yet, domain administrator by S4U token, member of the group; 3400 to 3403), PWM
+      import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
+      and a "Finish setting up SHIP" card on Home. Setup needs no code from the home network (`Ship__Setup__RequireCode`,
+      3410), offers Install it for me first, and finds the domain controller by DNS SRV and a /24 scan (3411, 3412).
+      Still to come: kid accounts and the other C46 household extras
 
 ## Known issues (from review)
 
@@ -144,6 +156,37 @@ non-blockers under the beta triage rule, not filed yet:
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
+- Bot check: the per-username failure count keys on the name as typed (`DOMAIN\` and `@suffix` removed), so an account
+  whose UPN prefix differs from its sAMAccountName has two counts; spreading guesses across both doubles the tries before
+  the username rule asks for the check (the per-address count and the broker's per-account limit still apply). Count under
+  an identifier the broker resolves, without revealing whether the account exists.
+- Bot check: anyone can raise everyone's difficulty (up to `MaxDifficulty`) by asking for many challenges from many
+  addresses, since the global load adds bits. That's the intended "harder under load", but it lets a flood slow down
+  real visitors too (about 15 seconds on a phone at the default ceiling).
+- Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
+  easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
+
+Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-blockers:
+
+- Discovery's rootDSE reader refuses a BER length written in 4 bytes (it accepts up to 3), so a directory that answers
+  that way isn't confirmed (NetworkDomainControllerProbe.ReadMessageAsync).
+- A late automatic "Find my domain controller" result can replace what the admin already typed as the DC host
+  (Setup.razor: a pick fills RemoteInstallForm's host).
+- A fast Back after saving a wizard step can show the view as it was before the save until the next load
+  (SetupWizardPage keeps the persisted view per step).
+- The registration step's UPN suffix list isn't kept across prerender, so it's fetched again by the interactive page.
+- The Home card's "Hide this" cookie is only read while prerendering, so the card can come back after an interactive
+  navigation to Home in the same visit.
+- A proxy that adds none of the headers SHIP looks for makes every visitor look like the home network (documented in
+  broker.md; set Ship__Setup__RequireCode=Always).
+- DC discovery stores a placeholder result before it runs, so a second request from the same browser within 10 s (while
+  the first still runs) gets "none found".
+- SettingsService.AdminGroupState waits on its lock synchronously (as Describe does), holding a thread while a save runs.
+- A rogue host on the LAN answering LDAP on 389 can show up as a DC card (documented: check the name before entering a
+  domain admin's password).
+- The DNS SRV client doesn't check that the UDP reply came from the server it asked (only the query id).
+- The admin group picker defaults to "Domain Admins", which has another name on non-English domains (the claim then
+  refuses it as not found; the admin picks the group from the list).
 
 Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
 
@@ -155,8 +198,6 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
   anymore" although it was made.
 - Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
   (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
-- The helpdesk doesn't follow `Admin:AllowedNetworks` (it has its own groups and scope, and admins, helpdesk members and
-  protected accounts are out of its reach).
 - A helpdesk reset with "must change at next sign-in" doesn't check that the user may change their password (the admin
   reset's `PasswordChangeAllowed` rule), so a user with "cannot change password" can be left unable to sign in until the
   helpdesk resets again without it.
@@ -169,7 +210,7 @@ ADUC replacement: A2 Advanced Features view · A9 protect from accidental deleti
 properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates; telephones and address are in the Organization tab) · A15
 PowerShell equivalent of each action · A16 deep links by GUID · A18 profile tab (paths; no folder creation) · A21 mail
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
-duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
+duplicate check · A24 delegation view · A30 offline
 domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A35 CSV/LDIF import and export · A38
 domain policy view · A40 ACL viewer (beyond the Permissions tab: inherited from, editing any entry) · A41 effective
 permissions (beyond the estimate: privileges, claims) · A43 replication status · A44 sites, subnets, roles · A45 GPO
@@ -178,7 +219,7 @@ A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
-details · B14 active on all DCs check · B15 intruder dashboard · B16 CAPTCHA (self-hosted proof of work) · B17 email and
+details · B14 active on all DCs check · B15 intruder dashboard · B17 email and
 SMS templates with preview · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
 questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
@@ -263,6 +304,11 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       Send reminders now and Preview reminders from Settings, retries when the mail server is down; security notices for a
       password change, an admin unlock (single and bulk), an authenticator reset by an admin, a changed mobile phone, and a
       sign-in from a new browser behind the reverse proxy (the IP address is the client's, not the proxy's)
+- [ ] Sign-ins and lockouts on a domain with two or more DCs: the DC list from the nTDSDSA objects (an RODC too) and the PDC
+      from fSMORoleOwner, lastLogon on each with one DC stopped (5 second timeout, event 7624), the Security log read as the
+      admin on the broker's DC with and without Event Log Readers (events 7621 and 7622), another DC's log read with the
+      broker's rights (whether DC$ needs Event Log Readers there), the query with an apostrophe in a UPN, a real lockout from
+      a phone's mail app (4740's caller computer, 4776's workstation), 4771 from a mapped drive, and MaxEvents on a busy PDC
 - [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
       msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without

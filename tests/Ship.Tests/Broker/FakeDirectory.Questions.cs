@@ -17,6 +17,8 @@ internal sealed partial class FakeDirectory : IQuestionsDirectory
         ["CN=Domain Admins,CN=Users,DC=example,DC=test"] = DomainAdmins,
         ["Domain Users"] = DomainUsers,
         [HelpdeskGroup] = Helpdesk,
+        ["Domain Computers"] = "S-1-5-21-100-200-300-515",
+        ["Users"] = "S-1-5-32-545",
     };
 
     public int GroupLookups { get; private set; }

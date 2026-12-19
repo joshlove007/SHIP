@@ -14,7 +14,8 @@ namespace Ship.Broker.Core.Helpdesk;
 /// enabled and on the helpdesk, and the account is still the same one, in scope and not protected. The password is then set
 /// as that helpdesk user (S4U), so Active Directory's delegation decides, exactly as if they had set it themselves. A link
 /// that can't be used gets the same answer whatever the reason, no sooner than the failure floor; a few links are worked on at
-/// once at most. Once the password is set, the account's owner gets a notice (<see cref="NotificationsPolicy.PasswordReset"/>)
+/// once at most. It runs under the broker's directory write lock (taken here, so the failure floor is waited out without it),
+/// and a password changed since the link was sent ends it. Once the password is set, the account's owner gets a notice (<see cref="NotificationsPolicy.PasswordReset"/>)
 /// naming the helpdesk user who sent the link; nothing about it reaches whoever used the link.
 /// </summary>
 public sealed partial class HelpdeskLinkResetOperation(
@@ -28,7 +29,8 @@ public sealed partial class HelpdeskLinkResetOperation(
     IOptionsMonitor<HelpdeskPolicy> policy,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
-    ILogger<HelpdeskLinkResetOperation> logger) : IDirectoryWriteOperation, IDisposable
+    DirectoryWriteLock writes,
+    ILogger<HelpdeskLinkResetOperation> logger) : IBrokerOperation, IDisposable
 {
     /// <summary>Links being used at the same time, across the broker; more are told it's busy.</summary>
     public const int MaxConcurrent = 4;
@@ -54,6 +56,15 @@ public sealed partial class HelpdeskLinkResetOperation(
         bool refused;
         try
         {
+            // The directory write lock is taken here rather than by the router, so it covers the checks and the change but not
+            // the wait below: an unusable link must never hold up other changes for the failure floor. Taken before the link
+            // is looked at, so a busy broker gives every link the same answer.
+            using var held = await writes.TryEnterAsync((request.ExpiresAt - request.IssuedAt) / 2, cancellationToken);
+            if (held is null)
+            {
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "SHIP is still making another change to the directory. Try again in a moment.");
+            }
+
             (response, refused) = await ResetAsync(request, input, cancellationToken);
         }
         finally
@@ -108,7 +119,7 @@ public sealed partial class HelpdeskLinkResetOperation(
             try
             {
                 outcome = await directory.ResetPasswordAsync(helpdesk, user.Summary.Id, input.NewPassword, mustChangeAtNextSignIn: false,
-                    unlock: current!.AllowUnlock && user.Summary.LockedOut, cancellationToken);
+                    unlock: current!.AllowUnlock && link.MayUnlock && user.Summary.LockedOut, cancellationToken);
             }
             catch
             {
@@ -175,8 +186,15 @@ public sealed partial class HelpdeskLinkResetOperation(
             return (null, null, null, "the account is gone, was replaced, or is no longer in the helpdesk's OUs");
         }
 
-        return target.Refusal is not null
-            ? (null, null, null, "the helpdesk may no longer change it: " + target.RefusalReason)
+        if (target.Refusal is not null)
+        {
+            return (null, null, null, "the helpdesk may no longer change it: " + target.RefusalReason);
+        }
+
+        // A password set since the link went out (by the owner, an admin or another reset) ends the link, so whoever holds it
+        // can't undo that change.
+        return link.PasswordState.LastSet is null || (target.User.PasswordLastSet, target.User.PasswordMustChange) != link.PasswordState
+            ? (null, null, null, "the account's password changed since the link was sent")
             : (current, helpdesk, target, null);
     }
 

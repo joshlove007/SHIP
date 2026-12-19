@@ -48,6 +48,7 @@ Ship.Broker.Core/
   PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
   History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
   AdminDelegation/ the Permissions tab, effective access estimates and the Delegate control wizard (security descriptors read and written by SHIP itself)
+  AdminLockout/    a user's sign-ins on every DC and the lockout source finder (the Security log)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -148,13 +149,14 @@ it's about.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the broker installer 3100 to 3199, direct LDAP mode
-3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
-its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
+3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399, finishing setup (the setup wizard's admin group, the
+setup code and finding the domain controller) 3400 to 3419 (the portal writes the bot check's, the remote install's, direct LDAP's and
+setup's 3410s to its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
 
@@ -181,11 +183,15 @@ classes, so a feature never builds its own settings page:
   policy.json are validated the same way; one that fails keeps the last good settings, and Settings saves nothing
   (`settings_file_pending`) until the file reads again, so it never writes over the edit. A section that can't be read at all
   is shown as an error with no values and can't be saved, only fixed by hand or reset to its defaults (`settings.reset`).
+- A setting or section written in policy.json stays written when it's saved back to its default, and a save can name
+  settings to write even at their defaults (`KeepWritten`); `SettingsSection.Written` says what's written. The setup wizard
+  counts a step as done from that, so don't drop written settings when changing how sections are saved.
 - When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
   the section's settings. Don't build a separate settings page.
 - Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
-  portal's `/config` folder; everything that decides who may do what stays in broker policy.
+  portal's `/config` folder; everything that decides who may do what stays in broker policy, even when the portal enforces
+  it (the bot check's `ProofOfWork` section: the portal asks the broker for it and uses the defaults when it can't).
 
 ## Portal UI
 
@@ -196,22 +202,61 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   the feature's Home tile; put forms in `<MudPaper Class="pa-6" Outlined="true">` inside `ship-narrow` (or a wider container
   for dashboards and tables); put secondary links in `<div class="ship-page-footer">`. Success states are an outlined
   `MudAlert` plus one full-width filled button with an arrow.
+- **Public and sign-in pages** (sign in, the code and set-up steps, recovery codes, forgot password, change password,
+  create an account) all use `<AuthShell Title=... Subtitle=... Footer=...>` instead: one card with the logo, labels above
+  the fields, alerts as `ship-auth-alert` (`-info`, `-success`), and the other ways in (sign in, forgot, change) in the
+  footer. The static ones use plain HTML fields in `ship-auth-form`; the interactive ones use MudBlazor fields, which the
+  card styles the same way.
 - **Shared pieces** (`Components/Common`): `PasswordChecklist` with a `PasswordCheck` for every new-password field;
+  `FormProblems` for what a form says when something's missing; `AuthenticatorSetupSteps` and `RecoveryCodeList` for adding
+  an authenticator app and keeping recovery codes (their copy and print buttons are plain `data-ship-copy` /
+  `data-ship-print` markup run by `ship.js`, so they work on static pages too);
   `ShipText` for dates (`Date`, `DateTime`, `Relative`), initials and the standard error messages (`Describe`,
   `Unavailable`, `TooManyAttempts`); the scoped `ClientAddress` for per-client limits (never `HttpContext` in a component).
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
-- **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
-  friendly, plain sentences; no em dashes.
-- **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
-  ("Saving…"); anything that can't load says so and offers "Try again"; large payloads go over HTTP endpoints, not the
-  Blazor connection (32 KB limit). Mark state read during prerender `[PersistentState]` so the broker is asked once.
+  An anonymous form that makes the broker work (mail a code, create something) puts a `BotCheckStatus` on the page and
+  passes its `TakeProofAsync()` to its client, which checks it with `BotCheckService` before calling the broker and answers
+  a refusal like any other failure.
+- **Status:** `<StatusBadge Text=... Tone=... Icon=... Hint=...>` (soft tint, readable in both themes) for an object's state,
+  and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
+  from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);
+  don't hard-code hex colors in pages.
+- **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
+  that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
+  search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).
+  Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
+  visible replacement.
+- **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
+  rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).
+- **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone",
+  "authenticator app"; friendly, plain sentences; no em dashes. One name per idea: "sign in" (never "log on" or "logon"),
+  "username". On the pages everyone uses (sign in and its steps, forgot password, create an account, change password,
+  Home, My profile, People) never say "domain", "domain controller", "directory", "broker", "UPN", "OU" or "network
+  account": use `ShipText.DescribeForEveryone` rather than `Describe` for errors there. Error codes and logged events keep
+  their technical names; only what people read changes.
+- **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons are never disabled just because
+  the form isn't complete (only while busy): pressing one with something missing sends nothing, shows what each field needs
+  next to it, names the fields in one line by the button (`FormProblems.Summary`) and moves focus to the first; server
+  errors show right above the button. Buttons show progress text while busy ("Saving…"); anything that can't load says so
+  and offers "Try again"; large payloads go over HTTP endpoints, not the Blazor connection (32 KB limit). Mark state read
+  during prerender `[PersistentState]` so the broker is asked once.
+- **Phones (390 px first, then 360 and 768):** below 600 px the app bar is the logo and one account menu (`AccountMenu`), and
+  dialogs fill the screen with their actions pinned at the bottom (`app.css`, nothing to do per dialog). Admin lists are
+  `MudTable`s with `Breakpoint="Breakpoint.Xs"` and `Class="ship-card-table"`: mark the name cell `ship-card-main`, cells a
+  phone can do without `ship-card-hide` (and columns only worth showing from 960 px `ship-col-wide`), so each row becomes a
+  compact card instead of label and value lines. A page's sections that don't fit as tabs or a sidebar get a
+  `SectionPicker` on phones. Give `MudTabs` `MinimumTabWidth="0px"` so labels aren't cut. Don't use `AutoFocus` on search
+  boxes (it opens the keyboard over the results): wrap them in `DesktopAutofocus`. Touch targets are at least 24×24 px,
+  44 px where there's room.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
   `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. A second method serves
   it in direct LDAP mode over `FakeLdapServer` (`SHIP_DEV_LDAP_FLAVOR`, and `SHIP_DEV_LDAP_SETUP=1` to click through setup).
-  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me". Never
-  listen on anything but 127.0.0.1 during development.
+  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me" and
+  "Find my domain controller" (127.0.0.1 counts as the home network, so no setup code), and
+  `Serve_a_freshly_paired_portal_for_the_setup_wizard_for_manual_testing` a paired one with no policy.json yet, to click
+  through `/setup/wizard`. Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 

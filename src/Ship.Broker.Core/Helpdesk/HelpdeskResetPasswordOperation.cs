@@ -27,6 +27,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskPasswordPolicy passwords,
     PasswordQualityChecker quality,
     HelpdeskLinks links,
+    HelpdeskVerifications verifications,
     HelpdeskThrottle throttle,
     IBrokerMailer mailer,
     SecurityNotices notices,
@@ -73,6 +74,12 @@ public sealed partial class HelpdeskResetPasswordOperation(
                     return Refuse(HelpdeskErrorCodes.MethodUnavailable, "Mail isn't set up, so SHIP can't send links.", "mail isn't configured");
                 case HelpdeskResetMode.Link when target.RecoveryEmail is null:
                     return Refuse(HelpdeskErrorCodes.MethodUnavailable, "They have no recovery email on file, so a link can't reach them.", "no recovery email on file");
+                case HelpdeskResetMode.Link when target.User.PasswordLastSet is null:
+                    // A link ends when the password changes, told by when it was last set; with none to go by (it must be changed
+                    // already), a later reset couldn't be told apart, so a link could undo it.
+                    return Refuse(HelpdeskErrorCodes.MethodUnavailable,
+                        "This account has to change its password at the next sign-in already, so SHIP can't send it a link. Use a generated or typed password instead.",
+                        "the account's password has no last-set time to tie a link to");
                 case HelpdeskResetMode.Link:
                     return throttle.TryTake((HelpdeskThrottle.MailKey(target.Sid), HelpdeskThrottle.MailsPerAccount))
                         ? null
@@ -152,7 +159,10 @@ public sealed partial class HelpdeskResetPasswordOperation(
     private AdminChangeOutcome SendLink(HelpdeskSession helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, out (string Token, HelpdeskLink Link)? issued)
     {
         var user = target.User.Summary;
-        issued = links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime);
+        issued = links.Issue(helpdesk.Account.Sid, helpdesk.Account.SamAccountName, user.Id, user.Sid, user.SamAccountName, user.DisplayName, policy.SetPasswordLinkLifetime,
+            (target.User.PasswordLastSet, target.User.PasswordMustChange),
+            // Using the link unlocks the account only when the caller check done now also meets the unlock rule.
+            policy.AllowUnlock && HelpdeskVerifications.Satisfies(policy, HelpdeskAction.Unlock, verifications.Current(helpdesk.Account.Sid, target.Sid, policy.VerificationLifetime)).Satisfied);
         if (issued is not { } sent || target.RecoveryEmail is not { } address || policy.LinkAddress is not { } site)
         {
             return AdminChangeOutcome.Failed;

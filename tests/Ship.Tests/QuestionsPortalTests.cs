@@ -46,7 +46,7 @@ public class QuestionsPortalTests
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
 
-        var started = await recovery.StartAsync(Client, "josh.lovelace", PortalSession, ct);
+        var started = await recovery.StartAsync(Client, "josh.lovelace", PortalSession, await BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, Client), ct);
         var questions = await recovery.QuestionsAsync(Client, "josh.lovelace", PortalSession, ct);
         var answered = await recovery.AnswerAsync(Client, "josh.lovelace",
             [.. questions.Value!.Questions.Select(question => new RecoveryAnswer(question.Text, Answers[question.Text]))], PortalSession, ct);
@@ -73,6 +73,11 @@ public class QuestionsPortalTests
         Assert.Contains("Security questions", profile, StringComparison.Ordinal);
         Assert.Contains("Not set up", profile, StringComparison.Ordinal);
         Assert.Contains("Set up your security questions", home, StringComparison.Ordinal);
+
+        // "Can I get back in?": what's set up (a recovery email), and what the policy asks for that's missing.
+        var recovery = System.Net.WebUtility.HtmlDecode(profile);
+        Assert.Contains("You've set up 1 way to prove it's you", recovery, StringComparison.Ordinal);
+        Assert.Contains("Your organization asks you to finish setting up what's marked below.", recovery, StringComparison.Ordinal);
         Assert.Contains("href=\"/me#questions\"", home, StringComparison.Ordinal);
     }
 

@@ -1,25 +1,39 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Ship.Channel;
+using Ship.Portal.BotCheck;
+using Ship.Portal.Components.Common;
 
 namespace Ship.Portal.Broker;
 
-/// <summary>Calls for new-user self-registration. The broker decides everything; this only carries the form.</summary>
-internal sealed class RegistrationClient(BrokerClient broker)
+/// <summary>
+/// Calls for new-user self-registration. The broker decides everything; this only carries the form, after checking the
+/// bot check (<see cref="BotCheckService"/>) for the calls that create an account or send mail.
+/// </summary>
+internal sealed class RegistrationClient(BrokerClient broker, BotCheckService botChecks)
 {
     public Task<BrokerResult<RegistrationSettings>> GetSettingsAsync(CancellationToken cancellationToken) =>
         broker.CallAsync<RegistrationSettings>(RegistrationOperations.GetSettings, null, cancellationToken);
 
-    public Task<BrokerResult<RegistrationResult>> RegisterAsync(RegistrationRequest request, CancellationToken cancellationToken) =>
-        broker.CallAsync<RegistrationResult>(RegistrationOperations.Register, request, cancellationToken);
+    public async Task<BrokerResult<RegistrationResult>> RegisterAsync(RegistrationRequest request, string? client, BotCheckProof? proof, CancellationToken cancellationToken) =>
+        await botChecks.PassesAsync(BotCheckPurpose.Registration, client, proof, cancellationToken)
+            ? await broker.CallAsync<RegistrationResult>(RegistrationOperations.Register, request, cancellationToken)
+            : Refused<RegistrationResult>();
 
     /// <summary>Asks the broker to email a code to <paramref name="email"/> for this browser session (when the address can get mail).</summary>
-    public Task<BrokerResult<ContactCodeSent>> SendEmailCodeAsync(string email, string portalSessionId, CancellationToken cancellationToken) =>
-        broker.CallAsync<ContactCodeSent>(ContactVerificationOperations.SendRegistrationCode, new RegistrationCodeRequest(email, portalSessionId), cancellationToken);
+    public async Task<BrokerResult<ContactCodeSent>> SendEmailCodeAsync(string email, string portalSessionId, string? client, BotCheckProof? proof, CancellationToken cancellationToken) =>
+        await botChecks.PassesAsync(BotCheckPurpose.Registration, client, proof, cancellationToken)
+            ? await broker.CallAsync<ContactCodeSent>(ContactVerificationOperations.SendRegistrationCode, new RegistrationCodeRequest(email, portalSessionId), cancellationToken)
+            : Refused<ContactCodeSent>();
 
     /// <summary>Trades the code for a proof that <see cref="RegisterAsync"/> sends along with the same address and session.</summary>
     public Task<BrokerResult<RegistrationEmailProof>> ConfirmEmailAsync(string email, string code, string portalSessionId, CancellationToken cancellationToken) =>
         broker.CallAsync<RegistrationEmailProof>(ContactVerificationOperations.ConfirmRegistration, new RegistrationConfirmRequest(email, code, portalSessionId), cancellationToken);
+
+    // The answer the form gives any failure it has no more to say about, whoever the details belong to.
+    private static BrokerResult<T> Refused<T>()
+        where T : class =>
+        new(null, BrokerErrorCodes.Denied, ShipText.SomethingWentWrong);
 }
 
 /// <summary>

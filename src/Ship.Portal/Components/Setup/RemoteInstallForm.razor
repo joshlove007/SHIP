@@ -33,7 +33,7 @@
                 </MudText>
             </div>
         </MudStack>
-        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4"
+        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Size="Size.Large"
                    StartIcon="@Icons.Material.Outlined.InstallDesktop">
             Install the broker
         </MudButton>
@@ -121,6 +121,12 @@ else
     [Parameter]
     public long? UnlockedWith { get; set; }
 
+    /// <summary>A domain controller picked on the setup page (Find my domain controller), filled in for the admin.</summary>
+    [Parameter]
+    public string? Host { get; set; }
+
+    private string? _hostFrom;
+
     private RemoteInstallRun? _run;
     private string? _host;
     private string? _account;
@@ -137,6 +143,15 @@ else
         RemoteInstallStage.Failed => $"The install on {_run.Host} didn't finish",
         _ => "Cancelled",
     };
+
+    protected override void OnParametersSet()
+    {
+        if (Host != _hostFrom && _run is null)
+        {
+            _hostFrom = Host;
+            _host = Host ?? _host;
+        }
+    }
 
     protected override void OnInitialized()
     {

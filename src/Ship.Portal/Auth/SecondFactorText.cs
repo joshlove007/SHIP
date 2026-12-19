@@ -12,7 +12,7 @@ internal static class SecondFactorText
         AuthenticatorErrorCodes.InvalidCode => "That code didn't work. Enter the newest code from your app (check that the time on your phone is right), or a recovery code. After several wrong codes, codes are refused for a while.",
         AuthenticatorErrorCodes.NotSaved => "Your authenticator app couldn't be saved, or that recovery code couldn't be used right now. Try again, or ask your administrator.",
         BrokerErrorCodes.Throttled => "Too many attempts. Wait a few minutes and try again.",
-        BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
+        BrokerErrorCodes.Unavailable => "Sign-in is temporarily unavailable. Try again shortly.",
         _ => "Something went wrong. Try again.",
     };
 }

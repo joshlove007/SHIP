@@ -14,8 +14,13 @@ internal static class ShipText
     public const string PasswordNotAllowed = "That password isn't allowed here. The list below says why; choose a different one.";
     public const string PasswordNotChecked = "SHIP couldn't check that password against known data breaches just now. Try again in a moment.";
     public const string OutsideAllowedNetworks = "The admin console is only available from your network.";
+    public const string HelpdeskOutsideAllowedNetworks = "The helpdesk is only available from your network.";
     public const string OutsideAllowedNetworksDetail =
-        "Your administrator has limited the directory admin console and Settings to certain networks, and this connection isn't from one of them. Sign-in, password changes, My profile and People still work from here.";
+        "Your administrator has limited the directory admin console, the helpdesk and Settings to certain networks, and this connection isn't from one of them. Sign-in, password changes, My profile and People still work from here.";
+
+    public const string UnavailableForEveryone = "This isn't working right now. Try again in a few minutes.";
+    public const string BusyForEveryone = "Things are busy right now. Try again in a moment.";
+    public const string NeedsUpdateForEveryone = "This isn't available yet. Ask your administrator to update SHIP.";
 
     /// <summary>What to say when the broker didn't take a new password: choose another, or only try again later.</summary>
     public static string PasswordRefusedMessage(IEnumerable<PasswordProblem> problems) =>
@@ -30,6 +35,19 @@ internal static class ShipText
         AdminErrorCodes.OutsideAllowedNetworks => OutsideAllowedNetworks,
         _ => string.IsNullOrWhiteSpace(fallback) ? SomethingWentWrong : fallback,
     };
+
+    /// <summary>
+    /// <see cref="Describe"/> for the pages everyone uses (signing in, recovery, registration, My profile): no "domain
+    /// controller" or "broker", which only mean something to an administrator.
+    /// </summary>
+    public static string DescribeForEveryone(string? errorCode, string? fallback = null) => errorCode switch
+    {
+        BrokerErrorCodes.Unavailable => UnavailableForEveryone,
+        BrokerErrorCodes.Busy => BusyForEveryone,
+        BrokerErrorCodes.UnknownOperation => NeedsUpdateForEveryone,
+        _ => Describe(errorCode, fallback),
+    };
+
 
     /// <summary>"Dec 7, 2026".</summary>
     public static string Date(DateTimeOffset? time, string none = "Never") =>
@@ -65,6 +83,10 @@ internal static class ShipText
     };
 
     private static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
+
+    /// <summary>What a search found, for screen readers: "No users found.", "1 user found.", "50 users found, and more on the next page."</summary>
+    public static string Found(int count, bool more, string unit) =>
+        count == 0 ? $"No {unit}s found." : $"{Unit(count, unit)} found{(more ? ", and more on the next page" : string.Empty)}.";
 
     /// <summary>"JL" for "Josh Lovelace".</summary>
     public static string Initials(string? displayName)

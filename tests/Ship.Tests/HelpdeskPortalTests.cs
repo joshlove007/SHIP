@@ -17,9 +17,9 @@ public class HelpdeskPortalTests
         ["Helpdesk:ProfileFields:0"] = "title",
     };
 
-    private static async Task<PortalWithBroker> StartAsync()
+    private static async Task<PortalWithBroker> StartAsync(IDictionary<string, string?>? policy = null)
     {
-        var portal = await PortalWithBroker.StartAsync(policy: Policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
+        var portal = await PortalWithBroker.StartAsync(policy: policy ?? Policy, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
         var kim = portal.Directory.Add("1500", "kim.helpdesk", "kim@personal.example", groups: [FakeDirectory.DomainUsers, FakeDirectory.Helpdesk], container: "OU=IT,DC=example,DC=test");
         portal.Directory.GroupMembers[FakeDirectory.HelpdeskGroup] = [kim.Sid];
         portal.Directory.AddHelpdeskTarget(FakeDirectory.Ann, "ann@personal.example");
@@ -52,6 +52,22 @@ public class HelpdeskPortalTests
         Assert.Empty(portal.Directory.HelpdeskSearches);
     }
 
+    [Fact]
+    public async Task Outside_the_allowed_networks_the_helpdesk_says_so()
+    {
+        // The test server reports no client address, which counts as outside.
+        await using var portal = await StartAsync(new Dictionary<string, string?>(Policy) { ["Admin:AllowedNetworks:0"] = "10.0.0.0/8" });
+        using var browser = await SignInAsync(portal, "kim.helpdesk");
+        var ct = TestContext.Current.CancellationToken;
+
+        using var response = await browser.GetAsync(new Uri("/helpdesk?q=ann", UriKind.Relative), ct);
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("The helpdesk is only available from your network.", await response.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/helpdesk\"", home, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.HelpdeskSearches);
+    }
     [Fact]
     public async Task The_helpdesk_finds_people_in_scope_and_shows_their_card_with_ways_to_check_them()
     {

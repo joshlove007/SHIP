@@ -32,19 +32,21 @@ else if (!Options.Enabled)
         <MudPaper Outlined="true" Class="pa-8 mt-6 ship-people-state">
             <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Large" Color="Color.Default" />
             <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-3 mb-2">People search is turned off</MudText>
-            <MudText Class="mud-text-secondary mb-6">An administrator can turn it on in the SHIP broker's policy on the domain controller.</MudText>
+            <MudText Class="mud-text-secondary mb-6">Ask your administrator if you'd like it turned on.</MudText>
             <MudButton Href="/" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Home">Back to start</MudButton>
         </MudPaper>
     </div>
 }
 else
 {
-    <MudPaper Outlined="true" Class="ship-people-search pa-3">
-        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
-                      Placeholder="Search people" Variant="Variant.Text" Underline="false" Clearable="true" AutoFocus="true"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
-                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search people", ["autocomplete"] = "off", ["spellcheck"] = "false", ["enterkeyhint"] = "search" })" />
-    </MudPaper>
+    <DesktopAutofocus>
+        <MudPaper Outlined="true" Class="ship-people-search pa-3">
+            <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
+                          Placeholder="Search people" Variant="Variant.Text" Underline="false" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
+                          UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Search people", ["autocomplete"] = "off", ["spellcheck"] = "false", ["enterkeyhint"] = "search" })" />
+        </MudPaper>
+    </DesktopAutofocus>
     <div class="ship-people-progress" aria-hidden="@(!_loading)">
         @if (_loading)
         {

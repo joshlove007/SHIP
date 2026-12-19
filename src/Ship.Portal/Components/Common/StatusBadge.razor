@@ -1,0 +1,40 @@
+@* A small status label with a soft tint of its color, for the states worth noticing (Disabled, Locked out, Expired).
+   A hint shows as a tooltip and is part of the label for screen readers; keyboard users can focus it to see the tooltip. *@
+
+@if (Hint is null)
+{
+    <span class="@CssClass">@Content</span>
+}
+else
+{
+    <MudTooltip Text="@Hint" Placement="Placement.Bottom">
+        <span class="@CssClass" tabindex="0">@Content<span class="ship-sr-only">. @Hint</span></span>
+    </MudTooltip>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = default!;
+
+    [Parameter]
+    public StatusTone Tone { get; set; } = StatusTone.Neutral;
+
+    [Parameter]
+    public string? Icon { get; set; }
+
+    /// <summary>More about the state, for a tooltip and screen readers.</summary>
+    [Parameter]
+    public string? Hint { get; set; }
+
+    private string CssClass => $"ship-badge ship-badge-{Tone.ToString().ToLowerInvariant()}";
+
+    private RenderFragment Content => __builder =>
+    {
+        if (Icon is not null)
+        {
+            <MudIcon Icon="@Icon" Size="Size.Small" aria-hidden="true" />
+        }
+
+        @Text
+    };
+}

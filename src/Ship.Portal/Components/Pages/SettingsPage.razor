@@ -18,7 +18,7 @@
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
-<PageHeader Icon="@Icons.Material.Outlined.Settings" Title="Settings" Color="Color.Info">
+<PageHeader Icon="@Icons.Material.Outlined.Settings" Title="Settings" Color="Color.Tertiary">
     Choose who may do what in SHIP and how the site looks. Changes apply right away.
 </PageHeader>
 
@@ -64,7 +64,13 @@
                 <a href="/settings/broker" class="ship-settings-link @(IsCurrent(BrokerKey) ? "active" : null)" aria-current="@(IsCurrent(BrokerKey) ? "page" : null)">
                     <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" /> @BrokerTitle
                 </a>
+                <a href="@SetupWizard.BasePath" class="ship-settings-link">
+                    <MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" Size="Size.Small" /> Guided setup
+                </a>
             </nav>
+            @{ var sectionLinks = SectionLinks; }
+            <SectionPicker Label="Settings section" Class="ship-settings-picker" Items="@sectionLinks.Select(link => (link.Href, link.Label)).ToList()"
+                           Current="@sectionLinks.FirstOrDefault(link => link.Current).Href" />
 
             <section class="ship-settings-body">
                 @* Nothing is shown while the broker is asked again who may see it (after moving here, or a reconnect). *@
@@ -258,6 +264,15 @@
         IsCurrent(GeneralKey) ? "General" : IsCurrent(BrokerKey) ? BrokerTitle : IsCurrent(ImportKey) ? "Import from PWM" : View?.Sections.FirstOrDefault(section => IsCurrent(section.Key))?.Title;
 
     private string BrokerTitle => LdapMode.IsConfigured ? "Directory connection" : "Broker";
+
+    // The same sections as the side navigation, for the list a phone shows instead.
+    private List<(string Href, string Label, bool Current)> SectionLinks =>
+    [
+        ("/settings/general", "General", IsCurrent(GeneralKey)),
+        .. (View?.Sections ?? Array.Empty<SettingsSectionSummary>()).Select(section => ($"/settings/{Uri.EscapeDataString(section.Key)}", section.Title, IsCurrent(section.Key))),
+        ("/settings/import", "Import from PWM", IsCurrent(ImportKey)),
+        ("/settings/broker", BrokerTitle, IsCurrent(BrokerKey)),
+    ];
 
     private bool HasRecentSignIn => View?.RecentSignInUntil is { } until && until > Time.GetUtcNow();
 

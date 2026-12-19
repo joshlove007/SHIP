@@ -14,6 +14,9 @@ internal sealed class AdminClient(
     BrokerClient broker, Profile.EnrolledAuthenticators enrolled, AdminCapabilitiesCache cache, ClientAddress address, TimeProvider timeProvider)
 {
     private static readonly TimeSpan CapabilitiesCacheTime = TimeSpan.FromMinutes(1);
+
+    // The broker reads the Security logs for up to 25 seconds.
+    private static readonly TimeSpan LockoutSearchTimeout = TimeSpan.FromSeconds(60);
     private const int MaxCachedSessions = 1000;
 
     private ConcurrentDictionary<string, (DateTimeOffset Fetched, string? Address, AdminCapabilities Value)> _capabilities => cache.Items;
@@ -277,6 +280,15 @@ internal sealed class AdminClient(
     public Task<BrokerResult<AdminPermissions>> RemoveDelegationAsync(ClaimsPrincipal user, Guid ou, IReadOnlyList<AdminAccessEntrySpec> entries, string version, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminPermissions>(AdminDelegationOperations.Remove,
             new AdminDelegationRemoveRequest(Session(user), Target(ou), entries, version), cancellationToken);
+
+    /// <summary>A user's sign-ins, bad passwords and lockout time on every domain controller.</summary>
+    public Task<BrokerResult<AdminSignInActivity>> GetSignInActivityAsync(ClaimsPrincipal user, Guid id, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminSignInActivity>(AdminLockoutOperations.SignIns, new AdminUserRequest(Session(user), Target(id)), cancellationToken);
+
+    /// <summary>Where a user's failed sign-ins and lockouts come from, from the Security log; it may read for up to half a minute.</summary>
+    /// <param name="hours">How many hours back; null for as far as the broker allows.</param>
+    public Task<BrokerResult<AdminLockoutReport>> FindLockoutSourcesAsync(ClaimsPrincipal user, Guid id, int? hours, CancellationToken cancellationToken) =>
+        broker.CallAsync<AdminLockoutReport>(AdminLockoutOperations.FindSources, new AdminLockoutSearchRequest(Session(user), Target(id), hours), cancellationToken, LockoutSearchTimeout);
 
     private static string Target(Guid id) => id.ToString("D");
 

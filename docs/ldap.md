@@ -70,7 +70,8 @@ If you can install the broker, prefer it.
   change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
   Here the service account would decide instead, for any attribute of any object, so they aren't offered: the console
   hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes. Copying
-  users and renaming, moving and deleting objects build on the same pages and aren't offered either.
+  users and renaming, moving and deleting objects build on the same pages and aren't offered either, nor are a user's sign-ins
+  on every DC and the lockout search, which need the broker on a DC.
 - **No History tab and no activity log.** Attribute history is Active Directory's replication metadata, which SHIP reads as
   the admin through the broker, so user pages have no History tab and the in-process broker refuses it (event 7503). The
   activity log is the broker's event log on a domain controller; the portal keeps no log of its own to browse (its events go

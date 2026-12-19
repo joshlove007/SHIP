@@ -66,7 +66,7 @@ else
         </div>
     </MudPaper>
 
-    <MudTabs Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
+    <MudTabs MinimumTabWidth="0px" Outlined="true" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pa-4" ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged">
         @foreach (var (key, label) in Tabs)
         {
             <MudTabPanel Text="@label" ID="@key">
@@ -164,7 +164,7 @@ else
         @<MudGrid Spacing="3">
             <MudItem xs="12" md="6">
                 <MudPaper Class="pa-6 ship-card" Outlined="true">
-                    <MudText Typo="Typo.h6" Class="mb-3">General</MudText>
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">General</MudText>
                     <dl class="ship-details">
                         <dt>Type</dt>
                         <dd>@AdminObjectUi.Label(details.Summary.Kind)</dd>
@@ -193,7 +193,7 @@ else
             {
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Group</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Group</MudText>
                         <dl class="ship-details">
                             <dt>Scope</dt>
                             <dd>@AdminObjectUi.Scope(group.Scope)</dd>
@@ -213,7 +213,7 @@ else
             {
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Computer</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Computer</MudText>
                         <dl class="ship-details">
                             <dt>DNS name</dt>
                             <dd>@(computer.DnsHostName ?? NotSet)</dd>
@@ -228,7 +228,7 @@ else
                                 @if (computer.LastLogon is { } lastLogon)
                                 {
                                     <MudTooltip Text="Replicated between DCs every week or two, so it can be that far behind.">
-                                        <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span></span>
+                                        <span>@ShipText.Relative(lastLogon, Now) <span class="ship-admin-sub">(@ShipText.DateTime(lastLogon))</span><span class="ship-sr-only">. Replicated between DCs every week or two, so it can be that far behind.</span></span>
                                     </MudTooltip>
                                 }
                                 else
@@ -248,7 +248,7 @@ else
             {
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Protection</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Protection</MudText>
                         <dl class="ship-details">
                             <dt>Protected from accidental deletion</dt>
                             <dd>@(container.ProtectedFromAccidentalDeletion switch { true => "Yes", false => "No", null => "Unknown (you can't read its permissions)" })</dd>
@@ -260,7 +260,7 @@ else
             {
                 <MudItem xs="12" md="6">
                     <MudPaper Class="pa-6 ship-card" Outlined="true">
-                        <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Groups</MudText>
                         <dl class="ship-details">
                             <dt>Primary group</dt>
                             <dd>@Link(primary)</dd>

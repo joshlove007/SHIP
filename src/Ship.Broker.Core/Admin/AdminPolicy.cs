@@ -68,7 +68,7 @@ public sealed class AdminPolicy : IValidatableObject
     /// stay available everywhere. Settings refuses a list that leaves out the address of the admin saving it. Default: none,
     /// which allows any address.
     /// </summary>
-    [Display(Name = "Allowed networks", Description = "The directory admin console and Settings only work from these address ranges, for example 192.168.1.0/24 or fd00::/8 (a single address counts too). Leave it empty to allow any address. Sign-in, password changes, My profile and People keep working from anywhere. You can't save a list that leaves out the address you're using now.", Order = 15)]
+    [Display(Name = "Allowed networks", Description = "The directory admin console, the helpdesk and Settings only work from these address ranges, for example 192.168.1.0/24 or fd00::/8 (a single address counts too). Leave it empty to allow any address. Sign-in, password changes, My profile and People keep working from anywhere. You can't save a list that leaves out the address you're using now.", Order = 15)]
     [MaxLength(100)]
     public IReadOnlyList<string> AllowedNetworks { get; set; } = [];
 

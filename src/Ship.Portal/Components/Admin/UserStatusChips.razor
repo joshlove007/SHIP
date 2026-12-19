@@ -1,11 +1,10 @@
-@* Status at a glance: account state, lockout, password, security questions, authenticator app and protection. *@
+@* Status at a glance: what's out of the ordinary about the account (disabled, locked out, password, protection) and, on
+   their page, whether they've set up security questions and an authenticator app. Enabled is the norm, so it isn't shown. *@
 
 <div class="ship-chips">
     @foreach (var chip in Chips)
     {
-        <MudTooltip Text="@chip.Hint" Disabled="@(chip.Hint is null)">
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="chip.Color" Icon="@chip.Icon" Class="ma-0">@chip.Text</MudChip>
-        </MudTooltip>
+        <StatusBadge Text="@chip.Text" Tone="chip.Tone" Icon="@chip.Icon" Hint="@chip.Hint" />
     }
 </div>
 
@@ -24,7 +23,7 @@
     [Inject]
     private TimeProvider Time { get; set; } = default!;
 
-    private sealed record Chip(string Text, Color Color, string Icon, string? Hint = null);
+    private sealed record Chip(string Text, StatusTone Tone, string Icon, string? Hint = null);
 
     private IEnumerable<Chip> Chips
     {
@@ -32,17 +31,19 @@
         {
             if (Details?.IsCritical == true)
             {
-                yield return new("System account", Color.Default, Icons.Material.Outlined.Shield, "SHIP never changes this account.");
+                yield return new("System account", StatusTone.Neutral, Icons.Material.Outlined.Shield, "SHIP never changes this account.");
             }
 
-            yield return Summary.Enabled
-                ? new("Enabled", Color.Success, Icons.Material.Outlined.CheckCircle)
-                : new("Disabled", Color.Default, Icons.Material.Outlined.Block);
+            if (!Summary.Enabled)
+            {
+                yield return new("Disabled", StatusTone.Neutral, Icons.Material.Outlined.Block);
+            }
 
             if (Summary.LockedOut)
             {
-                yield return new("Locked out", Color.Error, Icons.Material.Outlined.Lock,
-                    Details?.LockedOutSince is { } since ? $"Since {ShipText.DateTime(since)}" : null);
+                // On their page, when it started is part of the label, so it doesn't need a mouse to find.
+                yield return new(Details?.LockedOutSince is { } since ? $"Locked out since {ShipText.DateTime(since)}" : "Locked out",
+                    StatusTone.Error, Icons.Material.Outlined.Lock);
             }
 
             if (Details is { } details && PasswordChip(details) is { } password)
@@ -53,26 +54,26 @@
             if (Details?.SecurityQuestionsSet is { } questionsSet)
             {
                 yield return questionsSet
-                    ? new("Questions set", Color.Success, Icons.Material.Outlined.Quiz, "Can reset a forgotten password with security questions, if a recovery profile allows it.")
-                    : new("Questions not set", Color.Default, Icons.Material.Outlined.Quiz, "Hasn't set up security questions.");
+                    ? new("Questions set", StatusTone.Success, Icons.Material.Outlined.Quiz, "Can reset a forgotten password with security questions, if a recovery profile allows it.")
+                    : new("Questions not set", StatusTone.Neutral, Icons.Material.Outlined.Quiz, "Hasn't set up security questions.");
             }
 
             if (Details?.AuthenticatorSet is false && AuthenticatorLost)
             {
-                yield return new("Authenticator lost", Color.Error, Icons.Material.Outlined.PhonelinkLock,
+                yield return new("Authenticator lost", StatusTone.Error, Icons.Material.Outlined.PhonelinkLock,
                     "Had an authenticator app that the broker no longer has, so signing in is refused until it's reset.");
             }
             else if (Details?.AuthenticatorSet is { } authenticatorSet)
             {
                 yield return authenticatorSet
-                    ? new("Authenticator set", Color.Success, Icons.Material.Outlined.PhonelinkLock, "Has an authenticator app for signing in and, if a recovery profile allows it, password recovery.")
-                    : new("No authenticator", Color.Default, Icons.Material.Outlined.PhonelinkLock, "Hasn't set up an authenticator app.");
+                    ? new("Authenticator set", StatusTone.Success, Icons.Material.Outlined.PhonelinkLock, "Has an authenticator app for signing in and, if a recovery profile allows it, password recovery.")
+                    : new("No authenticator", StatusTone.Neutral, Icons.Material.Outlined.PhonelinkLock, "Hasn't set up an authenticator app.");
             }
 
             if (Summary.IsProtected)
             {
-                yield return new("Protected", Color.Warning, Icons.Material.Outlined.VerifiedUser,
-                    "adminCount=1: a member, or former member, of a protected group such as Domain Admins.");
+                yield return new("Protected", StatusTone.Warning, Icons.Material.Outlined.VerifiedUser,
+                    "A member, now or before, of an admin group such as Domain Admins (adminCount=1).");
             }
         }
     }
@@ -81,12 +82,12 @@
     {
         if (details.PasswordMustChange)
         {
-            return new("Must change password", Color.Warning, Icons.Material.Outlined.Password, "Set to change at next sign-in.");
+            return new("Must change password", StatusTone.Warning, Icons.Material.Outlined.Password, "Set to change at next sign-in.");
         }
 
         if (details.PasswordNeverExpires)
         {
-            return new("Password never expires", Color.Default, Icons.Material.Outlined.AllInclusive);
+            return new("Password never expires", StatusTone.Neutral, Icons.Material.Outlined.AllInclusive);
         }
 
         if (details.PasswordExpires is not { } expires)
@@ -98,9 +99,9 @@
         var hint = ShipText.DateTime(expires);
         return (expires - now).TotalDays switch
         {
-            <= 0 => new("Password expired", Color.Error, Icons.Material.Outlined.ErrorOutline, hint),
-            < 14 => new($"Password expires {ShipText.Relative(expires, now)}", Color.Warning, Icons.Material.Outlined.Schedule, hint),
-            _ => new($"Password expires {ShipText.Relative(expires, now)}", Color.Default, Icons.Material.Outlined.Schedule, hint),
+            <= 0 => new("Password expired", StatusTone.Error, Icons.Material.Outlined.ErrorOutline, hint),
+            < 14 => new($"Password expires {ShipText.Relative(expires, now)}", StatusTone.Warning, Icons.Material.Outlined.Schedule, hint),
+            _ => new($"Password expires {ShipText.Relative(expires, now)}", StatusTone.Neutral, Icons.Material.Outlined.Schedule, hint),
         };
     }
 }
