@@ -132,6 +132,7 @@ else
         <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-6 mb-1">Delegated here</MudText>
         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
             Permissions given on this OU to accounts that aren't admins or built in, which everything below it inherits. Taking them back needs a recent sign-in.
+            Entries for you, the admin group or a group in it, and for accounts SHIP can't follow, aren't listed here: change those in ADUC.
         </MudText>
         @foreach (var delegation in delegations)
         {

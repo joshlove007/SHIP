@@ -18,10 +18,12 @@ public interface IAdminDelegationDirectory
     /// <summary>
     /// Writes <paramref name="descriptor"/> (a DACL only) to the object as the admin, with the SD flags control set to the
     /// DACL so the owner, group and auditing stay as they are, through <see cref="DaclWrite"/> like every other permissions
-    /// change: only if the object's DACL, read again on the same connection just before, is still
-    /// <paramref name="expectedDacl"/> (otherwise <see cref="AdminChangeOutcome.Conflict"/>), and checked by reading it back.
+    /// change: only if the object's DACL and DACL flags, read again on the same connection just before, are still
+    /// <paramref name="expected"/>'s (otherwise <see cref="AdminChangeOutcome.Conflict"/>), and checked by reading it back.
+    /// A write whose read-back is missing or differs is <see cref="AdminChangeOutcome.Unverified"/>: it was made, so the
+    /// caller records it rather than retrying.
     /// </summary>
-    Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, byte[] expectedDacl, byte[] descriptor, CancellationToken cancellationToken);
+    Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, SecurityDescriptorData expected, byte[] descriptor, CancellationToken cancellationToken);
 
     /// <summary>
     /// The schemaIDGUID of every class and attribute (with each attribute's attributeSecurityGUID) and the forest's extended

@@ -465,24 +465,159 @@ public class AdminDelegationTests
     {
         var session = await SignInAsync();
         var permissions = await ApplyAsync(Delegate(session, GroupsOu, [Id(FakeDirectory.ShipAdminsGroupId), Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]));
-        var admins = permissions.Entries.Where(entry => entry.Removable && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId).Select(entry => entry.Spec).ToList();
+        var admins = permissions.Entries.Where(entry => !entry.Inherited && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId).Select(entry => entry.Spec).ToList();
         var staff = permissions.Entries.Where(entry => entry.Removable && entry.Trustee.Id == FakeDirectory.StaffGroupId).Select(entry => entry.Spec).ToList();
         Assert.NotEmpty(admins);
         Assert.NotEmpty(staff);
+        // The tab doesn't offer what a removal would refuse.
+        Assert.DoesNotContain(permissions.Entries, entry => entry.Removable && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId);
         var writes = _directory.PermissionWrites.Count;
 
         var adminGroup = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), [.. staff, .. admins], permissions.Version));
         // Staff in SHIP Admins makes it a route into the console too.
         _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(StaffGroupDn);
+        var nestedTab = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
         var nested = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), staff, permissions.Version));
         _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Remove(StaffGroupDn);
         var others = await OkAsync<AdminPermissions>(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), staff, permissions.Version));
 
         Assert.Equal(AdminErrorCodes.SelfAction, adminGroup.ErrorCode);
         Assert.Equal(AdminErrorCodes.SelfAction, nested.ErrorCode);
+        Assert.DoesNotContain(nestedTab.Entries, entry => entry.Removable);
         Assert.Equal(writes + 1, _directory.PermissionWrites.Count);
-        Assert.Contains(others.Entries, entry => entry.Removable && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId);
-        Assert.DoesNotContain(others.Entries, entry => entry.Removable && entry.Trustee.Id == FakeDirectory.StaffGroupId);
+        Assert.Contains(others.Entries, entry => !entry.Inherited && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId);
+        Assert.DoesNotContain(others.Entries, entry => entry.Trustee.Id == FakeDirectory.StaffGroupId);
+    }
+
+    [Fact]
+    public async Task Entries_SHIP_would_not_take_back_are_not_offered()
+    {
+        var gone = AccessEntry.Allow(DomainSid + "-4999", AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        var own = AccessEntry.Allow(FakeDirectory.Josh.Sid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        var ann = AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid, gone, own, ann);
+        var session = await SignInAsync();
+
+        var permissions = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
+
+        // An account that no longer exists can't be followed, and the admin's own entry is their route: both are left to ADUC.
+        Assert.Equal([false, false, true], permissions.Entries.Select(entry => entry.Removable));
+        foreach (var entry in new[] { gone, own })
+        {
+            var refused = await SendAsync(AdminDelegationOperations.Remove,
+                new AdminDelegationRemoveRequest(session, Id(GroupsOu), [AdminDelegationActions.Spec(entry)], permissions.Version));
+            Assert.Equal(AdminErrorCodes.SelfAction, refused.ErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_group_added_to_the_admin_group_while_a_removal_retries_is_checked_again()
+    {
+        var session = await SignInAsync();
+        var permissions = await ApplyAsync(Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]));
+        var staff = permissions.Entries.Where(entry => entry.Removable).Select(entry => entry.Spec).ToList();
+        var other = AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, AccessRights.Read, 0);
+        _directory.BeforeNextPermissionWrite = () =>
+        {
+            _directory.SetPermissions(GroupsOu, DomainAdminsSid, [other, .. _directory.Permissions(GroupsOu).Entries]);
+            _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(StaffGroupDn);
+        };
+
+        var refused = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), staff, permissions.Version));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, refused.ErrorCode);
+        Assert.Contains(_directory.Permissions(GroupsOu).Entries, entry => entry.Sid == StaffSid);
+    }
+
+    [Fact]
+    public async Task The_removal_limit_counts_every_entry_a_choice_matches()
+    {
+        _policy["AdminDelegation:MaxEntriesPerChange"] = "1";
+        var entry = AccessEntry.Allow(StaffSid, AccessRights.ReadProperty, AccessEntry.ContainerInherit);
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid, entry, entry);
+        var session = await SignInAsync();
+        var permissions = await OkAsync<AdminPermissions>(AdminDelegationOperations.Permissions, new AdminObjectRequest(session, Id(GroupsOu)));
+
+        var refused = await SendAsync(AdminDelegationOperations.Remove,
+            new AdminDelegationRemoveRequest(session, Id(GroupsOu), [AdminDelegationActions.Spec(entry)], permissions.Version));
+
+        Assert.Equal(AdminDelegationErrorCodes.TooMany, refused.ErrorCode);
+        Assert.Empty(_directory.PermissionWrites);
+    }
+
+    [Fact]
+    public async Task An_entry_revoked_between_preview_and_apply_needs_another_review()
+    {
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["reset-passwords"]);
+        await ApplyAsync(request);
+        var withoutPwdLastSet = _directory.Permissions(GroupsOu).Entries.Where(entry => !(entry.Sid == StaffSid && entry.ObjectType == FakeDirectory.PwdLastSetAttribute)).ToArray();
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid, withoutPwdLastSet);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        Assert.Equal((1, 1), (preview.Entries.Count, preview.AlreadyThere));
+        var writes = _directory.PermissionWrites.Count;
+
+        // Another admin takes Reset Password back before this one applies: applying would now add it too, unreviewed.
+        _directory.SetPermissions(GroupsOu, DomainAdminsSid, [.. withoutPwdLastSet.Where(entry => entry.Sid != StaffSid)]);
+        var refused = await SendAsync(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, refused.ErrorCode);
+        Assert.Equal(writes, _directory.PermissionWrites.Count);
+    }
+
+    [Fact]
+    public async Task Inheritance_turned_off_meanwhile_is_not_undone()
+    {
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        _directory.BeforeNextPermissionWrite = () => _directory.SetPermissions(GroupsOu, SecurityDescriptorData.DaclProtected, DomainAdminsSid, [.. _directory.Permissions(GroupsOu).Entries]);
+
+        await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+
+        Assert.True(_directory.Permissions(GroupsOu).InheritanceBlocked);
+        Assert.Contains(_directory.Permissions(GroupsOu).Entries, entry => entry.Sid == StaffSid);
+        Assert.Equal(2, _directory.PermissionWrites.Count);
+    }
+
+    [Fact]
+    public async Task A_write_whose_read_back_differs_is_recorded_as_made_and_not_retried()
+    {
+        var session = await SignInAsync();
+        var request = Delegate(session, GroupsOu, [Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]);
+        var preview = await OkAsync<AdminDelegationPreview>(AdminDelegationOperations.Preview, request);
+        var rewritten = AccessEntry.Allow(FakeDirectory.Ann.Summary.Sid, AccessRights.Read, 0);
+        void Rewrite() => _directory.SetPermissions(GroupsOu, DomainAdminsSid, [rewritten, .. _directory.Permissions(GroupsOu).Entries]);
+        _directory.AfterNextPermissionWrite = Rewrite;
+
+        var applied = await OkAsync<AdminPermissions>(AdminDelegationOperations.Apply, request with { Plan = preview.Plan });
+
+        Assert.Single(_directory.PermissionWrites);
+        Assert.Contains(Events(7530), message => message.Contains("Staff (" + StaffSid + ")", StringComparison.Ordinal) && !message.Contains("nothing new", StringComparison.Ordinal));
+        Assert.Single(Events(7536));
+
+        var staff = applied.Entries.Where(entry => entry.Removable && entry.Trustee.Sid == StaffSid).Select(entry => entry.Spec).ToList();
+        _directory.AfterNextPermissionWrite = Rewrite;
+        var after = await OkAsync<AdminPermissions>(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), staff, applied.Version));
+
+        Assert.Equal(2, _directory.PermissionWrites.Count);
+        Assert.DoesNotContain(after.Entries, entry => entry.Trustee.Sid == StaffSid);
+        Assert.Contains(Events(7532), message => message.Contains(StaffSid, StringComparison.Ordinal));
+        Assert.Equal(2, Events(7536).Count());
+    }
+
+    [Fact]
+    public void A_DACL_write_that_asks_reports_an_unmatched_read_back_instead_of_retrying()
+    {
+        var before = SecurityDescriptorData.Build(0, null, [AccessEntry.Allow(StaffSid, AccessRights.ReadProperty, 0)]);
+        var wanted = SecurityDescriptorData.Build(0, null, [AccessEntry.Allow(StaffSid, AccessRights.Read, 0)]);
+        var other = SecurityDescriptorData.Build(0, null, [AccessEntry.Allow(StaffSid, AccessRights.FullControl, 0)]);
+        var writes = 0;
+        var store = before;
+
+        var outcome = DaclWrite.Apply(Guid.NewGuid(), () => store, _ => DaclEdit.To(wanted), _ => { writes++; store = other; }, AdminChangeOutcome.AccessDenied, AdminChangeOutcome.Unverified);
+
+        Assert.Equal((AdminChangeOutcome.Unverified, 1), (outcome, writes));
     }
 
     [Fact]

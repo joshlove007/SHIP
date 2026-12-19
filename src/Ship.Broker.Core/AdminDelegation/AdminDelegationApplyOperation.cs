@@ -31,6 +31,7 @@ public sealed class AdminDelegationApplyOperation(AdminDelegationActions actions
         }
 
         AdminDelegationPlanner.Plan? plan = null;
+        var unverified = false;
         for (var attempt = 1; attempt <= AdminDelegationActions.MaxAttempts; attempt++)
         {
             (plan, var refused) = await planner.PlanAsync(request, admin, input, Action, cancellationToken);
@@ -63,9 +64,12 @@ public sealed class AdminDelegationApplyOperation(AdminDelegationActions actions
             }
 
             var descriptor = plan.Descriptor.WithEntries(AdminDelegationPlanner.WithAdded(plan));
-            var outcome = await actions.Directory.WriteDaclAsync(admin.Account, state.Id, plan.Descriptor.Dacl, descriptor, cancellationToken);
-            if (outcome == AdminChangeOutcome.Done)
+            var outcome = await actions.Directory.WriteDaclAsync(admin.Account, state.Id, plan.Descriptor, descriptor, cancellationToken);
+            if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
             {
+                // Written either way: a write whose read-back differs is recorded as made, never planned again (its
+                // entries would then look like they were there already).
+                unverified = outcome == AdminChangeOutcome.Unverified;
                 break;
             }
 
@@ -76,6 +80,11 @@ public sealed class AdminDelegationApplyOperation(AdminDelegationActions actions
         }
 
         actions.Delegated(admin, plan!.State, plan.Trustees, AdminDelegationPlanner.Describe(plan));
+        if (unverified)
+        {
+            actions.Unverified(admin, plan.State, Action);
+        }
+
         if (plan.Warnings.Count > 0 && plan.ToAdd.Count > 0)
         {
             actions.Risky(admin, plan.State, plan.Warnings);

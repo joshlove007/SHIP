@@ -1952,7 +1952,7 @@ narrow that. None of it is offered in direct LDAP mode.
 | `AllowDelegation` | `true` | Offers Delegate control on OUs, and taking back permissions given that way. `false` leaves the Permissions tab read-only |
 | `AllowCustomPermissions` | `true` | Lets admins choose their own permissions (attributes, extended rights, creating and deleting objects) as well as the common tasks |
 | `AllowBroadTrustees` | `true` | Lets admins give permissions to Everyone, Authenticated Users, Domain Users, Domain Computers and similar groups, always with a strong warning to confirm and a recent sign-in. `false` refuses them |
-| `MaxEntriesPerChange` | `100` | The most permission entries one delegation adds (counted after duplicates are dropped), or one removal takes away; 1 to 200 |
+| `MaxEntriesPerChange` | `100` | The most permission entries one delegation adds (counted after duplicates are dropped), or one removal takes away (every entry a choice matches counts); 1 to 200 |
 
 - **Permissions tab.** The owner and every entry of the object's DACL, read as the admin with the SD flags control
   (owner and DACL only; auditing is never read), decoded the way ADUC's Advanced Security Settings shows them: who (SIDs
@@ -1995,12 +1995,14 @@ narrow that. None of it is offered in direct LDAP mode.
   one, such as Public Information), DCSync rights, and the LAPS, BitLocker and joining computers tasks (joining writes
   account restrictions, which include resource-based delegation). A task that writes such an attribute is warned about
   the same way. Applying needs a recent sign-in, the warnings confirmed and the same plan the admin reviewed: the broker
-  works it out again from a fresh read with every check, and refuses if it differs. The new entries go after the OU's
+  works it out again from a fresh read with every check, and refuses if it differs, including when an entry that was already there went meanwhile (so it would be added unreviewed). The new entries go after the OU's
   own entries and before inherited ones, as Windows orders them; an OU whose permissions aren't in that order is refused
   (ADUC offers to fix it). The DACL is written the way every SHIP permissions change is (the same helper as "User cannot
   change password" and deletion protection): read again as the admin right before writing, written only if it's still
-  exactly what was read, and read back afterwards. If someone changed it meanwhile, the broker reads and checks everything
-  again (the OU, what's inside it, the trustees, the plan) and tries again, up to three times, so their change is kept.
+  exactly what was read (its entries and its inheritance flags), and read back afterwards. If someone changed it meanwhile,
+  the broker reads and checks everything again (the OU, what's inside it, the trustees, the plan) and tries again, up to
+  three times, so their change is kept. A write whose read-back doesn't match (Active Directory changed an entry, or
+  someone wrote at the same moment) isn't tried again: it's recorded as made (event 7530 or 7532) with a warning (7536).
 - **Where.** Only OUs: never the domain itself, AdminSDHolder, System, Domain Controllers, containers or anything
   Windows marks as critical. An OU with something critical inside (a domain controller, krbtgt), read with the broker's
   rights so objects the admin can't see count too, is refused; protected accounts inside are mentioned, since
@@ -2016,7 +2018,9 @@ narrow that. None of it is offered in direct LDAP mode.
   entries for the admin themselves, the admin group (`Admin:Group`) or a security group in it, directly or through other
   groups: those can be an admin's own access to the OU (their route into the console), so they're changed in ADUC. An
   account whose groups SHIP can't follow (memberOf hidden or unreadable, an account that no longer exists) counts as one.
-- Events 7530 to 7535 record each delegation (with every entry added: who, rights, where it applies), removal, refusal
+  The tab doesn't offer those for taking back, and a removal that retries after a change made meanwhile checks the
+  groups again.
+- Events 7530 to 7536 record each delegation (with every entry added: who, rights, where it applies), removal, refusal
   and risky grant. If this section can't be used (it breaks its rules), delegating and removing are refused (event
   2006); the Permissions tab and effective access keep working without the Delegate control button.
 
@@ -2779,6 +2783,7 @@ an object's history or activity doesn't name it as a target.
 | 7533 | Warning | Active Directory refused writing an OU's permissions for Delegate control or a removal (with its result code and message), or SHIP couldn't read the permissions it read back |
 | 7534 | Warning | An admin confirmed warnings and gave risky permissions on an OU (to a group that holds everyone, full control, changing permissions, DCSync rights, LAPS or BitLocker secrets), with the warnings |
 | 7535 | Information | An admin estimated the effective access of a user, group or computer on an object |
+| 7536 | Warning | A delegation or a removal was written, but reading the OU's permissions back showed something else (Active Directory changed an entry, or someone wrote at the same moment); recorded as made, not retried |
 | **7560 to 7599** | | **Helpdesk** |
 | 7560 | Information | A helpdesk user did something for a caller (reset a password, sent a set-password link, unlocked, cleared security questions, reset an authenticator app), with how the caller was checked |
 | 7561 | Warning | A helpdesk action was refused, with the reason (not allowed, outside the helpdesk's OUs, protected, caller not checked, no recent sign-in, hourly limit, Active Directory denied it) |

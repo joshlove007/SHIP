@@ -13,7 +13,7 @@ namespace Ship.Broker.Core.AdminDelegation;
 /// <summary>
 /// The shared path of the Permissions tab and the Delegate control wizard: the admin check, reading objects and
 /// permissions as the admin, the rules for where SHIP changes permissions and for whom, naming SIDs, and the audit events
-/// (7530 to 7535), which name the admin, the object and each entry added or removed, never secrets.
+/// (7530 to 7536), which name the admin, the object and each entry added or removed, never secrets.
 /// </summary>
 public sealed partial class AdminDelegationActions(
     AdminGate gate,
@@ -25,6 +25,7 @@ public sealed partial class AdminDelegationActions(
     IOptionsMonitor<HelpdeskPolicy> helpdesk,
     IOptionsMonitor<SecurityQuestionsPolicy> questions,
     IOptionsMonitor<AuthenticatorPolicy> authenticator,
+    AdminGroupRoutes routes,
     ILogger<AdminDelegationActions> logger)
 {
     /// <summary>The most SIDs a permissions list looks up by name; the rest are shown as SIDs.</summary>
@@ -289,7 +290,14 @@ public sealed partial class AdminDelegationActions(
         var current = PolicyOrNull;
         var problem = TargetProblem(state);
         var canChange = current?.AllowDelegation == true && problem is null;
-        var removable = descriptor.Entries.Select(entry => canChange && IsRemovable(entry)).ToList();
+        var candidates = descriptor.Entries.Select(entry => canChange && IsRemovable(entry)).ToList();
+
+        // An entry for an admin's route into the console, or for an account SHIP can't follow, is refused when taken back
+        // (AdminDelegationRemoveOperation), so it isn't offered either.
+        var routeChecks = canChange
+            ? await RoutesAsync(admin, descriptor.Entries.Where((entry, index) => candidates[index]).Select(entry => entry.Sid), cancellationToken)
+            : new Dictionary<string, bool?>();
+        var removable = descriptor.Entries.Select((entry, index) => candidates[index] && routeChecks.GetValueOrDefault(entry.Sid) == false).ToList();
         var tasks = TaskNames(Tasks, descriptor.Entries, removable, catalog);
         var isDomain = state.Details.Summary.Kind == AdminObjectKind.Domain;
         var entries = descriptor.Entries.Select((entry, index) => Describe(entry, trustees[entry.Sid], catalog, isDomain) with
@@ -311,6 +319,36 @@ public sealed partial class AdminDelegationActions(
             canChange,
             blocker,
             known);
+    }
+
+    /// <summary>
+    /// For each SID: true when it's the admin's own, the admin group's or a security group's in it (an admin's route into
+    /// the console, see <see cref="AdminGroupRoutes"/>), null when that can't be told (an account SHIP can't follow: deleted,
+    /// in another domain, memberOf hidden), false otherwise. Worked out anew on every call, so a retry sees the groups and
+    /// the admin group setting as they are now.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, bool?>> RoutesAsync(AdminSession admin, IEnumerable<string> sids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(sids);
+        var own = SecurityIdentifiers.Canonical(admin.Account.Sid);
+        var distinct = sids.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var others = distinct.Where(sid => !string.Equals(sid, own, StringComparison.OrdinalIgnoreCase)).ToList();
+        var answers = new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
+        if (others.Count > 0)
+        {
+            foreach (var (sid, isRoute) in await routes.AreRoutesAsync(admin, others, cancellationToken))
+            {
+                answers[sid] = isRoute;
+            }
+        }
+
+        foreach (var sid in distinct.Except(others, StringComparer.OrdinalIgnoreCase))
+        {
+            answers[sid] = true;
+        }
+
+        return answers;
     }
 
     /// <summary>An entry decoded for the admin.</summary>
@@ -345,15 +383,24 @@ public sealed partial class AdminDelegationActions(
         return entry.IsAllow && entry.IsKnownType && !entry.IsInherited && entry.AppliesToChildren && !SecurityIdentifiers.IsSystemTrustee(entry.Sid);
     }
 
-    /// <summary>Names the plan (the target and every planned entry), so Apply can tell it's what the admin reviewed.</summary>
-    public static string PlanToken(Guid target, IEnumerable<AccessEntry> planned)
+    /// <summary>
+    /// Names the plan: the target, every planned entry and which of them are new (the ones the preview lists as added), so
+    /// Apply can tell it's what the admin reviewed, including when an entry that was already there went meanwhile.
+    /// </summary>
+    public static string PlanToken(Guid target, IReadOnlyCollection<AccessEntry> planned, IReadOnlyCollection<AccessEntry> toAdd)
     {
         ArgumentNullException.ThrowIfNull(planned);
+        ArgumentNullException.ThrowIfNull(toAdd);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(target.ToByteArray());
-        foreach (var entry in planned)
+        foreach (var list in new[] { planned, toAdd })
         {
-            hash.AppendData(entry.ToBytes());
+            // Each list is counted first, so no split of the same entries between the two names the same plan.
+            hash.AppendData(BitConverter.GetBytes(list.Count));
+            foreach (var entry in list)
+            {
+                hash.AppendData(entry.ToBytes());
+            }
         }
 
         return Convert.ToHexString(hash.GetHashAndReset());
@@ -453,6 +500,17 @@ public sealed partial class AdminDelegationActions(
         LogRemoved(logger, admin.Account.SamAccountName, target, what);
     }
 
+    /// <summary>
+    /// A permissions write (logged as made, 7530 or 7532) whose read-back didn't match what was written: Active Directory
+    /// rewrote an entry, or someone else wrote at the same moment. It isn't retried, since the change was made.
+    /// </summary>
+    public void Unverified(AdminSession admin, AdminObjectState state, string action)
+    {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(state);
+        LogUnverified(logger, admin.Account.SamAccountName, action, AdminLifecycleActions.Label(state));
+    }
+
     public void Estimated(AdminSession admin, AdminObjectState state, AdminObjectState principal)
     {
         ArgumentNullException.ThrowIfNull(admin);
@@ -477,4 +535,7 @@ public sealed partial class AdminDelegationActions(
 
     [LoggerMessage(EventId = 7535, Level = LogLevel.Information, Message = "Admin {Admin} estimated the effective access of {Principal} on {Target}.")]
     private static partial void LogEstimated(ILogger logger, string admin, string principal, string target);
+
+    [LoggerMessage(EventId = 7536, Level = LogLevel.Warning, Message = "Admin {Admin}: {Action} on {Target} was written, but reading the permissions back showed something else (Active Directory changed an entry, or someone else wrote at the same moment).")]
+    private static partial void LogUnverified(ILogger logger, string admin, string action, string target);
 }
