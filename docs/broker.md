@@ -2341,7 +2341,9 @@ How it works:
   each kids' OU, use **Delegate control** with the **Family** preset for the parents' group. It grants exactly what My family
   does: Reset Password; reading and writing `logonHours` and `userAccountControl`; reading `lastLogonTimestamp` and
   `lockoutTime`. Writing `userAccountControl` also covers other account options, which the wizard warns about; SHIP only
-  ever switches the disabled flag, swapping the exact value it read.
+  ever switches the disabled flag, swapping the exact value it read. A change with nothing to write (more time the hours
+  already allow, pausing a kid bedtime already disabled) still needs that right: SHIP reads `allowedAttributesEffective` as
+  the parent first.
 - **Passwords.** A parent sets a kid's password (no "must change": kids get one they can remember), with a recent sign-in.
   It follows SHIP's password rules strictly, and the checklist shows the kid's own rules (their fine-grained policy's, read
   with the broker's rights and never named, or the domain's). "Suggest a passphrase" makes three short words and a number.
@@ -2354,23 +2356,28 @@ How it works:
   the next week's value differs. A UTC hour is only allowed when all of it is (time zones half an hour off UTC lose the
   partial hours at each end). These background writes run as the admin who set the hours (S4U), checked again first (still
   in the admin group); one who can't is reported on the Family page and nothing is written. Hours changed outside SHIP
-  (ADUC) are left alone (event 7667) until an admin applies them again.
+  (ADUC) are left alone (event 7667) until an admin applies them again: more time can't be granted or ended meanwhile, and
+  bedtime stops following the schedule (an account it disabled stays disabled until then).
 - **More time.** A parent (or admin) adds "30 more minutes" or "until 22:00 tonight", at most `MaxExtension` from now, to a
   kid whose hours SHIP manages: the hours it needs are added to `logonHours` as them. When it ends (to the minute), the
   scheduler writes the schedule back, as the person who granted it, after checking they're still the kid's parent (or
-  still an admin); if they aren't, it isn't taken back and the Family page says so. SHIP saves what it has to take back
-  before it changes anything, so a restart never forgets it.
+  still an admin); if they aren't, it isn't taken back and the Family page says so. Granting more time doesn't change who
+  the week's rewrites run as. SHIP saves what it has to take back before it changes anything, so a restart never forgets it.
 - **Bedtime** (only while `Bedtime` is on, and only for kids an admin turned it on for): for apps that don't follow
   `logonHours` (most LDAP-based apps), the broker disables the kid's account when their hours (or more time) end, and
   enables it again when they start. Like scheduled cleanup, nobody is signed in to act as, and the broker's own identity
   can't be narrowed in Active Directory, so these use the broker's rights and SHIP narrows them itself to exactly this:
   accounts inside `KidOus` that pass every check above (read again right before each change), only the disabled flag
   (swapped on the exact value read), and enabling only an account bedtime disabled itself and that isn't paused (one someone
-  else disabled before bedtime is never touched). Turning bedtime off for a kid enables what it disabled. Turning family
-  accounts off stops the scheduler, so enable any kid still at bedtime by hand.
+  else disabled before bedtime is never touched). It saves that it's about to disable an account before it does, so it
+  never forgets one it disabled; if the broker stops in between, it leaves the account disabled (the Family page says so)
+  rather than risk enabling one someone else disabled. While one of the kid's schedules is gone from the settings, bedtime leaves the account as it
+  is and the Family page says so. Turning bedtime off for a kid enables what it disabled. Turning family accounts off stops
+  the scheduler, so enable any kid still at bedtime by hand.
 - The scheduler checks every minute (and right after a change), under the same lock as every directory change from the
-  portal. What it remembers is in `family.json` in the data folder; if that can't be read, family changes and the scheduler
-  stop (event 7662) rather than forget what to take back. Fix or delete it.
+  portal. What it remembers is in `family.json` in the data folder, saved after each kid; if that can't be read, family
+  changes and the scheduler stop (event 7662) rather than forget what to take back. Fix or delete it. It remembers at most
+  500 kids (those with hours, bedtime, a pause or a problem); a change that would need more is refused (event 7674).
 - If this section can't be used (it breaks its rules), every family request is refused (event 2006) and the scheduler
   stops; My family's tile just doesn't show, and nothing else depends on it.
 
@@ -3108,6 +3115,7 @@ an object's history or activity doesn't name it as a target.
 | 7671 | Warning | The family scheduler couldn't do something for a kid (write their hours as the person who set them, or bedtime), with why; it tries again in 15 minutes |
 | 7672 | Error | The family scheduler's check failed with an error, including the exception |
 | 7673 | Information | A kid SHIP remembered doesn't exist anymore (or the objectGUID is another account now), so SHIP forgot it |
+| 7674 | Error | A family change was refused because `family.json` would remember more than 500 kids |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
