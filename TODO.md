@@ -109,6 +109,9 @@ Beyond:
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
 - [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+- [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
+      before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
+      challenges, difficulty that adapts to load and failures, events 1400 to 1405
 - [~] C46 household setup wizard (part): after pairing, /setup/wizard signs in and walks through the admin group
       (`setup.claim-admin`: no Admin:Group yet, domain administrator by S4U token, member of the group; 3400 to 3403), PWM
       import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
@@ -144,6 +147,15 @@ non-blockers under the beta triage rule, not filed yet:
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
+- Bot check: the per-username failure count keys on the name as typed (`DOMAIN\` and `@suffix` removed), so an account
+  whose UPN prefix differs from its sAMAccountName has two counts; spreading guesses across both doubles the tries before
+  the username rule asks for the check (the per-address count and the broker's per-account limit still apply). Count under
+  an identifier the broker resolves, without revealing whether the account exists.
+- Bot check: anyone can raise everyone's difficulty (up to `MaxDifficulty`) by asking for many challenges from many
+  addresses, since the global load adds bits. That's the intended "harder under load", but it lets a flood slow down
+  real visitors too (about 15 seconds on a phone at the default ceiling).
+- Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
+  easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
 
 Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-blockers:
 
@@ -188,7 +200,7 @@ multi-domain · A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
-details · B14 active on all DCs check · B15 intruder dashboard · B16 CAPTCHA (self-hosted proof of work) · B17 email and
+details · B14 active on all DCs check · B15 intruder dashboard · B17 email and
 SMS templates with preview · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
 questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.

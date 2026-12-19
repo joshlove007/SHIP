@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.BotCheck;
 using Ship.Portal.Broker;
 using Ship.Portal.Profile;
 using Ship.Tests.Broker;
@@ -13,6 +14,7 @@ namespace Ship.Tests;
 public class ContactVerificationPortalTests
 {
     private const string PortalSession = "portal-session-0123456789";
+    private const string Client = "203.0.113.20";
 
     private static readonly Dictionary<string, string?> Policy = new()
     {
@@ -58,9 +60,10 @@ public class ContactVerificationPortalTests
             "Ann", null, "Smith", "ann@personal.example", "(555) 123-4567", "123 Pine St", "Springfield", "IL", "62701", "US", "Str0ng-Passw0rd!");
 
         var page = await browser.GetStringAsync(new Uri("/register", UriKind.Relative), ct);
-        await registration.SendEmailCodeAsync(request.RecoveryEmail, PortalSession, ct);
+        await registration.SendEmailCodeAsync(request.RecoveryEmail, PortalSession, Client, await BotCheckSolver.SolveAsync(portal, BotCheckPurpose.Registration, Client), ct);
         var proof = (await registration.ConfirmEmailAsync(request.RecoveryEmail, FakeMailer.CodeIn(await mailer.NextAsync()), PortalSession, ct)).Value!;
-        var created = await registration.RegisterAsync(request with { EmailProof = proof.Proof, PortalSessionId = PortalSession }, ct);
+        var created = await registration.RegisterAsync(
+            request with { EmailProof = proof.Proof, PortalSessionId = PortalSession }, Client, await BotCheckSolver.SolveAsync(portal, BotCheckPurpose.Registration, Client), ct);
 
         Assert.Contains("email it a code now to confirm it", page, StringComparison.Ordinal);
         Assert.Equal("ann.smith", created.Value?.SamAccountName);

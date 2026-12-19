@@ -64,7 +64,7 @@
         _setup = result.Value;
         if (_setup is null && result.ErrorCode != AuthenticatorErrorCodes.ChallengeExpired)
         {
-            _problem = ShipText.Describe(result.ErrorCode, "Setting up an authenticator app didn't work. Try again.");
+            _problem = ShipText.DescribeForEveryone(result.ErrorCode, "Setting up an authenticator app didn't work. Try again.");
         }
     }
 

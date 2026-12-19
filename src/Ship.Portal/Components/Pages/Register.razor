@@ -180,6 +180,9 @@
             }
         </form>
 
+        @* Sending a code and creating the account need the bot check; it runs while the form is filled in. *@
+        <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Registration" />
+
         @if (PendingCode is { } pending)
         {
             <div class="mt-6">
@@ -199,6 +202,7 @@
     [PersistentState]
     public PasswordPolicy? Policy { get; set; }
 
+    private BotCheckStatus? _botCheck;
     private string? _givenName;
     private string? _initials;
     private string? _surname;
@@ -432,18 +436,21 @@
         _error = null;
         try
         {
-            if (NeedsCode)
+            var needsCode = NeedsCode;
+            var emailProof = HasProof ? _proof : null;
+            var proof = await TakeProofAsync();
+            if (needsCode)
             {
-                _error = await SendCodeAsync(request.RecoveryEmail);
+                _error = await SendCodeAsync(request.RecoveryEmail, proof);
                 return;
             }
 
-            if (HasProof)
+            if (emailProof is not null)
             {
-                request = request with { EmailProof = _proof!.Proof, PortalSessionId = _portalSessionId };
+                request = request with { EmailProof = emailProof.Proof, PortalSessionId = _portalSessionId };
             }
 
-            var result = await Registration.RegisterAsync(request, CancellationToken.None);
+            var result = await Registration.RegisterAsync(request, Client.Value, proof, CancellationToken.None);
             if (result.Value is not null)
             {
                 _result = result.Value;
@@ -463,7 +470,7 @@
                 // The proof expired, or the broker started asking for one after this page loaded: send a code now.
                 _proof = null;
                 Settings = Settings with { VerifiesRecoveryEmail = true };
-                _error = await SendCodeAsync(request.RecoveryEmail);
+                _error = await SendCodeAsync(request.RecoveryEmail, await TakeProofAsync());
                 return;
             }
 
@@ -478,7 +485,7 @@
             {
                 BrokerErrorCodes.PasswordRejected or RegistrationErrorCodes.InvalidFields or RegistrationErrorCodes.RateLimited or
                     RegistrationErrorCodes.NameUnavailable or RegistrationErrorCodes.EmailNotVerified or PasswordQualityErrorCodes.RulesUnavailable => result.ErrorMessage,
-                _ => ShipText.Describe(result.ErrorCode, "Your account couldn't be created. Try again later, or ask an administrator."),
+                _ => ShipText.DescribeForEveryone(result.ErrorCode, "Your account couldn't be created. Try again later, or ask your administrator."),
             };
         }
         finally
@@ -488,9 +495,9 @@
     }
 
     /// <summary>Asks the broker for a code and shows the code panel; null when that worked, otherwise what to tell the user.</summary>
-    private async Task<string?> SendCodeAsync(string email)
+    private async Task<string?> SendCodeAsync(string email, BotCheckProof? proof)
     {
-        var sent = await Registration.SendEmailCodeAsync(email, _portalSessionId, CancellationToken.None);
+        var sent = await Registration.SendEmailCodeAsync(email, _portalSessionId, Client.Value, proof, CancellationToken.None);
         if (sent.Value is null)
         {
             if (sent.ErrorCode == RegistrationErrorCodes.Disabled)
@@ -501,7 +508,7 @@
             return sent.ErrorCode is RegistrationErrorCodes.InvalidFields or ContactVerificationErrorCodes.Unavailable or BrokerErrorCodes.Throttled &&
                    sent.ErrorMessage is { Length: > 0 } message
                 ? message
-                : ShipText.Describe(sent.ErrorCode, "We couldn't send a code right now. Try again in a moment.");
+                : ShipText.DescribeForEveryone(sent.ErrorCode, "We couldn't send a code right now. Try again in a moment.");
         }
 
         _pendingCode = sent.Value;
@@ -527,7 +534,7 @@
             {
                 _verifyError = result.ErrorCode == ContactVerificationErrorCodes.InvalidCode && result.ErrorMessage is { Length: > 0 } message
                     ? message
-                    : ShipText.Describe(result.ErrorCode, "Your code couldn't be checked right now. Try again in a moment.");
+                    : ShipText.DescribeForEveryone(result.ErrorCode, "Your code couldn't be checked right now. Try again in a moment.");
                 return;
             }
 
@@ -559,7 +566,7 @@
         _verifying = true;
         try
         {
-            if (await SendCodeAsync(pending.Address) is { } problem)
+            if (await SendCodeAsync(pending.Address, await TakeProofAsync()) is { } problem)
             {
                 _verifyError = problem;
             }
@@ -580,6 +587,9 @@
         _verifyError = null;
         _verifyNotice = null;
     }
+
+    // Null when the page has no check (yet): the server then refuses, unless the check is off.
+    private async Task<BotCheckProof?> TakeProofAsync() => _botCheck is null ? null : await _botCheck.TakeProofAsync();
 
     private RegistrationRequest Request() => new(
         _givenName ?? string.Empty, _initials, _surname ?? string.Empty, _recoveryEmail ?? string.Empty, _mobile ?? string.Empty,

@@ -178,7 +178,7 @@ public partial class AuthenticatorPortalTests
         var ct = TestContext.Current.CancellationToken;
         const string session = "portal-session-0123456789";
 
-        var started = await recovery.StartAsync("203.0.113.9", "josh.lovelace", session, ct);
+        var started = await recovery.StartAsync("203.0.113.9", "josh.lovelace", session, await BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, "203.0.113.9"), ct);
         var verified = await recovery.AuthenticatorAsync("203.0.113.9", "josh.lovelace", CurrentCode(secret), session, ct);
         var reset = await recovery.ResetAsync("203.0.113.9", verified.Value!.ResetToken!, session, "Brand-New-Secret-42", ct);
 
