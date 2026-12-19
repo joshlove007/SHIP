@@ -1,18 +1,20 @@
 using System.Globalization;
-using System.Net;
+using Ship.Broker.Core.Mail;
+using Ship.Core.Mail;
 
 namespace Ship.Broker.Core.Notifications;
 
 /// <summary>
 /// The security notices: what happened, to which account, when, from where (when the owner did it) or by whom (when an admin
-/// did), and what to do if it wasn't expected. They never contain a password, code, answer or the new value of anything.
+/// did), and what to do if it wasn't expected, in the wording set in Settings (Emails). They never contain a password, code, answer or the new value of anything.
 /// </summary>
 public static class NotificationMail
 {
-    internal const string Style = "font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;color:#0f172a;max-width:520px";
+    internal const string Style = MailTemplateText.Style;
 
-    public static BrokerMail Security(SecurityNotice notice, NotificationContact contact, string address, NotificationsPolicy policy)
+    public static BrokerMail Security(MailComposer composer, SecurityNotice notice, NotificationContact contact, string address, NotificationsPolicy policy)
     {
+        ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(notice);
         ArgumentNullException.ThrowIfNull(contact);
         ArgumentNullException.ThrowIfNull(policy);
@@ -48,26 +50,17 @@ public static class NotificationMail
               (forgot is null ? string.Empty : " (or reset it if you can't sign in)") + " and contact your administrator.";
         var contactText = string.IsNullOrWhiteSpace(policy.ContactText) ? null : policy.ContactText.Trim();
 
-        var text = $"Hi {account.DisplayName},\n\n{what}\n\n{advice}\n";
-        if (forgot is not null && notice.Admin is null)
+        return composer.Compose(MailTemplateKind.SecurityNotice, address, new Dictionary<string, string?>
         {
-            text += $"\n{forgot}\n";
-        }
-
-        if (contactText is not null)
-        {
-            text += $"\n{contactText}\n";
-        }
-
-        var html =
-            $"<div style=\"{Style}\">" +
-            $"<p>Hi {WebUtility.HtmlEncode(account.DisplayName)},</p>" +
-            $"<p>{WebUtility.HtmlEncode(what)}</p>" +
-            $"<p>{WebUtility.HtmlEncode(advice)}</p>" +
-            (forgot is not null && notice.Admin is null ? $"<p><a href=\"{WebUtility.HtmlEncode(forgot)}\">{WebUtility.HtmlEncode(forgot)}</a></p>" : string.Empty) +
-            (contactText is not null ? $"<p style=\"color:#475569\">{WebUtility.HtmlEncode(contactText)}</p>" : string.Empty) +
-            "</div>";
-        return new BrokerMail(address, subject, text, html);
+            [MailTemplates.DisplayName] = account.DisplayName,
+            [MailTemplates.Username] = name,
+            [MailTemplates.When] = when,
+            [MailTemplates.Event] = subject,
+            [MailTemplates.What] = what,
+            [MailTemplates.Advice] = advice,
+            [MailTemplates.ResetLink] = notice.Admin is null ? forgot : null,
+            [MailTemplates.ContactText] = contactText,
+        });
     }
 
     /// <summary>

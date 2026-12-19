@@ -155,7 +155,15 @@
                         <form @onsubmit="SubmitAsync">
                             <CascadingValue Value="_state" IsFixed="true">
                                 <MudPaper Class="pa-6" Outlined="true">
-                                    <SettingsFields Fields="details.Fields" Values="_draft" />
+                                    @if (IsMailTemplates(details))
+                                    {
+                                        <MailTemplatesEditor Section="details" Values="_draft" HasUnsavedChanges="IsDirty" NeedsSignIn="!HasRecentSignIn"
+                                                             SendTest="@(mail => RunBrokerActionAsync(details.Key, Ship.Core.Mail.MailTemplates.TestActionKey, mail, CancellationToken.None))" />
+                                    }
+                                    else
+                                    {
+                                        <SettingsFields Fields="details.Fields" Values="_draft" />
+                                    }
                                 </MudPaper>
                             </CascadingValue>
 
@@ -301,6 +309,8 @@
         _ => "Your account isn't in the group that may change SHIP's settings. Ask your administrator if you need access.",
     };
 
+    private static bool IsMailTemplates(SettingsSection details) => string.Equals(details.Key, Ship.Core.Mail.MailTemplates.SectionName, StringComparison.Ordinal);
+
     private bool IsCurrent(string key) => string.Equals(Key, key, StringComparison.OrdinalIgnoreCase);
 
     private bool IsBrokerSection => !IsCurrent(GeneralKey) && !IsCurrent(BrokerKey) && !IsCurrent(ImportKey);
@@ -443,11 +453,13 @@
     private async Task<List<SettingsPanelContent>> PanelsAsync(SettingsSection details)
     {
         var panels = new List<SettingsPanelContent>();
-        if (details.Actions.Count > 0)
+        // The Emails editor runs its own test sends, one email at a time.
+        var actions = details.Actions.Where(action => !(IsMailTemplates(details) && action.Key == Ship.Core.Mail.MailTemplates.TestActionKey)).ToList();
+        if (actions.Count > 0)
         {
             panels.Add(new SettingsPanelContent(
                 "Check these settings",
-                Actions: [.. details.Actions.Select(action => new SettingsPanelAction(
+                Actions: [.. actions.Select(action => new SettingsPanelAction(
                     action.Label,
                     (context, input, cancellationToken) => RunBrokerActionAsync(details.Key, action.Key, input, cancellationToken),
                     action.Description,

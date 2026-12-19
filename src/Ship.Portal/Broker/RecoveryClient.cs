@@ -50,6 +50,14 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
             ? CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken)
             : Task.FromResult(new BrokerResult<RecoveryResetResult>(null, BrokerErrorCodes.Throttled, ThrottledMessage));
 
+    /// <summary>
+    /// "Forgot your username?" (it may mail the address). Shares the recovery calls' budget per client, so it can't be used to
+    /// get more tries, and needs a solved bot check like starting a recovery.
+    /// </summary>
+    public Task<BrokerResult<RecoveryUsernameResult>> UsernameAsync(string? client, string email, BotCheckProof? proof, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryUsernameResult>(client, RecoveryOperations.Username, new RecoveryUsernameRequest(email), cancellationToken,
+            () => botChecks.PassesAsync(BotCheckPurpose.Recovery, client, proof, cancellationToken));
+
     public void Dispose() => _limiter.Dispose();
 
     /// <param name="botCheck">Checked after the per-client limit and before the broker; false refuses with the forms' generic answer.</param>

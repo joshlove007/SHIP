@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Recovery;
 
 namespace Ship.Broker;
@@ -29,6 +30,32 @@ internal sealed partial class ActiveDirectory : IRecoveryDirectory
         Task.Run(() => NormalizeSid(sid) is { } normalized
             ? AsBroker(connection => FindUserBySid(connection, normalized, RecoveryAttributes) is { } entry ? ToRecoveryAccount(connection, entry) : null)
             : null, cancellationToken);
+
+    // The address comes from an anonymous form, so it's escaped and the search is bounded; RecoveryUsernameOperation decides who gets a reminder.
+    public Task<RecoveryEmailMatches> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken) =>
+        Task.Run(() => AsBroker(connection =>
+        {
+            var request = new SearchRequest(
+                _baseDn.Value, $"(&(objectCategory=person)(objectClass=user)(otherMailbox={LdapFilter.Escape(address)}))", SearchScope.Subtree, RecoveryAttributes)
+            {
+                SizeLimit = limit + 1,
+            };
+            SearchResponse response;
+            try
+            {
+                response = (SearchResponse)connection.SendRequest(request);
+            }
+            catch (DirectoryOperationException ex) when (ex.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded })
+            {
+                return new RecoveryEmailMatches([], Truncated: true);
+            }
+
+            // A list cut short is refused whatever it holds, so its accounts' groups aren't read (anonymous requests ask for this).
+            var entries = response.Entries.Cast<SearchResultEntry>().ToList();
+            return entries.Count > limit
+                ? new RecoveryEmailMatches([], Truncated: true)
+                : new RecoveryEmailMatches([.. entries.Select(entry => ToRecoveryAccount(connection, entry))], Truncated: false);
+        }), cancellationToken);
 
     public Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken) =>
         Task.Run(() =>
