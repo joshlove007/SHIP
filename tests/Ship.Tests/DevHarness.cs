@@ -37,6 +37,8 @@ namespace Ship.Tests.Hosting;
 /// The helpdesk (/helpdesk) is on for kim.helpdesk: Ann Example and Bob Locked can be helped after a code (in the mail file),
 /// and set-password links (in the mail file too) open on this harness. Security notices (a sign-in from a new browser too) and
 /// password expiry reminders (pat.expiring and sam.soon) are written to the mail file as well; Settings, Notifications previews them.
+/// Stale accounts (Manage) lists a few unused users and computers to disable, move, note or delete (Backup Agent is exempt), and has one
+/// report-only scheduled report (its email is in the mail file); Reports shows enrollment, usage since start, expiring passwords and stale accounts.
 /// </summary>
 public class DevHarness
 {
@@ -156,6 +158,10 @@ public class DevHarness
             ["PushChannels:GotifyEnabled"] = "true",
             ["PushChannels:GotifyServer"] = "https://gotify.example.test",
             ["Recovery:PushCode"] = "Optional",
+            // Stale accounts: a report-only schedule (one report is written at start), mailed to the file; "Never clean up" is exempt.
+            ["Cleanup:ScheduleEnabled"] = "true",
+            ["Cleanup:ReportTo:0"] = "it@example.test",
+            ["Cleanup:ExcludeGroups:0"] = "Never clean up",
         };
         using var push = new FakePush
         {
@@ -169,6 +175,7 @@ public class DevHarness
         factory.UseKestrel();
         // The Activity page reads what the broker logs while you click around, as it reads the Application log on a DC.
         using var auditLog = new FakeAuditLog(TimeProvider.System);
+        Ship.Broker.Core.Hygiene.CleanupRuns? cleanup = null;
         await using var portal = await PortalWithBroker.StartAsync(
             policy: policy,
             brokerServices: services =>
@@ -182,9 +189,15 @@ public class DevHarness
                     new FakePwnedPasswords().Add("password", 9_000_000).Add("Password123!", 120_000).Add("Brand-New-Pass-1", 3));
             },
             factory: factory,
-            brokerBuilt: provider => _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken));
+            brokerBuilt: provider =>
+            {
+                _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken);
+                cleanup = provider.GetRequiredService<Ship.Broker.Core.Hygiene.CleanupRuns>();
+            });
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
+        // Everyone so far signed in lately; the stale accounts are the ones the samples below add.
+        portal.Directory.MarkAllSignedIn(DateTimeOffset.UtcNow.AddDays(-2));
         // WS-ANN has a Windows LAPS password (encrypted, decrypted "as the admin") and two BitLocker keys; DC01 has one key SHIP won't show.
         var now = DateTimeOffset.UtcNow;
         portal.Directory.SetEncryptedLaps(FakeDirectory.WorkstationId, "Administrator", "Kq7#vB2m-Lp9@xR4", now.AddDays(-3), now.AddDays(27));
@@ -241,7 +254,24 @@ public class DevHarness
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
+        AddStaleSamples(portal.Directory, now);
+        await cleanup!.RunAsync(Ship.Channel.AdminCleanupTrigger.Schedule, TestContext.Current.CancellationToken);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    private static void AddStaleSamples(FakeDirectory directory, DateTimeOffset now)
+    {
+        var people = "OU=Staff,DC=example,DC=test";
+        var computers = "OU=Computers,DC=example,DC=test";
+        directory.AddStale(1, "Old Contractor", "old.contractor", now.AddDays(-700), now.AddDays(-182), people).Values["description"] = ["Contractor, 2025 project"];
+        directory.AddStale(2, "Summer Intern", "summer.intern", now.AddDays(-160), container: people);
+        directory.AddStale(3, "Expired Vendor", "expired.vendor", now.AddDays(-400), now.AddDays(-20), people).Values["accountExpires"] =
+            [now.AddDays(-12).UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        directory.AddStale(4, "Left In March", "left.march", now.AddDays(-900), now.AddDays(-270), people, userAccountControl: 0x202);
+        directory.AddStale(5, "OLD-LAPTOP", "old-laptop", now.AddDays(-1200), now.AddDays(-210), computers, computer: true);
+        directory.AddStale(6, "LAB-PC-07", "lab-pc-07", now.AddDays(-500), now.AddDays(-96), computers, computer: true);
+        var exempt = directory.AddStale(7, "Backup Agent", "svc.backupagent", now.AddDays(-900), now.AddDays(-300), people);
+        directory.AddGroup(7101, "Never clean up", exempt.DistinguishedName);
     }
 
     private static void AddSignInSamples(FakeDirectory directory, DateTimeOffset now)

@@ -134,7 +134,7 @@ public class SettingsPortalTests
         var actions = broker!.GetServices<Ship.Broker.Core.Settings.ISettingsAction>().ToList();
 
         Assert.NotEmpty(actions);
-        Assert.All(actions, action => Assert.Equal(action.Info.Key == "send-reminders", SettingsActionPanels.IsLive(action.Section, action.Info.Key)));
+        Assert.All(actions, action => Assert.Equal(action.Info.Key is "send-reminders" or "run-cleanup", SettingsActionPanels.IsLive(action.Section, action.Info.Key)));
         Assert.True(SettingsActionPanels.IsLive("Mail", "purge-queue"), "an action a newer broker adds");
         Assert.True(SettingsActionPanels.IsLive("Recovery", "send-test-email"), "a test's key in another section");
 
