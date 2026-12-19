@@ -28,6 +28,17 @@ public static partial class ReminderTemplate
         "table", "thead", "tbody", "tr", "td", "th",
     };
 
+    private static readonly HashSet<string> StyleProperties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing",
+        "text-align", "text-decoration", "text-transform", "vertical-align", "white-space",
+        "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+        "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "border", "border-top", "border-right", "border-bottom", "border-left", "border-color", "border-style", "border-width",
+        "border-radius", "border-collapse", "border-spacing", "background",
+        "width", "max-width", "min-width", "height", "display",
+    };
+
     /// <summary>Why <paramref name="template"/> can't be used, or null. Braces only ever surround a known placeholder.</summary>
     public static string? PlaceholderProblem(string? template)
     {
@@ -50,8 +61,8 @@ public static partial class ReminderTemplate
 
     /// <summary>
     /// Why <paramref name="html"/> isn't simple HTML SHIP sends, or null: only the formatting tags in <see cref="AllowedTags"/>,
-    /// attributes only <c>href</c> (https, mailto, or a link placeholder) and <c>style</c> (without url(), expressions or
-    /// imports), and no comments, scripts or other markup.
+    /// attributes only <c>href</c> (https, mailto, or a link placeholder) and <c>style</c> (simple formatting without
+    /// placeholders, see <see cref="StyleProblem"/>), and no comments, scripts or other markup.
     /// </summary>
     public static string? HtmlProblem(string? html)
     {
@@ -105,14 +116,45 @@ public static partial class ReminderTemplate
 
         if (name.Equals("style", StringComparison.OrdinalIgnoreCase))
         {
-            return value.Contains("url(", StringComparison.OrdinalIgnoreCase) || value.Contains("expression", StringComparison.OrdinalIgnoreCase) ||
-                   value.Contains("@import", StringComparison.OrdinalIgnoreCase) || value.Contains("javascript", StringComparison.OrdinalIgnoreCase) ||
-                   value.Contains('\\', StringComparison.Ordinal)
-                ? "Styles can't load anything (no url(), @import or expressions)."
-                : null;
+            return StyleProblem(value);
         }
 
         return $"The {name} attribute can't be used; only href and style can.";
+    }
+
+    /// <summary>
+    /// Why a style isn't simple formatting, or null: only the properties in <see cref="StyleProperties"/>, with plain values
+    /// (words, numbers, lengths, colors and rgb()/hsl()), so nothing can load (no url(), image-set(), @import or escapes).
+    /// Placeholders aren't allowed: HTML encoding doesn't make a value safe inside CSS.
+    /// </summary>
+    private static string? StyleProblem(string style)
+    {
+        if (style.Contains('{', StringComparison.Ordinal) || style.Contains('}', StringComparison.Ordinal))
+        {
+            return "Placeholders can't be used in a style.";
+        }
+
+        foreach (var declaration in style.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = StyleDeclaration().Match(declaration);
+            if (!parts.Success)
+            {
+                return $"\"{declaration}\" isn't a style SHIP sends. Use property:value, for example color:#1f2937.";
+            }
+
+            var property = parts.Groups["property"].Value;
+            if (!StyleProperties.Contains(property))
+            {
+                return $"The {property} style can't be used. Use simple formatting such as color, font-size, margin, padding or border.";
+            }
+
+            if (!StyleValue().IsMatch(parts.Groups["value"].Value))
+            {
+                return $"The value of {property} can only be words, numbers, sizes and colors, so styles can't load anything.";
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Fills in <paramref name="template"/> as plain text.</summary>
@@ -167,4 +209,12 @@ public static partial class ReminderTemplate
 
     [GeneratedRegex(@"\A\s*(?<name>[A-Za-z-]+)\s*=\s*""(?<value>[^""]*)""\z", RegexOptions.CultureInvariant)]
     private static partial Regex Attribute();
+
+    [GeneratedRegex(@"\A(?<property>[A-Za-z-]+)\s*:\s*(?<value>.+)\z", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex StyleDeclaration();
+
+    // Words, numbers, lengths, percentages, #colors, font names in single quotes and commas, and rgb()/rgba()/hsl()/hsla()
+    // with numbers only; an optional !important at the end.
+    [GeneratedRegex(@"\A(?:[A-Za-z0-9#%.,' -]|(?:rgba?|hsla?)\([0-9.,% ]*\))+(?:!important)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex StyleValue();
 }
