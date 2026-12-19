@@ -42,11 +42,12 @@ public sealed class EntraTokenValidator(IEntraMetadata metadata, EntraTokenRepla
         }
 
         var tenant = policy.NormalizedTenantId;
-        var keys = await metadata.GetAsync(tenant, refresh: false, cancellationToken);
+        var client = policy.NormalizedClientId;
+        var keys = await metadata.GetAsync(tenant, client, refresh: false, cancellationToken);
         if (keys is not null && !string.IsNullOrEmpty(keyId) && !keys.SigningKeys.Any(key => key.KeyId == keyId))
         {
             // Microsoft rotates its signing keys; a token signed with a new one is the signal to fetch them again.
-            keys = await metadata.GetAsync(tenant, refresh: true, cancellationToken) ?? keys;
+            keys = await metadata.GetAsync(tenant, client, refresh: true, cancellationToken) ?? keys;
         }
 
         if (keys is null)

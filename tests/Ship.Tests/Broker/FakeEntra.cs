@@ -22,6 +22,7 @@ internal sealed class FakeEntra : IDocumentRetriever
     private static readonly string[] SigningAlgorithms = ["RS256"];
 
     private readonly List<RsaSecurityKey> _published = [];
+    private readonly List<RsaSecurityKey> _appKeys = [];
     private int _metadataFetches;
 
     public FakeEntra()
@@ -33,6 +34,11 @@ internal sealed class FakeEntra : IDocumentRetriever
     public static string Issuer => EntraSignIn.Issuer(TenantId);
 
     public static string JwksUri => $"{EntraSignIn.Authority}/{TenantId}/discovery/v2.0/keys";
+
+    /// <summary>The app's own key set, which Entra links from the metadata asked for with <c>appid</c>.</summary>
+    public static string AppJwksUri => $"{JwksUri}?appid={ClientId}";
+
+    private static string TenantMetadataAddress => $"{EntraSignIn.Authority}/{TenantId}/v2.0/.well-known/openid-configuration";
 
     /// <summary>The policy.json settings that point the broker at this tenant and app.</summary>
     public static Dictionary<string, string?> Policy() => new()
@@ -57,6 +63,16 @@ internal sealed class FakeEntra : IDocumentRetriever
     {
         SigningKey = NewKey(keyId);
         _published.Add(SigningKey);
+    }
+
+    /// <summary>
+    /// Gives the app its own signing key, as SAML single sign-on or a claims-mapping policy does in Entra: tokens are
+    /// signed with it, and only the key set asked for with <c>appid</c> lists it (and then only it).
+    /// </summary>
+    public void UseAppSigningKey(string keyId)
+    {
+        SigningKey = NewKey(keyId);
+        _appKeys.Add(SigningKey);
     }
 
     /// <summary>The claims Entra puts in an ID token for Josh, for the portal session <paramref name="portalSessionId"/>.</summary>
@@ -100,22 +116,23 @@ internal sealed class FakeEntra : IDocumentRetriever
             throw new IOException("No route to login.microsoftonline.com.");
         }
 
-        if (address == EntraMetadata.MetadataAddress(TenantId))
+        var appMetadata = address == $"{TenantMetadataAddress}?appid={ClientId}";
+        if (appMetadata || address == TenantMetadataAddress)
         {
             Interlocked.Increment(ref _metadataFetches);
             return Task.FromResult(JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["issuer"] = Issuer,
-                ["jwks_uri"] = JwksUri,
+                ["jwks_uri"] = appMetadata ? AppJwksUri : JwksUri,
                 ["authorization_endpoint"] = $"{EntraSignIn.Authority}/{TenantId}/oauth2/v2.0/authorize",
                 ["token_endpoint"] = $"{EntraSignIn.Authority}/{TenantId}/oauth2/v2.0/token",
                 ["id_token_signing_alg_values_supported"] = SigningAlgorithms,
             }));
         }
 
-        if (address == JwksUri)
+        if (address == JwksUri || address == AppJwksUri)
         {
-            var keys = _published.Select(key =>
+            var keys = (address == AppJwksUri && _appKeys.Count > 0 ? _appKeys : _published).Select(key =>
             {
                 var parameters = key.Rsa.ExportParameters(includePrivateParameters: false);
                 return new Dictionary<string, string>
