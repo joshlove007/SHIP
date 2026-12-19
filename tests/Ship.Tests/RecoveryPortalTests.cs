@@ -39,7 +39,7 @@ public class RecoveryPortalTests
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
 
-        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, ct);
+        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal, "203.0.113.5"), ct);
         var code = FakeMailer.CodeIn(await mailer.NextAsync());
         var verified = await recovery.VerifyAsync("203.0.113.5", "josh.lovelace", code, PortalSession, ct);
         var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken!, PortalSession, "Brand-New-Secret-42", ct);
@@ -60,11 +60,11 @@ public class RecoveryPortalTests
 
         for (var i = 0; i < RecoveryClient.PermitLimit; i++)
         {
-            Assert.NotNull((await recovery.StartAsync("203.0.113.5", $"nobody{i}", PortalSession, ct)).Value);
+            Assert.NotNull((await recovery.StartAsync("203.0.113.5", $"nobody{i}", PortalSession, await Proof(portal, "203.0.113.5"), ct)).Value);
         }
 
-        var limited = await recovery.StartAsync("203.0.113.5", "nobody", PortalSession, ct);
-        var otherClient = await recovery.StartAsync("198.51.100.7", "nobody", PortalSession, ct);
+        var limited = await recovery.StartAsync("203.0.113.5", "nobody", PortalSession, await Proof(portal, "203.0.113.5"), ct);
+        var otherClient = await recovery.StartAsync("198.51.100.7", "nobody", PortalSession, await Proof(portal, "198.51.100.7"), ct);
 
         Assert.Equal(BrokerErrorCodes.Throttled, limited.ErrorCode);
         Assert.NotNull(otherClient.Value);
@@ -91,8 +91,11 @@ public class RecoveryPortalTests
         await using var portal = await PortalWithBroker.StartAsync(policy: Enabled);
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
 
-        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, TestContext.Current.CancellationToken);
+        var started = await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal, "203.0.113.5"), TestContext.Current.CancellationToken);
 
         Assert.Equal(RecoveryErrorCodes.Unavailable, started.ErrorCode);
     }
+
+    private static Task<Ship.Portal.BotCheck.BotCheckProof> Proof(PortalWithBroker portal, string client) =>
+        BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, client);
 }

@@ -272,7 +272,7 @@ A few rules apply to every section:
   keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
   while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
   mail not configured, and the admin console's user page leaves out whether security answers or an authenticator app
-  are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
+  are set (it still hides the attributes those sections name in `policy.json`). A `ProofOfWork` section that can't be used counts as its defaults (the bot check on). Recovery needs both `Recovery` and
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
   are refused while `Admin` can't be used, since nobody can be shown not to be an admin. While `PasswordRules` can't be
@@ -339,6 +339,12 @@ Here is a complete example with every section. Copy the parts you need:
     "SignIn": "RequiredForAdmins",
     "EnrollmentDeadline": "2027-03-31",
     "Storage": "BrokerFiles"
+  },
+  "ProofOfWork": {
+    "Enabled": true,
+    "BaseDifficulty": 18,
+    "MaxDifficulty": 22,
+    "SignInAfterFailures": 3
   },
   "Mail": {
     "Host": "mail.example.com",
@@ -818,6 +824,36 @@ authenticator (event 1219) until the lockout ends; `BrokerFiles` storage needs n
 access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps running with `PwmFormat`, let PWM write it
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
+
+### ProofOfWork: the bot check on public forms
+
+SHIP's own bot check, with no CAPTCHA service and no puzzles: before **Create an account** and **Forgot password** go to the
+broker (creating an account, sending a code), and before a sign-in after recent failures, the browser proves it spent a
+moment of work. It finds a number that, hashed with SHA-256 together with 16 random bytes from the portal, gives a hash
+starting with a number of zero bits (the difficulty). Each extra bit doubles the work. People see "Checking your browser…"
+with a progress bar for about a second, usually while they're still typing, and nothing at all once it's done. The page
+needs JavaScript for it, and says so when it's off.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Asks for the check on self-registration and forgotten passwords, and on sign-in after failures |
+| `BaseDifficulty` | `18` | Zero bits a solution needs normally, 10 to 26. 18 takes about a second on a phone and a fraction of that on a computer |
+| `MaxDifficulty` | `22` | The most it asks for, 10 to 26 and at least `BaseDifficulty`. 22 is 16 times the normal work |
+| `SignInAfterFailures` | `3` | Failed sign-ins in 15 minutes, from one address or for one username, before sign-in asks for the check too (0 asks on every sign-in). The username counts however it's written (`EXAMPLE\jane`, `jane@example.com` and `jane` are one) |
+
+- The portal does the checking, so the settings live here with the other limits. It issues each challenge signed with a key
+  kept in its data folder (`/config/bot-check/signing.key`, made on first use), bound to the form and the browser's
+  address (as seen through the trusted reverse proxy), valid for 10 minutes and accepted once.
+- The difficulty adapts: one address asking for more than 6 challenges in 10 minutes gets a bit more work for each doubling,
+  so do all visitors together past 60 challenges a minute, and so does sign-in for every two failures past
+  `SignInAfterFailures` from that address, never above `MaxDifficulty`.
+- It comes on top of the existing limits, never instead: the per-address limits in the portal, the broker's per-account
+  limits and `Registration:MaxPerHour` all still apply. A missing, wrong, reused or expired answer is refused before the
+  broker is asked, with the answer the form gives anyway (sign-in: "That username and password didn't work"; the others:
+  "Something went wrong"), whatever the username.
+- A `ProofOfWork` section that can't be used counts as its defaults, with the check on (never off), and doesn't stop
+  signing in. If the portal can't reach the broker for these settings, it uses the defaults too. If the portal can't read
+  or write its key, the forms that need the check refuse (event 1405) until it can.
 
 ### Mail: sending codes and notices
 
@@ -1572,6 +1608,13 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 1302 | Warning | The breached-password check couldn't be done (no answer in time, the service or file couldn't be read, too many checks at once), with the reason and whether the password was allowed or refused as `WhenBreachCheckFails` says |
 | 1303 | Warning | An admin chose a password that breaks the password rules after being warned (a reset, a new user or a copy), naming the admin, the account, where and the rules |
 | 1304 | Information | An admin used Test the breach check in Settings, with the result |
+| **1400s** | | **Bot check** (the portal's proof of work on the public forms, 1400 to 1419; the portal writes these to its own log) |
+| 1400 | Information | Portal: a bot check answer was refused, naming the form, the browser's address and why (`Missing`, `Malformed`, `BadSignature`, `WrongForm`, `WrongDifficulty`, `Expired`, `WrongSolution`, `Replayed`, `ReplayListFull`, `Unavailable`). The form gives its usual failure answer |
+| 1401 | Warning | Portal: the bot check remembers 100,000 recent answers, so new ones are refused until older ones expire (logged once until it has room again) |
+| 1402 | Warning | Portal: the bot check can't track more addresses or usernames (50,000 per table), so anyone it doesn't know gets the highest difficulty, and sign-in asks for the check, until older entries expire |
+| 1403 | Warning | Portal: the bot check settings couldn't be read from the broker, so the defaults apply, with the check on |
+| 1404 | Information | Portal: the bot check signing key was created (or replaced a file that wasn't a key) |
+| 1405 | Error | Portal: the bot check signing key can't be read or written, so registration, forgotten passwords and sign-in after failures refuse until it can |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |

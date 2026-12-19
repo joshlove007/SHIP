@@ -1,6 +1,8 @@
 using System.Threading.RateLimiting;
 using Ship.Channel;
 using Ship.Portal.Auth;
+using Ship.Portal.BotCheck;
+using Ship.Portal.Components.Common;
 
 namespace Ship.Portal.Broker;
 
@@ -8,9 +10,10 @@ namespace Ship.Portal.Broker;
 /// The forgotten-password calls. On top of the broker's own per-account limits, each client (by IP address, as seen
 /// through the trusted reverse proxy) gets <see cref="PermitLimit"/> recovery calls per <see cref="Window"/>, so one
 /// visitor can't spray codes or usernames at the broker. Setting a new password also takes an attempt from the shared
-/// <see cref="PasswordAttemptLimiter"/>, like every other flow that sends a password.
+/// <see cref="PasswordAttemptLimiter"/>, like every other flow that sends a password, and starting one (which mails a code)
+/// needs a solved bot check (<see cref="BotCheckService"/>).
 /// </summary>
-internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter passwordAttempts) : IDisposable
+internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter passwordAttempts, BotCheckService botChecks) : IDisposable
 {
     public const int PermitLimit = 10;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
@@ -24,8 +27,10 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
             QueueLimit = 0,
         }));
 
-    public Task<BrokerResult<RecoveryStartResult>> StartAsync(string? client, string username, string portalSessionId, CancellationToken cancellationToken) =>
-        CallAsync<RecoveryStartResult>(client, RecoveryOperations.Start, new RecoveryStartRequest(username, portalSessionId), cancellationToken);
+    /// <summary>Starts (or restarts, for a new code) a recovery; needs a solved bot check, refused like any other failure without one.</summary>
+    public Task<BrokerResult<RecoveryStartResult>> StartAsync(string? client, string username, string portalSessionId, BotCheckProof? proof, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryStartResult>(client, RecoveryOperations.Start, new RecoveryStartRequest(username, portalSessionId), cancellationToken,
+            () => botChecks.PassesAsync(BotCheckPurpose.Recovery, client, proof, cancellationToken));
 
     public Task<BrokerResult<RecoveryVerifyResult>> VerifyAsync(string? client, string username, string code, string portalSessionId, CancellationToken cancellationToken) =>
         CallAsync<RecoveryVerifyResult>(client, RecoveryOperations.Verify, new RecoveryVerifyRequest(username, code, portalSessionId), cancellationToken);
@@ -47,7 +52,8 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
 
     public void Dispose() => _limiter.Dispose();
 
-    private async Task<BrokerResult<T>> CallAsync<T>(string? client, string operation, object payload, CancellationToken cancellationToken)
+    /// <param name="botCheck">Checked after the per-client limit and before the broker; false refuses with the forms' generic answer.</param>
+    private async Task<BrokerResult<T>> CallAsync<T>(string? client, string operation, object payload, CancellationToken cancellationToken, Func<Task<bool>>? botCheck = null)
         where T : class
     {
         // Clients whose address isn't known share one budget, so leaving it out never buys more attempts.
@@ -55,6 +61,11 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
         if (!lease.IsAcquired)
         {
             return new BrokerResult<T>(null, BrokerErrorCodes.Throttled, ThrottledMessage);
+        }
+
+        if (botCheck is not null && !await botCheck())
+        {
+            return new BrokerResult<T>(null, BrokerErrorCodes.Denied, ShipText.SomethingWentWrong);
         }
 
         return await broker.CallAsync<T>(operation, payload, cancellationToken);

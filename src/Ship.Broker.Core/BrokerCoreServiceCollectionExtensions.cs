@@ -14,6 +14,7 @@ using Ship.Broker.Core.PasswordQuality;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.ProofOfWork;
 using Ship.Broker.Core.PwmImport;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
@@ -85,6 +86,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddQuestions(policy);
         services.AddAuthenticator(policy);
         services.AddRecovery(policy);
+        services.AddProofOfWork(policy);
         services.AddProfile(policy);
         services.AddContactVerification();
         services.AddAdmin(policy);

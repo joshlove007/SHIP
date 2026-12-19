@@ -123,8 +123,8 @@ Never log passwords, codes, tokens or attribute values.
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the broker installer 3100 to 3199, direct LDAP mode
-3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those and direct LDAP's to
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
+3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those, the bot check's and direct LDAP's to
 its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
@@ -156,7 +156,8 @@ classes, so a feature never builds its own settings page:
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
   the section's settings. Don't build a separate settings page.
 - Settings that only affect how the portal looks (site name, logo, colors, email wording) are portal settings, kept in the
-  portal's `/config` folder; everything that decides who may do what stays in broker policy.
+  portal's `/config` folder; everything that decides who may do what stays in broker policy, even when the portal enforces
+  it (the bot check's `ProofOfWork` section: the portal asks the broker for it and uses the defaults when it can't).
 
 ## Portal UI
 
@@ -173,6 +174,9 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
+  An anonymous form that makes the broker work (mail a code, create something) puts a `BotCheckStatus` on the page and
+  passes its `TakeProofAsync()` to its client, which checks it with `BotCheckService` before calling the broker and answers
+  a refusal like any other failure.
 - **Wording:** sentence case for headings, labels and buttons; "username", "sign in", "recovery email", "mobile phone";
   friendly, plain sentences; no em dashes.
 - **Behavior:** forms submit with Enter (`<form @onsubmit>` plus a submit button); buttons show progress text while busy
