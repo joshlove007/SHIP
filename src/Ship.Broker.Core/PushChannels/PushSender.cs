@@ -109,6 +109,13 @@ public sealed partial class PushSender(PushHttp http, PushSecrets secrets, IOpti
             throw new PushSendException($"{destination.Kind} is turned off") { Permanent = true };
         }
 
+        // Checked against the same settings the request is built from: a server changed since the destination was checked
+        // never gets it (a Gotify token travels in the request).
+        if (!PushDestinations.IsCurrent(destination, current))
+        {
+            throw new PushSendException($"the {destination.Kind} destination was confirmed for a different server") { Permanent = true };
+        }
+
         var token = PushSecrets.Settings.ContainsKey(destination.Kind) ? secrets.TokenFor(destination.Kind, current) : null;
         PushSendException? last = null;
         for (var attempt = 1; attempt <= Attempts; attempt++)
@@ -120,6 +127,8 @@ public sealed partial class PushSender(PushHttp http, PushSecrets secrets, IOpti
 
             using var request = PushRequests.Build(current, destination, message, token);
             request.Options.Set(PushHttp.AllowPrivateNetwork, current.AllowPrivateNetwork);
+            // Each request gets its own connection, so one opened while private networks were allowed is never reused after.
+            request.Headers.ConnectionClose = true;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(AttemptTimeout);
             try

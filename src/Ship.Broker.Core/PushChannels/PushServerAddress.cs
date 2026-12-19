@@ -120,16 +120,24 @@ public static class PushServerAddress
             return ClassifyV4(bytes.AsSpan(2, 4));
         }
 
-        // Teredo, documentation and the old IPv4-compatible form are never push servers.
-        if ((bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00) ||
+        // Unique local (fc00::/7) and the old site-local (fec0::/10).
+        if ((bytes[0] & 0xfe) == 0xfc || address.IsIPv6SiteLocal)
+        {
+            return AddressClass.Private;
+        }
+
+        // Only global unicast (2000::/3) can be public. Everything else is reserved or special (the discard prefix 100::/64,
+        // local-use NAT64 64:ff9b:1::/48, the old IPv4-compatible form...), and so is, inside it, the IETF block 2001::/23
+        // (Teredo, benchmarking, ORCHID) and documentation (2001:db8::/32, 3fff::/20).
+        if ((bytes[0] & 0xe0) != 0x20 ||
+            (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] < 0x02) ||
             (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8) ||
-            bytes.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0)
+            (bytes[0] == 0x3f && bytes[1] == 0xff && (bytes[2] & 0xf0) == 0))
         {
             return AddressClass.Refused;
         }
 
-        // Unique local (fc00::/7) and the old site-local (fec0::/10).
-        return (bytes[0] & 0xfe) == 0xfc || address.IsIPv6SiteLocal ? AddressClass.Private : AddressClass.Public;
+        return AddressClass.Public;
     }
 
     private static AddressClass ClassifyV4(ReadOnlySpan<byte> b) => b switch

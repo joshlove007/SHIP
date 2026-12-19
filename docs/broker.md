@@ -1131,8 +1131,9 @@ for another server isn't sent (event 6422). Pushover and Telegram can't be turne
 **Where requests may go.** Only the servers set here, and the fixed `api.pushover.net` and `api.telegram.org`, never an
 address a user typed: users only give a topic, key, chat id or number, each checked against the channel's format. Every
 connection resolves the server's name itself and only connects to allowed addresses: loopback, link-local (such as
-169.254.169.254), multicast and reserved addresses are always refused, private ones only with `AllowPrivateNetwork`, and
-plain `http://` only to a private address. No proxy, no redirects; each request has 5 seconds to connect and 10 to finish,
+169.254.169.254), multicast and reserved addresses are always refused (for IPv6, only global unicast outside the special and
+documentation blocks counts as public), private ones only with `AllowPrivateNetwork`, and plain `http://` only to a
+private address. No proxy, no redirects, no reused connections; each request has 5 seconds to connect and 10 to finish,
 and is tried once more after 2 seconds when there was no answer, a 5xx or a 429. A 4xx (a wrong token or user key) isn't
 retried. The service's answer is never read beyond its status.
 
@@ -1147,7 +1148,8 @@ channel again.
 **Recovery.** On Forgot password, "Get a code on my phone instead" asks the broker to send the code to the account's
 channel (`recovery.start` with `Via: push`). The answer and its timing are the same for every username, whether the account
 exists, may use push codes, has a channel or which one; the code is sent in the background. A push code and an emailed code
-are separate proofs: a profile can require both, and one can't stand in for the other. If this section can't be used,
+are separate proofs: a profile can require both, and one can't stand in for the other. A push code is tied to the
+destination it went to: once that's removed, replaced or its server changes, the code no longer works. If this section can't be used,
 push codes count as off (recovery itself keeps working with the other methods).
 
 ### Notifications: security notices and password expiry reminders

@@ -52,6 +52,13 @@ public sealed partial class RecoveryVerifyOperation(
             (push
                 ? match.Profile!.PushCode == RecoveryMethodUse.Off ? $"its recovery profile '{match.Profile.Name}' doesn't use push codes" : null
                 : match.Profile!.EmailCode == RecoveryMethodUse.Off ? $"its recovery profile '{match.Profile.Name}' doesn't use email codes" : null);
+        // A push code only counts while the destination it went to is still the account's, usable and on the same server.
+        PushChannels.PushDestination? destination = null;
+        if (push && reason is null && (destination = await flow.PushDestinationAsync(candidate!, match.Profile!, cancellationToken)) is null)
+        {
+            reason = "no usable push channel any more";
+        }
+
         if (reason is not null && candidate is not null)
         {
             codes.Revoke(purpose, candidate.Account.Sid);
@@ -62,7 +69,7 @@ public sealed partial class RecoveryVerifyOperation(
             reason = "throttled after repeated attempts";
         }
 
-        if (reason is null && codes.Verify(purpose, candidate!.Account.Sid, input.Code) != CodeCheckOutcome.Accepted)
+        if (reason is null && codes.Verify(purpose, candidate!.Account.Sid, input.Code, destination is null ? null : RecoveryCoordinator.PushBinding(destination)) != CodeCheckOutcome.Accepted)
         {
             reason = "wrong, expired or used-up code";
         }

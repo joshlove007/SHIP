@@ -26,6 +26,13 @@ public sealed partial class RecoveryCoordinator(
     /// <summary>Codes sent to the push channel are kept apart from emailed ones, so each proves its own channel.</summary>
     public const string PushCodePurpose = "password-recovery-push";
 
+    /// <summary>What a push code is tied to: the destination it went to, so it stops working once that's changed or removed.</summary>
+    public static string PushBinding(PushDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return $"{destination.Kind}\n{destination.Address}\n{destination.Endpoint}";
+    }
+
     public const string UnavailableMessage = "Password recovery isn't available right now. Contact your administrator to reset your password.";
 
 

@@ -164,6 +164,13 @@ public sealed class PushChannelSecurityTests : IDisposable
     [InlineData("64:ff9b::7f00:1", true, true, false)]
     [InlineData("2002:7f00:1::", true, true, false)]
     [InlineData("2606:4700::1111", false, true, true)]
+    [InlineData("64:ff9b::808:808", false, true, true)]
+    [InlineData("64:ff9b:1::a00:1", true, true, false)]
+    [InlineData("100::1", true, true, false)]
+    [InlineData("2001::1", true, true, false)]
+    [InlineData("2001:db8::1", true, true, false)]
+    [InlineData("3fff::1", true, true, false)]
+    [InlineData("::a00:1", true, true, false)]
     public void Connections_only_go_to_allowed_addresses(string address, bool allowPrivate, bool https, bool allowed)
     {
         Assert.Equal(allowed, PushServerAddress.IsAllowed(IPAddress.Parse(address), allowPrivate, https));

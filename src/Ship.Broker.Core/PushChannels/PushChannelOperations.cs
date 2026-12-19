@@ -138,7 +138,8 @@ public sealed partial class PushSendCodeOperation(
 
         try
         {
-            await access.Sender.SendAsync(new PushDestination(kind, address, access.Time.GetUtcNow()), PushChannelText.ConfirmCode(account, code), cancellationToken);
+            await access.Sender.SendAsync(
+                new PushDestination(kind, address, access.Time.GetUtcNow(), PushSecrets.Endpoint(kind, current)), PushChannelText.ConfirmCode(account, code), cancellationToken);
         }
         catch (PushSendException ex)
         {

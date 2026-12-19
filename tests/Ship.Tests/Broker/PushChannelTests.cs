@@ -109,6 +109,7 @@ public sealed class PushChannelTests : IDisposable
             var code = FakePush.CodeIn(call);
             Assert.Equal(8, code.Length);
             Assert.Equal(HttpMethod.Post, call.Method);
+            Assert.Equal("close", call.Headers["Connection"]);
             switch (kind)
             {
                 case PushChannelKind.Ntfy:
@@ -252,6 +253,37 @@ public sealed class PushChannelTests : IDisposable
         Assert.Equal("Your password was reset", notice.Headers["Title"]);
         Assert.Contains("a code sent to the account's push channel", notice.Body, StringComparison.Ordinal);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6413);
+    }
+
+    [Fact]
+    public async Task A_push_code_stops_working_once_its_destination_is_removed()
+    {
+        var session = await Broker.SignInAsync(_time);
+        await ConfirmAsync(session, PushChannelKind.Ntfy, Topic);
+        Assert.True((await StartAsync("josh.lovelace")).Success);
+        var code = FakePush.CodeIn(await _push.NextAsync());
+
+        Assert.True((await SendAsync(PushChannelOperations.Remove, session)).Success);
+        var verified = await VerifyAsync("josh.lovelace", code);
+
+        Assert.Equal(RecoveryErrorCodes.InvalidCode, verified.ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6414 && record.Message.Contains("no usable push channel", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_destination_is_only_sent_to_the_server_it_was_confirmed_on()
+    {
+        _ = Broker;
+        var sender = _services!.GetRequiredService<PushSender>();
+        var elsewhere = PushSecrets.Endpoint(PushChannelKind.Gotify, new PushChannelsPolicy { GotifyServer = "https://gotify.elsewhere.test" });
+
+        var refused = await Assert.ThrowsAsync<PushSendException>(() => sender.SendAsync(
+            new PushDestination(PushChannelKind.Gotify, GotifyToken, _time.GetUtcNow(), elsewhere), new PushMessage("Test", "Hello"), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<PushSendException>(() => sender.SendAsync(
+            new PushDestination(PushChannelKind.Gotify, GotifyToken, _time.GetUtcNow()), new PushMessage("Test", "Hello"), TestContext.Current.CancellationToken));
+
+        Assert.True(refused.Permanent);
+        Assert.Empty(_push.Calls);
     }
 
     [Theory]
