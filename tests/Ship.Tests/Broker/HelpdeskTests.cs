@@ -6,6 +6,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Questions;
@@ -622,6 +623,44 @@ public partial class HelpdeskTests
         Assert.Equal(otherWays, clear.Saved);
         string[] expected = otherWays ? [] : ["PortalAddress"];
         Assert.Equal(expected, clear.Errors.Select(error => error.Field));
+    }
+
+    private async Task<SettingsUpdateResult> ResetSectionAsync(string section)
+    {
+        var josh = await SignInAsync("josh.lovelace");
+        var get = await SendAsync(SettingsOperations.Get, new SettingsGetRequest(josh, section));
+        var version = Assert.Single(get.PayloadAs<SettingsOverview>()!.Details).Version;
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(josh, section, version));
+        Assert.True(reset.Success, reset.ErrorMessage);
+        return reset.PayloadAs<SettingsUpdateResult>()!;
+    }
+
+    [Fact]
+    public async Task Either_address_may_go_while_the_other_stays_for_a_links_only_helpdesk_but_not_the_last()
+    {
+        _policy["Helpdesk:AllowGeneratedPassword"] = "false";
+        _policy["Helpdesk:AllowTypedPassword"] = "false";
+        _policy["MailTemplates:PortalAddress"] = "https://old.example.test/";
+
+        Assert.True((await ResetSectionAsync(NotificationsPolicy.SectionName)).Saved);
+        Assert.False((await SaveSectionAsync(MailTemplatesPolicy.SectionName, new { PortalAddress = (string?)null })).Saved);
+        Assert.False((await ResetSectionAsync(MailTemplatesPolicy.SectionName)).Saved);
+        Assert.True((await SaveSectionAsync(NotificationsPolicy.SectionName, new { PortalAddress = "https://passwords.example.test/" })).Saved);
+        Assert.True((await ResetSectionAsync(MailTemplatesPolicy.SectionName)).Saved);
+        var last = await ResetSectionAsync(NotificationsPolicy.SectionName);
+
+        Assert.False(last.Saved);
+        Assert.Equal(["PortalAddress"], last.Errors.Select(error => error.Field));
+    }
+
+    [Fact]
+    public async Task A_links_only_helpdesk_without_an_address_doesnt_block_other_notification_changes()
+    {
+        _policy["Helpdesk:AllowGeneratedPassword"] = "false";
+        _policy["Helpdesk:AllowTypedPassword"] = "false";
+        _policy.Remove("Notifications:PortalAddress");
+
+        Assert.True((await SaveSectionAsync(NotificationsPolicy.SectionName, new { NewSignIn = true })).Saved);
     }
     [Fact]
     public async Task Without_a_portal_address_the_helpdesk_offers_no_links()
