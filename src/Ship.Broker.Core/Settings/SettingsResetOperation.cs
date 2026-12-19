@@ -5,7 +5,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Settings;
 
 /// <summary><see cref="SettingsOperations.Reset"/>: puts one section back to its defaults, for admins who signed in recently.</summary>
-public sealed class SettingsResetOperation(AdminGate gate, SettingsService settings) : IBrokerOperation
+public sealed class SettingsResetOperation(AdminGate gate, SettingsService settings) : IDirectoryWriteOperation
 {
     public string Name => SettingsOperations.Reset;
 

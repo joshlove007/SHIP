@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// times. "User cannot change password" is a change to the account's permissions, made after the attributes.
 /// </summary>
 public sealed partial class AdminAccountChangeOperation(
-    AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, ILogger<AdminAccountChangeOperation> logger) : IBrokerOperation
+    AdminObjectActions actions, AdminObjects objects, AdminAccountTabs tabs, IAdminAccountDirectory accounts, ILogger<AdminAccountChangeOperation> logger) : IDirectoryWriteOperation
 {
     /// <summary>How often a change is tried when the account changed between reading and writing it.</summary>
     public const int MaxAttempts = 3;
@@ -31,24 +31,40 @@ public sealed partial class AdminAccountChangeOperation(
         }
 
         var action = "change account settings";
-        var (admin, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, cancellationToken);
+        var (entered, state, refusal) = await actions.EnterAsync(request, input.Session, target, action, needsRecentSignIn: false, ownAccountTab: true, cancellationToken);
         if (refusal is not null)
         {
             return refusal;
         }
 
+        var admin = entered!;
         if (state!.Details.Summary.Kind != AdminObjectKind.User)
         {
-            return actions.Refuse(request, admin!, action, state, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user");
+            return actions.Refuse(request, admin, action, state, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user");
         }
 
-        // Expiry, logon hours, workstations and options like "disabled" could lock the admin out of their own account.
-        if (string.Equals(state.Details.Sid, admin!.Account.Sid, StringComparison.OrdinalIgnoreCase))
+        // Expiry, logon hours, workstations and options like "disabled" could lock the admin out of their own account: with
+        // self changes off they're not changed here at all, and with them on the lockout guards check the plan below.
+        var self = AdminSelfChanges.IsSelf(admin, state.Id, state.Details.Sid);
+        if (self && !actions.SelfChanges.Allowed)
         {
             return actions.Refuse(request, admin, action, state, AdminErrorCodes.SelfAction, AdminAccountTabs.SelfNote, "admin tried to change their own account settings");
         }
 
         AdminAccountTabs.Plan plan;
+        IReadOnlyList<string> confirmed = [];
+
+        // Part of the change was written: say so, and for the admin's own account record what was applied with the risks they
+        // confirmed (event 7602), as a full success would.
+        BrokerResponse PartlyDone(string message)
+        {
+            if (self)
+            {
+                actions.SelfChanges.Changed(admin, $"{action}, only partly applied: {message}", confirmed);
+            }
+
+            return Partial(request, admin, state, message);
+        }
         var permissionsChanged = false;
         var attributesChanged = false;
         for (var attempt = 1; ; attempt++)
@@ -60,11 +76,11 @@ public sealed partial class AdminAccountChangeOperation(
                 var reread = await objects.ReadAsync(admin.Account, AdminTarget.FromGuid(state.Id), cancellationToken);
                 var again = reread is null ? actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound)
                     : reread.Details.Summary.Kind != AdminObjectKind.User ? actions.Refuse(request, admin, action, reread, AdminErrorCodes.WrongKind, "That isn't a user account.", "not a user")
-                    : actions.Check(request, admin, reread, action, needsRecentSignIn: false);
+                    : actions.Check(request, admin, reread, action, needsRecentSignIn: false, ownAccountTab: true);
                 if (again is not null)
                 {
                     return permissionsChanged
-                        ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                        ? PartlyDone("\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
                         : again;
                 }
 
@@ -74,7 +90,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is not { } read)
             {
                 return permissionsChanged
-                    ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the account disappeared before the other changes.")
+                    ? PartlyDone("\"User cannot change password\" was turned off, but the account disappeared before the other changes.")
                     : actions.Failed(request, admin, action, state, AdminChangeOutcome.NotFound);
             }
 
@@ -82,21 +98,36 @@ public sealed partial class AdminAccountChangeOperation(
             if (plan.Refusal is { } refused)
             {
                 return permissionsChanged
-                    ? Partial(request, admin, state, "\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                    ? PartlyDone("\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
                     : actions.Refuse(request, admin, action, state, refused.Code, refused.Message, refused.Reason);
+            }
+
+            if (self)
+            {
+                // Checked on every attempt: the plan is worked out again on the account as read now.
+                var (guarded, risks) = await actions.SelfChanges.AccountGuardAsync(admin, read, plan, input.ConfirmSelfLockout, cancellationToken);
+                if (guarded is not null)
+                {
+                    return permissionsChanged
+                        ? PartlyDone("\"User cannot change password\" was turned off, but the other changes weren't saved because the account changed meanwhile. Reload and check the account.")
+                        : actions.Refuse(request, admin, action, state, guarded.Code, guarded.Message, guarded.Reason);
+                }
+
+                confirmed = risks;
             }
 
             action = $"change account settings ({string.Join(", ", plan.Changes)})";
             // Checked once, before anything is written: what needs it doesn't change between attempts, and a sign-in that
             // grows old during a retry mustn't hide that part of the change was already made.
-            if (attempt == 1 && plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true) is { } stale)
+            if (attempt == 1 && plan.NeedsRecentSignIn && actions.Check(request, admin, state, action, needsRecentSignIn: true, ownAccountTab: true) is { } stale)
             {
                 return stale;
             }
 
             // Letting the user change their password again goes first, and turning it off last (below): if the permissions
-            // can't be changed, the account never ends up having to change a password it isn't allowed to change.
-            if (plan.CannotChangePassword == false && !permissionsChanged)
+            // can't be changed, the account never ends up having to change a password it isn't allowed to change. On every
+            // attempt: the plan comes from a fresh read, so if someone denied it again meanwhile, it's allowed again first.
+            if (plan.CannotChangePassword == false)
             {
                 var allowed = await actions.ApplyAsync(admin, action, state,
                     () => accounts.SetCannotChangePasswordAsync(admin.Account, state.Id, cannotChange: false, cancellationToken));
@@ -131,7 +162,7 @@ public sealed partial class AdminAccountChangeOperation(
             if (outcome != AdminChangeOutcome.Conflict || attempt >= MaxAttempts)
             {
                 return permissionsChanged
-                    ? Partial(request, admin, state, $"\"User cannot change password\" was turned off, but the other changes weren't saved: {Describe(outcome)}. Reload and check the account.")
+                    ? PartlyDone($"\"User cannot change password\" was turned off, but the other changes weren't saved: {Describe(outcome)}. Reload and check the account.")
                     : actions.Failed(request, admin, action, state, outcome);
             }
         }
@@ -143,19 +174,35 @@ public sealed partial class AdminAccountChangeOperation(
             if (outcome != AdminChangeOutcome.Done)
             {
                 return attributesChanged
-                    ? Partial(request, admin, state, $"The other changes were saved, but \"User cannot change password\" wasn't: {Describe(outcome)}.")
+                    ? PartlyDone($"The other changes were saved, but \"User cannot change password\" wasn't: {Describe(outcome)}.")
                     : actions.Failed(request, admin, action, state, outcome);
             }
         }
         actions.Done(admin, action, state);
+        if (self)
+        {
+            actions.SelfChanges.Changed(admin, action, confirmed);
+        }
+
         if (plan.Weakened.Count > 0)
         {
             LogWeakened(logger, admin.Account.SamAccountName, state.Label, string.Join(", ", plan.Weakened));
         }
 
-        return await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken) is { } updated
-            ? BrokerResponse.Ok(request.Id, updated.Tab)
-            : AdminObjectActions.NotFound(request);
+        // The change is made: if it can't be read back now, say it was saved rather than that it failed (or isn't there).
+        AdminAccountTab? updated;
+        try
+        {
+            updated = (await tabs.ReadAsync(admin, AdminTarget.FromGuid(state.Id), cancellationToken))?.Tab;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            updated = null;
+        }
+
+        return updated is not null
+            ? BrokerResponse.Ok(request.Id, updated)
+            : BrokerResponse.Fail(request.Id, AdminErrorCodes.SavedButUnreadable, "The change was saved, but SHIP couldn't read it back. Reload the page to see it.");
     }
 
     private BrokerResponse Partial(BrokerRequest request, AdminSession admin, AdminObjectState state, string message)

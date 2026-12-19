@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.RecycleBin;
 /// the admin named exactly those (as the preview showed them), those OUs, restored first, outermost first. A new name is
 /// checked like a rename. Restoring a protected object needs a recent sign-in. Each restore is recorded (event 7450).
 /// </summary>
-public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans plans) : IBrokerOperation
+public sealed class RestoreOperation(RecycleBinActions actions, RestorePlans plans) : IDirectoryWriteOperation
 {
     private const string Action = "restore";
 

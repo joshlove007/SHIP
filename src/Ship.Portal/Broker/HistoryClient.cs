@@ -8,19 +8,19 @@ namespace Ship.Portal.Broker;
 /// Calls for attribute history and SHIP's activity log in the admin console. The broker checks the admin, reads the history
 /// as the admin and reads its own event log; the portal only passes filters on.
 /// </summary>
-internal sealed class HistoryClient(BrokerClient broker)
+internal sealed class HistoryClient(BrokerClient broker, ClientAddress address)
 {
     /// <summary>Searches read up to thousands of events from the domain controller's log, so they get longer than the usual 30 seconds.</summary>
     private static readonly TimeSpan LongCall = TimeSpan.FromMinutes(2);
 
     public Task<BrokerResult<AdminAttributeHistory>> GetAttributeHistoryAsync(ClaimsPrincipal user, Guid target, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminAttributeHistory>(AdminHistoryOperations.Attributes, new AdminObjectRequest(ShipClaims.ToSessionRequest(user), target.ToString("D")), cancellationToken);
+        broker.CallAsync<AdminAttributeHistory>(AdminHistoryOperations.Attributes, new AdminObjectRequest(ShipClaims.ToSessionRequest(user, address), target.ToString("D")), cancellationToken);
 
     public Task<BrokerResult<AdminActivityPage>> SearchAsync(ClaimsPrincipal user, ActivityFilter filter, int page, int pageSize, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.Activity, filter.ToRequest(ShipClaims.ToSessionRequest(user), page, pageSize), cancellationToken, LongCall);
+        broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.Activity, filter.ToRequest(ShipClaims.ToSessionRequest(user, address), page, pageSize), cancellationToken, LongCall);
 
     public Task<BrokerResult<AdminActivityPage>> ExportAsync(ClaimsPrincipal user, ActivityFilter filter, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.ExportActivity, filter.ToRequest(ShipClaims.ToSessionRequest(user), 0, 1), cancellationToken, LongCall);
+        broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.ExportActivity, filter.ToRequest(ShipClaims.ToSessionRequest(user, address), 0, 1), cancellationToken, LongCall);
 }
 
 /// <summary>

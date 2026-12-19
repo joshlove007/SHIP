@@ -173,7 +173,7 @@ Grant only what the features you turn on need.
 | Everything | Read on users, groups and OUs under the base DN (Authenticated Users usually has it) |
 | Group checks (admin group, recovery profiles, protected groups, Entra `AllowedGroups`) | Optional: membership of **Windows Authorization Access Group**, so it can read `tokenGroups`. Without it SHIP asks for nested groups with an in-chain search instead |
 | Forgotten passwords | **Reset password**, and write `lockoutTime`, on user objects in the recovery OUs |
-| Admin console changes | **Reset password**, write `pwdLastSet`, `lockoutTime` and `userAccountControl`, on user objects in `DirectLdap:AdminOus` |
+| Admin console changes | **Reset password**, write `lockoutTime` and `userAccountControl`, on user objects in `DirectLdap:AdminOus`. A reset can't require a change at next sign-in against Active Directory in this mode: whether the user may change their password is in permissions direct LDAP can't read as the admin, so SHIP refuses rather than risk a user who can't sign in |
 | Profile editing | Write the attributes in `Profile:BrokerWritableAttributes` (for example `mobile`, `otherMailbox`, `jpegPhoto`, `thumbnailPhoto`) on user objects |
 | Security questions (stored in the directory) | Write the answers attribute (`pwmResponseSet` by default) on user objects |
 | Self-registration | **Create user objects** in the registration OU, plus reset password and write `userAccountControl` there |

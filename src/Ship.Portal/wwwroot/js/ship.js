@@ -31,6 +31,18 @@ window.ship = {
     }
   },
 
+  // Downloads a file from this site without leaving the page: a link with the download attribute, clicked and removed.
+  // If the answer is an error instead of a file, the browser reports a failed download and the page stays as it is.
+  download: (url) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '';
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  },
+
   // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
   openFilePicker: (input) => input.click(),
 

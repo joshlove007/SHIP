@@ -6,7 +6,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Settings;
 
 /// <summary><see cref="SettingsOperations.Update"/>: saves one section, for admins who signed in recently.</summary>
-public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService settings) : IBrokerOperation
+public sealed class SettingsUpdateOperation(AdminGate gate, SettingsService settings) : IDirectoryWriteOperation
 {
     public string Name => SettingsOperations.Update;
 

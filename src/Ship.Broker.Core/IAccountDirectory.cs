@@ -29,4 +29,13 @@ public interface IAccountDirectory
         DirectoryAccount account, string currentPassword, string newPassword, Func<CancellationToken, Task<bool>>? beforeChange, CancellationToken cancellationToken);
 
     Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The account's first name and surname (givenName and sn), read with the broker's own rights, for the password rules
+    /// that keep names out of a new password. A name that isn't set or can't be read is null.
+    /// </summary>
+    Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken);
 }
+
+/// <summary>A person's first name and surname, either of which may be missing.</summary>
+public sealed record PersonNames(string? GivenName, string? Surname);

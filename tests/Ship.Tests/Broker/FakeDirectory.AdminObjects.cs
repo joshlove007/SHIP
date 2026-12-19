@@ -62,7 +62,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
 
         public Dictionary<string, List<string>> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public bool? ProtectedFromDeletion { get; set; }
+        /// <summary>Protected from accidental deletion; null when the admin can't read its permissions.</summary>
+    public bool? ProtectedFromDeletion { get; set; } = false;
 
         /// <summary>Attributes Active Directory doesn't let the admin write on this object (left out of allowedAttributesEffective).</summary>
         public HashSet<string> DenyWrite { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -91,6 +92,19 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return (configuration, rootKey, dnsZones);
     }
 
+    /// <summary>Adds a security group with these members (by DN), for nested membership; its id.</summary>
+    public Guid AddGroup(int number, string name, params string[] memberDns)
+    {
+        var id = ObjectId(number);
+        _objects.Add(Group(id, $"CN={name},OU=Groups," + DomainDn, name, $"-{number}", unchecked((int)0x80000002)));
+        foreach (var dn in memberDns)
+        {
+            Add(Object(id), "member", dn);
+        }
+
+        return id;
+    }
+
     /// <summary>Adds <paramref name="count"/> users to a group "Big Group" (created on first use), to try ranged membership and paging.</summary>
     public Guid AddBigGroup(int count)
     {
@@ -111,8 +125,13 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return id;
     }
 
+    /// <summary>The most values admin reads return for an attribute, below what was asked (as when Active Directory stops early).</summary>
+    public Dictionary<string, int> ValueLimits { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Task<AdminEntry?> ReadAsync(DirectoryAccount admin, AdminTarget? target, IReadOnlyCollection<string> attributes, int maxValues, CancellationToken cancellationToken)
     {
+        // Reads run as the admin (S4U), which needs their current name.
+        ActAs(admin);
         RequestedAttributes.AddRange(attributes);
         var found = target is null ? Object(DomainId)
             : _objects.FirstOrDefault(item => !HiddenFromAdmins.Contains(item.Id) && (item.Id == target.ObjectGuid ||
@@ -144,8 +163,19 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
         return Task.FromResult(Schema);
     }
 
-    public Task<bool?> IsProtectedFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken) =>
-        Task.FromResult(_objects.FirstOrDefault(item => item.Id == target)?.ProtectedFromDeletion);
+    /// <summary>Runs once before the next read of protection from accidental deletion (the start of a delete's checks).</summary>
+    public Action? BeforeProtectionRead { get; set; }
+
+    public Task<bool?> IsProtectedFromDeletionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
+    {
+        if (BeforeProtectionRead is { } meanwhile)
+        {
+            BeforeProtectionRead = null;
+            meanwhile();
+        }
+
+        return Task.FromResult(_objects.FirstOrDefault(item => item.Id == target)?.ProtectedFromDeletion);
+    }
 
     public Task<AdminChangeOutcome> ModifyAsync(DirectoryAccount admin, Guid target, IReadOnlyList<AdminModification> modifications, bool permissive, CancellationToken cancellationToken)
     {
@@ -226,8 +256,40 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
             found.Values[name] = values;
         }
 
+        // Members of this group are denied changing their password (an entry for the group in their permissions).
+        if (GroupDeniesChangePassword == target)
+        {
+            foreach (var memberDn in found.Values.GetValueOrDefault("member") ?? [])
+            {
+                if (_objects.FirstOrDefault(item => string.Equals(item.DistinguishedName, memberDn, StringComparison.OrdinalIgnoreCase)) is { } member)
+                {
+                    CannotChangePassword.Add(member.Id);
+                }
+            }
+        }
+
+        // The signed-in admin's membership of the admin group runs through this one membership (a group they're in).
+        if (AdminAccessThrough is { } edge && edge.Group == target && GroupMembers.TryGetValue(AdminGroup, out var admins))
+        {
+            var held = found.Values.GetValueOrDefault("member")?.Contains(edge.MemberDn, StringComparer.OrdinalIgnoreCase) == true;
+            if (held)
+            {
+                admins.Add(Josh.Sid);
+            }
+            else
+            {
+                admins.Remove(Josh.Sid);
+            }
+        }
+
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>A group whose members are denied changing their own password.</summary>
+    public Guid? GroupDeniesChangePassword { get; set; }
+
+    /// <summary>A group and a member of it through which Josh is in the admin group: removing that membership takes him out.</summary>
+    public (Guid Group, string MemberDn)? AdminAccessThrough { get; set; }
 
     /// <summary>A value as this fake keeps it: binary (octet string) values as hex, everything else as text.</summary>
     private static string Stored(string name, byte[] raw) => Schema.Attribute(name)?.Syntax == "2.5.5.10" ? Convert.ToHexString(raw) : Encoding.UTF8.GetString(raw);
@@ -282,7 +344,8 @@ internal sealed partial class FakeDirectory : IAdminObjectDirectory
                 "2.5.5.10" => Convert.FromHexString(value),
                 _ => Encoding.UTF8.GetBytes(value),
             }).ToList();
-            entry[name] = new AdminEntryValues([.. raw.Take(maxValues)], raw.Count > maxValues);
+            var limit = ValueLimits.TryGetValue(name, out var cut) ? Math.Min(cut, maxValues) : maxValues;
+            entry[name] = new AdminEntryValues([.. raw.Take(limit)], raw.Count > limit);
         }
 
         return new AdminEntry(Extended(item.DistinguishedName), entry);

@@ -9,7 +9,7 @@ namespace Ship.Broker;
 
 // The Permissions tab and the Delegate control wizard. Everything runs as the signed-in admin (S4U), so Active Directory's
 // own permissions decide who may read and change an object's permissions. Only the owner and DACL are read, and only the
-// DACL is written (SecurityDescriptorFlagControl), so auditing (the SACL) is never read and the owner and group never
+// DACL is written (SecurityDescriptorFlagControl, through DaclWrite like every other permissions change), so auditing (the SACL) is never read and the owner and group never
 // change. Which entries change is decided in Ship.Broker.Core (AdminDelegationPlanner, AdminDelegationRemoveOperation).
 internal sealed partial class ActiveDirectory : IAdminDelegationDirectory
 {
@@ -35,25 +35,18 @@ internal sealed partial class ActiveDirectory : IAdminDelegationDirectory
         {
             try
             {
-                return AsUser(admin, connection =>
-                {
-                    // Read again on this connection right before writing: a change made since the core read it means the
-                    // core reads and checks everything again instead of writing over it.
-                    if (ReadDescriptor(connection, target, System.DirectoryServices.Protocols.SecurityMasks.Dacl) is not { } current)
-                    {
-                        return AdminChangeOutcome.AccessDenied;
-                    }
-
-                    if (!SecurityDescriptorData.DaclOf(current).AsSpan().SequenceEqual(expectedDacl))
-                    {
-                        return AdminChangeOutcome.Conflict;
-                    }
-
-                    var request = new ModifyRequest(GuidDn(target), DirectoryAttributeOperation.Replace, "nTSecurityDescriptor", descriptor);
-                    request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
-                    connection.SendRequest(request);
-                    return AdminChangeOutcome.Done;
-                });
+                // The same DACL write as every other permissions change (DaclWrite): read again on this connection right
+                // before writing, written only when it changes the object's own entries, and read back afterwards. A DACL
+                // that changed since the core read it is a conflict, so the core reads and checks everything again instead
+                // of writing over it.
+                return AsUser(admin, connection => DaclWrite.Apply(
+                    target,
+                    () => ReadAnyDacl(connection, target),
+                    current => SecurityDescriptorData.DaclOf(current).AsSpan().SequenceEqual(expectedDacl)
+                        ? DaclEdit.To(descriptor)
+                        : DaclEdit.Stop(AdminChangeOutcome.Conflict),
+                    updated => WriteDacl(connection, target, updated),
+                    AdminChangeOutcome.AccessDenied));
             }
             catch (DirectoryOperationException ex)
             {

@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.Admin;
 /// <see cref="AdminOperations.ClearQuestions"/>: removes a user's security answers, for example when they forgot them or
 /// they may be known to someone else. Always needs a recent sign-in. In the directory it runs with the admin's own rights.
 /// </summary>
-public sealed partial class AdminClearQuestionsOperation(AdminActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<AdminClearQuestionsOperation> logger) : IBrokerOperation
+public sealed partial class AdminClearQuestionsOperation(AdminActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<AdminClearQuestionsOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.ClearQuestions;
 

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Ship.Core.Directory;
 using Ship.Broker.Core.Settings;
 
 namespace Ship.Broker.Core.Admin;
@@ -13,6 +14,8 @@ namespace Ship.Broker.Core.Admin;
 ///   "Group": "SHIP Admins",
 ///   "ProtectedActionMaxSignInAge": "00:15:00",
 ///   "AllowProtectedAccounts": true,
+///   "AllowSelfChanges": false,
+///   "AllowedNetworks": [ "192.168.1.0/24" ],
 ///   "AllowAttributeEditing": true,
 ///   "ReadOnlyAttributes": [],
 ///   "HiddenAttributes": [ "employeeNumber" ],
@@ -47,6 +50,27 @@ public sealed class AdminPolicy : IValidatableObject
     /// <summary>Lets admins act on protected accounts (adminCount=1) at all. AD's own permissions still apply. Default: on.</summary>
     [Display(Name = "Allow changes to protected accounts", Description = "Accounts with adminCount=1, such as members of Domain Admins. Active Directory's own permissions still apply.", Order = 30)]
     public bool AllowProtectedAccounts { get; set; } = true;
+
+    /// <summary>
+    /// Lets an admin change their own account in the console's Account, Organization and All attributes tabs, even though it's
+    /// protected and <see cref="AllowProtectedAccounts"/> is off. It always needs a recent sign-in and is recorded (event
+    /// 7602). Whatever this says, SHIP never lets admins disable or delete their own account, take themselves out of the admin
+    /// group (directly or by changing their primary group), or make themselves change a password they can't change, and asks
+    /// them to confirm expiry, logon hours, "Log on to" and smart card changes that could lock them out. Default: off.
+    /// </summary>
+    [Display(Name = "Let admins change their own account", Description = "Lets an admin change their own account in the Account, Organization and All attributes tabs, even when it's protected and changes to protected accounts are off. It always needs a recent sign-in and is recorded in the event log. SHIP still never lets admins disable or delete their own account or take themselves out of the admin group, and asks them to confirm changes that could lock them out.", Order = 35)]
+    public bool AllowSelfChanges { get; set; }
+
+    /// <summary>
+    /// Address ranges (CIDR, such as <c>192.168.1.0/24</c> or <c>fd00::/8</c>; a single address counts as one) the directory admin
+    /// console and Settings may be used from, by the client address the portal reports with each request (behind a reverse
+    /// proxy, the address a trusted proxy forwards; an address the portal isn't sure of counts as outside). Self-service pages
+    /// stay available everywhere. Settings refuses a list that leaves out the address of the admin saving it. Default: none,
+    /// which allows any address.
+    /// </summary>
+    [Display(Name = "Allowed networks", Description = "The directory admin console and Settings only work from these address ranges, for example 192.168.1.0/24 or fd00::/8 (a single address counts too). Leave it empty to allow any address. Sign-in, password changes, My profile and People keep working from anywhere. You can't save a list that leaves out the address you're using now.", Order = 15)]
+    [MaxLength(100)]
+    public IReadOnlyList<string> AllowedNetworks { get; set; } = [];
 
     /// <summary>
     /// Lets admins change values in the All attributes tab. Active Directory's permissions still decide what each admin may
@@ -94,13 +118,14 @@ public sealed class AdminPolicy : IValidatableObject
     public TimeSpan RevealMaxSignInAge { get; set; } = TimeSpan.FromMinutes(15);
 
     /// <summary>
-    /// What the broker reads to decide what's allowed (protected, critical, which object it is, and whether a deleted object
-    /// can be restored and where to). Hiding one would make protected and critical objects look ordinary, so they can't be hidden.
+    /// What the broker reads to decide what's allowed (protected, critical, which object it is, whether a deleted object can be
+    /// restored and where to, and whether a change to an admin's own account would make them change a password they can't).
+    /// Hiding one would make protected and critical objects look ordinary, or such a change look safe, so they can't be hidden.
     /// </summary>
     public static IReadOnlySet<string> DecisionAttributes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "objectGUID", "objectClass", "objectSid", "sAMAccountName", "userAccountControl", "adminCount", "isCriticalSystemObject",
-        "allowedAttributes", "allowedAttributesEffective", "showInAdvancedViewOnly", "isDeleted", "isRecycled", "lastKnownParent", "msDS-LastKnownRDN",
+        "allowedAttributes", "allowedAttributesEffective", "showInAdvancedViewOnly", "isDeleted", "isRecycled", "lastKnownParent", "msDS-LastKnownRDN", "pwdLastSet",
     };
 
     /// <summary>
@@ -132,6 +157,22 @@ public sealed class AdminPolicy : IValidatableObject
 
     public bool ConsoleEnabled => !string.IsNullOrWhiteSpace(Group);
 
+    /// <summary>
+    /// Whether <paramref name="configured"/> (an <see cref="Group"/> value) names this group: by sAMAccountName, or by DN compared
+    /// the way LDAP does (<see cref="LdapDn.AreEqual"/>, so <c>CN=Ops\2C East</c> and <c>CN=Ops\, East</c> are the same group).
+    /// </summary>
+    public static bool Names(string? configured, string? samAccountName, string distinguishedName)
+    {
+        ArgumentNullException.ThrowIfNull(distinguishedName);
+        var name = configured?.Trim();
+        return !string.IsNullOrEmpty(name) &&
+               (string.Equals(name, samAccountName, StringComparison.OrdinalIgnoreCase) ||
+                (name.Contains('=', StringComparison.Ordinal) && LdapDn.AreEqual(name, distinguishedName)));
+    }
+
+    /// <summary>Whether this policy's admin group is the one with this sAMAccountName or DN.</summary>
+    public bool IsAdminGroup(string? samAccountName, string distinguishedName) => Names(Group, samAccountName, distinguishedName);
+
     public IReadOnlySet<string> ReadOnly => ToSet(ReadOnlyAttributes);
 
     public IReadOnlySet<string> Hidden => ToSet(HiddenAttributes);
@@ -142,7 +183,18 @@ public sealed class AdminPolicy : IValidatableObject
         {
             yield return new ValidationResult($"{needed.Trim()} can't be hidden: SHIP reads it to decide what's allowed.", [nameof(HiddenAttributes)]);
         }
+
+        if (AllowedNetworks.Any(range => AdminNetworks.Parse(range) is null))
+        {
+            var invalid = AllowedNetworks.First(range => AdminNetworks.Parse(range) is null);
+            yield return new ValidationResult(
+                $"\"{invalid?.Trim()}\" isn't an address range. Write each one like 192.168.1.0/24 or fd00::/8, starting at the range's first address, or as a single address.",
+                [nameof(AllowedNetworks)]);
+        }
     }
+
+    /// <summary>Whether a request from <paramref name="clientAddress"/> (as the portal reported it) may use the console and Settings.</summary>
+    public bool AllowsAddress(string? clientAddress) => AdminNetworks.Allows(AllowedNetworks, clientAddress);
 
     private static HashSet<string> ToSet(IEnumerable<string> names) =>
         new(names.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()), StringComparer.OrdinalIgnoreCase);

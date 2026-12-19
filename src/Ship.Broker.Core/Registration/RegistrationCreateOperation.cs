@@ -22,7 +22,7 @@ public sealed partial class RegistrationCreateOperation(
     RegistrationThrottle throttle,
     RegistrationEmailProofs proofs,
     PasswordQualityChecker quality,
-    ILogger<RegistrationCreateOperation> logger) : IBrokerOperation, IDisposable
+    ILogger<RegistrationCreateOperation> logger) : IDirectoryWriteOperation, IDisposable
 {
     /// <summary>first.last, then first.last1 ... first.last99.</summary>
     public const int MaxUniquenessIndex = 99;

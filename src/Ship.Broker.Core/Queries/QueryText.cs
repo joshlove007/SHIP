@@ -20,15 +20,23 @@ internal static class QueryText
 
     public static string? GeneralizedCell(AdminEntry entry, string attribute) => Date(AdminObjectText.GeneralizedTime(entry.Text(attribute)));
 
-    /// <summary>The values of a multi-valued attribute, a few of them.</summary>
+    /// <summary>
+    /// The values of a multi-valued attribute, a few of them. When the directory sent only part of them (a long attribute
+    /// comes in ranges a query doesn't follow), the count says "at least", or "and more" when it can't say how many.
+    /// </summary>
     public static string? ListCell(AdminEntry entry, string attribute)
     {
+        ArgumentNullException.ThrowIfNull(entry);
         var values = entry.Texts(attribute);
-        return values.Count switch
+        var partial = entry.IsTruncated(attribute);
+        return (values.Count, partial) switch
         {
-            0 => null,
-            <= 5 => string.Join(", ", values),
-            _ => $"{string.Join(", ", values.Take(5))} and {values.Count - 5} more",
+            (0, false) => null,
+            (0, true) => "Values SHIP didn't read",
+            (<= 5, false) => string.Join(", ", values),
+            (<= 5, true) => $"{string.Join(", ", values)} and more",
+            (_, false) => $"{string.Join(", ", values.Take(5))} and {values.Count - 5} more",
+            _ => $"{string.Join(", ", values.Take(5))} and at least {values.Count - 5} more",
         };
     }
 

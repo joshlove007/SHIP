@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// directory it runs with the helpdesk user's own rights. The user is told when <see cref="NotificationsPolicy.SecurityQuestionsChanged"/> is on.
 /// </summary>
 public sealed partial class HelpdeskClearQuestionsOperation(
-    HelpdeskActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<HelpdeskClearQuestionsOperation> logger) : IBrokerOperation
+    HelpdeskActions actions, SecurityQuestions questions, QuestionsThrottle throttle, SecurityNotices notices, ILogger<HelpdeskClearQuestionsOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => HelpdeskOperations.ClearQuestions;
 

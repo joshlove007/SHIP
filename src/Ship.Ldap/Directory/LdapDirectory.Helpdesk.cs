@@ -1,5 +1,6 @@
 using Ship.Broker.Core;
 using Ship.Broker.Core.Helpdesk;
+using Ship.Core.Directory;
 using Ship.Ldap.Client;
 
 namespace Ship.Ldap.Directory;

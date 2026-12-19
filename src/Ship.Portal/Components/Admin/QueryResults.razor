@@ -1,6 +1,8 @@
 @inherits AdminPageBase
 @using Ship.Portal.Queries
 @inject QueriesClient QueryCalls
+@inject QueryExportLinks ExportLinks
+@inject IJSRuntime Browser
 @* A query's results: a page at a time, with its own columns, a CSV download, and selection for bulk actions. *@
 
 <div class="ship-query-toolbar mb-2">
@@ -23,8 +25,16 @@
                 @(_selection.Count == 0 ? "Change selected" : $"Change {_selection.Count} selected")
             </MudButton>
         }
-        <MudButton Href="@QueryEndpoints.ExportUrl(Spec)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
-                   UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        @if (Spec.Custom is null)
+        {
+            <MudButton Href="@QueryEndpoints.ExportUrl(Spec)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                       UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        }
+        else
+        {
+            @* A builder query's link is a token that expires, so it's made (or renewed) when the admin asks for the file. *@
+            <MudButton OnClick="ExportCustomAsync" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download">Export CSV</MudButton>
+        }
     </div>
 </div>
 
@@ -32,6 +42,13 @@
 {
     <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
         More objects match than SHIP looks at (@Catalog.MaxResults.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)), so these results are incomplete. Narrow the query down.
+    </MudAlert>
+}
+
+@if (Results is { Unreadable: > 0 } partial)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+        @(partial.Unreadable == 1 ? "1 more object matches" : $"{partial.Unreadable} more objects match"), but SHIP couldn't read @(partial.Unreadable == 1 ? "its" : "their") ID, so these results leave @(partial.Unreadable == 1 ? "it" : "them") out.
     </MudAlert>
 }
 
@@ -334,6 +351,27 @@
         finally
         {
             _bulkOpen = false;
+        }
+    }
+
+    private async Task ExportCustomAsync()
+    {
+        var spec = Spec;
+        var url = ExportLinks.UrlFor(await GetUserAsync(), spec);
+        if (spec.Key != Spec.Key)
+        {
+            return;
+        }
+
+        // Downloaded without leaving the page: an error answer (signed out, no longer an admin, broker down) must not
+        // replace the results and end the session's connection.
+        try
+        {
+            await Browser.InvokeVoidAsync("ship.download", url);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("The download couldn't be started. Try again.", Severity.Error);
         }
     }
 

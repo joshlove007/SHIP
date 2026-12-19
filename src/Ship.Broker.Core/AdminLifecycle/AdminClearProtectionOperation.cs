@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// admin, as a step of its own before a move or delete. It removes a safeguard, so it needs a recent sign-in, and it's audited
 /// on its own. Returns the delete preview as it is afterwards.
 /// </summary>
-public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IBrokerOperation
+public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IDirectoryWriteOperation
 {
     private const string Action = "clear protection from accidental deletion";
 
@@ -50,9 +50,21 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
         if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) != false)
         {
             var outcome = await actions.Directory.ClearDeletionProtectionAsync(admin.Account, state.Id, cancellationToken);
+            if (outcome == AdminChangeOutcome.Unsupported)
+            {
+                return Inherited(request, admin, state);
+            }
+
             if (outcome != AdminChangeOutcome.Done)
             {
                 return actions.Failed(request, admin, Action, state, outcome);
+            }
+
+            // Checked again: protection passed down from an OU above isn't the object's own, so clearing doesn't remove it.
+            if (await actions.Objects.Directory.IsProtectedFromDeletionAsync(admin.Account, state.Id, cancellationToken) == true)
+            {
+                actions.Done(admin, Action, AdminLifecycleActions.Label(state), "its own protection was removed, but it still inherits protection from above");
+                return Inherited(request, admin, state);
             }
 
             actions.Done(admin, Action, AdminLifecycleActions.Label(state), "it can be moved and deleted now");
@@ -61,4 +73,9 @@ public sealed class AdminClearProtectionOperation(AdminLifecycleActions actions,
         var plan = await deletions.PlanAsync(admin, state, policy, cancellationToken);
         return BrokerResponse.Ok(request.Id, plan.Preview);
     }
+
+    private BrokerResponse Inherited(BrokerRequest request, AdminSession admin, AdminObjectState state) =>
+        actions.Refuse(request, admin, Action, state, AdminLifecycleErrorCodes.ProtectedFromDeletion,
+            "This object is still protected from accidental deletion because it inherits that from an OU above it. Change it on that OU (in ADUC, the Everyone entry denying Delete on its Security tab) and try again.",
+            "the protection is inherited from a parent");
 }

@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// <see cref="HelpdeskOperations.Unlock"/>: clears a lockout, as the helpdesk user. The user is told when
 /// <see cref="NotificationsPolicy.AccountUnlocked"/> is on.
 /// </summary>
-public sealed class HelpdeskUnlockOperation(HelpdeskActions actions, IAdminDirectory directory, SecurityNotices notices) : IBrokerOperation
+public sealed class HelpdeskUnlockOperation(HelpdeskActions actions, IAdminDirectory directory, SecurityNotices notices) : IDirectoryWriteOperation
 {
     public string Name => HelpdeskOperations.Unlock;
 

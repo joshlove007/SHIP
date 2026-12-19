@@ -308,6 +308,60 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_rename_dialog_opened_before_someone_else_renamed_keeps_their_name_or_is_refused()
+    {
+        var session = await SignInAsync();
+        var seen = new Dictionary<string, string?> { ["name"] = "Ann Example", ["sn"] = AnnObject.Text("sn"), ["displayName"] = AnnObject.Text("displayName") };
+        Assert.True((await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Other", Surname: "Other"))).Success);
+
+        // Only the display name was edited in the stale dialog: the other admin's name and last name stay.
+        var kept = await OkAsync<AdminObjectDetails>(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Ann), "Ann Example", DisplayName: "Annie", Seen: seen));
+        var renamedName = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann New", Seen: seen));
+        var renamedSurname = await SendAsync(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Ann), "Ann Other", Surname: "Mine", Seen: new Dictionary<string, string?>(seen) { ["name"] = "Ann Other" }));
+
+        Assert.Equal($"CN=Ann Other,OU=Staff,{Domain}", kept.Summary.DistinguishedName);
+        Assert.Equal("Annie", AnnObject.Text("displayName"));
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, renamedName.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, renamedSurname.ErrorCode);
+        Assert.Equal("Other", AnnObject.Text("sn"));
+        Assert.Equal($"CN=Ann Other,OU=Staff,{Domain}", AnnObject.DistinguishedName);
+    }
+
+    [Fact]
+    public async Task Two_renames_from_dialogs_that_saw_the_same_name_dont_write_over_each_other()
+    {
+        var session = await SignInAsync();
+        var seen = new Dictionary<string, string?> { ["name"] = "Ann Example" };
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _directory.BeforeNextMove = () =>
+        {
+            reached.TrySetResult();
+            return release.Task;
+        };
+
+        var first = SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann First", Seen: seen));
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var second = SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Second", Seen: seen));
+        try
+        {
+            // Without one rename at a time, the second would finish while the first is held.
+            await second.WaitAsync(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        }
+        catch (TimeoutException)
+        {
+        }
+
+        release.SetResult();
+
+        Assert.True((await first).Success);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, (await second).ErrorCode);
+        Assert.Equal($"CN=Ann First,OU=Staff,{Domain}", AnnObject.DistinguishedName);
+    }
+
+    [Fact]
     public async Task Renames_check_names_like_registration_but_not_against_the_object_itself()
     {
         var session = await SignInAsync();
@@ -393,6 +447,55 @@ public class AdminLifecycleTests
         var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
             new AdminMoveRequest(await SignInAsync(), [Id(FakeDirectory.ShipAdminsGroupId)], Id(FakeDirectory.StaffOuId)));
         Assert.Equal(AdminErrorCodes.SelfAction, Assert.Single(moved.Objects).ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_admin_group_is_recognised_by_its_dn_however_the_policy_writes_it()
+    {
+        var actual = _directory.Object(FakeDirectory.ShipAdminsGroupId).DistinguishedName;
+        // The same DN with its space escaped, other case and spaces around the RDNs.
+        var written = "cn=SHIP\\20Admins , " + actual[(actual.IndexOf(',', StringComparison.Ordinal) + 1)..].ToLowerInvariant();
+        _policy["Admin:Group"] = written;
+        _directory.GroupMembers[written] = [FakeDirectory.Josh.Sid];
+        var session = await SignInAsync();
+
+        var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.ShipAdminsGroupId)));
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(session, [Id(FakeDirectory.ShipAdminsGroupId)], Id(FakeDirectory.StaffOuId)));
+
+        Assert.Contains(preview.Blockers!, blocker => blocker.Contains("runs the directory admin console", StringComparison.Ordinal));
+        Assert.Equal(AdminErrorCodes.SelfAction, Assert.Single(moved.Objects).ErrorCode);
+        Assert.Empty(_directory.LifecycleCalls);
+    }
+
+    [Fact]
+    public async Task A_delete_preview_says_when_its_membership_counts_are_only_part()
+    {
+        _directory.ValueLimits["memberOf"] = 0;
+        var session = await SignInAsync();
+
+        var preview = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(Ann)));
+        _directory.ValueLimits.Clear();
+        var whole = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(Ann)));
+
+        Assert.True(preview.MemberOfTruncated);
+        Assert.False(whole.MemberOfTruncated);
+        Assert.True(whole.MemberOfCount > 0);
+    }
+
+    [Fact]
+    public async Task An_object_whose_protection_cant_be_read_is_neither_moved_nor_deleted()
+    {
+        _directory.Object(Ann).ProtectedFromDeletion = null;
+        var session = await SignInAsync();
+
+        var moved = await OkAsync<AdminLifecycleResult>(AdminLifecycleOperations.Move, new AdminMoveRequest(session, [Id(Ann)], Id(FakeDirectory.GroupsOuId)));
+        var deleted = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(Ann), "Ann Example"));
+
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, Assert.Single(moved.Objects).ErrorCode);
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, deleted.ErrorCode);
+        Assert.Contains("couldn't read", deleted.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(_directory.LifecycleCalls);
     }
 
     [Fact]
@@ -503,6 +606,35 @@ public class AdminLifecycleTests
     }
 
     [Fact]
+    public async Task A_group_the_admin_is_in_or_an_ou_holding_one_is_not_deleted()
+    {
+        var session = await SignInAsync();
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var staff = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.GroupMembers[staff] = [FakeDirectory.Josh.Sid];
+
+        var group = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        var ou = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.GroupsOuId)));
+        var deleted = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(FakeDirectory.StaffGroupId), "Staff"));
+
+        Assert.Contains("You're a member of this group", group.Blocker, StringComparison.Ordinal);
+        Assert.Contains(ou.Blockers!, blocker => blocker.StartsWith("You're a member of a group inside it", StringComparison.Ordinal));
+        Assert.Equal(AdminErrorCodes.SelfAction, deleted.ErrorCode);
+        Assert.Equal(staff, _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName);
+
+        _directory.GroupMembers.Remove(staff);
+        var other = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        Assert.Null(other.Blocker);
+
+        // Fail closed: groups that can't be read for the admin count as theirs.
+        _directory.GroupSidsThrow = true;
+        var unread = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(FakeDirectory.StaffGroupId)));
+        var user = await OkAsync<AdminDeletePreview>(AdminLifecycleOperations.DeletePreview, new AdminObjectRequest(session, Id(Ann)));
+        Assert.Contains("couldn't read which groups you're in", unread.Blocker, StringComparison.Ordinal);
+        Assert.Null(user.Blocker);
+    }
+
+    [Fact]
     public async Task Deleting_shows_what_is_lost_needs_the_typed_name_and_says_whether_it_can_be_restored()
     {
         var session = await SignInAsync();
@@ -601,6 +733,23 @@ public class AdminLifecycleTests
         Assert.Equal(["unprotect", "delete"], _directory.LifecycleCalls.Select(call => call.Split(' ')[0]));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Clearing_protection_that_is_inherited_from_above_says_so_instead_of_reporting_success(bool directoryTells)
+    {
+        var inner = _directory.AddOu($"OU=Inner,{Domain}", protectedFromDeletion: true);
+        (directoryTells ? _directory.InheritedProtection : _directory.ProtectionSurvivesClearing).Add(inner);
+        var session = await SignInAsync();
+
+        var cleared = await SendAsync(AdminLifecycleOperations.ClearDeletionProtection, new AdminObjectRequest(session, Id(inner)));
+
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion, cleared.ErrorCode);
+        Assert.Contains("inherits", cleared.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(AdminLifecycleErrorCodes.ProtectedFromDeletion,
+            (await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(inner), "Inner"))).ErrorCode);
+    }
+
     [Fact]
     public async Task An_ou_with_objects_inside_is_only_deleted_when_allowed_with_the_count_confirmed()
     {
@@ -629,6 +778,71 @@ public class AdminLifecycleTests
         Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
         Assert.Throws<InvalidOperationException>(() => _directory.Object(inner));
         Assert.Contains("with 2 objects inside", Assert.Single(Events(7201)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_tree_delete_is_refused_when_what_is_inside_changes_after_it_was_checked()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        // Someone moves Josh's own account into the OU (outside SHIP) after the delete checked what's inside; Active
+        // Directory updates the links to it.
+        var josh = _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id);
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        _directory.AfterSubtreeRead = () =>
+        {
+            var moved = $"CN=Josh Lovelace,OU=Old,{Domain}";
+            admins[admins.IndexOf(josh.DistinguishedName)] = moved;
+            josh.DistinguishedName = moved;
+        };
+
+        var response = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+
+        Assert.Equal(AdminLifecycleErrorCodes.ConfirmationMismatch, response.ErrorCode);
+        Assert.Empty(_directory.LifecycleCalls);
+        Assert.Same(josh, _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id));
+    }
+
+    [Fact]
+    public async Task A_copy_into_an_ou_being_deleted_waits_for_the_delete()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        Task<BrokerResponse>? copy = null;
+        // A copy into the OU is started after the delete checked what's inside.
+        _directory.AfterSubtreeRead = () => copy = SendAsync(AdminLifecycleOperations.CopyUser, Copy(session) with { Container = Id(ou) });
+
+        var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+        var copied = await copy!;
+
+        Assert.True(delete.Success, delete.ErrorMessage);
+        Assert.False(copied.Success);
+        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+    }
+
+    [Fact]
+    public async Task Moving_your_own_account_waits_for_a_tree_delete_being_checked()
+    {
+        _policy["AdminLifecycle:AllowSubtreeDelete"] = "true";
+        var ou = _directory.AddOu($"OU=Old,{Domain}");
+        _directory.AddObjectUser($"CN=Old User,OU=Old,{Domain}", "old.user");
+        var session = await SignInAsync();
+        Task<BrokerResponse>? move = null;
+        // Josh moves his own account into the OU after the delete checked what's inside.
+        _directory.AfterSubtreeRead = () => move = SendAsync(AdminLifecycleOperations.Move,
+            new AdminMoveRequest(session, [Id(FakeDirectory.JoshAsTarget.Summary.Id)], Id(ou), ConfirmSelf: true));
+
+        var delete = await SendAsync(AdminLifecycleOperations.Delete, new AdminDeleteRequest(session, Id(ou), "Old", Subtree: true, ConfirmChildCount: 1));
+        var moved = await move!;
+
+        Assert.True(delete.Success);
+        Assert.Equal(AdminErrorCodes.NotFound, moved.ErrorCode);
+        Assert.Equal($"tree delete {ou} by josh.lovelace", Assert.Single(_directory.LifecycleCalls));
+        Assert.Equal(FakeDirectory.JoshAsTarget.DistinguishedName, _directory.Object(FakeDirectory.JoshAsTarget.Summary.Id).DistinguishedName);
     }
 
     [Fact]

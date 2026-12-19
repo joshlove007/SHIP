@@ -433,4 +433,23 @@ public class RecycleBinTests
 
         await TestBroker.RefusedForBrokenRulesAsync(() => SendAsync(RecycleBinOperations.Status, session));
     }
+
+    [Theory]
+    [InlineData(RecycleBinOperations.Restore)]
+    public async Task A_restore_waits_for_other_directory_changes(string operation)
+    {
+        // Another change holds the lock, and this request may wait no time at all for it.
+        IDisposable? held = null;
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, built: provider =>
+            held = provider.GetService(typeof(Ship.Broker.Core.Operations.DirectoryWriteLock)) is Ship.Broker.Core.Operations.DirectoryWriteLock writes
+                ? writes.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken).GetAwaiter().GetResult()
+                : null);
+        var now = _time.GetUtcNow();
+
+        var response = await broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now, null), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(held);
+        Assert.Equal(BrokerErrorCodes.Busy, response.ErrorCode);
+        held.Dispose();
+    }
 }

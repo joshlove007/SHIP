@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
 using Ship.Channel;
+using Ship.Core.Directory;
 
 namespace Ship.Broker.Core.AdminLifecycle;
 
@@ -106,10 +107,7 @@ public sealed partial class AdminLifecycleActions(
     /// <summary>Whether this is the group <c>Admin:Group</c> names, by sAMAccountName or DN.</summary>
     public bool IsAdminGroup(AdminObjectKind kind, string? samAccountName, string distinguishedName)
     {
-        var configured = gate.Policy.Group?.Trim();
-        return kind == AdminObjectKind.Group && !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, samAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, distinguishedName, StringComparison.OrdinalIgnoreCase));
+        return kind == AdminObjectKind.Group && gate.Policy.IsAdminGroup(samAccountName, distinguishedName);
     }
 
     /// <summary>Whether <c>Admin:Group</c> names the admin group by this sAMAccountName.</summary>
@@ -125,7 +123,7 @@ public sealed partial class AdminLifecycleActions(
         ArgumentNullException.ThrowIfNull(state);
         var configured = gate.Policy.Group?.Trim();
         return !string.IsNullOrEmpty(configured) && configured.Contains('=', StringComparison.Ordinal) &&
-               AdminLifecycleText.IsAtOrUnder(configured, state.Entry.DistinguishedName);
+               LdapDn.IsWithin(configured, state.Entry.DistinguishedName);
     }
 
     public BrokerResponse Refuse(BrokerRequest request, AdminSession admin, string action, AdminObjectState state, string code, string message, string reason)
@@ -219,8 +217,10 @@ public sealed partial class AdminLifecycleActions(
 
     /// <summary>What's inside an object (every level), as far as SHIP's rules go.</summary>
     /// <param name="Ids">The objectGUIDs found, to compare with what the admin can see.</param>
+    /// <param name="Groups">The SIDs of the groups found; null for a group whose SID couldn't be read.</param>
     public sealed record Inside(
-        int Count, bool Truncated, int ProtectedFromDeletion, int Critical, int ProtectedAccounts, bool HoldsAdminGroup, bool HoldsAdmin, IReadOnlySet<Guid> Ids)
+        int Count, bool Truncated, int ProtectedFromDeletion, int Critical, int ProtectedAccounts, bool HoldsAdminGroup, bool HoldsAdmin, IReadOnlySet<Guid> Ids,
+        IReadOnlyList<string?> Groups)
     {
         public bool Any => Count > 0 || Truncated;
     }
@@ -237,6 +237,7 @@ public sealed partial class AdminLifecycleActions(
         var subtree = await directory.ReadSubtreeAsync(state.Id, filter, objects.Rules.Without(AdminObjects.SummaryAttributes), maxEntries, cancellationToken);
         var (guarded, critical, protectedAccounts, holdsGroup, holdsAdmin) = (0, 0, 0, false, false);
         var ids = new HashSet<Guid>();
+        var groups = new List<string?>();
         foreach (var child in subtree.Entries)
         {
             var entry = child.Entry;
@@ -250,14 +251,19 @@ public sealed partial class AdminLifecycleActions(
 
             ids.Add(item.Id);
             var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
+            if (item.Kind == AdminObjectKind.Group)
+            {
+                groups.Add(sid);
+            }
+
             protectedAccounts += item.IsProtected ? 1 : 0;
             holdsGroup |= IsAdminGroup(item.Kind, item.SamAccountName, entry.DistinguishedName);
-            holdsAdmin |= string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
+            holdsAdmin |= AdminSelfChanges.IsSelf(admin, item.Kind, item.Id, sid);
             critical += AdminObjectText.IsCriticalObject(item.Kind, entry.DistinguishedName, sid, item.SamAccountName, entry.Number("userAccountControl"),
                 DirectoryText.AccountAttributeText.IsCriticalSystemObject(entry.Text("isCriticalSystemObject"))) ? 1 : 0;
         }
 
-        return new Inside(subtree.Entries.Count, subtree.More, guarded, critical, protectedAccounts, holdsGroup, holdsAdmin, ids);
+        return new Inside(subtree.Entries.Count, subtree.More, guarded, critical, protectedAccounts, holdsGroup, holdsAdmin, ids, groups);
     }
 
     /// <summary>

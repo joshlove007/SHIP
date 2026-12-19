@@ -30,9 +30,12 @@ internal sealed class BulkFinishOperation(QueryAccess access, BulkPlans plans) :
             return access.RefuseBulk(request, admin!, AdminQueryErrorCodes.PlanExpired, "This bulk action has already finished or expired.", $"no open plan {input.PlanId:D} of this admin");
         }
 
-        if (!plan.TryBeginApply())
+        switch (plan.TryBeginApply([]))
         {
-            return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "This bulk action is still being applied. Try again in a moment.");
+            case BulkPlan.Start.Closed:
+                return access.RefuseBulk(request, admin!, AdminQueryErrorCodes.PlanExpired, "This bulk action has already finished or expired.", $"plan {input.PlanId:D} was closed");
+            case BulkPlan.Start.Busy:
+                return BrokerResponse.Fail(request.Id, BrokerErrorCodes.Busy, "This bulk action is still being applied. Try again in a moment.");
         }
 
         return BrokerResponse.Ok(request.Id, plans.End(plan, "was stopped"));

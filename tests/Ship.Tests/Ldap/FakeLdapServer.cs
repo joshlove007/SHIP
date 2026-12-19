@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Ship.Core.Directory;
 using Ship.Ldap;
 using Ship.Ldap.Client;
 using Ship.Ldap.Directory;

@@ -19,6 +19,7 @@ public class QueriesTests
     private readonly FakeLogCollector _logs = new();
     private readonly Dictionary<string, string?> _policy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
     private InMemorySavedQueryStore? _store;
+    private int? _exportPartChars;
     private IBrokerRequestHandler? _broker;
 
     private IBrokerRequestHandler Broker => _broker ??= TestBroker.Create(_directory, _time, policy: _policy, logs: _logs,
@@ -27,6 +28,11 @@ public class QueriesTests
             if (_store is not null)
             {
                 services.AddSingleton<ISavedQueryStore>(_store);
+            }
+
+            if (_exportPartChars is { } chars)
+            {
+                services.AddSingleton(new QueryExports(_time, chars));
             }
         });
 
@@ -90,6 +96,53 @@ public class QueriesTests
         _directory.Replace(Kim);
         _directory.GroupMembers[FakeDirectory.AdminGroup].Add(Kim.Sid);
         return await SignInAsync(Kim.SamAccountName);
+    }
+
+    [Fact]
+    public void A_plan_checks_its_targets_are_waiting_in_the_same_step_that_starts_applying_them()
+    {
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        var plan = new BulkPlan(Guid.NewGuid(), Kim.Sid, Kim.SamAccountName, new BulkRequest(AdminBulkAction.Disable, null, null, null, null), "disable",
+            new Dictionary<Guid, string> { [first] = "First", [second] = "Second" }, 0, 0, _time.GetUtcNow(), _time.GetUtcNow().AddMinutes(30));
+
+        Assert.Equal(BulkPlan.Start.Started, plan.TryBeginApply([first]));
+        Assert.Equal(BulkPlan.Start.Busy, plan.TryBeginApply([second]));
+        plan.Record(first, AdminBulkOutcomeState.Done);
+        plan.EndApply();
+
+        // A request that checked before the first one finished would apply it again.
+        Assert.Equal(BulkPlan.Start.NotPending, plan.TryBeginApply([first]));
+        Assert.True(plan.Close());
+        Assert.False(plan.Close());
+        Assert.Equal(BulkPlan.Start.Closed, plan.TryBeginApply([second]));
+        Assert.Equal(1, plan.Remaining);
+    }
+
+    [Theory]
+    [InlineData(3, false, "spn0, spn1, spn2")]
+    [InlineData(3, true, "spn0, spn1, spn2 and more")]
+    [InlineData(8, false, "spn0, spn1, spn2, spn3, spn4 and 3 more")]
+    [InlineData(8, true, "spn0, spn1, spn2, spn3, spn4 and at least 3 more")]
+    public void A_list_cell_says_when_the_directory_sent_only_part_of_the_values(int count, bool partial, string expected)
+    {
+        var values = new AdminEntryValues([.. Enumerable.Range(0, count).Select(i => System.Text.Encoding.UTF8.GetBytes($"spn{i}"))], partial);
+        var entry = new AdminEntry("CN=Svc,DC=example,DC=test", [new KeyValuePair<string, AdminEntryValues>("servicePrincipalName", values)]);
+
+        Assert.Equal(expected, QueryText.ListCell(entry, "servicePrincipalName"));
+    }
+
+    [Fact]
+    public void A_plan_being_applied_is_never_closed_by_expiry_or_a_newer_preview()
+    {
+        var target = Guid.NewGuid();
+        var plan = new BulkPlan(Guid.NewGuid(), Kim.Sid, Kim.SamAccountName, new BulkRequest(AdminBulkAction.Disable, null, null, null, null), "disable",
+            new Dictionary<Guid, string> { [target] = "Target" }, 0, 0, _time.GetUtcNow(), _time.GetUtcNow().AddMinutes(30));
+
+        Assert.Equal(BulkPlan.Start.Started, plan.TryBeginApply([target]));
+        Assert.False(plan.TryCloseIfIdle());
+        plan.EndApply();
+        Assert.True(plan.TryCloseIfIdle());
+        Assert.False(plan.TryCloseIfIdle());
     }
 
     [Fact]
@@ -265,10 +318,98 @@ public class QueriesTests
     {
         var session = await SignInAsync();
 
-        var export = await OkAsync<AdminQueryResult>(AdminQueryOperations.Export, new AdminQueryRunRequest(session, "admin-count", PageSize: 1));
+        var export = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export, new AdminQueryRunRequest(session, "admin-count", PageSize: 1));
 
         Assert.Equal(3, export.Rows.Count);
+        Assert.Null(export.Next);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7351 && record.Message.Contains("admin-count", StringComparison.Ordinal) && record.Message.Contains("3 rows", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Large_exports_come_in_parts_for_the_admin_who_started_them_and_select_all_stays_small()
+    {
+        _exportPartChars = 2_000;
+        _policy["Queries:MaxBulkObjects"] = "100";
+        _directory.AddBigGroup(150);
+        var session = await SignInAsync();
+        var members = Users(new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member"));
+        var run = new AdminQueryRunRequest(session, null, null, members);
+
+        var first = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export, run);
+        var rows = first.Rows.ToList();
+        var kim = await SignInKimAsync();
+        Assert.Equal(AdminQueryErrorCodes.ExportExpired,
+            (await SendAsync(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(kim, first.Next!.Value))).ErrorCode);
+        var parts = 1;
+        for (var next = first.Next; next is { } id; parts++)
+        {
+            var part = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(session, id));
+            rows.AddRange(part.Rows);
+            next = part.Next;
+        }
+
+        var all = await OkAsync<AdminQueryResult>(AdminQueryOperations.Run, run with { All = true });
+
+        Assert.True(parts > 2, $"{parts} parts");
+        Assert.Equal(150, first.Total);
+        Assert.Equal(150, rows.Count);
+        Assert.Equal(150, rows.Select(row => row.Item.Id).Distinct().Count());
+        Assert.Equal(AdminQueryErrorCodes.ExportExpired,
+            (await SendAsync(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(session, first.Next.Value))).ErrorCode);
+        Assert.Single(_logs.GetSnapshot(), record => record.Id.Id == 7351);
+        Assert.Equal(150, all.Total);
+        Assert.Equal(100, all.Rows.Count);
+        Assert.All(all.Rows, row => Assert.Empty(row.Cells));
+    }
+
+    [Fact]
+    public async Task Matches_whose_id_cant_be_read_are_counted_so_results_and_exports_say_they_are_incomplete()
+    {
+        _directory.AddQueryUser(1, "Readable", "svc.readable", values: [("servicePrincipalName", "http/one")]);
+        Assert.True(_directory.AddQueryUser(2, "Unreadable", "svc.unreadable", values: [("servicePrincipalName", "http/two")]).Values.Remove("objectGUID"));
+        var session = await SignInAsync();
+
+        var run = await RunAsync(session, "kerberoastable");
+        var export = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export, new AdminQueryRunRequest(session, "kerberoastable"));
+
+        Assert.Equal(1, run.Unreadable);
+        Assert.Equal(1, export.Unreadable);
+        Assert.DoesNotContain(run.Rows, row => row.Item.Name == "Unreadable");
+    }
+
+    [Fact]
+    public async Task The_rest_of_an_export_is_gone_after_a_few_minutes()
+    {
+        _exportPartChars = 2_000;
+        _directory.AddBigGroup(50);
+        var session = await SignInAsync();
+        var first = await OkAsync<AdminQueryExportPage>(AdminQueryOperations.Export,
+            new AdminQueryRunRequest(session, null, null, Users(new AdminQueryCondition("name", AdminQueryOperator.StartsWith, "Member"))));
+
+        _time.Advance(QueryExports.Lifetime);
+
+        Assert.Equal(AdminQueryErrorCodes.ExportExpired,
+            (await SendAsync(AdminQueryOperations.ExportNext, new AdminQueryExportNextRequest(session, first.Next!.Value))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task The_catalog_lists_saved_queries_without_definitions_and_the_editor_gets_one_at_a_time()
+    {
+        var josh = await SignInAsync();
+        var kim = await SignInKimAsync();
+        // The largest definition the builder allows: 10 groups of 10 conditions with 256-character values.
+        var largest = new AdminCustomQuery(AdminQueryObjectKind.Users, AdminQueryMatch.All,
+            [.. Enumerable.Range(0, AdminCustomQuery.MaxGroups).Select(group => new AdminQueryGroup(AdminQueryMatch.All,
+                [.. Enumerable.Range(0, AdminCustomQuery.MaxConditions).Select(i => new AdminQueryCondition("description", AdminQueryOperator.IsNot, new string('é', AdminCustomQuery.MaxValueLength)))]))]);
+        var mine = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Save, new AdminQuerySaveRequest(josh, null, "Mine", null, false, largest));
+
+        var catalog = await OkAsync<AdminQueryCatalog>(AdminQueryOperations.Catalog, josh);
+        var full = await OkAsync<AdminSavedQuery>(AdminQueryOperations.Get, new AdminQueryGetRequest(josh, mine.Id));
+        var kims = await SendAsync(AdminQueryOperations.Get, new AdminQueryGetRequest(kim, mine.Id));
+
+        Assert.Null(Assert.Single(catalog.Saved).Definition);
+        Assert.Equal(AdminCustomQuery.MaxGroups * AdminCustomQuery.MaxConditions, full.Definition!.Groups.Sum(group => group.Conditions.Count));
+        Assert.Equal(AdminQueryErrorCodes.UnknownQuery, kims.ErrorCode);
     }
 
     [Fact]
@@ -451,6 +592,96 @@ public class QueriesTests
     }
 
     [Fact]
+    public async Task Bulk_removals_never_cut_your_only_route_into_the_admin_group()
+    {
+        // Josh is in SHIP Admins only through IT.
+        var josh = FakeDirectory.JoshAsTarget;
+        var it = _directory.AddGroup(4977, "IT", josh.DistinguishedName);
+        var admins = _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"];
+        admins.Remove(josh.DistinguishedName);
+        admins.Add(_directory.Object(it).DistinguishedName);
+        var session = await SignInAsync();
+
+        var leave = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Josh], group: it);
+        var nested = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [it], group: FakeDirectory.ShipAdminsGroupId);
+
+        Assert.Contains("directory admin console", Item(leave, Josh).Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkItemState.Skip, Item(nested, it).State);
+        Assert.Contains("directory admin console", Item(nested, it).Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bulk_removal_still_removes_a_member_whose_groups_are_more_than_SHIP_reads()
+    {
+        // Ann is in Staff, but her memberOf stops before it.
+        _directory.ValueLimits["memberOf"] = 0;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [Ann], group: FakeDirectory.StaffGroupId);
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.Equal(AdminBulkItemState.Change, Item(plan, Ann).State);
+        Assert.Contains("more groups than SHIP reads", Item(plan, Ann).Detail, StringComparison.Ordinal);
+        Assert.Equal(AdminBulkOutcomeState.Done, Assert.Single(applied.Items).State);
+        Assert.DoesNotContain(Values(FakeDirectory.StaffGroupId, "member"), member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bulk_removal_that_would_take_the_admin_out_of_the_admin_group_is_put_back()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [FakeDirectory.StaffGroupId], group: FakeDirectory.ShipAdminsGroupId);
+        var applied = (await ApplyAsync(session, plan, FakeDirectory.StaffGroupId)).PayloadAs<AdminBulkApplyResult>()!;
+
+        var outcome = Assert.Single(applied.Items);
+        Assert.Equal(AdminBulkOutcomeState.Failed, outcome.State);
+        Assert.Equal(AdminErrorCodes.SelfAction, outcome.ErrorCode);
+        Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
+        Assert.Contains(FakeDirectory.Josh.Sid, _directory.GroupMembers[FakeDirectory.AdminGroup]);
+    }
+
+    [Fact]
+    public async Task A_bulk_removal_SHIP_couldnt_confirm_is_skipped_or_says_it_wasnt_a_member()
+    {
+        var staffDn = _directory.Object(FakeDirectory.StaffGroupId).DistinguishedName;
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(staffDn);
+        _directory.AdminAccessThrough = (FakeDirectory.ShipAdminsGroupId, staffDn);
+        // Neither Staff's nor Ann's memberOf shows the admin group.
+        _directory.ValueLimits["memberOf"] = 0;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.RemoveFromGroup, [FakeDirectory.StaffGroupId, Ann], group: FakeDirectory.ShipAdminsGroupId);
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        // Staff could be Josh's route into the admin group and SHIP can't follow it, so the preview already leaves it.
+        Assert.Equal(AdminBulkItemState.Skip, Item(plan, FakeDirectory.StaffGroupId).State);
+        Assert.Contains("directory admin console", Item(plan, FakeDirectory.StaffGroupId).Detail, StringComparison.Ordinal);
+        var ann = Assert.Single(applied.Items);
+        Assert.Contains(staffDn, Values(FakeDirectory.ShipAdminsGroupId, "member"));
+        Assert.Equal(AdminBulkOutcomeState.NoChange, ann.State);
+        Assert.DoesNotContain(Values(FakeDirectory.ShipAdminsGroupId, "member"), member => member.StartsWith("CN=Ann Example,", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bulk_add_takes_a_user_who_must_change_their_password_out_of_a_group_that_denies_it_again()
+    {
+        var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");
+        _directory.Object(carl).Values["pwdLastSet"] = ["0"];
+        _directory.GroupDeniesChangePassword = FakeDirectory.StaffGroupId;
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.AddToGroup, [carl], group: FakeDirectory.StaffGroupId);
+        var outcome = Assert.Single((await ApplyAsync(session, plan, carl)).PayloadAs<AdminBulkApplyResult>()!.Items);
+
+        Assert.Equal((AdminBulkOutcomeState.Failed, AdminErrorCodes.MustChangeNotPossible), (outcome.State, outcome.ErrorCode));
+        Assert.DoesNotContain($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", Values(FakeDirectory.StaffGroupId, "member"));
+    }
+
+    [Fact]
     public async Task Bulk_moves_follow_the_consoles_move_rules_and_limit()
     {
         _policy["AdminLifecycle:MaxBulkMove"] = "1";
@@ -472,6 +703,20 @@ public class QueriesTests
         Assert.Equal("CN=Ann Example,OU=Groups,DC=example,DC=test", _directory.Object(Ann).DistinguishedName);
         Assert.Equal([$"move {Ann} to CN=Ann Example,OU=Groups,DC=example,DC=test by josh.lovelace"], _directory.LifecycleCalls);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7201 && record.Message.Contains("moved to OU=Groups", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bulk_move_reads_the_destination_again_for_each_object()
+    {
+        var session = await SignInAsync();
+        var plan = await PlanAsync(session, AdminBulkAction.Move, [Ann, Bob], container: FakeDirectory.GroupsOuId);
+        // Once Ann has moved, someone renames the destination.
+        _directory.AfterNextMove = () => _ = _directory.MoveAsync(FakeDirectory.Josh, FakeDirectory.GroupsOuId, "OU=Teams", null, CancellationToken.None);
+
+        var applied = (await ApplyAsync(session, plan, Ann, Bob)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.All(applied.Items, item => Assert.Equal(AdminBulkOutcomeState.Done, item.State));
+        Assert.Equal($"move {Bob} to CN=Bob Locked,OU=Teams,DC=example,DC=test by josh.lovelace", _directory.LifecycleCalls[^1]);
     }
 
     [Fact]
@@ -503,6 +748,25 @@ public class QueriesTests
         Assert.Equal(["Moved to the new office"], Values(FakeDirectory.WorkstationId, "description"));
         Assert.Equal(AdminErrorCodes.NotEditable, notAllowed.ErrorCode);
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains("new office", StringComparison.Ordinal) || record.Message.Contains("Test account", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bulk_attribute_change_leaves_values_changed_since_the_preview_and_values_it_couldnt_show()
+    {
+        _directory.Object(FakeDirectory.WorkstationId).Values["description"] = ["First", "Second"];
+        var session = await SignInAsync();
+
+        var plan = await PlanAsync(session, AdminBulkAction.SetAttribute, [Ann, FakeDirectory.WorkstationId], attribute: "description", value: "Finance");
+        // Another admin changes Ann's description after the preview.
+        _directory.Object(Ann).Values["description"] = ["Legal"];
+        var applied = (await ApplyAsync(session, plan, Ann)).PayloadAs<AdminBulkApplyResult>()!;
+
+        Assert.Equal(AdminBulkItemState.Skip, Item(plan, FakeDirectory.WorkstationId).State);
+        Assert.Equal(AdminBulkOutcomeState.Skipped, Assert.Single(applied.Items).State);
+        Assert.Contains("changed since the preview", applied.Items[0].Message, StringComparison.Ordinal);
+        Assert.Equal(["Legal"], Values(Ann, "description"));
+        Assert.Equal(["First", "Second"], Values(FakeDirectory.WorkstationId, "description"));
+        Assert.Empty(Modifies());
     }
 
     [Fact]

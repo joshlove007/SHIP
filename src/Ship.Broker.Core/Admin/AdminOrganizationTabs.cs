@@ -32,15 +32,16 @@ public sealed class AdminOrganizationTabs(AdminObjects objects, AdminAttributeSh
     public static bool IsEditable(string name) => Attributes.Contains(name, StringComparer.OrdinalIgnoreCase) && !ShownOnly.Contains(name);
 
     /// <summary>The tab as the admin can read it, with what it was built from; null when the user isn't there (or not visible).</summary>
-    public async Task<(AdminSheetSource Source, AdminOrganizationTab Tab)?> ReadAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken)
+    public async Task<(AdminSheetSource Source, AdminOrganizationTab Tab)?> ReadAsync(AdminSession editor, AdminTarget target, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(editor);
+        var admin = editor.Account;
         if (await sheets.ReadAsync(admin, target, cancellationToken, Attributes) is not { } source)
         {
             return null;
         }
 
-        var sheet = sheets.Build(source, curated: true);
+        var sheet = sheets.Build(source, curated: true, editor);
         var rows = sheet.Attributes.ToDictionary(row => row.Name, StringComparer.OrdinalIgnoreCase);
         var fields = Attributes.Where(rows.ContainsKey).Select(name => rows[name])
             .Select(row => ShownOnly.Contains(row.Name) && row.IsWritable ? row with { IsWritable = false, ReadOnlyReason = ShownOnlyReason, NeedsRecentSignIn = false } : row)

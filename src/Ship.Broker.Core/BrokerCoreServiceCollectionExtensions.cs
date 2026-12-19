@@ -75,6 +75,7 @@ public static class BrokerCoreServiceCollectionExtensions
 
         // Shared by every feature: routing requests to operations, session tickets and one-time codes.
         services.AddSingleton<IBrokerRequestHandler, BrokerOperationRouter>();
+        services.AddSingleton(_ => new DirectoryWriteLock());
         services.AddSingleton<IBrokerOperation, PingOperation>();
         services.AddSingleton<ITicketKey, EphemeralTicketKey>();
         services.AddSingleton<SessionTicketService>();

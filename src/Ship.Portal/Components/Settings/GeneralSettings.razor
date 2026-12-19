@@ -199,6 +199,9 @@
             case AdminErrorCodes.NotAdmin:
                 _error = "Your account can no longer change settings.";
                 break;
+            case AdminErrorCodes.OutsideAllowedNetworks:
+                _error = ShipText.OutsideAllowedNetworks;
+                break;
             default:
                 _error = ShipText.Describe(errorCode);
                 break;

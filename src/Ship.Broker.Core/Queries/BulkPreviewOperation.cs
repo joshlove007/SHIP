@@ -41,16 +41,19 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
             return access.RefuseBulk(request, admin!, why.Code, why.Message, why.Reason);
         }
 
-        var items = new List<AdminBulkItem>();
+        var evaluations = new List<BulkEvaluation>();
         foreach (var id in targets)
         {
             using (AuditScope.Item())
             {
-                items.Add((await actions.EvaluateAsync(admin!, target!, id, cancellationToken)).ToItem());
+                evaluations.Add(await actions.EvaluateAsync(admin!, target!, id, cancellationToken));
             }
         }
 
+        var items = evaluations.Select(evaluation => evaluation.ToItem()).ToList();
         var changes = items.Where(item => item.State == AdminBulkItemState.Change).ToDictionary(item => item.Id, item => item.Name);
+        var expected = evaluations.Where(evaluation => evaluation.State == AdminBulkItemState.Change && evaluation.Before is not null)
+            .ToDictionary(evaluation => evaluation.Id, evaluation => evaluation.Before!);
         // Counted once each object was read and checked, so only what would really change counts.
         if (actions.MaxChanges(bulk.Action) is { } max && changes.Count > max)
         {
@@ -61,7 +64,7 @@ internal sealed partial class BulkPreviewOperation(QueryAccess access, BulkActio
         var noChange = items.Count(item => item.State == AdminBulkItemState.NoChange);
         var skipped = items.Count(item => item.State == AdminBulkItemState.Skip);
         BulkPlan? plan = null;
-        if (changes.Count > 0 && (plan = plans.Start(admin!, bulk, target!.Description, changes, noChange, skipped)) is null)
+        if (changes.Count > 0 && (plan = plans.Start(admin!, bulk, target!.Description, changes, noChange, skipped, expected)) is null)
         {
             return access.RefuseBulk(request, admin!, AdminQueryErrorCodes.TooManyPlans,
                 "Too many bulk actions are waiting to be applied on the domain controller. Try again in a few minutes.", "the broker holds the most plans it keeps");

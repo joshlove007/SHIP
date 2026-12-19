@@ -164,6 +164,27 @@ public sealed class PasswordQualityTests : IDisposable
     }
 
     [Fact]
+    public async Task A_change_or_a_recovery_keeps_the_accounts_first_name_and_surname_out_of_the_password_too()
+    {
+        // Neither name is part of the username or the display name ("Josh Lovelace").
+        _directory.Names[FakeDirectory.Josh.Sid] = new PersonNames("Montgomery", "Fairweather");
+        _policy["Recovery:Enabled"] = "true";
+        _policy["Recovery:AllowedOus:0"] = "CN=Users,DC=example,DC=test";
+
+        var given = await ChangeAsync("M0ntg0mery-Quiet-River-7");
+        var surname = await ChangeAsync("Quiet-Fairweather-River-7");
+        Assert.True((await SendAsync(RecoveryOperations.Start, new RecoveryStartRequest("josh.lovelace", TestBroker.PortalSession))).Success);
+        var code = FakeMailer.CodeIn(await _mailer.NextAsync());
+        var verified = (await SendAsync(RecoveryOperations.Verify, new RecoveryVerifyRequest("josh.lovelace", code, TestBroker.PortalSession))).PayloadAs<RecoveryVerifyResult>()!;
+        var recovered = await SendAsync(RecoveryOperations.Reset, new RecoveryResetRequest(verified.ResetToken!, TestBroker.PortalSession, "Fairweather-Quiet-Glow-7"));
+
+        Assert.Equal([PasswordProblemCodes.AccountName], Codes(given));
+        Assert.Equal([PasswordProblemCodes.AccountName], Codes(surname));
+        Assert.Equal([PasswordProblemCodes.AccountName], Codes(recovered));
+        Assert.Empty(_directory.ChangedPasswords);
+    }
+
+    [Fact]
     public async Task Registration_checks_the_password_against_the_registrants_own_names_before_creating_anything()
     {
         _policy["Registration:Enabled"] = "true";
@@ -432,5 +453,22 @@ public sealed class PasswordQualityTests : IDisposable
         Assert.Empty(_pwned.Prefixes);
         Assert.True(test.Succeeded, test.Message);
         Assert.Contains("9,000,000", test.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  \r\n")]
+    public async Task An_empty_answer_from_Have_I_Been_Pwned_is_a_failed_check_not_a_clean_one(string answer)
+    {
+        using var client = new HttpClient(new FixedAnswer(answer));
+        var api = new PwnedPasswordsApi(client);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => api.GetRangeAsync("ABCDE", TestContext.Current.CancellationToken));
+    }
+
+    private sealed class FixedAnswer(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
     }
 }

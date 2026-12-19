@@ -22,7 +22,7 @@ public sealed record AdminSheetSource(
 /// decodes values by syntax, works out what the admin may change, and turns edits into LDAP modifications after checking
 /// each value against its syntax. Values are read and written as the admin, so Active Directory's permissions apply on top.
 /// </summary>
-public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSchemaCache schemaCache, IOptionsMonitor<AdminPolicy> policy)
+public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSchemaCache schemaCache, AdminSelfChanges selfChanges, IOptionsMonitor<AdminPolicy> policy)
 {
     /// <summary>The most values shown of one attribute (a group's members are paged in the Members tab instead).</summary>
     public const int MaxValuesShown = 1000;
@@ -87,35 +87,85 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     /// <summary>
     /// Why nothing on the object can be changed here, or null when its attributes can be edited (as far as SHIP goes). With
     /// <paramref name="curated"/> (the user page's Account and Organization tabs, which edit a fixed list of attributes) the
-    /// All attributes switch (<see cref="AdminPolicy.AllowAttributeEditing"/>) doesn't apply.
+    /// All attributes switch (<see cref="AdminPolicy.AllowAttributeEditing"/>) doesn't apply. With <paramref name="editor"/>
+    /// (the admin, when the sheet is for a user's tabs), the admin's own account follows <see cref="AdminSelfChanges"/>.
     /// </summary>
-    public string? EditingNote(AdminSheetSource source, bool curated = false)
+    public string? EditingNote(AdminSheetSource source, bool curated = false, AdminSession? editor = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         var current = policy.CurrentValue;
         return source.IsCritical ? "SHIP never changes this object. It's critical to the domain (for example krbtgt, a domain controller or a system container)."
             : !curated && !current.AllowAttributeEditing ? "Editing attributes is turned off in the broker policy."
-            : source.Summary.IsProtected && !current.AllowProtectedAccounts ? "This is a protected account, and changes to protected accounts are turned off on this broker."
+            : source.Summary.IsProtected && !current.AllowProtectedAccounts && !IsOwnAccount(source, editor) ? "This is a protected account, and changes to protected accounts are turned off on this broker."
             : null;
     }
 
-    public AdminAttributeSheet Build(AdminSheetSource source, bool curated = false)
+    /// <summary>Whether the sheet is the admin's own account and they may change it here (<see cref="AdminSelfChanges.Applies"/>).</summary>
+    public bool IsOwnAccount(AdminSheetSource source, AdminSession? editor)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var note = EditingNote(source, curated);
+        return selfChanges.Applies(editor, source.Summary.Id, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
+    }
+
+    public AdminAttributeSheet Build(AdminSheetSource source, bool curated = false, AdminSession? editor = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var note = EditingNote(source, curated, editor);
+        var self = IsOwnAccount(source, editor);
+        var isSelf = editor is not null && AdminSelfChanges.IsSelf(editor, source.Summary.Id, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
         var neverRead = objects.Rules.NeverRead;
         var hidden = objects.Rules.Hidden;
         var readOnly = policy.CurrentValue.ReadOnly;
         var rdn = RdnType(source.Head.DistinguishedName);
+        var guards = AdminGroupGuards(source);
         var attributes = source.Allowed
             .Order(StringComparer.OrdinalIgnoreCase)
-            .Select(name => Describe(source, name, note, neverRead, hidden, readOnly, rdn))
+            .Select(name => Describe(source, name, note, neverRead, hidden, readOnly, rdn, self, isSelf ? SelfReason(name) : null, guards))
             .ToList();
         return new AdminAttributeSheet(source.Summary, source.IsCritical, note, attributes);
     }
 
+    /// <summary>Why an attribute of the admin's own account isn't changed here, whatever the admin's permissions.</summary>
+    private string? SelfReason(string name) =>
+        string.Equals(name, "primaryGroupID", StringComparison.OrdinalIgnoreCase)
+            ? "It's your own account: changing your primary group could take you out of the admin group. Ask another admin."
+            : !selfChanges.Allowed && AdminSelfChanges.LockoutAttributes.Contains(name)
+                ? "It's your own account, so SHIP doesn't change it here: you could lock yourself out."
+                : null;
+
+    /// <summary>
+    /// For the group <see cref="AdminPolicy.Group"/> names: the attributes SHIP never changes on it, with why. Its type (a
+    /// distribution group isn't in anyone's sign-in token, so no admin would get in), and its sAMAccountName when the policy
+    /// finds it by that.
+    /// </summary>
+    private Dictionary<string, string> AdminGroupGuards(AdminSheetSource source)
+    {
+        var guards = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var configured = policy.CurrentValue.Group?.Trim();
+        if (source.Summary.Kind != AdminObjectKind.Group || string.IsNullOrEmpty(configured))
+        {
+            return guards;
+        }
+
+        var bySam = string.Equals(configured, source.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase);
+        if (!bySam && !AdminDirectoryText.SameDn(configured, source.Head.DistinguishedName))
+        {
+            return guards;
+        }
+
+        guards["groupType"] = "This is the group that runs the directory admin console, and changing its type could shut every admin out, so SHIP doesn't change it.";
+        if (bySam)
+        {
+            guards["sAMAccountName"] =
+                "This is the group that runs the directory admin console, and the broker policy finds it by this name, so SHIP doesn't change it. Change Admin:Group in Settings first.";
+        }
+
+        return guards;
+    }
+
     private static AdminAttributeRow Describe(
-        AdminSheetSource source, string name, string? note, IReadOnlySet<string> neverRead, IReadOnlySet<string> hidden, IReadOnlySet<string> readOnly, string? rdn)
+        AdminSheetSource source, string name, string? note, IReadOnlySet<string> neverRead, IReadOnlySet<string> hidden, IReadOnlySet<string> readOnly, string? rdn, bool self,
+        string? selfReason, Dictionary<string, string> guards)
     {
         var schema = source.Schema.Attribute(name);
         var syntax = schema is null ? AdminAttributeSyntax.Other : AdminAttributeRules.SyntaxOf(schema);
@@ -135,7 +185,9 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             { IsConstructed: true } => "Active Directory computes it.",
             { IsBackLink: true } => "It's a back link: change it from the other object (for example the group's members).",
             { IsSystemOnly: true } => "Only Active Directory changes it.",
+            _ when selfReason is not null => selfReason,
             _ when string.Equals(name, "member", StringComparison.OrdinalIgnoreCase) => "Change members in the Members tab, where SHIP checks each one.",
+            _ when guards.TryGetValue(name, out var guard) => guard,
             _ when string.Equals(name, rdn, StringComparison.OrdinalIgnoreCase) || string.Equals(name, "name", StringComparison.OrdinalIgnoreCase) =>
                 "It's the object's name: use Rename on the object's page.",
             _ when AdminAttributeRules.NeverWrite.Contains(name) => "SHIP doesn't change it here.",
@@ -156,7 +208,7 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             loaded,
             reason is null,
             reason,
-            reason is null && (AdminAttributeRules.NeedRecentSignIn.Contains(name) || source.Summary.IsProtected),
+            reason is null && (AdminAttributeRules.NeedRecentSignIn.Contains(name) || AdminAttributeRules.SignInNames.Contains(name) || source.Summary.IsProtected || self),
             schema?.RangeLower,
             schema?.RangeUpper);
     }
@@ -192,18 +244,20 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
     /// syntax and its range, single-valued attributes stay single) and turns it into a modification. DN values to add are
     /// objectGUIDs, looked up as the admin by <paramref name="resolve"/>; a DN from the portal is never written.
     /// </summary>
-    public async Task<AdminEditPlan> PlanAsync(AdminSheetSource source, IReadOnlyList<AdminAttributeEdit> edits, Func<Guid, Task<string?>> resolve, bool curated = false)
+    public async Task<AdminEditPlan> PlanAsync(
+        AdminSheetSource source, IReadOnlyList<AdminAttributeEdit> edits, Func<Guid, Task<string?>> resolve, bool curated = false, AdminSession? editor = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(edits);
         ArgumentNullException.ThrowIfNull(resolve);
-        var sheet = Build(source, curated);
+        var sheet = Build(source, curated, editor);
         if (sheet.EditingNote is { } note)
         {
             return AdminEditPlan.Refused(source.IsCritical ? AdminErrorCodes.ProtectedAccount : AdminErrorCodes.EditingDisabled, note, note);
         }
 
         var attributes = sheet.Attributes.ToDictionary(attribute => attribute.Name, StringComparer.OrdinalIgnoreCase);
+        var guards = AdminGroupGuards(source);
         var modifications = new List<AdminModification>();
         var needsRecentSignIn = false;
         foreach (var edit in edits)
@@ -211,6 +265,11 @@ public sealed partial class AdminAttributeSheets(AdminObjects objects, AdminSche
             if (!attributes.TryGetValue(edit.Name, out var attribute))
             {
                 return AdminEditPlan.Refused(AdminErrorCodes.NotEditable, $"{edit.Name} isn't an attribute of this object.", $"{edit.Name} isn't allowed on the object");
+            }
+
+            if (guards.TryGetValue(attribute.Name, out var guard))
+            {
+                return AdminEditPlan.Refused(AdminErrorCodes.SelfAction, guard, $"the admin group's {attribute.Name}");
             }
 
             if (!attribute.IsWritable)

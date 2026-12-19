@@ -42,7 +42,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
     /// <summary>Leaves Windows LAPS and legacy LAPS out of the schema.</summary>
     public bool WithoutLaps { get; set; }
 
-    public AccessNames Names => new(
+    public AccessNames AccessNames => new(
         [
             new("user", UserClass), new("group", GroupClass), new("computer", ComputerClass),
             new("organizationalUnit", new("bf967aa5-0de6-11d0-a285-00aa003049e2")), new("contact", new("5cb41ed0-0e4c-11d0-a286-00aa003049e2")),
@@ -158,7 +158,7 @@ internal sealed partial class FakeDirectory : IAdminDelegationDirectory
     Task<AccessNames> IAdminDelegationDirectory.ReadAccessNamesAsync(DirectoryAccount admin, CancellationToken cancellationToken)
     {
         AccessNameReads++;
-        return Task.FromResult(Names);
+        return Task.FromResult(AccessNames);
     }
 
     Task<IReadOnlyList<string>?> IAdminDelegationDirectory.ReadTokenGroupsAsync(DirectoryAccount admin, Guid principal, CancellationToken cancellationToken)

@@ -138,9 +138,19 @@ else if (_loading)
         }
 
         _inputError = null;
+        if (SearchesAgain(query, Id))
+        {
+            // The same key as the address already has: navigating wouldn't change anything, so look it up again here
+            // (after a failed lookup this is the only way to retry).
+            return LoadAsync(query);
+        }
+
         Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", query), replace: false);
         return Task.CompletedTask;
     }
+
+    /// <summary>Whether Find with <paramref name="query"/> repeats the lookup the address (<paramref name="currentId"/>) already names.</summary>
+    internal static bool SearchesAgain(string query, string? currentId) => query == Normalized(currentId);
 
     /// <summary>The key ID as the broker takes it: 8 hex characters or a whole ID, braces optional, in upper case; null otherwise.</summary>
     private static string? Normalized(string? text)

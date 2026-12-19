@@ -13,7 +13,7 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// Domain Admins). The values are checked against Active Directory's own rules first. It applies to nobody until the admin
 /// adds users or groups.
 /// </summary>
-public sealed class PasswordPolicyCreateOperation(PasswordSettingsObjects policies) : IBrokerOperation
+public sealed class PasswordPolicyCreateOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
 {
     private const string Action = "create";
 

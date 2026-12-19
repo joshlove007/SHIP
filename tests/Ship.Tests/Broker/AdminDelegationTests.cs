@@ -10,6 +10,7 @@ public class AdminDelegationTests
     private const string DomainSid = FakeDirectory.DomainSid;
     private const string StaffSid = DomainSid + "-3110";
     private const string DomainAdminsSid = DomainSid + "-512";
+    private const string StaffGroupDn = "CN=Staff,OU=Groups," + FakeDirectory.DomainDn;
     private const byte Descendants = AccessEntry.ContainerInherit | AccessEntry.InheritOnly;
 
     private readonly FakeTimeProvider _time = TestBroker.Clock();
@@ -429,6 +430,31 @@ public class AdminDelegationTests
     }
 
     [Fact]
+    public async Task Permissions_given_to_the_admin_group_or_a_group_in_it_stay()
+    {
+        var session = await SignInAsync();
+        var permissions = await ApplyAsync(Delegate(session, GroupsOu, [Id(FakeDirectory.ShipAdminsGroupId), Id(FakeDirectory.StaffGroupId)], ["unlock-accounts"]));
+        var admins = permissions.Entries.Where(entry => entry.Removable && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId).Select(entry => entry.Spec).ToList();
+        var staff = permissions.Entries.Where(entry => entry.Removable && entry.Trustee.Id == FakeDirectory.StaffGroupId).Select(entry => entry.Spec).ToList();
+        Assert.NotEmpty(admins);
+        Assert.NotEmpty(staff);
+        var writes = _directory.PermissionWrites.Count;
+
+        var adminGroup = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), [.. staff, .. admins], permissions.Version));
+        // Staff in SHIP Admins makes it a route into the console too.
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(StaffGroupDn);
+        var nested = await SendAsync(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), staff, permissions.Version));
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Remove(StaffGroupDn);
+        var others = await OkAsync<AdminPermissions>(AdminDelegationOperations.Remove, new AdminDelegationRemoveRequest(session, Id(GroupsOu), staff, permissions.Version));
+
+        Assert.Equal(AdminErrorCodes.SelfAction, adminGroup.ErrorCode);
+        Assert.Equal(AdminErrorCodes.SelfAction, nested.ErrorCode);
+        Assert.Equal(writes + 1, _directory.PermissionWrites.Count);
+        Assert.Contains(others.Entries, entry => entry.Removable && entry.Trustee.Id == FakeDirectory.ShipAdminsGroupId);
+        Assert.DoesNotContain(others.Entries, entry => entry.Removable && entry.Trustee.Id == FakeDirectory.StaffGroupId);
+    }
+
+    [Fact]
     public async Task The_effective_access_estimate_follows_deny_before_allow_groups_and_ownership()
     {
         var bob = FakeDirectory.LockedBob.Summary.Id;
@@ -502,5 +528,25 @@ public class AdminDelegationTests
         Assert.Throws<FormatException>(() => SecurityDescriptorData.Parse(bytes[..^4]));
         Assert.Equal("S-1-5-21-100-200-300-512", SecurityIdentifiers.Canonical("s-1-5-21-100-200-300-0512"));
         Assert.Null(SecurityIdentifiers.ToBytes("S-1-5-x"));
+    }
+
+    [Theory]
+    [InlineData(AdminDelegationOperations.Apply)]
+    [InlineData(AdminDelegationOperations.Remove)]
+    public async Task Delegating_and_taking_back_wait_for_other_directory_changes(string operation)
+    {
+        // Another change holds the lock, and this request may wait no time at all for it.
+        IDisposable? held = null;
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, built: provider =>
+            held = provider.GetService(typeof(Ship.Broker.Core.Operations.DirectoryWriteLock)) is Ship.Broker.Core.Operations.DirectoryWriteLock writes
+                ? writes.TryEnterAsync(TimeSpan.Zero, TestContext.Current.CancellationToken).GetAwaiter().GetResult()
+                : null);
+        var now = _time.GetUtcNow();
+
+        var response = await broker.HandleAsync(new BrokerRequest(Guid.NewGuid(), operation, now, now, null), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(held);
+        Assert.Equal(BrokerErrorCodes.Busy, response.ErrorCode);
+        held.Dispose();
     }
 }

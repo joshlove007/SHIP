@@ -12,9 +12,11 @@ namespace Ship.Broker.Core.Admin;
 /// change password" (pwdLastSet), "cannot change password" (the account's permissions), expiry, logon hours and "Log on to".
 /// Everything is read and written as the admin, so Active Directory's own permissions decide; the rules here come on top.
 /// </summary>
-public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets sheets, IAdminAccountDirectory accounts, IOptionsMonitor<AdminPolicy> policy)
+public sealed class AdminAccountTabs(
+    AdminObjects objects, AdminAttributeSheets sheets, IAdminAccountDirectory accounts, AdminSelfChanges selfChanges, IOptionsMonitor<AdminPolicy> policy)
 {
-    public const string SelfNote = "These are your own account's settings. Change them from another admin account, so you can't lock yourself out.";
+    /// <summary>What the tab says about the admin's own account while self changes (<see cref="AdminPolicy.AllowSelfChanges"/>) are off.</summary>
+    public const string SelfNote = AdminSelfChanges.OffNote;
 
     /// <summary>The attributes the tab reads and writes.</summary>
     public static IReadOnlyList<string> Attributes { get; } =
@@ -85,7 +87,10 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
             return null;
         }
 
-        var cannotChange = source.Summary.Kind == AdminObjectKind.User ? await accounts.ReadCannotChangePasswordAsync(admin.Account, source.Summary.Id, cancellationToken) : null;
+        // A read that fails counts as permissions SHIP can't read (the option is shown as unknown and locked).
+        var cannotChange = source.Summary.Kind == AdminObjectKind.User
+            ? !await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, source.Summary.Id, cancellationToken)
+            : null;
         return new Read(source, Describe(admin, source, cannotChange));
     }
 
@@ -98,8 +103,8 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         var encryption = values.Number(AdminAccountFields.EncryptionTypes);
         var neverRead = objects.Rules.NeverRead;
         var readOnly = policy.CurrentValue.ReadOnly;
-        var isSelf = string.Equals(AdminObjectText.SidText(source.Head.Bytes("objectSid")), admin.Account.Sid, StringComparison.OrdinalIgnoreCase);
-        var note = isSelf ? SelfNote : sheets.EditingNote(source, curated: true);
+        var isSelf = AdminSelfChanges.IsSelf(admin, source.Summary.Id, AdminObjectText.SidText(source.Head.Bytes("objectSid")));
+        var note = isSelf && !selfChanges.Allowed ? SelfNote : sheets.EditingNote(source, curated: true, editor: admin);
 
         var locked = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var attribute in Attributes)
@@ -152,7 +157,8 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
         return new AdminAccountTab(
             source.Summary, state, flags, encryption, note, locked,
             [.. Attributes.Where(neverRead.Contains)],
-            values.Text(AdminAccountFields.MustChangePassword) == "0" && Has(flags, DontExpirePassword));
+            values.Text(AdminAccountFields.MustChangePassword) == "0" && Has(flags, DontExpirePassword),
+            isSelf);
     }
 
     /// <summary>
@@ -256,6 +262,24 @@ public sealed class AdminAccountTabs(AdminObjects objects, AdminAttributeSheets 
                 return Plan.Refused(AdminErrorCodes.ConflictingOptions,
                     "\"User must change password at next logon\" doesn't work while \"Password never expires\" is on: Windows ignores it. Turn one of them off.",
                     "must change password together with password never expires");
+            }
+
+            // When pwdLastSet can't be read (hidden by the policy), SHIP can't tell whether a must change is pending, and with the
+            // password expiring one would count: then denying the change, or not knowing whether it's denied, could strand them.
+            var mustChangeUnknown = !mustChange && read.Source.Values.Text(AdminAccountFields.MustChangePassword) is null && !Has(finalFlags, DontExpirePassword);
+            if (mustChangeUnknown && (finalCannot || (cannotChange is null && current.CannotChangePassword is null)))
+            {
+                return Plan.Refused(AdminErrorCodes.ConflictingOptions,
+                    "SHIP can't read whether this user has to change their password at next logon, and they may not be allowed to change it, so it won't make this change here.",
+                    "must change can't be read while changing the password may be denied");
+            }
+
+            // Permissions SHIP couldn't read may deny the change: then the user couldn't sign in either.
+            if (finalMustChange && cannotChange is null && current.CannotChangePassword is null)
+            {
+                return Plan.Refused(AdminErrorCodes.ConflictingOptions,
+                    "SHIP couldn't read this account's permissions, so it can't tell whether the user may change their password, and won't make them change it at next logon.",
+                    "must change password while the permissions can't be read");
             }
 
             if (finalMustChange && finalCannot)

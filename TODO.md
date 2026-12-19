@@ -103,6 +103,66 @@ Beyond:
 - [ ] C24 Reports pack with scheduled email (M)
 - [ ] C41 Health dashboard: broker, clock skew, certificate expiry, mail, policy errors (M)
 
+## First beta
+
+- [~] Admins may change their own account in the Account, Organization and All attributes tabs (`Admin:AllowSelfChanges`,
+      off by default), with a recent sign-in, event 7602 and lockout guards that are always on (never disable yourself,
+      leave the admin group or take "must change" with "cannot change"; confirm expiry, logon hours, "Log on to", smart card)
+- [~] The console and Settings only from listed networks (`Admin:AllowedNetworks`): the portal sends the browser's address
+      (trusted proxies only) and shows "only available from your network"; the broker refuses outside (7600) and Settings
+      won't save a list that leaves out the saving admin (7601)
+- [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
+      path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
+- [~] One change at a time: every directory-changing broker operation (admin console, helpdesk, bulk, registration, Settings save and
+      reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+
+## Known issues (from review)
+
+The ones found in the PR #21 reviews are tracked as GitHub issues (label known-issue). Below are beta-prep's own,
+non-blockers under the beta triage rule, not filed yet:
+
+- Changes users make to their own account (password change, recovery reset, My profile, security questions,
+  authenticator) don't take the directory write lock, so one can interleave with an admin's change to that account.
+- Changes made outside SHIP (ADUC, scripts, another broker) aren't ordered with SHIP's; checks see them only if they land
+  before the check runs (a tree delete re-reads what's inside just before it, the rest don't).
+- The lock is per broker process: two brokers serving one domain don't share it.
+- A long bulk apply or tree delete holds the lock; other changes wait up to 30 s (or half the request's lifetime), then are
+  refused as busy. A change that gets the lock can still outlast the portal's wait if it runs long itself.
+- Writes waiting for the lock each hold one of the broker channel's 16 request slots, which sign-in and recovery share
+  (needs about 16 queued writes within 30 s to matter).
+- Registration's password checks (including the breached-password lookup, up to 5 s) now run under the lock.
+- The router's lock wait is half the request's original lifetime, not what's left of it, so a queued write can still
+  start after the portal timed out. Bound it by the remaining time plus clock skew and check again after acquiring.
+- With the admin's own objectSid unreadable, the portal can't open their user page (ActiveDirectory.cs ToAccount
+  throws). Use the SID already resolved for the session when the objectGUID matches.
+- Account tab: a permission write that succeeds but can't be verified on read-back (DaclWrite.Apply) is reported as a
+  failure; it should be SavedButUnreadable.
+- Organization tab: a save that succeeds but fails on reload returns NotFound or an error; give it the same
+  SavedButUnreadable handling as the Account and All attributes tabs.
+- Reconfiguring direct LDAP disposes the old provider, lock included, while a write may still hold it; that write then
+  reports a failure although its change was made (registration's own lock had the same issue).
+- With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
+  only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
+  objectSid (the guards still apply).
+
+Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
+
+- Taking back delegated permissions refuses entries for the admin, the admin group or a group in it, and also entries
+  whose account SHIP can't follow (deleted accounts, other domains, memberOf hidden): those need ADUC. The Permissions tab
+  still shows them as removable and only the removal says no.
+- A delegation write whose read-back doesn't match (Active Directory rewrote an entry) is retried from a fresh read, which
+  then looks like someone else's change: the apply logs the entries as already there, a removal is refused as "isn't there
+  anymore" although it was made.
+- Fine-grained password policies have no self-change guard: applying or changing a PSO that applies to the acting admin
+  (a maximum age that expires their password now, with "cannot change password" set) isn't refused or confirmed.
+- The helpdesk doesn't follow `Admin:AllowedNetworks` (it has its own groups and scope, and admins, helpdesk members and
+  protected accounts are out of its reach).
+- A helpdesk reset with "must change at next sign-in" doesn't check that the user may change their password (the admin
+  reset's `PasswordChangeAllowed` rule), so a user with "cannot change password" can be left unable to sign in until the
+  helpdesk resets again without it.
+- The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
+  lost access the way the wave 4 dialogs do; they show it as an error message.
+
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
@@ -231,6 +291,17 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       a user with a fine-grained policy (longer minimum length) getting a generated password the DC accepts and the checklist
       showing its rules; each notice arriving naming the helpdesk user; the Activity page and the user's History tab showing
       the helpdesk actions and the notices with Actor and Targets; events 7560 to 7580
+- [ ] Your own account with `Admin:AllowSelfChanges` on, as a Domain Admin (adminCount=1) with AllowProtectedAccounts off:
+      Account, Organization and All attributes changes go through and log 7602; logon hours or "Log on to" without the DC
+      confirmed, then whether SHIP sign-in still works (LogonUser on the DC checks userWorkstations); smart card required
+- [ ] `Admin:AllowedNetworks` behind the Synology reverse proxy, with the port published on 127.0.0.1 and
+      TrustedProxyNetworks set to the proxy's exact address from event 7603: the address the portal sees (IPv4 and IPv6), the console from the LAN and refused from outside (7600) while My profile works, a Blazor reconnect
+      after changing networks
+- [ ] Extra host names on the NAS: ad.josh-nas.com and passwordreset.josh-nas.com as reverse proxy rules to the same
+      container, redirecting to ship.josh-nas.com; the env names with dots accepted by Container Manager
+- [ ] Nested admin routes as the admin: memberOf with extended DNs and the primary group read by SID, removing yourself
+      from a group nested in SHIP Admins refused, a second route allowing it; a self reset with must-change while the
+      change-password deny is set; ReadCannotChangePasswordAsync for your own account as a delegated admin
 
 ## Follow-ups
 

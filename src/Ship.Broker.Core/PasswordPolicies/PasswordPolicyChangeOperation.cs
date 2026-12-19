@@ -14,7 +14,7 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// times); settings someone else changed that the admin didn't touch are kept. The result is checked against Active
 /// Directory's rules as a whole (for example a minimum age below a maximum age someone else just set).
 /// </summary>
-public sealed class PasswordPolicyChangeOperation(PasswordSettingsObjects policies) : IBrokerOperation
+public sealed class PasswordPolicyChangeOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
 {
     private const string Action = "change";
     private const int MaxAttempts = 3;

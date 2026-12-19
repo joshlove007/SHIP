@@ -5,10 +5,18 @@ namespace Ship.Broker.Core.Admin;
 
 /// <summary>
 /// <see cref="AdminObjectOperations.ChangeMembership"/>: adds every member to (or removes it from) every group, as the admin.
-/// Groups and members are read from the directory by objectGUID first, and only the DNs read there are written. Each group
-/// changes in one LDAP modify; adding a member who's already there, or removing one who isn't, is fine.
+/// Groups and members are read from the directory by objectGUID first, and only the DNs read there are written. Adding
+/// changes each group in one LDAP modify, and adding a member who's already there is fine. Removing takes the members the
+/// group's member list shows in one strict modify (one removed meanwhile stops it), and members the list can't show (it's
+/// hidden or longer than SHIP reads) one strict modify each, where one that isn't there is simply skipped; so exactly what
+/// was removed is known, and that is what's put back if the removal took the admin out of the admin group.
 /// </summary>
-public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, AdminObjects objects) : IBrokerOperation
+/// <remarks>
+/// A removal that would take the acting admin out of the admin group, directly or through nested groups (Josh in IT, IT in
+/// SHIP Admins), is refused, and so is one where that can't be told (<see cref="AdminGroupRoutes"/>).
+/// </remarks>
+public sealed class AdminMembershipChangeOperation(
+    AdminObjectActions actions, AdminObjects objects, AdminGroupRoutes routes, AdminConsoleAccess access, MustChangeMembers mustChange) : IDirectoryWriteOperation
 {
     public string Name => AdminObjectOperations.ChangeMembership;
 
@@ -75,7 +83,7 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
                 return actions.Refuse(request, admin, action, group, BrokerErrorCodes.InvalidRequest, "A group can't be a member of itself.", "a group can't contain itself");
             }
 
-            if (!input.Add && IsAdminGroup(group) && members.Any(member => string.Equals(member.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase)))
+            if (!input.Add && IsAdminGroup(group) && members.Any(member => AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
             {
                 return actions.Refuse(request, admin, action, group, AdminErrorCodes.SelfAction,
                     "You can't remove yourself from the group that runs the directory admin console. Ask another admin.", "admin tried to remove themselves from the admin group");
@@ -89,17 +97,57 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
             groups.Add(group);
         }
 
+        // Removing the admin, or a group, could cut the admin's route into the admin group.
+        if (!input.Add && members.Any(member => member.Details.Summary.Kind == AdminObjectKind.Group || AdminSelfChanges.IsSelf(admin, member.Details.Summary.Kind, member.Id, member.Details.Sid)))
+        {
+            var removed = members.SelectMany(member => groups.Select(group => new AdminGroupRoutes.Edge(member.Id, group.Id))).ToList();
+            if (await routes.KeepsAdminAsync(admin, removed, removedGroups: null, cancellationToken) != true)
+            {
+                return actions.Refuse(request, admin, action, groups[0], AdminErrorCodes.SelfAction,
+                    "This could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",
+                    "the removal could take the admin out of the admin group, or that couldn't be told");
+            }
+        }
+
         var dns = members.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName)).ToList();
         var names = string.Join(", ", members.Select(member => member.Details.Summary.SamAccountName ?? member.Details.Summary.Name));
         var outcomes = new List<AdminMembershipOutcome>();
+        var watch = input.Add
+            ? await mustChange.WatchAsync(admin.Account, members.Where(member => member.Details.Summary.Kind == AdminObjectKind.User).Select(member => member.Id), cancellationToken)
+            : null;
         foreach (var group in groups)
         {
             // Each group's events name that group and the members, not the other groups.
             using var focus = AuditScope.Focus([(group.Id, group.Details.Sid), .. members.Select(member => ((Guid?)member.Id, member.Details.Sid))]);
-            var modification = new AdminModification("member", input.Add ? [] : dns, input.Add ? dns : []);
-            var outcome = await actions.ApplyAsync(admin, action, group,
-                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [modification], permissive: true, cancellationToken));
-            if (outcome == AdminChangeOutcome.Done)
+            var (outcome, removed) = input.Add
+                ? (await actions.ApplyAsync(admin, action, group,
+                    () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], dns)], permissive: true, cancellationToken)), [])
+                : await RemoveAsync(admin, action, group, members, cancellationToken);
+            // Once removed, the check and any putting back finish even if the portal goes away; only what this removed is put back.
+            if (removed.Count > 0 &&
+                await access.AfterRemovalAsync(admin,
+                    () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [], removed)], permissive: true, CancellationToken.None),
+                    CancellationToken.None) is not AdminConsoleAccess.Kept.Yes and var kept)
+            {
+                var message = kept == AdminConsoleAccess.Kept.PutBack ? AdminConsoleAccess.PutBackMessage : AdminConsoleAccess.NotPutBackMessage;
+                var refused = actions.Refuse(request, admin, $"{action} ({names})", group, AdminErrorCodes.SelfAction, message,
+                    kept == AdminConsoleAccess.Kept.PutBack ? "it would have removed the admin from the admin group, so it was put back" : "it removed the admin from the admin group and couldn't be put back");
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
+            }
+            else if (outcome == AdminChangeOutcome.Done && watch is not null && TakeOut(group, await watch.StrandedAsync()) is { Count: > 0 } stranded)
+            {
+                // Taken out again, strictly: they weren't members before this add.
+                var undo = await objects.Directory.ModifyAsync(admin.Account, group.Id,
+                    [new AdminModification("member", [.. stranded.Select(member => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName))], [])], permissive: false, CancellationToken.None);
+                var who = string.Join(", ", stranded.Select(member => member.Details.Summary.Name));
+                var message = undo == AdminChangeOutcome.Done
+                    ? $"{who} must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. They were taken out of it again; any others were added."
+                    : $"{who} must change their password at next sign-in, and in this group might not be allowed to (it's denied to the group, or SHIP couldn't tell), so they couldn't sign in. SHIP couldn't take them out of it again; remove them, or clear \"must change password\".";
+                var refused = actions.Refuse(request, admin, $"{action} ({names})", group, AdminErrorCodes.MustChangeNotPossible, message,
+                    undo == AdminChangeOutcome.Done ? "users who must change their password might not be allowed to in the group, so they were taken out again" : "users who must change their password might not be allowed to in the group, and couldn't be taken out again");
+                outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, false, refused.ErrorCode, refused.ErrorMessage));
+            }
+            else if (outcome == AdminChangeOutcome.Done)
             {
                 actions.Done(admin, $"{action} ({names})", group);
                 outcomes.Add(new AdminMembershipOutcome(group.Id, group.Details.Summary.Name, true));
@@ -114,13 +162,71 @@ public sealed class AdminMembershipChangeOperation(AdminObjectActions actions, A
         return BrokerResponse.Ok(request.Id, new AdminMembershipChangeResult(outcomes));
     }
 
-    private bool IsAdminGroup(AdminObjectState group)
+    /// <summary>
+    /// Of the users an add left unable to change their password, the ones to take out of the group again: never one the
+    /// group's member list showed before the add (the add didn't make them a member), and when SHIP only can't tell whether
+    /// they may change it, only one the full list showed wasn't there.
+    /// </summary>
+    private List<AdminObjectState> TakeOut(AdminObjectState group, IReadOnlyList<(AdminObjectState User, bool Denied)> stranded)
     {
-        var configured = actions.Gate.Policy.Group?.Trim();
-        return !string.IsNullOrEmpty(configured) &&
-               (string.Equals(configured, group.Details.Summary.SamAccountName, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(configured, group.Entry.DistinguishedName, StringComparison.OrdinalIgnoreCase));
+        var complete = !group.Entry.IsTruncated("member") && !objects.Rules.NeverRead.Contains("member");
+        var listed = group.Entry.Texts("member").Select(AdminObjectText.ParseLink).ToList();
+        return [.. stranded
+            .Where(item => !listed.Any(link => link.Id == item.User.Id || AdminDirectoryText.SameDn(link.DistinguishedName, item.User.Entry.DistinguishedName)) &&
+                           (item.Denied || complete))
+            .Select(item => item.User)];
     }
+
+    /// <summary>
+    /// Removes the members from one group, strictly, and says exactly which were removed. Members the list shows go in one
+    /// modify, which fails as a whole when one was removed meanwhile; members it can't show (the list is hidden or longer than
+    /// SHIP reads) go one at a time, and one that turns out not to be there is skipped. A member the full list doesn't show
+    /// isn't in the group, so nothing is sent for it.
+    /// </summary>
+    private async Task<(AdminChangeOutcome Outcome, List<byte[]> Removed)> RemoveAsync(
+        AdminSession admin, string action, AdminObjectState group, IReadOnlyList<AdminObjectState> members, CancellationToken cancellationToken)
+    {
+        var complete = !group.Entry.IsTruncated("member") && !objects.Rules.NeverRead.Contains("member");
+        var listed = group.Entry.Texts("member").Select(AdminObjectText.ParseLink).ToList();
+        var seen = members.Where(member => listed.Any(link => link.Id == member.Id || AdminDirectoryText.SameDn(link.DistinguishedName, member.Entry.DistinguishedName)))
+            .Select(Dn).ToList();
+        var unseen = complete ? [] : members.Where(member => !seen.Any(dn => dn.AsSpan().SequenceEqual(Dn(member)))).Select(Dn).ToList();
+        var removed = new List<byte[]>();
+        var outcome = AdminChangeOutcome.Done;
+        if (seen.Count > 0)
+        {
+            outcome = await actions.ApplyAsync(admin, action, group,
+                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", seen, [])], permissive: false, cancellationToken));
+            if (outcome == AdminChangeOutcome.Done)
+            {
+                removed.AddRange(seen);
+            }
+        }
+
+        foreach (var dn in outcome == AdminChangeOutcome.Done ? unseen : [])
+        {
+            // After a removal, the rest finishes even if the portal goes away, so the admin's access is always checked.
+            var token = removed.Count > 0 ? CancellationToken.None : cancellationToken;
+            var one = await actions.ApplyAsync(admin, action, group,
+                () => objects.Directory.ModifyAsync(admin.Account, group.Id, [new AdminModification("member", [dn], [])], permissive: false, token));
+            if (one == AdminChangeOutcome.Done)
+            {
+                removed.Add(dn);
+            }
+            else if (one is not (AdminChangeOutcome.Conflict or AdminChangeOutcome.ValueRejected))
+            {
+                // Active Directory reports a member that isn't there as one of those two; anything else is a failure.
+                outcome = one;
+                break;
+            }
+        }
+
+        return (outcome, removed);
+
+        static byte[] Dn(AdminObjectState member) => System.Text.Encoding.UTF8.GetBytes(member.Entry.DistinguishedName);
+    }
+
+    private bool IsAdminGroup(AdminObjectState group) => actions.Gate.Policy.IsAdminGroup(group.Details.Summary.SamAccountName, group.Entry.DistinguishedName);
 
     private static List<AdminTarget>? Parse(IReadOnlyList<string> values)
     {

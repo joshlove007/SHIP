@@ -47,7 +47,8 @@ public sealed partial class ChangePasswordOperation(
         Func<CancellationToken, Task<bool>>? beforeChange = rules.HasRules
             ? async ct =>
             {
-                var verdict = await quality.CheckAsync(rules, input.NewPassword, PasswordOwner.From(account), "password change", ct);
+                var owner = await PasswordOwner.ReadAsync(directory, account, rules, ct);
+                var verdict = await quality.CheckAsync(rules, input.NewPassword, owner, "password change", ct);
                 refused = verdict.IsAllowed ? null : verdict;
                 return verdict.IsAllowed;
             }

@@ -30,7 +30,7 @@ public sealed partial class HelpdeskResetPasswordOperation(
     HelpdeskThrottle throttle,
     IBrokerMailer mailer,
     SecurityNotices notices,
-    ILogger<HelpdeskResetPasswordOperation> logger) : IBrokerOperation
+    ILogger<HelpdeskResetPasswordOperation> logger) : IDirectoryWriteOperation
 {
     /// <summary>The page of the portal a link opens; the token follows after #, so it never reaches a server log.</summary>
     public const string LinkPath = "/set-password#";

@@ -16,7 +16,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// broker's rights) and the user added disabled, then its password, then its final flags, removed again if a step fails,
 /// and the groups last. Object templates don't apply: the user being copied is the template.
 /// </summary>
-public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation) : IBrokerOperation
+public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminUserCopies copies, AdminObjectCreation creation) : IDirectoryWriteOperation
 {
     private const string Action = "copy user";
 
@@ -151,8 +151,13 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
         }
 
         var sourceLabel = AdminLifecycleActions.Label(source);
-        creation.Created(admin, "user", names.Name, id, AdminDirectoryText.ContainerPath(dn), $" (a copy of {sourceLabel}{(input.AccountDisabled ? ", disabled" : string.Empty)})");
         var outcomes = await creation.JoinGroupsAsync(request, admin, id, dn, names.Name, groups);
+        if (await creation.CheckAfterGroupsAsync(request, admin, id, dn, what, start) is { } undone)
+        {
+            return undone;
+        }
+
+        creation.Created(admin, "user", names.Name, id, AdminDirectoryText.ContainerPath(dn), $" (a copy of {sourceLabel}{(input.AccountDisabled ? ", disabled" : string.Empty)})");
         actions.Done(admin, Action, sourceLabel,
             $"created {names.Sam} ({id:D}, {dn}), {(input.AccountDisabled ? "disabled" : "enabled")}, in {outcomes.Count(outcome => outcome.Done)} of {groups.Count} group(s), " +
             $"with {string.Join(", ", attributes.Select(attribute => attribute.Name).DefaultIfEmpty("no copied attributes"))}");

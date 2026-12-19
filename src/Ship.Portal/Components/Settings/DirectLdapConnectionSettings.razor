@@ -154,7 +154,8 @@ else
 
                         return;
                     default:
-                        _error = errorCode == AdminErrorCodes.NotAdmin
+                        _error = errorCode == AdminErrorCodes.OutsideAllowedNetworks ? ShipText.OutsideAllowedNetworks
+                            : errorCode == AdminErrorCodes.NotAdmin
                             ? "Your account can no longer change settings."
                             : $"SHIP can't reach the directory to confirm it's you. To stop anyway, delete {LdapModeStore.FileName} from the portal's config folder and restart the container.";
                         return;

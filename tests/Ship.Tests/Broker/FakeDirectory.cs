@@ -120,6 +120,12 @@ internal sealed partial class FakeDirectory : IAccountDirectory
 
     public Task<PasswordPolicy> GetPasswordPolicyAsync(CancellationToken cancellationToken) => Task.FromResult(Policy);
 
+    /// <summary>First names and surnames by SID; accounts not listed have neither.</summary>
+    public Dictionary<string, PersonNames> Names { get; } = [];
+
+    public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        Task.FromResult(Names.GetValueOrDefault(account.Sid) ?? new PersonNames(null, null));
+
     public Task<UserProfile> ReadProfileAsUserAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
         Task.FromResult(new UserProfile(
             account.ToSummary(),

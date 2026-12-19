@@ -74,9 +74,17 @@ internal sealed partial class FakeDirectory : IAdminDirectory
         return Task.FromResult(new AdminUserSearchResult([.. matches.Skip(skip).Take(search.PageSize)], search.Page, search.PageSize, matches.Count > skip + search.PageSize));
     }
 
-    public Task<AdminUserDetails?> GetUserAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken) =>
-        Task.FromResult(_adminUsers.SingleOrDefault(user =>
-            user.Summary.Id == target.ObjectGuid || string.Equals(user.Summary.Sid, target.Sid, StringComparison.OrdinalIgnoreCase)));
+    /// <summary>Users whose details can't be built because their objectSid can't be read (the directory throws, as AD does).</summary>
+    public HashSet<Guid> SidUnreadable { get; } = [];
+
+    public Task<AdminUserDetails?> GetUserAsync(DirectoryAccount admin, AdminTarget target, CancellationToken cancellationToken)
+    {
+        var found = _adminUsers.SingleOrDefault(user =>
+            user.Summary.Id == target.ObjectGuid || string.Equals(user.Summary.Sid, target.Sid, StringComparison.OrdinalIgnoreCase));
+        return found is not null && SidUnreadable.Contains(found.Summary.Id)
+            ? throw new InvalidOperationException("Account has no objectSid.")
+            : Task.FromResult(found);
+    }
 
     public Task<AdminChangeOutcome> ResetPasswordAsync(
         DirectoryAccount admin, Guid user, string newPassword, bool mustChangeAtNextSignIn, bool unlock, CancellationToken cancellationToken) =>

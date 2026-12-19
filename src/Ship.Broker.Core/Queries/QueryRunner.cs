@@ -11,7 +11,8 @@ namespace Ship.Broker.Core.Queries;
 /// the results where LDAP can't, and pages them. Attributes the policy hides are never read.
 /// </summary>
 internal sealed partial class QueryRunner(
-    QueryAccess access, IQueryDirectory directory, AdminObjects objects, SavedQueries saved, CustomQueries custom, TimeProvider timeProvider, ILogger<QueryRunner> logger)
+    QueryAccess access, IQueryDirectory directory, AdminObjects objects, SavedQueries saved, CustomQueries custom, QueryExports exports,
+    TimeProvider timeProvider, ILogger<QueryRunner> logger)
 {
     public const string CustomTitle = "Custom query";
 
@@ -59,10 +60,18 @@ internal sealed partial class QueryRunner(
         if (export)
         {
             LogExported(logger, admin.Account.SamAccountName, name, result.Total);
+            return BrokerResponse.Ok(request.Id, exports.Start(admin.Account.Sid, result));
         }
-        else if (input.Page == 0 || all)
+
+        if (input.Page == 0 || all)
         {
             LogRan(logger, admin.Account.SamAccountName, name, result.Total, result.Truncated ? " (stopped at the most objects a query looks at)" : string.Empty);
+        }
+
+        if (all)
+        {
+            // For selecting them all: only the objects, and no more than a bulk action changes, so the answer stays small.
+            result = result with { Rows = [.. result.Rows.Take(policy.MaxBulkObjects).Select(row => row with { Cells = [] })] };
         }
 
         return BrokerResponse.Ok(request.Id, result);
@@ -121,9 +130,13 @@ internal sealed partial class QueryRunner(
         ArgumentNullException.ThrowIfNull(query);
         var attributes = objects.Rules.Without(AdminObjects.SummaryAttributes.Concat(query.AllAttributes).Distinct(StringComparer.OrdinalIgnoreCase));
         var found = await directory.SearchAsync(admin, new QuerySearch(query.LdapFilter, attributes, maxResults), cancellationToken);
-        var rows = found.Entries
+        var matched = found.Entries
             .Where(entry => query.Keep?.Invoke(entry) != false)
             .Select(entry => (Entry: entry, Summary: AdminObjects.ToSummary(entry)))
+            .ToList();
+        // Matches without a readable objectGUID can't be shown or acted on; they're counted, so results say they're incomplete.
+        var unreadable = matched.Count(pair => pair.Summary is null);
+        var rows = matched
             .Where(pair => pair.Summary is not null)
             .DistinctBy(pair => pair.Summary!.Id)
             .OrderBy(pair => pair.Summary!.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -133,10 +146,10 @@ internal sealed partial class QueryRunner(
         var columns = query.Columns.Select(column => column.Column).ToList();
         if (all)
         {
-            return new AdminQueryResult(query.Title, columns, rows, 0, rows.Count, rows.Count, found.More);
+            return new AdminQueryResult(query.Title, columns, rows, 0, rows.Count, rows.Count, found.More, unreadable);
         }
 
-        return new AdminQueryResult(query.Title, columns, [.. rows.Skip((int)Math.Min((long)page * pageSize, int.MaxValue)).Take(pageSize)], page, pageSize, rows.Count, found.More);
+        return new AdminQueryResult(query.Title, columns, [.. rows.Skip((int)Math.Min((long)page * pageSize, int.MaxValue)).Take(pageSize)], page, pageSize, rows.Count, found.More, unreadable);
     }
 
     private static bool IsValid(AdminQueryRunRequest input) =>

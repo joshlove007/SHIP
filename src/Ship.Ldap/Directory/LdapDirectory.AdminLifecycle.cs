@@ -23,6 +23,8 @@ internal sealed partial class LdapDirectory : IAdminLifecycleDirectory
 
     public Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken) => throw LifecycleUnavailable();
 
+    public Task<IReadOnlySet<string>> GroupSidsAsync(DirectoryAccount account, CancellationToken cancellationToken) => throw LifecycleUnavailable();
+
     private static NotSupportedException LifecycleUnavailable() =>
         new("Copying, renaming, moving and deleting objects need the broker; direct LDAP mode can't act as the admin.");
 }

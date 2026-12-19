@@ -42,6 +42,9 @@ public interface IAdminLifecycleDirectory
 
     /// <summary>Whether the AD Recycle Bin is on in this forest; null when the admin can't read it.</summary>
     Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken);
+
+    /// <summary>The SIDs of every group <paramref name="account"/> is in, nested groups included, as the DC computes them for a sign-in.</summary>
+    Task<IReadOnlySet<string>> GroupSidsAsync(DirectoryAccount account, CancellationToken cancellationToken);
 }
 
 /// <param name="Except">The object being renamed, whose own names don't count.</param>

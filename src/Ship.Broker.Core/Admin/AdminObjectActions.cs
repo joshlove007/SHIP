@@ -9,9 +9,12 @@ namespace Ship.Broker.Core.Admin;
 /// critical-object, protected-account and recent sign-in rules, and one audit event for each outcome. The events name the
 /// admin, the action, the object and (for attribute changes) the attribute names, never values.
 /// </summary>
-public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects objects, ILogger<AdminObjectActions> logger)
+public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects objects, AdminSelfChanges selfChanges, ILogger<AdminObjectActions> logger)
 {
     public AdminGate Gate => gate;
+
+    /// <summary>The rule for admins changing their own account in the user tabs.</summary>
+    public AdminSelfChanges SelfChanges => selfChanges;
 
     /// <summary>The admin and the target, once every shared rule passed; otherwise the refusal to send back.</summary>
     public sealed record Entered(AdminSession? Admin, AdminObjectState? Target, BrokerResponse? Refusal);
@@ -21,8 +24,16 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
     /// changes to protected accounts can be turned off and need a recent sign-in, and so does anything
     /// <paramref name="needsRecentSignIn"/>.
     /// </summary>
+    public Task<Entered> EnterAsync(
+        BrokerRequest request, SessionRequest? session, AdminTarget target, string action, bool needsRecentSignIn, CancellationToken cancellationToken) =>
+        EnterAsync(request, session, target, action, needsRecentSignIn, ownAccountTab: false, cancellationToken);
+
+    /// <summary>
+    /// The same, for a change from a user's Account, Organization or All attributes tab (<paramref name="ownAccountTab"/>), where
+    /// the admin's own account follows <see cref="AdminSelfChanges"/>.
+    /// </summary>
     public async Task<Entered> EnterAsync(
-        BrokerRequest request, SessionRequest? session, AdminTarget target, string action, bool needsRecentSignIn, CancellationToken cancellationToken)
+        BrokerRequest request, SessionRequest? session, AdminTarget target, string action, bool needsRecentSignIn, bool ownAccountTab, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(target);
@@ -43,11 +54,16 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
             return new Entered(admin, null, NotFound(request));
         }
 
-        return new Entered(admin, state, Check(request, admin, state, action, needsRecentSignIn));
+        return new Entered(admin, state, Check(request, admin, state, action, needsRecentSignIn, ownAccountTab));
     }
 
-    /// <summary>The shared rules for one object the change touches (the target, or a group or member along the way); null when they pass.</summary>
-    public BrokerResponse? Check(BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn)
+    /// <summary>
+    /// The shared rules for one object the change touches (the target, or a group or member along the way); null when they
+    /// pass. With <paramref name="ownAccountTab"/> (a change from a user's Account, Organization or All attributes tab), the
+    /// admin's own account may be changed when <see cref="AdminSelfChanges.Allowed"/> even if it's protected and the policy
+    /// doesn't allow changes to protected accounts, and always needs a recent sign-in.
+    /// </summary>
+    public BrokerResponse? Check(BrokerRequest request, AdminSession admin, AdminObjectState state, string action, bool needsRecentSignIn, bool ownAccountTab = false)
     {
         ArgumentNullException.ThrowIfNull(admin);
         ArgumentNullException.ThrowIfNull(state);
@@ -58,14 +74,15 @@ public sealed partial class AdminObjectActions(AdminGate gate, AdminObjects obje
         }
 
         var isProtected = state.Details.Summary.IsProtected;
-        if (isProtected && !gate.Policy.AllowProtectedAccounts)
+        var self = ownAccountTab && selfChanges.Applies(admin, state.Id, state.Details.Sid);
+        if (isProtected && !self && !gate.Policy.AllowProtectedAccounts)
         {
             return Refuse(request, admin, action, state, AdminErrorCodes.ProtectedAccount,
                 "Changes to protected accounts and groups (such as Domain Admins) are turned off on this broker.",
                 "protected object (adminCount=1) and the policy doesn't allow it");
         }
 
-        return (needsRecentSignIn || isProtected) && !gate.HasRecentSignIn(admin)
+        return (needsRecentSignIn || isProtected || self) && !gate.HasRecentSignIn(admin)
             ? Refuse(request, admin, action, state, AdminErrorCodes.ReauthenticationRequired, "This needs a recent sign-in. Sign in again to continue.",
                 admin.Ticket.SignedInAt is { } signedIn
                     ? $"signed in {signedIn:u}, longer ago than the policy allows for this action"

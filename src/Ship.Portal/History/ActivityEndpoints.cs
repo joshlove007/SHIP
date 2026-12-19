@@ -20,7 +20,7 @@ internal static class ActivityEndpoints
 
     private static readonly string[] Keys = ["from", "to", "feature", "outcome", "actor", "object", "text", "page"];
 
-    public static void AddShipHistory(this WebApplicationBuilder builder) => builder.Services.AddSingleton<HistoryClient>();
+    public static void AddShipHistory(this WebApplicationBuilder builder) => builder.Services.AddScoped<HistoryClient>();
 
     public static void MapShipHistory(this WebApplication app) => app.MapGet(ExportPath, ExportAsync).RequireAuthorization();
 
@@ -136,7 +136,7 @@ internal static class ActivityEndpoints
             var status = result.ErrorCode switch
             {
                 BrokerErrorCodes.InvalidSession => StatusCodes.Status401Unauthorized,
-                AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminHistoryErrorCodes.ActivityDisabled or AdminHistoryErrorCodes.ActivityUnavailable =>
+                AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks or AdminHistoryErrorCodes.ActivityDisabled or AdminHistoryErrorCodes.ActivityUnavailable =>
                     StatusCodes.Status403Forbidden,
                 AdminErrorCodes.NotFound => StatusCodes.Status404NotFound,
                 BrokerErrorCodes.InvalidRequest or AdminHistoryErrorCodes.InvalidFilter => StatusCodes.Status400BadRequest,

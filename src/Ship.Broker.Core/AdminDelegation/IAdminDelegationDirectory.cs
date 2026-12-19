@@ -17,8 +17,9 @@ public interface IAdminDelegationDirectory
 
     /// <summary>
     /// Writes <paramref name="descriptor"/> (a DACL only) to the object as the admin, with the SD flags control set to the
-    /// DACL so the owner, group and auditing stay as they are, but only if the object's DACL, read again on the same
-    /// connection just before, is still <paramref name="expectedDacl"/>; otherwise <see cref="AdminChangeOutcome.Conflict"/>.
+    /// DACL so the owner, group and auditing stay as they are, through <see cref="DaclWrite"/> like every other permissions
+    /// change: only if the object's DACL, read again on the same connection just before, is still
+    /// <paramref name="expectedDacl"/> (otherwise <see cref="AdminChangeOutcome.Conflict"/>), and checked by reading it back.
     /// </summary>
     Task<AdminChangeOutcome> WriteDaclAsync(DirectoryAccount admin, Guid target, byte[] expectedDacl, byte[] descriptor, CancellationToken cancellationToken);
 

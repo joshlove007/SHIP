@@ -6,6 +6,7 @@ using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Registration;
+using Ship.Core.Directory;
 using Ship.Ldap.Client;
 using Ship.Ldap.Filters;
 
@@ -91,6 +92,11 @@ internal sealed partial class LdapDirectory : IAccountDirectory
 
     public Task<DirectoryAccount?> FindBySidAsync(string sid, CancellationToken cancellationToken) =>
         AsServiceAccount(async session => await FindUserBySidAsync(session, sid, AccountAttributes, cancellationToken) is { } entry ? ToAccount(entry) : null, cancellationToken);
+
+    public Task<PersonNames> ReadNamesAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        AsServiceAccount(async session => await FindUserBySidAsync(session, account.Sid, ["givenName", "sn"], cancellationToken) is { } entry
+            ? new PersonNames(entry.Text("givenName"), entry.Text("sn"))
+            : new PersonNames(null, null), cancellationToken);
 
     /// <summary>
     /// Runs <paramref name="action"/> on a session bound as the service account. In direct LDAP mode this is the only
@@ -286,7 +292,7 @@ internal sealed partial class LdapDirectory : IAccountDirectory
         var login = entry.Text(LoginAttribute) ?? throw new InvalidOperationException($"The account has no {LoginAttribute}.");
         var principal = entry.Text(PrincipalAttribute) ?? $"{login}@{_dnsDomain}";
         var display = entry.Text("displayName") ?? (_ad ? null : entry.Text("cn")) ?? login;
-        return new DirectoryAccount(ReadSid(entry), login, principal, display, entry.DistinguishedName, IsEnabled(entry));
+        return new DirectoryAccount(ReadSid(entry), login, principal, display, entry.DistinguishedName, IsEnabled(entry), TryReadId(entry));
     }
 
     /// <summary>

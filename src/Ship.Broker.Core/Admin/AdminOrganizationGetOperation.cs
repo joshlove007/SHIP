@@ -26,7 +26,7 @@ public sealed class AdminOrganizationGetOperation(AdminGate gate, AdminObjects o
             return unavailable;
         }
 
-        return await tabs.ReadAsync(admin.Account, target, cancellationToken) switch
+        return await tabs.ReadAsync(admin, target, cancellationToken) switch
         {
             null => AdminObjectActions.NotFound(request),
             { Tab.Target.Kind: not AdminObjectKind.User } => AdminAccountGetOperation.NotAUser(request),

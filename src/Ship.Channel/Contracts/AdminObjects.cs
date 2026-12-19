@@ -290,7 +290,11 @@ public sealed record AdminAttributeEdit(string Name, IReadOnlyList<string> Remov
 }
 
 /// <summary>Payload of <see cref="AdminObjectOperations.ChangeAttributes"/>: all changes apply together or not at all.</summary>
-public sealed record AdminAttributeChangeRequest(SessionRequest Session, string Target, IReadOnlyList<AdminAttributeEdit> Changes)
+/// <param name="ConfirmSelfLockout">
+/// The admin confirmed a change to their own account that could lock them out, after
+/// <see cref="AdminErrorCodes.SelfLockoutUnconfirmed"/> explained why.
+/// </param>
+public sealed record AdminAttributeChangeRequest(SessionRequest Session, string Target, IReadOnlyList<AdminAttributeEdit> Changes, bool ConfirmSelfLockout = false)
 {
     public const int MaxChanges = 50;
     public const int MaxValues = 500;

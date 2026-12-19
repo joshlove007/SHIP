@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// admin confirmed to match what's inside now. Deleting protected accounts and deleting what's inside an OU need a recent
 /// sign-in.
 /// </summary>
-public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IBrokerOperation
+public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDeletions deletions) : IDirectoryWriteOperation
 {
     private const string Action = "delete";
     private const int MaxConfirmLength = 256;
@@ -37,7 +37,8 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
             return missing!;
         }
 
-        var (preview, blocker) = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
+        var plan = await deletions.PlanAsync(admin, state, actions.Policy, cancellationToken);
+        var (preview, blocker) = plan;
         if (blocker is { } blocked)
         {
             return actions.Refuse(request, admin, Action, state, blocked.Code, blocked.Message, blocked.Reason);
@@ -67,6 +68,19 @@ public sealed class AdminDeleteOperation(AdminLifecycleActions actions, AdminDel
         {
             var (code, message, reason) = AdminLifecycleActions.RecentSignInNeeded(admin);
             return actions.Refuse(request, admin, Action, state, code, message, reason);
+        }
+
+        // A tree delete removes whatever is inside when it runs: just before it, what's inside must still be exactly what was
+        // checked (SHIP's own changes wait for the DirectoryWriteLock; this catches changes made outside SHIP meanwhile).
+        if (plan.InsideCount > 0 || AdminObjectText.IsContainer(state.Details.Summary.Kind))
+        {
+            var now = await actions.InsideAsync(admin, state, AdminLifecycleActions.EverythingInside, actions.Policy.MaxSubtreeDelete, cancellationToken);
+            if (now.Truncated || now.Count != plan.InsideCount || !now.Ids.SetEquals(plan.Inside))
+            {
+                return actions.Refuse(request, admin, Action, state, AdminLifecycleErrorCodes.ConfirmationMismatch,
+                    "What's inside changed while it was being deleted, so nothing was deleted. Check again before deleting.",
+                    "what's inside changed between the checks and the delete");
+            }
         }
 
         var outcome = await actions.Directory.DeleteAsync(admin.Account, state.Id, subtree: children > 0, cancellationToken);

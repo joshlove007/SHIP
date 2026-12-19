@@ -9,7 +9,7 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// typed its name. The people it applied to fall back to the next policy by precedence, or the domain's rules, so a policy
 /// that reaches protected accounts follows the rules for those. One protected from accidental deletion isn't deleted.
 /// </summary>
-public sealed class PasswordPolicyDeleteOperation(PasswordSettingsObjects policies) : IBrokerOperation
+public sealed class PasswordPolicyDeleteOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
 {
     private const string Action = "delete";
 

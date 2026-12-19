@@ -1,4 +1,5 @@
 using System.Net;
+using Ship.Core.Network;
 
 namespace Ship.Portal.Hosting;
 
@@ -18,6 +19,19 @@ public sealed class PortalHostingOptions
     /// </summary>
     public IList<string> TrustedProxyNetworks { get; } = [];
 
+    /// <summary>
+    /// SHIP's canonical address, for example <c>https://ship.example.com</c>, which <see cref="HostRedirects"/> send people to.
+    /// Only needed with host redirects.
+    /// </summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// Extra host names that point at SHIP (each a reverse proxy rule to the same container), each with the path on
+    /// <see cref="PublicUrl"/> to send it to: <c>ad.example.com</c> to <c>/admin</c>, <c>passwordreset.example.com</c> to <c>/</c>.
+    /// Requests for any other host are served as usual.
+    /// </summary>
+    public IDictionary<string, string> HostRedirects { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Plain HTTP port for the website, behind the reverse proxy.</summary>
     public int HttpPort { get; set; } = 8080;
 
@@ -30,7 +44,9 @@ public sealed class PortalHostingOptions
 
     /// <summary>The configured or default address; null means every interface (IPv4 and IPv6, falling back to IPv4 only).</summary>
     internal IPAddress? GetListenAddress() =>
-        !string.IsNullOrWhiteSpace(ListenAddress) ? IPAddress.Parse(ListenAddress)
+        !string.IsNullOrWhiteSpace(ListenAddress)
+            ? NetworkRanges.ParseAddress(ListenAddress) ?? throw new InvalidOperationException(
+                $"'{ListenAddress}' in {SectionName}:ListenAddress must be a plain IPv4 or IPv6 address, like 0.0.0.0 or 127.0.0.1.")
         : string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase) ? null
         : IPAddress.Loopback;
 
@@ -50,5 +66,31 @@ public sealed class PortalHostingOptions
     ];
 
     internal IEnumerable<IPNetwork> GetTrustedProxyNetworks() =>
-        (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(IPNetwork.Parse);
+        (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(ParseProxyNetwork).ToList();
+
+    /// <summary>
+    /// A proxy network read strictly (<see cref="NetworkRanges"/>): a zero-padded octet or shorthand would otherwise trust a
+    /// different address than the one written, so it stops the portal starting instead.
+    /// </summary>
+    internal static IPNetwork ParseProxyNetwork(string value) =>
+        NetworkRanges.Parse(value) ?? throw new InvalidOperationException(
+            $"'{value}' in {SectionName}:TrustedProxyNetworks must be an address range like 172.17.0.1/32 or 192.168.1.0/24 (plain decimal, starting at the range's first address), or a single address.");
+
+    /// <summary>
+    /// Trusts X-Forwarded-For, -Proto and -Host from the proxy networks only. Behind a TLS-terminating reverse proxy (for
+    /// example the Synology login portal) the app has to trust X-Forwarded-Proto so redirects and cookies use https.
+    /// </summary>
+    internal void ConfigureForwardedHeaders(Microsoft.AspNetCore.Builder.ForwardedHeadersOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                                   Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto |
+                                   Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedHost;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+        foreach (var network in GetTrustedProxyNetworks())
+        {
+            options.KnownIPNetworks.Add(network);
+        }
+    }
 }

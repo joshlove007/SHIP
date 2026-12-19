@@ -13,7 +13,7 @@ namespace Ship.Broker.Core.Helpdesk;
 /// <see cref="NotificationsPolicy.AuthenticatorChanged"/> is on.
 /// </summary>
 public sealed partial class HelpdeskResetAuthenticatorOperation(
-    HelpdeskActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, SecurityNotices notices, ILogger<HelpdeskResetAuthenticatorOperation> logger) : IBrokerOperation
+    HelpdeskActions actions, Authenticators authenticators, AuthenticatorThrottle throttle, SecurityNotices notices, ILogger<HelpdeskResetAuthenticatorOperation> logger) : IDirectoryWriteOperation
 {
     public string Name => HelpdeskOperations.ResetAuthenticator;
 

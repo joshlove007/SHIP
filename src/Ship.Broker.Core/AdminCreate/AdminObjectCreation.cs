@@ -15,7 +15,8 @@ namespace Ship.Broker.Core.AdminCreate;
 /// Events 7250 to 7257 (never a password or an attribute value).
 /// </summary>
 public sealed partial class AdminObjectCreation(
-    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, AdminPasswordScreen passwords, ILogger<AdminObjectCreation> logger) : IDisposable
+    AdminObjectActions actions, AdminObjects objects, IAdminCreateDirectory directory, IAdminAccountDirectory accounts,
+    AdminPasswordScreen passwords, ILogger<AdminObjectCreation> logger) : IDisposable
 {
     private const string FailedMessage = "The directory couldn't create it. The broker's event log has the details.";
 
@@ -130,6 +131,8 @@ public sealed partial class AdminObjectCreation(
         {
             AdminChangeOutcome outcome;
             string step;
+            // The new user exists from the add on; its password, the permission check and its flags are done under the
+            // directory write lock, like a reset: "User cannot change password" can't be turned on between the check and the write.
             if (user is not null)
             {
                 step = "setting the password";
@@ -139,6 +142,15 @@ public sealed partial class AdminObjectCreation(
                     LogPasswordRejected(logger, name, what);
                     return await UndoAsync(request, admin, id, dn, AdminErrorCodes.PasswordRejected,
                         "The domain didn't accept that password, so the user wasn't created. Make it longer or more complex, or generate one.");
+                }
+
+                // Permissions it inherits where it was created may deny changing the password: then it couldn't sign in.
+                if (outcome == AdminChangeOutcome.Done && user.MustChangePassword &&
+                    await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, id, CancellationToken.None) != true)
+                {
+                    LogFinishFailed(logger, null, name, what, "the new user may not be allowed to change their password, so must change can't apply");
+                    return await UndoAsync(request, admin, id, dn, AdminErrorCodes.MustChangeNotPossible,
+                        "The new user might not be allowed to change their password (the permissions it gets where it was created deny it, or SHIP couldn't read them), so they couldn't sign in having to change it. It was removed again; create it without \"must change password\", or check that OU's permissions.");
                 }
 
                 if (outcome == AdminChangeOutcome.Done)
@@ -238,6 +250,29 @@ public sealed partial class AdminObjectCreation(
             LogReadBackFailed(logger, ex, admin.Account.SamAccountName, id);
             return null;
         }
+    }
+
+    /// <summary>
+    /// After the groups are joined: a new user who must change their password at next sign-in may now be denied changing
+    /// it through a group they joined, and then couldn't sign in, so it's removed again. Null when that's not the case.
+    /// </summary>
+    public async Task<BrokerResponse?> CheckAfterGroupsAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string what, UserStart? user)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admin);
+        if (user is not { MustChangePassword: true })
+        {
+            return null;
+        }
+
+        if (await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, id, CancellationToken.None) == true)
+        {
+            return null;
+        }
+
+        LogFinishFailed(logger, null, admin.Account.SamAccountName, what, "after joining its groups the new user may not be allowed to change their password, so must change can't apply");
+        return await UndoAsync(request, admin, id, dn, AdminErrorCodes.MustChangeNotPossible,
+            "The new user might not be allowed to change their password once in the groups you chose (one of them denies it, or SHIP couldn't read their permissions), so they couldn't sign in having to change it. It was removed again; create it without \"must change password\", or leave out that group.");
     }
 
     /// <summary>Records a finished creation (event 7250). <paramref name="details"/> is empty or starts with " (".</summary>

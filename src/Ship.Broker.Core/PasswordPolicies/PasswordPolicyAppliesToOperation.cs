@@ -12,7 +12,7 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// there are written. SHIP never applies one to a critical object such as krbtgt, and protected accounts and groups follow
 /// the rules for those.
 /// </summary>
-public sealed class PasswordPolicyAppliesToOperation(PasswordSettingsObjects policies) : IBrokerOperation
+public sealed class PasswordPolicyAppliesToOperation(PasswordSettingsObjects policies) : IDirectoryWriteOperation
 {
     public string Name => PasswordPolicyOperations.ChangeAppliesTo;
 

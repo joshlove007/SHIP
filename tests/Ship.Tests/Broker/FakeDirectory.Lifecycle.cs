@@ -47,7 +47,21 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         return Task.FromResult(taken);
     }
 
-    public Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken)
+    /// <summary>Awaited (once) before the next rename or move, to hold one while another request runs.</summary>
+    public Func<Task>? BeforeNextMove { get; set; }
+
+    public async Task<AdminChangeOutcome> MoveAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn, CancellationToken cancellationToken)
+    {
+        if (BeforeNextMove is { } wait)
+        {
+            BeforeNextMove = null;
+            await wait();
+        }
+
+        return await MoveNowAsync(admin, target, newRdn, newParentDn);
+    }
+
+    private Task<AdminChangeOutcome> MoveNowAsync(DirectoryAccount admin, Guid target, string newRdn, string? newParentDn)
     {
         ActAs(admin);
         LifecycleCalls.Add($"{(newParentDn is null ? "rename" : "move")} {target} to {newRdn}{(newParentDn is null ? null : "," + newParentDn)} by {admin.SamAccountName}");
@@ -79,8 +93,17 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         }
 
         moved.Values["name"] = [DistinguishedNames.FirstValue(newDn)];
+        if (AfterNextMove is { } meanwhile)
+        {
+            AfterNextMove = null;
+            meanwhile();
+        }
+
         return Task.FromResult(AdminChangeOutcome.Done);
     }
+
+    /// <summary>Runs once after the next successful move or rename.</summary>
+    public Action? AfterNextMove { get; set; }
 
     public Task<AdminChangeOutcome> DeleteAsync(DirectoryAccount admin, Guid target, bool subtree, CancellationToken cancellationToken)
     {
@@ -105,6 +128,9 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 
+    /// <summary>Runs once after the next read of what's inside an object (what a delete checks), before it's returned.</summary>
+    public Action? AfterSubtreeRead { get; set; }
+
     public Task<AdminSubtree> ReadSubtreeAsync(Guid root, string ldapFilter, IReadOnlyList<string> attributes, int maxEntries, CancellationToken cancellationToken)
     {
         // As the broker: everything inside, hidden from admins or not. The filter only narrows what AD returns; the core
@@ -117,9 +143,16 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
         }
 
         var inside = _objects.Where(item => item != top && AdminLifecycleText.IsAtOrUnder(item.DistinguishedName, top.DistinguishedName)).ToList();
-        return Task.FromResult(new AdminSubtree(
+        var read = new AdminSubtree(
             [.. inside.Take(maxEntries).Select(item => new AdminSubtreeEntry(ToEntry(item, attributes, int.MaxValue), item.ProtectedFromDeletion ?? false))],
-            inside.Count > maxEntries));
+            inside.Count > maxEntries);
+        if (AfterSubtreeRead is { } meanwhile)
+        {
+            AfterSubtreeRead = null;
+            meanwhile();
+        }
+
+        return Task.FromResult(read);
     }
 
     /// <summary>The filters the core asked for what's inside an object with.</summary>
@@ -127,6 +160,15 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
 
     /// <summary>Objects admins can't see (reads and searches as an admin skip them); the broker still can.</summary>
     public HashSet<Guid> HiddenFromAdmins { get; } = [];
+
+    /// <summary>
+    /// Objects protected from accidental deletion by an entry inherited from above, which clearing their own doesn't remove:
+    /// like Active Directory, clearing answers Unsupported and changes nothing.
+    /// </summary>
+    public HashSet<Guid> InheritedProtection { get; } = [];
+
+    /// <summary>Objects that stay protected although clearing answers Done (a directory that can't tell its entries apart).</summary>
+    public HashSet<Guid> ProtectionSurvivesClearing { get; } = [];
 
     public Task<AdminChangeOutcome> ClearDeletionProtectionAsync(DirectoryAccount admin, Guid target, CancellationToken cancellationToken)
     {
@@ -136,11 +178,33 @@ internal sealed partial class FakeDirectory : IAdminLifecycleDirectory
             return Task.FromResult(AdminChangeOutcome.NotFound);
         }
 
-        found.ProtectedFromDeletion = false;
+        if (InheritedProtection.Contains(target))
+        {
+            return Task.FromResult(AdminChangeOutcome.Unsupported);
+        }
+
+        found.ProtectedFromDeletion = ProtectionSurvivesClearing.Contains(target);
         return Task.FromResult(AdminChangeOutcome.Done);
     }
 
     public Task<bool?> IsRecycleBinEnabledAsync(DirectoryAccount admin, CancellationToken cancellationToken) => Task.FromResult<bool?>(RecycleBinEnabled);
+
+    /// <summary>When set, reading an account's group SIDs throws.</summary>
+    public bool GroupSidsThrow { get; set; }
+
+    /// <summary>The SIDs of the groups whose <see cref="GroupMembers"/> entry (by DN or sAMAccountName) lists the account.</summary>
+    public Task<IReadOnlySet<string>> GroupSidsAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        if (GroupSidsThrow)
+        {
+            throw new InvalidOperationException("The token couldn't be read.");
+        }
+
+        var names = GroupMembers.Where(pair => pair.Value.Contains(account.Sid)).Select(pair => pair.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Task.FromResult<IReadOnlySet<string>>(_objects
+            .Where(item => names.Contains(item.DistinguishedName) || (item.Text("sAMAccountName") is { } sam && names.Contains(sam)))
+            .Select(item => item.Text("objectSid")).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase));
+    }
 
     /// <summary>Adds a plain container (objectClass container), anywhere, including outside the domain partition.</summary>
     public Guid AddContainer(string distinguishedName)

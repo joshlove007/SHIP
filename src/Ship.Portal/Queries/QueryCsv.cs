@@ -6,25 +6,35 @@ namespace Ship.Portal.Queries;
 
 /// <summary>
 /// Query results as CSV (RFC 4180): every cell quoted, and cells that start like a spreadsheet formula (=, +, -, @, tab,
-/// carriage return) prefixed with an apostrophe, so opening the file in Excel never runs something a directory value holds.
+/// carriage return, line feed) prefixed with an apostrophe, so opening the file in Excel never runs something a directory value holds.
 /// </summary>
 internal static class QueryCsv
 {
-    private static readonly char[] FormulaStarts = ['=', '+', '-', '@', '\t', '\r'];
+    private static readonly char[] FormulaStarts = ['=', '+', '-', '@', '\t', '\r', '\n'];
 
-    public static string Write(AdminQueryResult result)
+    /// <summary>The header line for a query with <paramref name="columns"/>.</summary>
+    public static string Header(IReadOnlyList<AdminQueryColumn> columns)
     {
-        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(columns);
         var text = new StringBuilder();
-        Line(text, ["Name", "Type", "Username", "Details", "Location", "Distinguished name", "Enabled", "Protected", .. result.Columns.Select(column => column.Label)]);
-        foreach (var row in result.Rows)
+        Line(text, ["Name", "Type", "Username", "Details", "Location", "Distinguished name", "Enabled", "Protected", .. columns.Select(column => column.Label)]);
+        return text.ToString();
+    }
+
+    /// <summary>One line per row, for the rows of one part of an export.</summary>
+    public static string Lines(IReadOnlyList<AdminQueryColumn> columns, IEnumerable<AdminQueryRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        ArgumentNullException.ThrowIfNull(rows);
+        var text = new StringBuilder();
+        foreach (var row in rows)
         {
             var item = row.Item;
             Line(text,
             [
                 item.Name, Kind(item.Kind), item.SamAccountName, item.Detail, item.Location, item.DistinguishedName,
                 item.Enabled is { } enabled ? (enabled ? "Yes" : "No") : null, item.IsProtected ? "Yes" : "No",
-                .. result.Columns.Select((column, index) => index < row.Cells.Count ? Cell(column, row.Cells[index]) : null),
+                .. columns.Select((column, index) => index < row.Cells.Count ? Cell(column, row.Cells[index]) : null),
             ]);
         }
 

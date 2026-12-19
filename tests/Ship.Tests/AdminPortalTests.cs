@@ -14,6 +14,85 @@ namespace Ship.Tests;
 
 public class AdminPortalTests
 {
+    private static AdminObjectSummary Listed(Guid id, string name, bool enabled = true) =>
+        new(id, AdminObjectKind.User, name, $"CN={name},OU=Staff,DC=example,DC=test", "example.test/Staff", Enabled: enabled);
+
+    [Theory]
+    [InlineData(false, true, null)]
+    [InlineData(false, false, "That query doesn't exist.")]
+    [InlineData(true, true, "That query doesn't exist.")]
+    public void A_query_pages_error_about_the_last_query_goes_when_the_route_changes(bool canRetry, bool routeChanged, string? kept)
+    {
+        Assert.Equal(kept, Ship.Portal.Components.Pages.Admin.QueryRun.ErrorForRoute("That query doesn't exist.", canRetry, routeChanged));
+    }
+
+    [Fact]
+    public void A_new_object_is_only_created_with_the_options_of_the_destination_shown()
+    {
+        var (staff, sales) = (Guid.NewGuid(), Guid.NewGuid());
+        var loaded = Ship.Portal.Components.Pages.Admin.NewObject.OptionsKeyFor(AdminNewObjectKind.OrganizationalUnit, staff);
+
+        // The admin picked Sales while Staff's options are still the last ones loaded.
+        Assert.True(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.OrganizationalUnit, staff));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.OrganizationalUnit, sales));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(loaded, AdminNewObjectKind.Group, staff));
+        Assert.False(Ship.Portal.Components.Pages.Admin.NewObject.OptionsAreCurrent(null, AdminNewObjectKind.OrganizationalUnit, staff));
+    }
+
+    [Theory]
+    [InlineData("1A2B3C4D", "1a2b3c4d", true)]
+    [InlineData("1A2B3C4D", "{1a2b3c4d}", true)]
+    [InlineData("1A2B3C4D", "5E6F7A8B", false)]
+    [InlineData("1A2B3C4D", null, false)]
+    public void Find_with_the_key_already_in_the_address_looks_it_up_again(string query, string? currentId, bool again)
+    {
+        // Navigating to the same address changes nothing, so after a failed lookup Find would never retry.
+        Assert.Equal(again, Ship.Portal.Components.Pages.Admin.BitLockerFind.SearchesAgain(query, currentId));
+    }
+
+    [Fact]
+    public void A_container_selection_is_emptied_for_another_view_and_frozen_while_one_loads_or_after_one_failed()
+    {
+        var selection = new Ship.Portal.Components.Admin.ContainerSelection();
+        var ann = Listed(Guid.NewGuid(), "Ann");
+        Assert.False(selection.CanAct);
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [ann]);
+        selection.Selected.Add(ann);
+        Assert.True(selection.CanAct);
+
+        // The next page: what was selected on this one is gone, and nothing can be moved until it's there.
+        selection.Loading("staff|2");
+        Assert.Empty(selection.Selected);
+        Assert.False(selection.CanAct);
+        selection.Selected.Add(ann);
+        selection.Loaded("staff|2", [Listed(Guid.NewGuid(), "Bob")]);
+        Assert.Empty(selection.Selected);
+
+        selection.Loading("staff|3");
+        selection.LoadFailed();
+        Assert.False(selection.CanAct);
+    }
+
+    [Fact]
+    public void Reloading_the_same_view_keeps_the_selection_as_the_refreshed_objects()
+    {
+        var selection = new Ship.Portal.Components.Admin.ContainerSelection();
+        var id = Guid.NewGuid();
+        var before = Listed(id, "Ann");
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [before]);
+        selection.Selected.Add(before);
+
+        // Ann was disabled meanwhile: a different record, the same object.
+        var after = before with { Enabled = false };
+        selection.Loading("staff|1");
+        selection.Loaded("staff|1", [after, Listed(Guid.NewGuid(), "Bob")]);
+
+        Assert.Contains(after, selection.Selected);
+        Assert.Same(after, Assert.Single(selection.Selected));
+    }
+
     private const string AdminSession = "portal-session-0123456789";
 
     private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
@@ -60,6 +139,29 @@ public class AdminPortalTests
         Assert.Empty(portal.Directory.AdminCalls);
         Assert.Empty(portal.Directory.RequestedAttributes);
         Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Outside_the_allowed_networks_the_console_and_settings_say_so_and_self_service_still_works()
+    {
+        // The test server reports no client address, which counts as outside.
+        var policy = new Dictionary<string, string?>(AdminPolicy) { ["Admin:AllowedNetworks:0"] = "10.0.0.0/8" };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+        var ct = TestContext.Current.CancellationToken;
+
+        using var users = await browser.GetAsync(new Uri("/admin/users?q=ann", UriKind.Relative), ct);
+        using var settings = await browser.GetAsync(new Uri("/settings/Admin", UriKind.Relative), ct);
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, users.StatusCode);
+        Assert.Contains("only available from your network", await users.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, settings.StatusCode);
+        Assert.Contains("only available from your network", await settings.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        Assert.DoesNotContain("aria-label=\"Directory admin\"", home, StringComparison.Ordinal);
+        Assert.Empty(portal.Directory.AdminCalls);
     }
 
     [Fact]
@@ -211,7 +313,8 @@ public class AdminPortalTests
         var enrolled = portal.Factory.Services.GetRequiredService<EnrolledAuthenticators>();
         enrolled.Enrolled(ann.Sid, ann.SamAccountName, ann.UserPrincipalName);
         var broker = portal.Factory.Services.GetRequiredService<BrokerClient>();
-        var admin = portal.Factory.Services.GetRequiredService<AdminClient>();
+        using var scope = portal.Factory.Services.CreateScope();
+        var admin = scope.ServiceProvider.GetRequiredService<AdminClient>();
         using var browser = await SignInAsync(portal);
         var ct = TestContext.Current.CancellationToken;
         var page = new Uri($"/admin/users/{ann.Id:D}", UriKind.Relative);
@@ -324,5 +427,17 @@ public class AdminPortalTests
 
         Assert.Contains("sign in again to continue", page, StringComparison.Ordinal);
         Assert.Contains($"value=\"{returnUrl}\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_rename_dialog_keeps_the_current_upn_suffix_in_its_own_spelling()
+    {
+        var (suffixes, selected) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test", "corp.example.test"], "EXAMPLE.TEST");
+        var (added, picked) = Ship.Portal.Components.Admin.RenameDialog.SuffixChoices(["example.test"], "old.example");
+
+        Assert.Equal(["EXAMPLE.TEST", "corp.example.test"], suffixes);
+        Assert.Equal("EXAMPLE.TEST", selected);
+        Assert.Equal(["old.example", "example.test"], added);
+        Assert.Equal("old.example", picked);
     }
 }

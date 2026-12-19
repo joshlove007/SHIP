@@ -10,7 +10,7 @@ namespace Ship.Broker.Core.AdminDelegation;
 /// the warnings must have been confirmed. The OU's DACL is read, changed and written back only if it's still what was read
 /// (otherwise everything is read and checked again, up to <see cref="AdminDelegationActions.MaxAttempts"/> times).
 /// </summary>
-public sealed class AdminDelegationApplyOperation(AdminDelegationActions actions, AdminDelegationPlanner planner) : IBrokerOperation
+public sealed class AdminDelegationApplyOperation(AdminDelegationActions actions, AdminDelegationPlanner planner) : IDirectoryWriteOperation
 {
     private const string Action = "delegate control";
 

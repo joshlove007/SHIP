@@ -11,10 +11,17 @@ namespace Ship.Broker.Core.AdminLifecycle;
 /// and, for OUs and containers, <see cref="AdminLifecyclePolicy.AllowSubtreeDelete"/> is on. What's inside is read as the
 /// broker, since Active Directory's tree delete removes it all whatever the admin can see.
 /// </summary>
-public sealed class AdminDeletions(AdminLifecycleActions actions)
+public sealed class AdminDeletions(AdminLifecycleActions actions, AdminGroupRoutes routes)
 {
     /// <summary>The preview, and the refusal when SHIP won't delete it (as it is now).</summary>
-    public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker);
+    public sealed record Plan(AdminDeletePreview Preview, (string Code, string Message, string Reason)? Blocker)
+    {
+        /// <summary>What was inside when the plan was made (objectGUIDs), so the delete can check it's still exactly that.</summary>
+        public IReadOnlySet<Guid> Inside { get; init; } = new HashSet<Guid>();
+
+        /// <summary>How many objects were inside, those without an objectGUID included.</summary>
+        public int InsideCount { get; init; }
+    }
 
     public async Task<Plan> PlanAsync(AdminSession admin, AdminObjectState state, AdminLifecyclePolicy policy, CancellationToken cancellationToken)
     {
@@ -37,7 +44,32 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             hidden = inside.Ids.Count(id => !visible.Contains(id)) + (inside.Count - inside.Ids.Count);
         }
 
+        // A group (or an OU or container, with the groups in it) may be one the admin is in the admin group through. What
+        // goes is named by objectGUID (the target and everything read inside it), as the delete itself names it, so a move
+        // meanwhile can't make a deleted group look like one that stays; anything inside that couldn't be listed is unknown.
+        var kind = summary.Kind;
+        var routeAtRisk = false;
+        if (kind == AdminObjectKind.Group || AdminObjectText.IsContainer(kind))
+        {
+            routeAtRisk = inside.Truncated || inside.Ids.Count != inside.Count ||
+                          await routes.KeepsAdminAsync(admin, [], new HashSet<Guid>(inside.Ids) { state.Id }, cancellationToken) != true;
+        }
+
         var blockers = Blockers(admin, state, policy, protectedFromDeletion, inside, hidden);
+        if (await InOwnGroupAsync(admin, state, inside, cancellationToken) is { } own)
+        {
+            // Ahead of the protection and what's-inside reasons: clearing those wouldn't help.
+            blockers.Insert(blockers.FindIndex(item => item.Code is AdminLifecycleErrorCodes.ProtectedFromDeletion or AdminLifecycleErrorCodes.NotEmpty
+                or AdminLifecycleErrorCodes.TooMany or AdminErrorCodes.AccessDenied or AdminErrorCodes.ProtectedAccount) is var at and >= 0 ? at : blockers.Count, own);
+        }
+        else if (routeAtRisk)
+        {
+            // After the other reasons: a route SHIP can't check (too much inside to read) follows from them.
+            blockers.Add((AdminErrorCodes.SelfAction,
+                "Deleting it could take you out of the group that runs the directory admin console, through the groups you're in it by (or SHIP can't tell that it wouldn't). Ask another admin.",
+                "deleting it could take the admin out of the admin group, or that couldn't be told"));
+        }
+
         (string Code, string Message, string Reason)? blocker = blockers.Count > 0 ? blockers[0] : null;
         var preview = new AdminDeletePreview(
             summary,
@@ -53,8 +85,10 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             blocker?.Message,
             policy.AllowSubtreeDelete || (inside.Any && !AdminObjectText.IsContainer(summary.Kind)),
             [.. blockers.Select(item => item.Message)],
-            blockers is [var only] && only == OwnProtection);
-        return new Plan(preview, blocker);
+            blockers is [var only] && only == OwnProtection,
+            state.Details.MemberOfTruncated || actions.Objects.Rules.NeverRead.Contains("memberOf"),
+            state.Details.Group is { } group && (group.MemberCountTruncated || actions.Objects.Rules.NeverRead.Contains("member")));
+        return new Plan(preview, blocker) { Inside = inside.Ids, InsideCount = inside.Count };
     }
 
     /// <summary>
@@ -82,7 +116,7 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
             blockers.Add((AdminErrorCodes.WrongKind, "SHIP doesn't delete this kind of object.", "not something SHIP deletes"));
         }
 
-        if (string.Equals(state.Details.Sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase) ||
+        if (AdminSelfChanges.IsSelf(admin, state.Details.Summary.Kind, state.Id, state.Details.Sid) ||
             AdminLifecycleText.IsAtOrUnder(admin.Account.DistinguishedName, dn) || inside.HoldsAdmin)
         {
             blockers.Add((AdminErrorCodes.SelfAction, "You can't delete your own account here, or an OU it's in.", "the admin's own account"));
@@ -97,6 +131,13 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
         if (protectedFromDeletion == true)
         {
             blockers.Add(OwnProtection);
+        }
+        else if (protectedFromDeletion is null)
+        {
+            // Fail closed: protection SHIP can't read may be there.
+            blockers.Add((AdminLifecycleErrorCodes.ProtectedFromDeletion,
+                "SHIP couldn't read whether it's protected from accidental deletion (you may not be allowed to read its permissions), so it won't delete it.",
+                "protection from accidental deletion can't be read"));
         }
 
         if (!inside.Any)
@@ -144,6 +185,51 @@ public sealed class AdminDeletions(AdminLifecycleActions actions)
         }
 
         return blockers;
+    }
+
+    /// <summary>
+    /// Why not, when the object is (or holds) a group the admin is in, directly or through other groups: deleting it could
+    /// take away their own access to the console (their membership of the admin group may run through it), and unlike a
+    /// member removal it can't simply be put back. The admin's groups are read once, by SID as the DC computes them, and
+    /// compared with the groups' SIDs (stable across renames); a group whose SID can't be read, or groups that can't be
+    /// read for the admin, count as theirs.
+    /// </summary>
+    private async Task<(string Code, string Message, string Reason)?> InOwnGroupAsync(
+        AdminSession admin, AdminObjectState state, AdminLifecycleActions.Inside inside, CancellationToken cancellationToken)
+    {
+        var self = state.Details.Summary.Kind == AdminObjectKind.Group;
+        if (!self && inside.Groups.Count == 0)
+        {
+            return null;
+        }
+
+        IReadOnlySet<string>? mine;
+        try
+        {
+            mine = await actions.Directory.GroupSidsAsync(admin.Account, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            mine = null;
+        }
+
+        if (mine is null)
+        {
+            return (AdminErrorCodes.SelfAction,
+                "SHIP couldn't read which groups you're in, so it won't delete " + (self ? "a group" : "an OU holding groups") +
+                " that your access to the console might depend on. Try again, or ask another admin.", "the admin's groups can't be read");
+        }
+
+        bool Mine(string? sid) => sid is null || mine.Contains(sid);
+        if (self && Mine(state.Details.Sid))
+        {
+            return Refusal("You're a member of this group", "a group the admin is in");
+        }
+
+        return inside.Groups.Any(Mine) ? Refusal("You're a member of a group inside it", "holds a group the admin is in") : null;
+
+        static (string, string, string) Refusal(string start, string reason) => (AdminErrorCodes.SelfAction,
+            start + " (perhaps through another group), so SHIP doesn't delete it: that could take away your own access to the console. Ask another admin.", reason);
     }
 
     private static readonly (string Code, string Message, string Reason) OwnProtection = (AdminLifecycleErrorCodes.ProtectedFromDeletion,

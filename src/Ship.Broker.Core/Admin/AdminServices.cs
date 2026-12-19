@@ -12,7 +12,11 @@ internal static class AdminServices
     {
         services.AddBrokerPolicy<AdminPolicy>(policy, AdminPolicy.SectionName);
         services.AddSingleton<AdminGate>();
+        services.AddSingleton<AdminSelfChanges>();
+        services.AddSingleton<AdminGroupRoutes>();
         services.AddSingleton<AdminActions>();
+        services.AddSingleton<AdminConsoleAccess>();
+        services.AddSingleton<MustChangeMembers>();
         services.AddSingleton<IBrokerOperation, AdminCapabilitiesOperation>();
         services.AddSingleton<IBrokerOperation, AdminSearchUsersOperation>();
         services.AddSingleton<IBrokerOperation, AdminGetUserOperation>();
@@ -52,6 +56,7 @@ internal static class AdminServices
         services.AddSingleton<IBrokerOperation, AdminOrganizationChangeOperation>();
         services.AddSingleton<IBrokerOperation, AdminPasswordRulesOperation>();
         services.AddSingleton<ISettingsCheck, AdminGroupCheck>();
+        services.AddSingleton<ISettingsCheck, AdminNetworkCheck>();
         return services;
     }
 }

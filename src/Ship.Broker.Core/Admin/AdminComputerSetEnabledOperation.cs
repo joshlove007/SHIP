@@ -11,7 +11,7 @@ namespace Ship.Broker.Core.Admin;
 /// change someone else made meanwhile is never undone: Active Directory refuses the modify and it's read and tried again,
 /// with every shared rule checked again on what was read (a computer that became a domain controller meanwhile is refused).
 /// </summary>
-public sealed class AdminComputerSetEnabledOperation(AdminObjectActions actions, AdminObjects objects) : IBrokerOperation
+public sealed class AdminComputerSetEnabledOperation(AdminObjectActions actions, AdminObjects objects) : IDirectoryWriteOperation
 {
     private const long AccountDisabled = 0x2;
     private const int Attempts = 3;

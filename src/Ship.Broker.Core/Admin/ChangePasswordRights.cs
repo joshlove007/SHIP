@@ -11,8 +11,8 @@ namespace Ship.Broker.Core.Admin;
 /// </summary>
 public static class ChangePasswordRights
 {
-    /// <summary>The User-Change-Password extended right.</summary>
-    public static readonly Guid ChangePassword = new("ab721a53-1e2f-11d0-9819-00aa0040529f");
+    /// <summary>The User-Change-Password extended right (its rightsGuid in the schema's extended rights).</summary>
+    public static readonly Guid ChangePassword = new("ab721a53-1e2f-11d0-9819-00aa0040529b");
 
     /// <summary>ADS_RIGHT_DS_CONTROL_ACCESS: the right to perform an extended right.</summary>
     internal const int ControlAccess = 0x100;
@@ -24,6 +24,9 @@ public static class ChangePasswordRights
     internal const byte InheritedAce = 0x10;
     internal const int ObjectTypePresent = 0x1;
     internal const byte InheritOnly = 0x08;
+
+    // OBJECT_INHERIT_ACE and CONTAINER_INHERIT_ACE.
+    private const byte Inheritable = 0x01 | 0x02;
 
     /// <summary>GENERIC_ALL, which covers every extended right; stored descriptors usually hold it mapped to the specific rights.</summary>
     internal const int GenericAll = 0x10000000;
@@ -54,25 +57,37 @@ public static class ChangePasswordRights
             (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self));
 
         /// <summary>
-        /// A deny entry that stops the user changing their own password, whoever wrote it: for Everyone, SELF or
-        /// Authenticated Users (which every user signing in has), in effect on the account itself (not only passed on to
+        /// A deny entry that stops the user changing their own password, whoever wrote it: see <see cref="AboutChangePassword"/>.
+        /// </summary>
+        public bool BlocksChangePassword(IReadOnlyList<byte[]>? token) => IsDeny && AboutChangePassword(token);
+
+        /// <summary>An allow entry that lets the user change their own password: see <see cref="AboutChangePassword"/>.</summary>
+        public bool GrantsChangePassword(IReadOnlyList<byte[]>? token) => Type is AccessAllowed or AccessAllowedObject && AboutChangePassword(token);
+
+        /// <summary>
+        /// For Everyone, SELF, Authenticated Users (which every user signing in has) or a SID in the user's token (their own
+        /// and every group they're in, nested ones included), in effect on the account itself (not only passed on to
         /// children), and covering the Change Password right: that right alone, all extended rights (no object type), or
         /// full control.
         /// </summary>
-        public bool BlocksChangePassword =>
-            IsDeny && (Flags & InheritOnly) == 0 && (Mask & (ControlAccess | GenericAll)) != 0 &&
+        private bool AboutChangePassword(IReadOnlyList<byte[]>? token) =>
+            (Flags & InheritOnly) == 0 && (Mask & (ControlAccess | GenericAll)) != 0 &&
             (ObjectType is null || ObjectType == ChangePassword) &&
-            (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self) || Sid.AsSpan().SequenceEqual(AuthenticatedUsers));
+            (Sid.AsSpan().SequenceEqual(Everyone) || Sid.AsSpan().SequenceEqual(Self) || Sid.AsSpan().SequenceEqual(AuthenticatedUsers) ||
+             (token is not null && token.Any(sid => Sid.AsSpan().SequenceEqual(sid))));
     }
 
     /// <summary>
-    /// Whether the account's permissions deny the user changing their password, by any entry that does (see
-    /// <see cref="Entry.BlocksChangePassword"/>): its own or inherited, ADUC's or broader ones.
+    /// Whether the account's permissions keep the user from changing their password: an entry denies it (see
+    /// <see cref="Entry.BlocksChangePassword"/>), its own or inherited, ADUC's or broader ones, or no entry allows it (Windows
+    /// refuses what nothing allows). <paramref name="token"/> holds the SIDs in the user's token (their own and their
+    /// groups', in binary form), when known.
     /// </summary>
-    public static bool IsDenied(byte[] descriptor)
+    public static bool IsDenied(byte[] descriptor, IReadOnlyList<byte[]>? token = null)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-        return Read(descriptor).Dacl.Any(entry => entry.BlocksChangePassword);
+        var dacl = Read(descriptor).Dacl;
+        return dacl.Any(entry => entry.BlocksChangePassword(token)) || !dacl.Any(entry => entry.GrantsChangePassword(token));
     }
 
     /// <summary>
@@ -81,10 +96,10 @@ public static class ChangePasswordRights
     /// one for more rights than this one (all extended rights, full control) or one for another group, so when one of those
     /// stays the account still can't change its password, and nothing should be written.
     /// </summary>
-    public static byte[]? Change(byte[] descriptor, bool deny)
+    public static byte[]? Change(byte[] descriptor, bool deny, IReadOnlyList<byte[]>? token = null)
     {
         var updated = Apply(descriptor, deny);
-        return IsDenied(updated) == deny ? updated : null;
+        return IsDenied(updated, token) == deny ? updated : null;
     }
 
     /// <summary>
@@ -96,11 +111,18 @@ public static class ChangePasswordRights
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         var (control, owner, group, sacl, dacl) = Read(descriptor);
-        var entries = dacl.Where(entry => !(entry.IsChangePassword && !entry.IsInherited && entry.Mask == ControlAccess && !entry.HasInheritedObjectType)).ToList();
+        // Only entries for this account alone: one passed on to what's below (or only to what's below) isn't SHIP's to change.
+        var entries = dacl.Where(entry => !(entry.IsChangePassword && !entry.IsInherited && entry.Mask == ControlAccess && !entry.HasInheritedObjectType &&
+                                            (entry.Flags & (InheritOnly | Inheritable)) == 0)).ToList();
         var at = deny ? 0 : entries.TakeWhile(entry => entry.IsDeny && !entry.IsInherited).Count();
         var type = deny ? AccessDeniedObject : AccessAllowedObject;
         entries.InsertRange(at, [NewEntry(type, Self), NewEntry(type, Everyone)]);
+        return Write(control, owner, group, sacl, entries);
+    }
 
+    /// <summary>A self-relative security descriptor of these parts, with <paramref name="entries"/> as its DACL.</summary>
+    internal static byte[] Write(ushort control, byte[]? owner, byte[]? group, byte[]? sacl, IReadOnlyList<Entry> entries)
+    {
         var aclLength = 8 + entries.Sum(entry => entry.Raw.Length);
         if (aclLength > ushort.MaxValue)
         {
@@ -138,6 +160,11 @@ public static class ChangePasswordRights
 
         return result;
     }
+
+    /// <summary>Whether a self-relative security descriptor has a DACL at all (the DACL flag, and an offset to one).</summary>
+    internal static bool HasDacl(byte[] descriptor) =>
+        descriptor.Length < HeaderLength ||
+        ((BinaryPrimitives.ReadUInt16LittleEndian(descriptor.AsSpan(2)) & DaclPresent) != 0 && BinaryPrimitives.ReadUInt32LittleEndian(descriptor.AsSpan(16)) != 0);
 
     /// <summary>The parts of a self-relative security descriptor; the DACL as its entries.</summary>
     internal static (ushort Control, byte[]? Owner, byte[]? Group, byte[]? Sacl, List<Entry> Dacl) Read(byte[] descriptor)

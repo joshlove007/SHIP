@@ -5,7 +5,7 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Admin;
 
 /// <summary><see cref="AdminOperations.Unlock"/>. The user is told when <see cref="NotificationsPolicy.AccountUnlocked"/> is on.</summary>
-public sealed class AdminUnlockOperation(AdminActions actions, IAdminDirectory directory, SecurityNotices notices) : IBrokerOperation
+public sealed class AdminUnlockOperation(AdminActions actions, IAdminDirectory directory, SecurityNotices notices) : IDirectoryWriteOperation
 {
     public string Name => AdminOperations.Unlock;
 

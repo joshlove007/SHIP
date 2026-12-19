@@ -14,6 +14,7 @@
 @inject TimeProvider Time
 @inject IEnumerable<ISettingsPanel> Panels
 @inject Ship.Portal.DirectLdap.LdapModeStore LdapMode
+@inject ClientAddress Address
 
 <ShipPageTitle Text="@(CurrentTitle is { } title ? $"{title} · Settings" : "Settings")" />
 
@@ -66,7 +67,15 @@
             </nav>
 
             <section class="ship-settings-body">
-                @if (IsCurrent(GeneralKey))
+                @* Nothing is shown while the broker is asked again who may see it (after moving here, or a reconnect). *@
+                @if (_loading)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                        <MudText>Loading…</MudText>
+                    </MudStack>
+                }
+                else if (IsCurrent(GeneralKey))
                 {
                     <GeneralSettings User="_user" />
                 }
@@ -81,13 +90,6 @@
                 else if (IsCurrent(ImportKey))
                 {
                     <PwmImportSettings User="_user" PreviewId="@PreviewId" />
-                }
-                else if (_loading)
-                {
-                    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-4" Spacing="3">
-                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-                        <MudText>Loading…</MudText>
-                    </MudStack>
                 }
                 else if (View.Error is { } error)
                 {
@@ -179,7 +181,7 @@
     default:
         <div class="ship-narrow">
             <MudPaper Outlined="true" Class="pa-8 mt-6 ship-admin-gate">
-                <MudIcon Icon="@(View.Gate == Gate.Unavailable ? Icons.Material.Outlined.CloudOff : Icons.Material.Outlined.Lock)" Size="Size.Large" />
+                <MudIcon Icon="@(View.Gate switch { Gate.Unavailable => Icons.Material.Outlined.CloudOff, Gate.OutsideNetworks => Icons.Material.Outlined.WifiOff, _ => Icons.Material.Outlined.Lock })" Size="Size.Large" />
                 <MudText Typo="Typo.h5" HtmlTag="h2" Class="mt-3 mb-2">@GateTitle</MudText>
                 <MudText Class="mud-text-secondary mb-6">@GateText</MudText>
                 @if (View.Gate == Gate.Unavailable)
@@ -206,6 +208,7 @@
         NotAdmin,
         Disabled,
         Unavailable,
+        OutsideNetworks,
     }
 
     /// <summary>What the page shows: the gate, the menu, and the open broker section (one at a time keeps it small).</summary>
@@ -269,6 +272,7 @@
     {
         Gate.Disabled => "Settings are turned off",
         Gate.Unavailable => "Can't reach the domain controller",
+        Gate.OutsideNetworks => ShipText.OutsideAllowedNetworks,
         _ => "Admins only",
     };
 
@@ -278,6 +282,7 @@
             ? "Settings open once an admin group is chosen. Set Admin:Group in policy.json in the portal's config folder."
             : "Settings open once an admin group is chosen. On the domain controller, set Admin:Group in the broker's policy.json.",
         Gate.Unavailable => "SHIP can't reach the domain controller right now, so Settings can't check your access or read them. Try again shortly.",
+        Gate.OutsideNetworks => ShipText.OutsideAllowedNetworksDetail,
         _ => "Your account isn't in the group that may change SHIP's settings. Ask your administrator if you need access.",
     };
 
@@ -290,7 +295,17 @@
         _user = (await AuthenticationState).User;
         _state = new SettingsEditState { SearchAsync = SearchDirectoryAsync };
         _state.Changed += OnChanged;
+        Address.Reconnected += OnReconnected;
     }
+
+    // The connection may now come from another network: ask the broker again before anything stays on screen. A section's
+    // unsaved changes are kept when its settings didn't change meanwhile.
+    private void OnReconnected() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        await PrepareSectionAsync();
+        StateHasChanged();
+    });
 
     protected override async Task OnParametersSetAsync()
     {
@@ -301,7 +316,8 @@
             _loading = false;
         }
 
-        if (View is null || (IsBrokerSection && !string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
+        // General, Broker and Import are the portal's own, so nothing else asks the broker about them: every visit does.
+        if (View is null || !IsBrokerSection || (!string.Equals(View.Details?.Key, Key, StringComparison.OrdinalIgnoreCase) && View.Gate == Gate.Allowed))
         {
             await LoadAsync();
         }
@@ -338,6 +354,7 @@
             {
                 View = new SettingsView(capabilities.Value switch
                 {
+                    { OutsideAllowedNetworks: true } => Gate.OutsideNetworks,
                     { ConsoleEnabled: false } => Gate.Disabled,
                     not null => Gate.NotAdmin,
                     null => Gate.Unavailable,
@@ -708,7 +725,7 @@
             case BrokerErrorCodes.InvalidSession:
                 ShipAuthentication.EndRejectedSession(_user, Activity, Navigation);
                 return true;
-            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled:
+            case AdminErrorCodes.NotAdmin or AdminErrorCodes.ConsoleDisabled or AdminErrorCodes.OutsideAllowedNetworks:
                 Admin.Forget(_user);
                 Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
                 return true;
@@ -724,6 +741,11 @@
         if (_state is not null)
         {
             _state.Changed -= OnChanged;
+        }
+
+        if (Address is not null)
+        {
+            Address.Reconnected -= OnReconnected;
         }
     }
 }

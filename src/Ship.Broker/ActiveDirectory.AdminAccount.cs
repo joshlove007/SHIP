@@ -12,31 +12,48 @@ namespace Ship.Broker;
 internal sealed partial class ActiveDirectory : IAdminAccountDirectory
 {
     public Task<bool?> ReadCannotChangePasswordAsync(DirectoryAccount admin, Guid user, CancellationToken cancellationToken) =>
-        Task.Run(() => AsUser<bool?>(admin, connection =>
+        Task.Run(() =>
         {
-            try
-            {
-                return ReadDacl(connection, user) is { } descriptor ? ChangePasswordRights.IsDenied(descriptor) : null;
-            }
-            catch (Exception ex) when (ex is DirectoryOperationException or FormatException)
+            // The user's token (their SID and groups) is read with the broker's own rights, before impersonating the admin;
+            // without it a deny for one of their groups can't be seen, so the answer is unknown.
+            if (Token(user) is not { } token)
             {
                 return null;
             }
-        }), cancellationToken);
+
+            return AsUser<bool?>(admin, connection =>
+            {
+                try
+                {
+                    return ReadDacl(connection, user) is { } descriptor ? ChangePasswordRights.IsDenied(descriptor, token) : null;
+                }
+                catch (Exception ex) when (ex is DirectoryOperationException or FormatException)
+                {
+                    return null;
+                }
+            });
+        }, cancellationToken);
 
     public Task<AdminChangeOutcome> SetCannotChangePasswordAsync(DirectoryAccount admin, Guid user, bool cannotChange, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
             try
             {
+                if (Token(user) is not { } token)
+                {
+                    LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, "not changed", "the user's SID and groups couldn't be read");
+                    return AdminChangeOutcome.Failed;
+                }
+
                 return AsUser(admin, connection => DaclWrite.Apply(
+                    user,
                     () => ReadDacl(connection, user),
                     descriptor =>
                     {
                         byte[]? updated;
                         try
                         {
-                            updated = ChangePasswordRights.Change(descriptor, cannotChange);
+                            updated = ChangePasswordRights.Change(descriptor, cannotChange, token);
                         }
                         catch (Exception ex) when (ex is FormatException or InvalidOperationException)
                         {
@@ -87,6 +104,32 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
         request.Controls.Add(new SecurityDescriptorFlagControl(System.DirectoryServices.Protocols.SecurityMasks.Dacl));
         var response = (SearchResponse)connection.SendRequest(request);
         return response.Entries.Count == 1 ? Bytes(response.Entries[0], "nTSecurityDescriptor") : null;
+    }
+
+    /// <summary>
+    /// The SIDs in the user's token: their own and every group they're in (tokenGroups: nested groups and the primary group
+    /// included), read with the broker's own rights; null when they can't be read.
+    /// </summary>
+    private static List<byte[]>? Token(Guid user)
+    {
+        try
+        {
+            return AsBroker(connection =>
+            {
+                // tokenGroups is computed by the DC and can only be read with a base search on the user.
+                var response = (SearchResponse)connection.SendRequest(new SearchRequest(GuidDn(user), AdminDirectoryText.AllUsersFilter, SearchScope.Base, "objectSid", "tokenGroups"));
+                if (response.Entries.Count != 1 || Bytes(response.Entries[0], "objectSid") is not { } sid || !response.Entries[0].Attributes.Contains("tokenGroups"))
+                {
+                    return null;
+                }
+
+                return (List<byte[]>?)[sid, .. response.Entries[0].Attributes["tokenGroups"].GetValues(typeof(byte[])).Cast<byte[]>()];
+            });
+        }
+        catch (Exception ex) when (ex is DirectoryOperationException or LdapException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Writes a whole DACL (and nothing else of the security descriptor) as made by <see cref="DaclWrite"/>.</summary>
