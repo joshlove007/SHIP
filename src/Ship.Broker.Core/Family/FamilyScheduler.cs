@@ -104,7 +104,7 @@ public sealed partial class FamilyScheduler(
         }
 
         var changed = false;
-        var schedulesKnown = kid.Mode != FamilyHoursMode.Schedule || FamilyHours.Windows(kid.Schedules, policy) is not null;
+        var schedulesKnown = FamilyHours.SchedulesKnown(kid, policy);
         if (!kid.HoursStopped && kid.Problem is null && !schedulesKnown)
         {
             kid.Problem = ScheduleGoneProblem;
@@ -209,9 +209,10 @@ public sealed partial class FamilyScheduler(
         var bedtime = policy.Bedtime && kid.Bedtime && kid.Mode != FamilyHoursMode.NotManaged;
         var allowed = FamilyHours.AllowedAt(kid, policy, zone, now);
 
-        // Hours changed outside SHIP, or a schedule that's gone: what the schedule says now isn't what the kid's hours are,
-        // so bedtime changes nothing until an admin applies them again (an account it disabled stays disabled meanwhile).
-        if (bedtime && (kid.HoursStopped || allowed is null))
+        // Hours changed outside SHIP, or a schedule that's gone (even while more time would allow signing in): what the
+        // schedule says now isn't what the kid's hours are, so bedtime changes nothing until an admin applies them again (an
+        // account it disabled stays disabled meanwhile).
+        if (bedtime && (kid.HoursStopped || allowed is null || !FamilyHours.SchedulesKnown(kid, policy)))
         {
             return false;
         }

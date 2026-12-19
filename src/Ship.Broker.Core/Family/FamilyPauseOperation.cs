@@ -63,7 +63,6 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
                     "it's disabled already, and not by bedtime");
             }
 
-            var before = change.State.ToJson();
             var disable = input.Paused;
             if (input.Paused)
             {
@@ -73,14 +72,15 @@ public sealed class FamilyPauseOperation(FamilyActions actions) : IDirectoryWrit
             {
                 (known.PausedAt, known.PausedBy) = (null, null);
                 // Bedtime takes over again: the account stays off until the kid's hours start.
-                if (change.Policy.Bedtime && known.Bedtime && !known.HoursStopped && FamilyHours.AllowedAt(known, change.Policy, change.Zone, change.Now) == false)
+                if (change.Policy.Bedtime && known.Bedtime && !FamilyHours.ChangedOutside(known, kid) && FamilyHours.SchedulesKnown(known, change.Policy) &&
+                    FamilyHours.AllowedAt(known, change.Policy, change.Zone, change.Now) == false)
                 {
                     known.AtBedtime = true;
                     disable = true;
                 }
             }
 
-            return await actions.SaveThenAsync(change, before, () => actions.SetDisabledAsync(change.Actor.Account, kid, disable, ct),
+            return await actions.SaveThenAsync(change, () => actions.SetDisabledAsync(change.Actor.Account, kid, disable, ct),
                 disable && !input.Paused ? " (kept disabled until bedtime ends)" : string.Empty);
         }, cancellationToken);
     }

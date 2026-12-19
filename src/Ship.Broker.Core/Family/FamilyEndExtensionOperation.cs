@@ -26,24 +26,23 @@ public sealed class FamilyEndExtensionOperation(FamilyActions actions) : IDirect
                 return (null, " (there was none)");
             }
 
-            var before = change.State.ToJson();
             (known.ExtensionFrom, known.ExtensionUntil, known.ExtendedBy) = (null, null, null);
             var desired = FamilyHours.Desired(known, change.Policy, change.Zone, now, out var managed);
             if (!managed)
             {
                 // Nothing SHIP can put back on its own: the hours stay as they are, and the scheduler stops tracking them.
-                return await actions.SaveThenAsync(change, before, () => actions.MayWriteAsync(change.Actor.Account, kid, "logonHours", ct),
+                return await actions.SaveThenAsync(change, () => actions.MayWriteAsync(change.Actor.Account, kid, "logonHours", ct),
                     " (its schedule is gone, so the hours were left as they are)");
             }
 
-            if (known.HoursStopped || kid.LogonHoursUnreadable || (known.HasWritten && kid.LogonHours != known.Written))
+            if (FamilyHours.ChangedOutside(known, kid))
             {
                 return (BrokerResponse.Fail(change.Request.Id, FamilyErrorCodes.ExtensionRefused,
                     "This account's hours were changed outside SHIP. Ask an administrator to apply its schedule again."), "its logonHours were changed outside SHIP");
             }
 
             (known.Written, known.HasWritten) = (desired, true);
-            return await actions.SaveThenAsync(change, before, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), string.Empty);
+            return await actions.SaveThenAsync(change, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), string.Empty);
         }, cancellationToken);
     }
 }

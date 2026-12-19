@@ -402,6 +402,13 @@ public class FamilyTests
         Assert.False(Disabled(_emma));
         Assert.Equal(FamilyState.MaxKids, FamilyState.Parse(_store.Read()).Kids.Count);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7674);
+
+        // Nothing to remember (any time), so it's saved, but Active Directory refuses: what's put back is the state as read.
+        _directory.Object(_emma).DenyWrite.Add("logonHours");
+        var admin = await SignInAsync("josh.lovelace");
+        var denied = await SendAsync(FamilyOperations.SetSchedule, new FamilyScheduleRequest(admin, _emma.ToString("D"), FamilyHoursMode.NotManaged, null));
+        Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
+        Assert.Equal(FamilyState.MaxKids, FamilyState.Parse(_store.Read()).Kids.Count);
     }
 
     [Fact]
@@ -499,12 +506,18 @@ public class FamilyTests
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
         Assert.True(Disabled(_emma));
 
-        // One of its schedules is gone from the settings (here: renamed in what SHIP remembers).
+        // A parent gives more time, then one of its schedules is gone from the settings (here: renamed in what SHIP remembers).
+        var session = await SignInAsync();
+        Assert.True((await SendAsync(FamilyOperations.Extend, new FamilyExtendRequest(session, _emma.ToString("D"), Minutes: 30))).Success);
         var state = FamilyState.Parse(_store.Read());
         state.Kids[_emma].Schedules = ["School nights", "Holidays"];
         _store.Write(state.ToJson());
 
         _directory.BedtimeCalls.Clear();
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 21, 5, 0, TimeSpan.Zero));
+        await Scheduler.TickAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(_directory.BedtimeCalls);
+
         _time.SetUtcNow(new DateTimeOffset(2026, 12, 18, 8, 0, 0, TimeSpan.Zero));
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
         Assert.Empty(_directory.BedtimeCalls);
@@ -536,6 +549,22 @@ public class FamilyTests
         await Scheduler.TickAsync(TestContext.Current.CancellationToken);
         Assert.Equal([$"enable {_emma:D}"], _directory.BedtimeCalls);
         Assert.False(Disabled(_emma));
+    }
+
+    [Fact]
+    public async Task Unpausing_after_the_hours_were_changed_outside_SHIP_doesnt_hand_the_account_to_bedtime()
+    {
+        await ApplyScheduleAsync(_emma, bedtime: true);
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 17, 22, 0, 0, TimeSpan.Zero));
+        var session = await SignInAsync();
+        Assert.True((await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), true))).Success);
+
+        // An administrator allows every hour in ADUC, and the parent unpauses before the scheduler notices.
+        _directory.Object(_emma).Values.Remove("logonHours");
+        var unpaused = await SendAsync(FamilyOperations.Pause, new FamilyPauseRequest(session, _emma.ToString("D"), false));
+        Assert.True(unpaused.Success, unpaused.ErrorMessage);
+        Assert.False(Disabled(_emma));
+        Assert.False(FamilyState.Parse(_store.Read()).Kids[_emma].AtBedtime);
     }
 
     /// <summary>The state in memory, with writes that can be made to fail like a full disk.</summary>

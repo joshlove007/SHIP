@@ -76,7 +76,8 @@ public sealed partial class FamilyActions(
         }
 
         var now = gate.Time.GetUtcNow();
-        var change = new FamilyChange(request, actor, policy, zone, kid, state, state.For(kid.Id, kid.Sid), now);
+        var before = state.ToJson();
+        var change = new FamilyChange(request, actor, policy, zone, kid, state, state.For(kid.Id, kid.Sid), now, before);
         var (response, detail) = await act(change, cancellationToken);
         if (response is not null)
         {
@@ -120,10 +121,11 @@ public sealed partial class FamilyActions(
     }
 
     /// <summary>
-    /// Saves <paramref name="change"/>'s state, makes the directory change, and puts the state back when the change fails.
-    /// The state goes first, so SHIP never changes the directory without remembering what to put back.
+    /// Saves <paramref name="change"/>'s state, makes the directory change, and puts the state back as it was read
+    /// (<see cref="FamilyChange.Before"/>) when the change fails. The state goes first, so SHIP never changes the directory
+    /// without remembering what to put back.
     /// </summary>
-    public async Task<(BrokerResponse? Refusal, string Detail)> SaveThenAsync(FamilyChange change, string before, Func<Task<AdminChangeOutcome>> write, string detail)
+    public async Task<(BrokerResponse? Refusal, string Detail)> SaveThenAsync(FamilyChange change, Func<Task<AdminChangeOutcome>> write, string detail)
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(write);
@@ -140,19 +142,19 @@ public sealed partial class FamilyActions(
         catch (OperationCanceledException)
         {
             // Cancelled before the directory was asked (the directory calls don't stop once they've started), so nothing changed.
-            Restore(before);
+            Restore(change.Before);
             throw;
         }
         catch (Exception ex)
         {
-            Restore(before);
+            Restore(change.Before);
             LogWriteFailed(logger, ex, change.Actor.Account.SamAccountName, change.Kid.Label);
             throw;
         }
 
         if (outcome != AdminChangeOutcome.Done)
         {
-            Restore(before);
+            Restore(change.Before);
             return Failed(change.Request, outcome, change.Actor.IsAdmin);
         }
 

@@ -40,7 +40,7 @@ public sealed class FamilyExtendOperation(FamilyActions actions) : IDirectoryWri
                 return (Refuse("One of this account's schedules isn't in the settings anymore. Ask an administrator to choose its schedule again."), "a schedule it had is gone from the settings");
             }
 
-            if (known.HoursStopped || kid.LogonHoursUnreadable || (known.HasWritten && kid.LogonHours != known.Written))
+            if (FamilyHours.ChangedOutside(known, kid))
             {
                 return (Refuse("This account's hours were changed outside SHIP. Ask an administrator to apply its schedule again."), "its logonHours were changed outside SHIP");
             }
@@ -65,11 +65,10 @@ public sealed class FamilyExtendOperation(FamilyActions actions) : IDirectoryWri
                 return (Refuse($"That's more than the {Describe(most)} allowed at once."), $"longer than Family:MaxExtension ({most})");
             }
 
-            var before = change.State.ToJson();
             (known.ExtensionFrom, known.ExtensionUntil, known.ExtendedBy, known.RetryAfter, known.Problem) = (now, until, change.Actor.Actor, null, null);
             var desired = FamilyHours.Desired(known, change.Policy, change.Zone, now, out _);
             (known.Written, known.HasWritten) = (desired, true);
-            return await actions.SaveThenAsync(change, before, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), $" until {until:u}");
+            return await actions.SaveThenAsync(change, () => actions.WriteHoursAsync(change.Actor.Account, kid, desired, ct), $" until {until:u}");
         }, cancellationToken);
     }
 
