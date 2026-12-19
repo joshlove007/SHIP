@@ -12,16 +12,25 @@ namespace Ship.Broker.Core.PasswordPolicies;
 /// in at all. It works out which policy wins for the admin after the change the way Active Directory does (a policy
 /// applied to the account directly beats one applied through a group; then the lowest precedence; otherwise the
 /// domain's), from every PSO's msDS-PSOAppliesTo and the admin's groups, and checks that the winner it finds now is the
-/// admin's msDS-ResultantPSO. Anything it can't read or check counts against the change: an unreadable pwdLastSet or
-/// userAccountControl, their permissions or groups, a policy whose msDS-PSOAppliesTo is empty (it can't be told from a
-/// hidden one) or can't all be placed, more policies than SHIP lists, or a winner that doesn't match (then every policy
-/// might apply). Such a policy's maximum age counts as if it applied. Admins who may change their password, or whose
-/// password never expires, are never held up.
+/// admin's msDS-ResultantPSO, read with the broker's rights so it can't be hidden from them. Anything it can't read or check
+/// counts against the change: an unreadable pwdLastSet or userAccountControl, their permissions or groups, a policy whose
+/// msDS-PSOAppliesTo is empty (it can't be told from a hidden one) or can't all be placed, more policies than SHIP lists
+/// or ones it can't read, a winner the admin can't see, or one that doesn't match (then every policy might apply). Such a
+/// policy's maximum age counts as if it applied. Admins who may change their password, or whose password never expires,
+/// are never held up.
 /// </summary>
 public sealed class PasswordPolicySelfGuard(
-    PasswordSettingsObjects policies, AdminObjects objects, AdminSelfChanges selfChanges, IAdminLifecycleDirectory lifecycle, TimeProvider timeProvider)
+    PasswordSettingsObjects policies,
+    AdminObjects objects,
+    AdminSelfChanges selfChanges,
+    IAdminLifecycleDirectory lifecycle,
+    IPasswordPolicyDirectory directory,
+    TimeProvider timeProvider)
 {
-    private static readonly string[] AccountAttributes = ["objectGUID", "userAccountControl", "pwdLastSet", PasswordSettingsText.Resultant];
+    private static readonly string[] AccountAttributes = ["objectGUID", "userAccountControl", "pwdLastSet"];
+
+    // objectGUIDs looked up per search when placing who policies apply to.
+    private const int ResolveChunk = 100;
 
     // Ordered so that combining links takes the strongest: one applied to the account itself wins over anything else, and
     // one SHIP can't place might be that.
@@ -101,33 +110,41 @@ public sealed class PasswordPolicySelfGuard(
             groups = null;
         }
 
-        var sids = new Dictionary<Guid, Reach>();
+        var reaches = new Dictionary<Guid, Reach>();
         var sidAttributes = objects.Rules.Without(["objectGUID", "objectSid"]);
-        async Task<Reach> ReachAsync(IReadOnlyList<Guid?> ids)
+
+        // Looks up the objectSids of objects not seen yet in bounded searches; one that isn't found stays unknown.
+        async Task ResolveAsync(IEnumerable<Guid?> ids)
         {
-            var reach = Reach.None;
-            foreach (var id in ids)
+            var missing = ids.OfType<Guid>().Where(id => !reaches.ContainsKey(id)).Distinct().ToList();
+            foreach (var chunk in missing.Chunk(ResolveChunk))
             {
-                if (id is not { } known)
+                var search = new AdminEntrySearch(null, true, AdminObjectFilter.Any, string.Empty, false, true, chunk, AdminObjectText.GuidFilter(chunk), sidAttributes, chunk.Length);
+                var found = await objects.SearchInDomainAsync(admin.Account, search, cancellationToken);
+                var sids = new Dictionary<Guid, string?>();
+                foreach (var entry in found.Entries)
                 {
-                    reach = Max(reach, Reach.Unknown);
-                    continue;
+                    if (AdminObjects.Id(entry) is { } entryId && chunk.Contains(entryId))
+                    {
+                        sids[entryId] = AdminObjectText.SidText(entry.Bytes("objectSid"));
+                    }
                 }
 
-                if (!sids.TryGetValue(known, out var one))
+                foreach (var id in chunk)
                 {
-                    var entry = known == accountId ? null : await objects.ReadInDomainAsync(admin.Account, AdminTarget.FromGuid(known), sidAttributes, 1, cancellationToken);
-                    var sid = AdminObjectText.SidText(entry?.Bytes("objectSid"));
-                    sids[known] = one = known == accountId || (sid is not null && string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase)) ? Reach.Direct
+                    var sid = sids.GetValueOrDefault(id);
+                    reaches[id] = id == accountId || (sid is not null && string.Equals(sid, admin.Account.Sid, StringComparison.OrdinalIgnoreCase)) ? Reach.Direct
                         : sid is null || groups is null ? Reach.Unknown
                         : groups.Contains(sid) ? Reach.Group
                         : Reach.None;
                 }
-
-                reach = Max(reach, one);
             }
+        }
 
-            return reach;
+        async Task<Reach> ReachAsync(IReadOnlyList<Guid?> ids)
+        {
+            await ResolveAsync(ids);
+            return ids.Aggregate(Reach.None, (reach, id) => Max(reach, id is { } known ? reaches[known] : Reach.Unknown));
         }
 
         var views = new List<View>();
@@ -135,8 +152,9 @@ public sealed class PasswordPolicySelfGuard(
         var complete = container is not null;
         if (container is { } found)
         {
-            var (listed, truncated) = await policies.ListAsync(admin.Account, found, cancellationToken);
-            complete = !truncated;
+            var (listed, truncated, skipped) = await policies.ListAsync(admin.Account, found, cancellationToken);
+            complete = !truncated && !skipped;
+            await ResolveAsync(listed.SelectMany(item => item.AppliesTo.Select(link => link.Id)));
             foreach (var item in listed)
             {
                 views.Add(await ViewAsync(item, ReachAsync));
@@ -149,12 +167,19 @@ public sealed class PasswordPolicySelfGuard(
             views.Add(await ViewAsync(pso, ReachAsync));
         }
 
-        // What SHIP works out has to agree with what the domain controller says wins for them now (msDS-ResultantPSO, which
-        // can't be told apart from none when it's hidden). When it doesn't, nothing SHIP read about who policies apply to
-        // counts, and any of them might.
-        var resultant = account?.Text(PasswordSettingsText.Resultant) is { Length: > 0 } link ? AdminObjectText.ParseLink(link).DistinguishedName : null;
+        // What SHIP works out has to agree with what wins for them now (msDS-ResultantPSO, read with the broker's rights so
+        // it can't be hidden from the admin). When it doesn't, or that can't be read, nothing SHIP read about who policies
+        // apply to counts, and any of them might; when a policy the admin can't see wins, SHIP can't tell at all.
+        var (resultantKnown, resultant) = await ResultantAsync(admin, cancellationToken);
+        if (resultant is not null && views.All(view => !string.Equals(view.DistinguishedName, resultant, StringComparison.OrdinalIgnoreCase)))
+        {
+            complete = false;
+        }
+
         var winners = Winners(views);
-        var mismatch = resultant is not null && !(winners.Count == 1 && string.Equals(winners[0].DistinguishedName, resultant, StringComparison.OrdinalIgnoreCase));
+        var mismatch = !resultantKnown || (resultant is null
+            ? winners.Count > 0
+            : !(winners.Count == 1 && string.Equals(winners[0].DistinguishedName, resultant, StringComparison.OrdinalIgnoreCase)));
         if (mismatch)
         {
             views = [.. views.Select(view => view with { Reach = Reach.Unknown })];
@@ -240,6 +265,23 @@ public sealed class PasswordPolicySelfGuard(
         }
 
         return set.UtcTicks + Math.Min(maximum.Ticks, DateTimeOffset.MaxValue.UtcTicks - set.UtcTicks) <= timeProvider.GetUtcNow().UtcTicks;
+    }
+
+    /// <summary>
+    /// The policy that wins for the admin now, by DN (null when none applies), read with the broker's rights; not known when
+    /// it can't be read, or applies but can't be read itself.
+    /// </summary>
+    private async Task<(bool Known, string? DistinguishedName)> ResultantAsync(AdminSession admin, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var read = await directory.ReadResultantPolicyAsync(admin.Account, ["objectGUID"], cancellationToken);
+            return !read.Applies ? (true, null) : read.Policy is { } policy ? (true, policy.DistinguishedName) : (false, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, null);
+        }
     }
 
     private async Task<bool> MayChangeAsync(AdminSession admin, Guid account, CancellationToken cancellationToken)

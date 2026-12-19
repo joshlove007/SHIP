@@ -1971,11 +1971,12 @@ note, and a change Active Directory refuses says so.
   change password" is on for them (or SHIP can't tell): they couldn't sign in again. SHIP works out which policy wins for
   them after the change the way Active Directory does (one applied to the account directly beats one applied through a group,
   then the lowest precedence, otherwise the domain's rules), from every PSO's `msDS-PSOAppliesTo` and their token's
-  groups, and checks the winner it finds now against their `msDS-ResultantPSO`. Anything it can't read or check counts
-  against the change, as if the policy in question applied: `pwdLastSet`, `userAccountControl`, their permissions, their
-  groups, a PSO whose `msDS-PSOAppliesTo` is empty (it can't be told from one they can't read) or can't all be placed,
-  more PSOs than SHIP lists, or a winner that doesn't match (then every PSO might apply). Admins whose account may change
-  its password, or whose password never expires, are never held up.
+  groups, and checks the winner it finds now against their `msDS-ResultantPSO` (read with the broker's rights, like the
+  change-password checklist, so it can't be hidden from them). Anything it can't read or check counts against the change,
+  as if the policy in question applied: `pwdLastSet`, `userAccountControl`, their permissions, their groups, a PSO whose
+  `msDS-PSOAppliesTo` is empty (it can't be told from one they can't read) or can't all be placed, more PSOs than SHIP
+  lists or ones it can't read, a winning PSO they can't see, or a winner that doesn't match (then every PSO might apply).
+  Admins whose account may change its password, or whose password never expires, are never held up.
 - **Applying to many at once**: the page sends the users and groups picked in batches of 50 (what the broker takes in
   one change) and stops at the first batch that's refused, saying how many were applied.
 - A user's page shows the policy that applies to them (`msDS-ResultantPSO`, read as the admin) with a link, or the domain's

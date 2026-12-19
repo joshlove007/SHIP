@@ -20,7 +20,8 @@ public interface IPasswordPolicyDirectory
     /// <summary>
     /// The fine-grained password policy that applies to <paramref name="account"/> (its msDS-ResultantPSO), with
     /// <paramref name="attributes"/>. Read with the broker's (or direct LDAP's service account's) rights, because people can't
-    /// read password policies themselves; only for the account's own change-password checklist.
+    /// read password policies themselves; only for the account's own change-password checklist, and for the self-change
+    /// guard on an admin's own account (<see cref="PasswordPolicySelfGuard"/>).
     /// </summary>
     Task<ResultantPolicyRead> ReadResultantPolicyAsync(DirectoryAccount account, IReadOnlyCollection<string> attributes, CancellationToken cancellationToken);
 }

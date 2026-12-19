@@ -387,9 +387,13 @@ public class PasswordPolicyTests
         _directory.AttributesUnreadable.Add("pwdLastSet");
         var passwordAgeHidden = await EditAsync(session, Admins, MaximumAge(700));
         _directory.AttributesUnreadable.Clear();
-        _directory.AttributesUnreadable.UnionWith([PasswordSettingsText.AppliesTo, PasswordSettingsText.Resultant]);
+        _directory.AttributesUnreadable.Add(PasswordSettingsText.AppliesTo);
         var appliesToHidden = await EditAsync(session, Admins, values => values with { Precedence = 30 });
         _directory.AttributesUnreadable.Clear();
+        // What wins for Josh can't be read: Staff rules losing to Admins can't be taken on trust.
+        _directory.ResultantPolicyFailure = new InvalidOperationException("The connection to the DC dropped.");
+        var resultantUnreadable = await EditAsync(session, staffRules, MaximumAge(20));
+        _directory.ResultantPolicyFailure = null;
         var demote = await EditAsync(session, Admins, values => values with { Precedence = 30 });
         WinsForJosh("Staff rules");
         var never = await EditAsync(session, staffRules, MaximumAge(null));
@@ -403,8 +407,26 @@ public class PasswordPolicyTests
         var canChange = await EditAsync(session, Admins, MaximumAge(20));
 
         Assert.All([promote, lengthen, demote, never, canChange], response => Assert.True(response.Success, response.ErrorMessage));
-        Assert.All([mismatch, passwordAgeHidden, appliesToHidden, tooMany], response => Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode));
+        Assert.All([mismatch, passwordAgeHidden, appliesToHidden, resultantUnreadable, tooMany], response => Assert.Equal(AdminErrorCodes.SelfAction, response.ErrorCode));
         Assert.Equal(("30", Interval(20)), (Value(Admins, PasswordSettingsText.Precedence), Value(Admins, PasswordSettingsText.MaximumAge)));
+    }
+
+    [Fact]
+    public async Task A_policy_you_cannot_see_winning_for_you_holds_up_a_change_that_would_otherwise_go_ahead()
+    {
+        JoshCannotChangeHisPassword(staffRulesDays: 40);
+        var secret = _directory.AddPasswordSettings(963, "Secret", 1, (PasswordSettingsText.MaximumAge, Interval(28)),
+            (PasswordSettingsText.AppliesTo, FakeDirectory.JoshAsTarget.DistinguishedName));
+        WinsForJosh("Secret");
+        var session = await Broker.SignInAsync(_time);
+
+        var visible = await EditAsync(session, Admins, MaximumAge(35));
+        _directory.HiddenFromAdmins.Add(secret.Id);
+        var hidden = await EditAsync(session, Admins, MaximumAge(36));
+
+        Assert.True(visible.Success, visible.ErrorMessage);
+        Assert.Equal(AdminErrorCodes.SelfAction, hidden.ErrorCode);
+        Assert.Equal(Interval(35), Value(Admins, PasswordSettingsText.MaximumAge));
     }
 
     [Fact]
