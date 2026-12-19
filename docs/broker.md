@@ -94,10 +94,11 @@ The setup code keeps a stranger on the internet from claiming a portal that isn'
 nothing, so setup skips it when the browser's address is a private one (RFC 1918, loopback, link-local, or IPv6 unique
 local) **and** SHIP can vouch for that address:
 
-- the request reached the portal directly, with no `X-Forwarded-For`, `Forwarded` or `X-Real-IP` header, from a private
-  address; or
+- the request reached the portal directly, from a private address, with none of the headers proxies add
+  (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `Forwarded`, `X-Real-IP`, `Via`,
+  `CF-Connecting-IP`, `True-Client-IP`); or
 - it came through a proxy in an explicit `Ship__Hosting__TrustedProxyNetworks` list, whose `X-Forwarded-For` names a
-  private address (a chain of several addresses doesn't count).
+  private address (a chain of several addresses doesn't count, and an `X-Real-IP` must name the same address).
 
 Anything else needs the code: forwarding headers from anything but an explicitly trusted proxy, any proxied request while
 no proxy is trusted explicitly, a trusted proxy that doesn't say who it's for, and every internet address. For example, a
@@ -109,7 +110,8 @@ Two things to know:
 
 - Behind Docker's published ports every browser can look like the Docker gateway (a private address), so the forwarding
   headers are the signal. If the portal's web port is reachable from the internet **without** a reverse proxy that adds
-  `X-Forwarded-For`, set `Ship__Setup__RequireCode=Always` until setup is done.
+  any of those headers (an nginx `proxy_pass` with no `proxy_set_header` lines, Docker's userland proxy for IPv6 or
+  rootless Docker), set `Ship__Setup__RequireCode=Always` until setup is done.
 - A page opened without the code can pair a broker (by hand or with Install it for me), but can't turn on direct LDAP:
   that sends the service account's password to the server entered, so it still needs the code from the log.
 

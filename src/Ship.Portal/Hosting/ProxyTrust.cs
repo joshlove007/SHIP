@@ -81,18 +81,28 @@ internal sealed partial class ProxyTrust
         }
         else
         {
-            // Only X-Forwarded-For from a trusted proxy is understood; a Forwarded or X-Real-IP header could name someone else.
+            // Only X-Forwarded-For from a trusted proxy is understood; a Forwarded header, or an X-Real-IP naming someone
+            // else, could mean another client.
             var headers = context.Request.Headers;
-            client = headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Real-IP") || Verify(context) is not { } verified
-                ? null
-                : IPAddress.Parse(verified);
+            client = headers.ContainsKey("Forwarded") || Verify(context) is not { } verified ? null : IPAddress.Parse(verified);
+            if (client is not null && headers.TryGetValue("X-Real-IP", out var real) &&
+                (real.Count != 1 || NetworkRanges.ParseAddress(real[0]) is not { } named || !named.Equals(client)))
+            {
+                client = null;
+            }
         }
 
         return client is not null && NetworkRanges.IsPrivate(client) ? client : null;
     }
 
-    private static bool IsForwarded(IHeaderDictionary headers) =>
-        headers.ContainsKey(ForwardedHeadersDefaults.XForwardedForHeaderName) || headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Real-IP");
+    // Any sign that something passed the request on: then only an explicitly trusted proxy's X-Forwarded-For can vouch for it.
+    private static readonly string[] ProxyHeaders =
+    [
+        ForwardedHeadersDefaults.XForwardedForHeaderName, ForwardedHeadersDefaults.XForwardedProtoHeaderName, ForwardedHeadersDefaults.XForwardedHostHeaderName,
+        "X-Forwarded-Port", "Forwarded", "X-Real-IP", "Via", "CF-Connecting-IP", "True-Client-IP",
+    ];
+
+    private static bool IsForwarded(IHeaderDictionary headers) => ProxyHeaders.Any(headers.ContainsKey);
 
     /// <summary>
     /// Records the connection's own peer before UseForwardedHeaders replaces it, and says once per address (event 7603) when
@@ -123,6 +133,6 @@ internal sealed partial class ProxyTrust
 
 /// <summary>
 /// The connection's own peer address, as it was before forwarded headers were applied, and whether the request arrived with
-/// any forwarding header (X-Forwarded-For, Forwarded or X-Real-IP), which means something passed it on.
+/// any header a proxy adds (X-Forwarded-For, -Proto, -Host, Forwarded, X-Real-IP, Via and the like), which means something passed it on.
 /// </summary>
 internal sealed record ImmediatePeer(IPAddress Address, bool Forwarded = false);

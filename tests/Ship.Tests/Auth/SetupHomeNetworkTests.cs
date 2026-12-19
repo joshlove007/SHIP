@@ -83,12 +83,23 @@ public class SetupHomeNetworkTests
     }
 
     [Theory]
+    // A proxy that doesn't send X-Forwarded-For still gives itself away, and then nothing vouches for the browser.
     [InlineData(null, "192.168.1.50", "Forwarded", "for=192.168.1.20")]
     [InlineData(null, "192.168.1.50", "X-Real-IP", "192.168.1.20")]
+    [InlineData(null, "172.17.0.1", "X-Forwarded-Proto", "https")]
+    [InlineData(null, "172.17.0.1", "X-Forwarded-Host", "ship.example.com")]
+    [InlineData(null, "172.17.0.1", "Via", "1.1 proxy")]
+    [InlineData(null, "172.17.0.1", "CF-Connecting-IP", "203.0.113.5")]
     [InlineData(NasProxy, "172.16.91.1", "Forwarded", "for=192.168.0.1")]
-    [InlineData(NasProxy, "172.16.91.1", "X-Real-IP", "192.168.0.1")]
-    public async Task Other_forwarding_headers_mean_the_code_is_needed(string? trustedProxy, string peer, string header, string value) =>
+    [InlineData(NasProxy, "172.16.91.1", "X-Forwarded-Proto", "https")]
+    public async Task Other_proxy_headers_mean_the_code_is_needed(string? trustedProxy, string peer, string header, string value) =>
         Assert.Null(await PrivateClientAsync(trustedProxy, peer, (header, value)));
+
+    [Theory]
+    [InlineData("192.168.0.1", "192.168.0.1")]
+    [InlineData("203.0.113.9", null)]
+    public async Task A_trusted_proxys_X_Real_IP_has_to_name_the_same_browser(string realIp, string? expected) =>
+        Assert.Equal(expected, await PrivateClientAsync(NasProxy, "172.16.91.1", ("X-Forwarded-For", "192.168.0.1"), ("X-Forwarded-Proto", "https"), ("X-Real-IP", realIp)));
 
     [Fact]
     public async Task A_trusted_proxy_that_doesnt_say_who_it_is_for_doesnt_count() =>
