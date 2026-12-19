@@ -34,9 +34,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
         }
 
         specs = [.. specs.Distinct()];
-        List<AccessEntry> removed = [];
         AdminObjectState? state = null;
-        var unverified = false;
         for (var attempt = 1; attempt <= AdminDelegationActions.MaxAttempts; attempt++)
         {
             // Read on every attempt, before anything else: a retry checks the settings as they are now, and a section that
@@ -84,7 +82,7 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
                     "These permissions changed since you opened them. Reload them and choose again.", "the permissions changed since the admin read them");
             }
 
-            removed = [];
+            List<AccessEntry> removed = [];
             foreach (var spec in specs)
             {
                 var matches = descriptor.Entries.Where(entry => Matches(entry, spec)).ToList();
@@ -128,13 +126,22 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
                         : "an entry to remove is the admin's own, the admin group's or a group's in it");
             }
 
+            // Named before writing, so the audit never depends on directory reads after the change was made.
+            var catalog = await actions.NamesAsync(admin, cancellationToken);
+            var trustees = await actions.NameAsync(admin, removed.Select(entry => entry.Sid), cancellationToken);
+            var described = removed.Select(entry => AdminDelegationActions.Describe(entry, trustees[entry.Sid], catalog, isDomain: false)).ToList();
             var kept = descriptor.Entries.Where(entry => !removed.Any(known => ReferenceEquals(known, entry))).ToList();
             var outcome = await actions.Directory.WriteDaclAsync(admin.Account, state.Id, descriptor, descriptor.WithEntries(kept), cancellationToken);
             if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
             {
                 // Written either way: a write whose read-back differs is recorded as made, never tried again (its entries
                 // would then look like they were gone before).
-                unverified = outcome == AdminChangeOutcome.Unverified;
+                actions.Removed(admin, state, described);
+                if (outcome == AdminChangeOutcome.Unverified)
+                {
+                    actions.Unverified(admin, state, Action);
+                }
+
                 break;
             }
 
@@ -142,14 +149,6 @@ public sealed class AdminDelegationRemoveOperation(AdminDelegationActions action
             {
                 return actions.Failed(request, admin, Action, state, outcome);
             }
-        }
-
-        var catalog = await actions.NamesAsync(admin, cancellationToken);
-        var trustees = await actions.NameAsync(admin, removed.Select(entry => entry.Sid), cancellationToken);
-        actions.Removed(admin, state!, [.. removed.Select(entry => AdminDelegationActions.Describe(entry, trustees[entry.Sid], catalog, isDomain: false))]);
-        if (unverified)
-        {
-            actions.Unverified(admin, state!, Action);
         }
 
         var (after, unreadable2) = await actions.ReadSecurityAsync(request, admin, state!, Action, cancellationToken);
