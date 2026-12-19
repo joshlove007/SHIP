@@ -400,6 +400,7 @@ public class RecoveryTests
         Assert.Contains("\n\n    josh.lovelace\n\n", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains("You can sign in with josh.lovelace or josh.lovelace@example.test.", mail.TextBody, StringComparison.Ordinal);
         Assert.Contains(">josh.lovelace</p>", mail.HtmlBody, StringComparison.Ordinal);
+        Assert.Equal(1, await _mailer.CountAfterSettlingAsync());
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6300 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
     }
 
@@ -501,6 +502,20 @@ public class RecoveryTests
         _time.Advance(TimeSpan.FromHours(1));
         await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
         Assert.Equal(RecoveryUsernameOperation.PerAddressPerHour + 1, await _mailer.CountAfterSettlingAsync());
+    }
+
+    [Fact]
+    public async Task Reminders_past_the_address_limit_dont_use_up_the_accounts_recovery_attempts()
+    {
+        for (var i = 0; i < SignInThrottle.MaxAttempts; i++)
+        {
+            await UsernameAsync(FakeDirectory.JoshRecoveryEmail);
+        }
+
+        Assert.True((await StartAsync("josh.lovelace")).Success);
+
+        await _mailer.CountAfterSettlingAsync();
+        Assert.Contains(_mailer.Sent, mail => mail.Subject == "Your password reset code");
     }
 
     [Fact]

@@ -82,15 +82,17 @@ public sealed partial class RecoveryUsernameOperation(
             }
         }
 
-        if (chosen is not null && !throttle.TryReserveAttempt(chosen.Account.Sid))
-        {
-            reason = $"{chosen.Account.SamAccountName} is throttled after repeated attempts";
-            chosen = null;
-        }
-
+        // The address budget comes first: past it, a reminder takes nothing from the account's recovery attempts, so someone
+        // who only knows the address can't use reminders to throttle the owner's own password reset.
         if (chosen is not null && !_addresses.TryReserve((ContactCodeThrottle.AddressKey(address), PerAddressPerHour)))
         {
             reason = $"{chosen.Account.SamAccountName}'s recovery email already got {PerAddressPerHour} reminders in the last hour";
+            chosen = null;
+        }
+
+        if (chosen is not null && !throttle.TryReserveAttempt(chosen.Account.Sid))
+        {
+            reason = $"{chosen.Account.SamAccountName} is throttled after repeated attempts";
             chosen = null;
         }
 

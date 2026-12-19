@@ -47,6 +47,9 @@
                     </MudButton>
                 </MudStack>
             </form>
+
+            @* Sending may mail the address, so it needs the bot check; it runs while the address is typed. *@
+            <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Recovery" />
         }
     </MudPaper>
 
@@ -64,6 +67,7 @@
     private string? _sent;
     private string? _error;
     private bool _busy;
+    private BotCheckStatus? _botCheck;
 
     private bool LooksLikeEmail => _email?.Trim() is { Length: > 2 and <= RecoveryUsernameRequest.MaxEmailLength } email && email.IndexOf('@', StringComparison.Ordinal) > 0;
 
@@ -80,7 +84,8 @@
         {
             // The broker answers every address the same way, after the same time; only problems with the form, the client's
             // own limit or the broker's settings come back as errors.
-            var result = await Recovery.UsernameAsync(Client.Value, _email!.Trim(), CancellationToken.None);
+            var proof = _botCheck is null ? null : await _botCheck.TakeProofAsync();
+            var result = await Recovery.UsernameAsync(Client.Value, _email!.Trim(), proof, CancellationToken.None);
             if (result.Value is { } answer)
             {
                 _sent = answer.Message;
@@ -91,7 +96,7 @@
             _error = result.ErrorCode switch
             {
                 BrokerErrorCodes.InvalidRequest => "Enter an email address, for example jane@example.com.",
-                BrokerErrorCodes.Throttled => result.ErrorMessage ?? ShipText.SomethingWentWrong,
+                BrokerErrorCodes.Throttled or BrokerErrorCodes.Denied => result.ErrorMessage ?? ShipText.SomethingWentWrong,
                 RecoveryErrorCodes.Unavailable => "Username reminders aren't available right now. Ask your administrator for your username.",
                 _ => ShipText.Describe(result.ErrorCode),
             };

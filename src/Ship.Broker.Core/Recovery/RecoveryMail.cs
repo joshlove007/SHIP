@@ -23,7 +23,8 @@ public static class RecoveryMail
     }
 
     /// <param name="how">How the reset was authorized, for example "using a code sent to this address".</param>
-    public static BrokerMail ResetNotice(MailComposer composer, RecoveryAccount account, DateTimeOffset resetAt, string how = "using a code sent to this address")
+    /// <param name="clientAddress">The IP address the reset came from, as the portal saw it, when known.</param>
+    public static BrokerMail ResetNotice(MailComposer composer, RecoveryAccount account, DateTimeOffset resetAt, string how = "using a code sent to this address", string? clientAddress = null)
     {
         ArgumentNullException.ThrowIfNull(composer);
         ArgumentNullException.ThrowIfNull(account);
@@ -31,7 +32,7 @@ public static class RecoveryMail
         {
             [MailTemplates.DisplayName] = account.Account.DisplayName,
             [MailTemplates.Username] = account.Account.SamAccountName,
-            [MailTemplates.When] = When(resetAt),
+            [MailTemplates.When] = When(resetAt) + (clientAddress is null ? string.Empty : " from " + clientAddress),
             [MailTemplates.How] = how,
         });
     }

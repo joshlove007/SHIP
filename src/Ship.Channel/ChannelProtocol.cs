@@ -54,7 +54,15 @@ public sealed record ChannelMessage
 public sealed record BrokerHello(int ProtocolVersion, string BrokerVersion, string MachineName, string? DomainName);
 
 /// <summary>A request from the portal. The broker rejects it outside <see cref="IssuedAt"/>..<see cref="ExpiresAt"/> or when its id was already seen.</summary>
-public sealed record BrokerRequest(Guid Id, string Operation, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, JsonElement? Payload = null);
+/// <param name="ClientAddress">
+/// The browser's IP address as the portal saw it, for requests made on someone's behalf that can lead to a security notice
+/// ("your password was changed ... from 203.0.113.7"). Only informational: it's never used to decide anything, and the broker
+/// refuses a request whose address isn't one (<see cref="MaxClientAddressLength"/>).
+/// </param>
+public sealed record BrokerRequest(Guid Id, string Operation, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, JsonElement? Payload = null, string? ClientAddress = null)
+{
+    public const int MaxClientAddressLength = 64;
+}
 
 public sealed record BrokerResponse(Guid Id, bool Success, JsonElement? Payload = null, string? ErrorCode = null, string? ErrorMessage = null)
 {

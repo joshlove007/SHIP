@@ -30,6 +30,11 @@ public static class MailTemplates
     public const string Admin = "Admin";
     public const string NextStep = "NextStep";
     public const string SignInNames = "SignInNames";
+    public const string Event = "Event";
+    public const string What = "What";
+    public const string Advice = "Advice";
+    public const string ResetLink = "ResetLink";
+    public const string ContactText = "ContactText";
 
     /// <summary>What the preview shows for <c>{PortalAddress}</c> until one is set.</summary>
     public const string SamplePortalAddress = "https://ship.example.com";
@@ -38,7 +43,7 @@ public static class MailTemplates
 
     private static readonly MailPlaceholder DisplayNameValue = new(DisplayName, "The person's display name", "Jane Doe");
     private static readonly MailPlaceholder UsernameValue = new(Username, "Their username", "jane.doe");
-    private static readonly MailPlaceholder PortalAddressValue = new(PortalAddress, "SHIP's address, set above", SamplePortalAddress);
+    private static readonly MailPlaceholder PortalAddressValue = new(PortalAddress, "SHIP's address, set above", SamplePortalAddress, Link: true);
     private static readonly MailPlaceholder CodeValue = new(Code, "The one-time code", "12345678", Highlight: true);
     private static readonly MailPlaceholder ExpiresInValue = new(ExpiresIn, "How long the code works, such as \"15 minutes\"", "15 minutes");
     private static readonly MailPlaceholder WhenValue = new(When, "When it happened, in UTC", "2026-12-18 14:30 UTC");
@@ -143,6 +148,28 @@ public static class MailTemplates
                 PortalAddressValue,
             ],
             []),
+        new(
+            MailTemplateKind.SecurityNotice,
+            "Security notice",
+            "Sent after a change to an account its owner should know about: a new password, recovery email, mobile phone, authenticator app or security questions, an unlock or a sign-in from a new browser. Settings, Notifications says which.",
+            "{Event}",
+            "Hi {DisplayName},\n\n" +
+            "{What}\n\n" +
+            "{Advice}\n\n" +
+            "{ResetLink}\n\n" +
+            "{ContactText}",
+            [
+                DisplayNameValue, UsernameValue, WhenValue,
+                new(Event, "What happened, in a few words, such as \"Your password was changed\"", "Your password was changed"),
+                new(What, "What happened, in a sentence: to which account, when, and from where or by whom",
+                    "The password of your account jane.doe was changed on 2026-12-18 14:30 UTC from 203.0.113.5."),
+                new(Advice, "What to do if it wasn't them",
+                    "If that was you, there's nothing else to do. If it wasn't, someone may be using your account: change your password right away (or reset it if you can't sign in) and contact your administrator."),
+                new(ResetLink, "The portal's Forgot password page, for changes they made themselves (otherwise nothing)", SamplePortalAddress + "/forgot", Link: true),
+                new(ContactText, "The contact line from Settings, Notifications (or nothing)", "Call the help desk on 555-0100."),
+                PortalAddressValue,
+            ],
+            [What]),
     ];
 
     public static MailTemplate Get(MailTemplateKind kind) =>

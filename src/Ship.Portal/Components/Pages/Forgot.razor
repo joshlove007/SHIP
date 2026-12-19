@@ -212,6 +212,12 @@
                 <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
                 break;
         }
+
+        @* Starting (and sending a new code) needs the bot check; it runs while the username is typed. *@
+        @if (_step is Step.Account or Step.Code)
+        {
+            <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Recovery" />
+        }
     </MudPaper>
 
     @if (_step != Step.Done)
@@ -251,6 +257,7 @@
     // Ties the broker's reset token and recovery progress to this page: the token is never sent to the browser.
     private readonly string _portalSessionId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
     private readonly Dictionary<string, string> _answers = new(StringComparer.Ordinal);
+    private BotCheckStatus? _botCheck;
     private IReadOnlyList<RecoveryQuestion> _questions = [];
     private Step _step;
     private string? _username;
@@ -344,13 +351,17 @@
 
         await RunAsync(async () =>
         {
-            var result = await Recovery.StartAsync(Client.Value, _username.Trim(), _portalSessionId, CancellationToken.None);
+            // The name as it was sent: the field stays editable while the check finishes.
+            var username = _username.Trim();
+            var proof = _botCheck is null ? null : await _botCheck.TakeProofAsync();
+            var result = await Recovery.StartAsync(Client.Value, username, _portalSessionId, proof, CancellationToken.None);
             if (result.Value is not { } started)
             {
                 _error = Describe(result.ErrorCode, result.ErrorMessage);
                 return;
             }
 
+            _username = username;
             _codeLength = started.CodeLength;
             _codeOffered = started.CodeOffered;
             _questionsOffered = started.QuestionsOffered;

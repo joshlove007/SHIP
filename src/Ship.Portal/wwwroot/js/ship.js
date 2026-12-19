@@ -293,6 +293,159 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', hideAllSecrets);
 
+// The bot check (BotCheckService on the server): a Web Worker finds the counter, so the page stays responsive. Progress is
+// the chance of having found it by now, which is all anyone can know in advance.
+const solveBotCheck = (workerUrl, nonceHex, difficulty, onProgress) => {
+  let worker;
+  let fail;
+  const done = new Promise((resolve, reject) => {
+    fail = reject;
+    const nonce = [];
+    for (let i = 0; i < 32; i += 2) {
+      nonce.push(parseInt(nonceHex.substring(i, i + 2), 16));
+    }
+
+    worker = new Worker(workerUrl);
+    const expected = Math.pow(2, difficulty);
+    let shown = 0;
+    worker.onmessage = (event) => {
+      const data = event.data || {};
+      if (typeof data.progress === 'number') {
+        const now = Date.now();
+        if (now - shown >= 200) {
+          shown = now;
+          onProgress(Math.min(95, Math.round((1 - Math.exp(-data.progress / expected)) * 100)));
+        }
+
+        return;
+      }
+
+      worker.terminate();
+      if (typeof data.counter === 'string') {
+        resolve(data.counter);
+      } else {
+        reject(new Error('The bot check could not be solved.'));
+      }
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      reject(new Error('The bot check could not run.'));
+    };
+    worker.postMessage({ nonce, difficulty });
+  });
+  return { done, stop: () => { worker?.terminate(); fail(new Error('Stopped.')); } };
+};
+
+const botCheckRuns = new Map();
+window.ship.botCheck = {
+  // For the Blazor forms: resolves with the counter; reports progress (0 to 100) through the component's Progress method.
+  solve: async (id, workerUrl, nonceHex, difficulty, component) => {
+    const run = solveBotCheck(workerUrl, nonceHex, difficulty, (percent) => {
+      component.invokeMethodAsync('Progress', percent).catch(() => {});
+    });
+    botCheckRuns.set(id, run);
+    try {
+      return await run.done;
+    } finally {
+      botCheckRuns.delete(id);
+    }
+  },
+  cancel: (id) => botCheckRuns.get(id)?.stop(),
+};
+
+// For the plain sign-in form: solves the challenge the page carries as soon as it loads, fills in the answer, and holds
+// a submit back until it's ready. A challenge about to expire is swapped for a fresh one first.
+const runFormBotCheck = (answer) => {
+  if (answer.dataset.shipBotCheckStarted) {
+    return;
+  }
+
+  answer.dataset.shipBotCheckStarted = 'true';
+  const form = answer.form;
+  const challenge = form.querySelector('input[name="botCheck"]');
+  const status = form.querySelector('[data-ship-bot-check-status]');
+  const text = status.querySelector('[data-ship-bot-check-text]');
+  const bar = status.querySelector('progress');
+  const button = form.querySelector('button[type="submit"]');
+  let expires = Number(answer.dataset.expires);
+  let running = null;
+  let submitting = false;
+  let solved = false;
+
+  const show = (message, failed) => {
+    text.textContent = message;
+    status.classList.toggle('ship-bot-check-failed', failed);
+  };
+  const run = async () => {
+    solved = false;
+    answer.value = '';
+    show('Checking your browser…', false);
+    bar.hidden = false;
+    bar.value = 0;
+    try {
+      if (Date.now() > expires - 30000) {
+        const response = await fetch(answer.dataset.refresh, { credentials: 'same-origin', cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error('No new challenge.');
+        }
+
+        const fresh = await response.json();
+        challenge.value = fresh.token;
+        answer.dataset.shipBotCheck = fresh.nonce;
+        answer.dataset.difficulty = String(fresh.difficulty);
+        expires = fresh.expires;
+      }
+
+      const counter = await solveBotCheck(answer.dataset.worker, answer.dataset.shipBotCheck, Number(answer.dataset.difficulty), (percent) => {
+        bar.value = percent;
+      }).done;
+      answer.value = counter;
+      solved = true;
+      bar.value = 100;
+      bar.hidden = true;
+      show('Your browser is checked.', false);
+      if (submitting) {
+        form.submit();
+      }
+    } catch {
+      submitting = false;
+      bar.hidden = true;
+      if (button) {
+        button.disabled = false;
+      }
+
+      show("Your browser couldn't finish a short check. Reload the page and try again.", true);
+    } finally {
+      running = null;
+    }
+  };
+
+  form.addEventListener('submit', (event) => {
+    if (solved && Date.now() < expires - 5000) {
+      return;
+    }
+
+    event.preventDefault();
+    submitting = true;
+    if (button) {
+      button.disabled = true;
+    }
+
+    running = running || run();
+  });
+  status.hidden = false;
+  running = run();
+};
+const startFormBotChecks = () => document.querySelectorAll('input[data-ship-bot-check]').forEach(runFormBotCheck);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', startFormBotChecks);
+} else {
+  startFormBotChecks();
+}
+
+// Pages Blazor swaps in without a full load (enhanced navigation) don't run this file again.
+window.Blazor?.addEventListener?.('enhancedload', startFormBotChecks);
+
 // Without a choice of their own people get what their device asks for: note it for the next page the server renders.
 if (typeof window.matchMedia === 'function') {
   const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');

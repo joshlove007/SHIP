@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Profile;
@@ -19,6 +20,7 @@ public sealed partial class ProfileContactConfirmOperation(
     OneTimeCodeService codes,
     ProfileWriter writer,
     RecoveryEmailNotice notice,
+    SecurityNotices notices,
     ILogger<ProfileContactConfirmOperation> logger) : IBrokerOperation
 {
     public const string InvalidCodeMessage = "That code didn't work. Check the latest email we sent, or ask for a new code.";
@@ -60,6 +62,11 @@ public sealed partial class ProfileContactConfirmOperation(
         }
 
         await notice.AfterWriteAsync(account, previous, outcome, address);
+        if (outcome is ProfileWriteOutcome.Written or ProfileWriteOutcome.PartlyWritten)
+        {
+            notices.ContactChanged(account, request, [field.Attribute]);
+        }
+
         return ProfileResponses.From(request, outcome, changes);
     }
 

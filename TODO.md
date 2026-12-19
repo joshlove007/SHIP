@@ -84,7 +84,8 @@ PWM parity:
 - [~] B10 Extra password rules beyond AD's: minimum length, names with look-alikes, banned words, seasons with years,
       repeated or consecutive characters, minimum strength; warn or enforce on admin resets (M)
 - [ ] B19 Recovery method matrix and unlock-only path (M)
-- [ ] B13 Password and account expiry reminder emails (M)
+- [~] B13 Password expiry reminder emails (M): daily and from Settings, per OU and group, once per threshold per password,
+      fine-grained policies counted, preview in Settings, editable templates (account expiry reminders are a follow-up)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
 - [~] B4 Forgotten username (S): "Forgot your username?" on sign-in emails the username to the recovery email when exactly
       one account that may use email-code recovery has it; always the same answer and timing, recovery's limits
@@ -95,7 +96,8 @@ PWM parity:
 Beyond:
 - [~] C2 Breached-password check (HIBP k-anonymity, offline corpus option) (S-M) · C3 Strength meter (S)
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
-- [ ] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M)
+- [~] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M): sent in the
+      background with the IP address, a switch for each in Settings, a new browser told apart with a cookie
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
 - [ ] C15 Self-service groups: join/leave open groups, owners manage members (M)
 - [ ] C20 Joiner/mover/leaver wizards (M)
@@ -114,6 +116,9 @@ Beyond:
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
 - [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+- [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
+      before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
+      challenges, difficulty that adapts to load and failures, events 1400 to 1405
 - [~] C46 household setup wizard (part): after pairing, /setup/wizard signs in and walks through the admin group
       (`setup.claim-admin`: no Admin:Group yet, domain administrator by S4U token, member of the group; 3400 to 3403), PWM
       import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
@@ -149,6 +154,15 @@ non-blockers under the beta triage rule, not filed yet:
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
+- Bot check: the per-username failure count keys on the name as typed (`DOMAIN\` and `@suffix` removed), so an account
+  whose UPN prefix differs from its sAMAccountName has two counts; spreading guesses across both doubles the tries before
+  the username rule asks for the check (the per-address count and the broker's per-account limit still apply). Count under
+  an identifier the broker resolves, without revealing whether the account exists.
+- Bot check: anyone can raise everyone's difficulty (up to `MaxDifficulty`) by asking for many challenges from many
+  addresses, since the global load adds bits. That's the intended "harder under load", but it lets a flood slow down
+  real visitors too (about 15 seconds on a phone at the default ceiling).
+- Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
+  easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
 
 Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-blockers:
 
@@ -193,7 +207,7 @@ multi-domain · A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
-details · B14 active on all DCs check · B15 intruder dashboard · B16 CAPTCHA (self-hosted proof of work) · B17 SMS templates (email is done) · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
+details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
 questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 
@@ -273,6 +287,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       a user that comes back with its groups, password and enabled state, of an OU and then a user in it, into another OU,
       with a new name after EntryAlreadyExists, a duplicate sAMAccountName or UPN, a restore without Reanimate Tombstones
       (event 7452), and a recycled object
+- [ ] Notifications: msDS-UserPasswordExpiryTimeComputed read in a paged subtree search under each ReminderOus (with a
+      fine-grained policy on some users), tokenGroups for ReminderGroups, reminders.json written in the data folder with its
+      owner and surviving a service restart (no second run that day), the daily run at ReminderTime in the DC's time zone,
+      Send reminders now and Preview reminders from Settings, retries when the mail server is down; security notices for a
+      password change, an admin unlock (single and bulk), an authenticator reset by an admin, a changed mobile phone, and a
+      sign-in from a new browser behind the reverse proxy (the IP address is the client's, not the proxy's)
 - [ ] Sign-ins and lockouts on a domain with two or more DCs: the DC list from the nTDSDSA objects (an RODC too) and the PDC
       from fSMORoleOwner, lastLogon on each with one DC stopped (5 second timeout, event 7624), the Security log read as the
       admin on the broker's DC with and without Event Log Readers (events 7621 and 7622), another DC's log read with the

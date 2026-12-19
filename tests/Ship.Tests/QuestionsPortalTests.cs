@@ -46,7 +46,7 @@ public class QuestionsPortalTests
         var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
         var ct = TestContext.Current.CancellationToken;
 
-        var started = await recovery.StartAsync(Client, "josh.lovelace", PortalSession, ct);
+        var started = await recovery.StartAsync(Client, "josh.lovelace", PortalSession, await BotCheckSolver.SolveAsync(portal, Ship.Portal.BotCheck.BotCheckPurpose.Recovery, Client), ct);
         var questions = await recovery.QuestionsAsync(Client, "josh.lovelace", PortalSession, ct);
         var answered = await recovery.AnswerAsync(Client, "josh.lovelace",
             [.. questions.Value!.Questions.Select(question => new RecoveryAnswer(question.Text, Answers[question.Text]))], PortalSession, ct);

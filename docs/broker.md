@@ -361,8 +361,8 @@ A few rules apply to every section:
   setting, and Settings shows the section as a problem with **Reset this section to defaults** offered. Other features
   keep working: sign-in, password changes and recovery lookups never depend on `Registration` (its suffix only counts
   while registration is set up), the sign-in page just doesn't offer registration, `Mail` that can't be used counts as
-  mail not configured, and the admin console's user page leaves out whether security answers or an authenticator app
-  are set (it still hides the attributes those sections name in `policy.json`). Recovery needs both `Recovery` and
+  mail not configured, `Notifications` that can't be used only means no notices or reminders go out, and the admin console's user page leaves out whether security answers or an authenticator app
+  are set (it still hides the attributes those sections name in `policy.json`). A `ProofOfWork` section that can't be used counts as its defaults (the bot check on). Recovery needs both `Recovery` and
   `SecurityQuestions`, and `Authenticator` too while any recovery profile takes authenticator codes, so if one of them
   can't be used every recovery request fails the same way, before any account is looked up; name-matched Entra sign-ins
   are refused while `Admin` can't be used, since nobody can be shown not to be an admin. While `PasswordRules` can't be
@@ -430,6 +430,12 @@ Here is a complete example with every section. Copy the parts you need:
     "EnrollmentDeadline": "2027-03-31",
     "Storage": "BrokerFiles"
   },
+  "ProofOfWork": {
+    "Enabled": true,
+    "BaseDifficulty": 18,
+    "MaxDifficulty": 22,
+    "SignInAfterFailures": 3
+  },
   "Mail": {
     "Host": "mail.example.com",
     "Port": 587,
@@ -444,6 +450,24 @@ Here is a complete example with every section. Copy the parts you need:
       { "Mail": "RecoveryCode", "Subject": "Your Example Co. reset code",
         "Body": "Hi {DisplayName},\n\nEnter this code on the password reset page:\n\n{Code}\n\nIt expires in {ExpiresIn}. Reset at {PortalAddress}." }
     ]
+  },
+  "Notifications": {
+    "PortalAddress": "https://passwords.example.com",
+    "SendTo": "RecoveryEmail",
+    "ContactText": "Call the help desk on 555-0100.",
+    "PasswordChanged": true,
+    "ContactChanged": true,
+    "AuthenticatorChanged": true,
+    "SecurityQuestionsChanged": true,
+    "AccountUnlocked": true,
+    "NewSignIn": false,
+    "RemindersEnabled": true,
+    "ReminderDays": [ "14", "7", "3", "1" ],
+    "ReminderTime": "08:00",
+    "ReminderOus": [ "OU=People,DC=example,DC=com" ],
+    "ReminderGroups": [],
+    "MaxRemindersPerRun": 500,
+    "RemindersPerMinute": 30
   },
   "Profile": {
     "EditableAttributes": [ "otherMailbox", "mobile" ],
@@ -949,6 +973,38 @@ access to `pwmOtpSecret` so PWM can save it as them: remove it, and if PWM keeps
 with its proxy account instead. To see who can write it, check the attribute's permissions on your user OUs (for example
 `dsacls "OU=People,DC=example,DC=com"` and look for `pwmOtpSecret`).
 
+### ProofOfWork: the bot check on public forms
+
+SHIP's own bot check, with no CAPTCHA service and no puzzles: before **Create an account** and **Forgot password** go to the
+broker (creating an account, sending a code), and before a sign-in (or a signed-out **Change an expired password**, which tries a password the same way) after recent failures, the browser proves it spent a
+moment of work. It finds a number that, hashed with SHA-256 together with 16 random bytes from the portal, gives a hash
+starting with a number of zero bits (the difficulty). Each extra bit doubles the work. People see "Checking your browser…"
+with a progress bar for about a second, usually while they're still typing, and nothing at all once it's done. The page
+needs JavaScript for it, and says so when it's off.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Asks for the check on self-registration and forgotten passwords, and on sign-in after failures |
+| `BaseDifficulty` | `18` | Zero bits a solution needs normally, 10 to 26. 18 takes about a second on a phone and a fraction of that on a computer |
+| `MaxDifficulty` | `22` | The most it asks for, 10 to 26 and at least `BaseDifficulty`. 22 is 16 times the normal work |
+| `SignInAfterFailures` | `3` | Failed sign-ins in 15 minutes, from one address or for one username, before sign-in asks for the check too (0 asks on every sign-in). `EXAMPLE\jane`, `jane@example.com` and `jane` count as one username; a sign-in name whose part before the @ isn't the account's short name counts on its own (the address's count still applies) |
+
+- The portal does the checking, so the settings live here with the other limits. It issues each challenge signed with a key
+  kept in its data folder (`/config/bot-check/signing.key`, made on first use), bound to the form and the browser's
+  address (as seen through the trusted reverse proxy), valid for 10 minutes and accepted once. Challenges handed out before
+  the portal restarts stop working after it (the list of used answers is kept in memory only), so a page left open across a
+  restart just runs the check again.
+- The difficulty adapts: one address asking for more than 6 challenges in 10 minutes gets a bit more work for each doubling,
+  so do all visitors together past 60 challenges a minute, and so does sign-in for every two failures past
+  `SignInAfterFailures` from that address, never above `MaxDifficulty`.
+- It comes on top of the existing limits, never instead: the per-address limits in the portal, the broker's per-account
+  limits and `Registration:MaxPerHour` all still apply. A missing, wrong, reused or expired answer is refused before the
+  broker is asked, with the answer the form gives anyway (sign-in: "That username and password didn't work"; the others:
+  "Something went wrong"), whatever the username.
+- A `ProofOfWork` section that can't be used counts as its defaults, with the check on (never off), and doesn't stop
+  signing in. If the portal can't reach the broker for these settings, it uses the defaults too. If the portal can't read
+  or write its key, the forms that need the check refuse (event 1405) until it can.
+
 ### Mail: sending codes and notices
 
 The broker sends mail itself (one-time codes, notices), so the portal never sees a code. Use a dedicated, low-privilege
@@ -1000,10 +1056,82 @@ Every email can use `{DisplayName}` (not the registration code, which has no acc
 | `RecoveryEmailChanged` | To the old recovery email after a change | `{When}`, `{Change}` (the sentence saying what changed) |
 | `RegistrationCode` | While creating an account | `{Code}` (required, never in the subject), `{ExpiresIn}`; no `{DisplayName}` or `{Username}` |
 | `AdminPasswordReset` | After an admin reset a password | `{When}`, `{Admin}`, `{NextStep}` |
+| `SecurityNotice` | Every [security notice](#notifications-security-notices-and-password-expiry-reminders) | `{When}`, `{Event}` (the default subject, such as "Your password was changed"), `{What}` (required: what happened, to which account, when, from where or by whom), `{Advice}`, `{ResetLink}` (the Forgot password link, for changes the owner made), `{ContactText}` |
+
+`{PortalAddress}` and `{ResetLink}` become links in the HTML version (only `https://` and `http://` addresses), and a
+paragraph whose placeholders are all empty this time (no contact line, say) is left out. Password expiry reminders keep
+their own wording under `Notifications` (`ReminderSubject`, `ReminderText`, `ReminderHtml`).
 
 Unknown placeholders, braces that aren't a placeholder, a missing required one and `{PortalAddress}` without a portal
 address are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
 section can't be read at all, every email goes out with SHIP's own wording, so codes keep working.
+
+### Notifications: security notices and password expiry reminders
+
+The broker emails people about security changes to their account, and reminds them before their password expires. Both
+need [mail](#mail-sending-codes-and-notices). Notices and reminders never contain a password, code, answer or the new value
+of anything (a new phone number, say): only what happened, to which account, when, and from where (the IP address the
+portal saw, for changes the owner made) or by whom (the admin's name, for changes an admin made, never the admin's address),
+and what to do if it wasn't expected (change the password, reset it at the portal's Forgot password page, contact the
+administrator, plus `ContactText`).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PortalAddress` | none | The address people use to reach SHIP, for the links in emails (`/password` and `/forgot`). Must be `https` (`http` only for this computer). Reminders need it; without it notices have no link |
+| `SendTo` | `RecoveryEmail` | Which address gets notices and reminders: `RecoveryEmail` (`otherMailbox`, the address recovery uses), `RecoveryEmailOrMail` (the account's `mail` when it has no recovery email), `Mail`, or `Both` |
+| `ContactText` | none | One line added to every security notice, for example "Call the help desk on 555-0100." |
+| `PasswordChanged` | `true` | The owner changed the password with the current one (Change password, also when it had expired) |
+| `ContactChanged` | `true` | The recovery email or mobile phone was changed or removed in My profile. Not sent to a recovery email that was just set; the old one is told by `Profile:NotifyPreviousRecoveryEmail` |
+| `AuthenticatorChanged` | `true` | An authenticator app was set up (in My profile or while signing in) or removed, an admin reset it, or new recovery codes were made |
+| `SecurityQuestionsChanged` | `true` | Security questions were saved in My profile, or an admin cleared them |
+| `AccountUnlocked` | `true` | An admin unlocked the account (in the console, or with a bulk action) |
+| `NewSignIn` | `false` | Someone signed in with a browser the portal hasn't seen the account in before. The portal remembers, in an encrypted cookie that lasts 400 days, hashes of the accounts that signed in with each browser (up to 20); clearing cookies makes a browser new again |
+| `RemindersEnabled` | `false` | Sends password expiry reminders once a day. Needs `PortalAddress` and `ReminderOus` |
+| `ReminderDays` | `[ "14", "7", "3", "1" ]` | How many days before expiry reminders go out (1 to 90, up to 10 of them). Each person gets each one at most once per password |
+| `ReminderTime` | `"08:00"` | When the daily run starts, as hours:minutes on a 24-hour clock in the time zone of the DC (of the container in direct LDAP mode). If the broker was stopped then, the day's run starts when it starts again |
+| `ReminderOus` | `[]` | The OUs whose users get reminders, sub-OUs included. At least one is needed: add the domain itself for everyone |
+| `ReminderGroups` | `[]` | When set, only members of these groups (nested membership counts) get reminders. A group that can't be found stops every reminder (event 6212) instead of reminding people outside it; Settings refuses a name it can't find |
+| `MaxRemindersPerRun` | `500` | The most reminders one run sends (1 to 5,000), soonest expiry first; the others wait for the next day |
+| `RemindersPerMinute` | `30` | At most this many a minute (1 to 600), to spare the mail server |
+| `ReminderSubject` | `Your password expires {When}` | The subject |
+| `ReminderText` | a short note with the link | The message as plain text |
+| `ReminderHtml` | none | The message as HTML. Leave it empty to send the plain text formatted as HTML |
+
+**Security notices** go out in the background: a change is saved and answered first, and the notice waits in the broker's
+memory (up to 1,000; past that they're dropped, event 6203) until it's sent. The addresses are read with the broker's
+rights by the account's SID. Each account and each address gets at most 10 security notices an hour, so repeated changes
+can't flood a mailbox. A notice the mail server refuses is tried again after 1 and 5 minutes, then dropped (event 6202).
+Anonymous flows tell nothing to whoever asked: the only notice they lead to is the one after a password reset through
+recovery (`Recovery:NotifyOnReset`), which goes to the account's own recovery email and now also says which IP address the
+reset came from. A reset by an admin is announced when the admin ticks "Notify the user" in the reset dialog. While the
+`Notifications` section can't be used, no security notices go out (event 6204); the changes themselves still work.
+
+**Reminders** run once a day after `ReminderTime`, or when an admin chooses **Send reminders now** in Settings; **Preview
+reminders** lists who would get one now (the first 50, addresses partly hidden) without sending anything. A run reads the
+users in `ReminderOus` (at most 50,000 entries; event 6215 says when there were more) with the broker's rights, and sends
+to those whose password expires within the largest of `ReminderDays`, using `msDS-UserPasswordExpiryTimeComputed`, so
+fine-grained password policies count. It skips accounts that are disabled, built in, need a smart card, whose password
+never expires or must be changed at the next sign-in anyway, whose dates can't be read, and anyone outside
+`ReminderGroups` (or whose groups can't be read). Someone whose password expires in 5 days gets the 7-day reminder, then
+the 3-day one, then the 1-day one; a new password starts over. Each reminder is tried 3 times (after 30 seconds and 2
+minutes), and a run stops after 3 people in a row couldn't be sent one (event 6218); they're tried again on the next run.
+
+Which reminders went out is kept in `reminders.json` in the broker's data folder (SYSTEM and Administrators only; in
+direct LDAP mode in `/config/keys`): account SIDs, when the password was set and the number of days, nothing else. Entries
+are dropped 100 days after their reminder. If that file can't be read, no reminders go out until it's fixed or deleted
+(event 6213), rather than sending everyone every reminder again; deleting it means each person may get the reminder they
+already had once more.
+
+Templates use these placeholders, and anything else in braces is refused: `{Name}` (display name), `{Account}`
+(sAMAccountName), `{When}` ("in 3 days", or "within a day"), `{Days}`, `{ExpiresOn}` (for example `2026-12-20 08:00 UTC`),
+`{ChangePasswordUrl}` and `{PortalUrl}`. The HTML version may only use simple formatting (`p`, `br`, `strong`, `b`, `em`,
+`i`, `u`, `a`, `ul`, `ol`, `li`, `div`, `span`, `h1` to `h3`, `hr`, `small`, `blockquote` and tables) with `href` (https,
+mailto, or a link placeholder) and `style` (without `url()`, `@import` or expressions); no scripts, images, forms or
+comments. Values put into it are HTML-encoded.
+
+In direct LDAP mode the portal runs the same background work. Active Directory and Samba give the expiry with fine-grained
+policies counted; with OpenLDAP it comes from ppolicy (`pwdChangedTime` and the policy's `pwdMaxAge`), there's no smart card
+flag, and an account whose expiry can't be told is left out.
 
 ### Profile: what users may change on their own entry
 
@@ -1932,6 +2060,13 @@ an object's history or activity doesn't name it as a target.
 | 1302 | Warning | The breached-password check couldn't be done (no answer in time, the service or file couldn't be read, too many checks at once), with the reason and whether the password was allowed or refused as `WhenBreachCheckFails` says |
 | 1303 | Warning | An admin chose a password that breaks the password rules after being warned (a reset, a new user or a copy), naming the admin, the account, where and the rules |
 | 1304 | Information | An admin used Test the breach check in Settings, with the result |
+| **1400s** | | **Bot check** (the portal's proof of work on the public forms, 1400 to 1419; the portal writes these to its own log) |
+| 1400 | Information | Portal: a bot check answer was refused, naming the form, the browser's address and why (`Missing`, `Malformed`, `BadSignature`, `WrongForm`, `WrongDifficulty`, `Expired`, `WrongSolution`, `Replayed`, `ReplayListFull`, `Unavailable`). The form gives its usual failure answer |
+| 1401 | Warning | Portal: the bot check remembers 100,000 recent answers, so new ones are refused until older ones expire (logged once until it has room again) |
+| 1402 | Warning | Portal: the bot check can't track more addresses or usernames (50,000 per table), so anyone it doesn't know gets the highest difficulty, and sign-in asks for the check, until older entries expire |
+| 1403 | Warning | Portal: the bot check settings couldn't be read from the broker, so the defaults apply, with the check on |
+| 1404 | Information | Portal: the bot check signing key was created (or replaced a file that wasn't a key) |
+| 1405 | Error | Portal: the bot check signing key can't be read or written, so registration, forgotten passwords and sign-in after failures refuse until it can |
 | **2000s** | | **Channel to the portal** |
 | 2001 | Information | Connected to the portal |
 | 2002 | Warning | The portal stopped reading answers; the connection was dropped |
@@ -2058,6 +2193,25 @@ an object's history or activity doesn't name it as a target.
 | 6311 | Warning | A test of one email was refused or failed, with the reason |
 | 6312 | Warning | A saved email wording couldn't be used, so SHIP's own was sent |
 | 6118 | Warning | The forest's UPN suffixes couldn't be read, so names are matched with the AD DNS domain and the registration suffix only for now |
+| **6200s** | | **Notifications** (6200 to 6249) |
+| 6200 | Information | A security notice was sent to an account's owner, with what it was about (never the address) |
+| 6201 | Warning | A security notice wasn't sent, with the reason (mail isn't set up, no address, the account wasn't found, the hourly limit, turned off meanwhile) |
+| 6202 | Error | Sending a security notice failed 3 times, so it was dropped, including the last exception |
+| 6203 | Warning | A security notice was dropped because 1,000 were already waiting |
+| 6204 | Warning | No security notice was queued because the `Notifications` section can't be used |
+| 6205 | Error | Looking up the account for a security notice failed, so it wasn't sent |
+| 6206 | Error | The notifications background work failed (sending a notice, or checking whether reminders are due), including the exception; it carries on |
+| 6210 | Information | A run of password expiry reminders started (daily, or from Settings), with how many it will send |
+| 6211 | Information | A run finished: how many were sent, failed, already reminded, without an address, left for the next run, and accounts read |
+| 6212 | Warning | A run was refused, with the reason (turned off, mail isn't set up, the section can't be used, a group in `ReminderGroups` wasn't found, a run is already going) |
+| 6213 | Error | `reminders.json` can't be read, so no reminders go out until it's fixed or deleted |
+| 6214 | Error | A reminder to an account failed 3 times; it's tried again on the next run |
+| 6215 | Warning | A run read the most accounts it reads (50,000) and stopped; narrow `ReminderOus` |
+| 6216 | Error | A run failed (for example an OU in `ReminderOus` doesn't exist), including the exception |
+| 6217 | Information | An admin previewed reminders in Settings |
+| 6218 | Error | A run stopped after several reminders in a row failed (is mail working?) |
+| 6219 | Error | `reminders.json` couldn't be saved, so the run stopped rather than risk sending reminders twice |
+| 6220 | Information | An admin chose Send reminders now in Settings, with whether it started or why not |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |
 | 7002 | Warning | An admin's change was refused, with the reason (for example krbtgt, a protected account, an old sign-in, or Active Directory said no) |

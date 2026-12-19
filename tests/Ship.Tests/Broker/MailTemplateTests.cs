@@ -88,6 +88,27 @@ public class MailTemplateTests
             mail.Html);
     }
 
+    [Theory]
+    [InlineData("https://ship.example.test/forgot", "<p><a href=\"https://ship.example.test/forgot\">https://ship.example.test/forgot</a></p>")]
+    [InlineData("javascript:alert(1)", "<p>javascript:alert(1)</p>")]
+    [InlineData(null, null)]
+    public void Only_web_addresses_become_links_and_empty_paragraphs_are_left_out(string? link, string? html)
+    {
+        var mail = MailTemplateText.Render(MailTemplates.Get(MailTemplateKind.SecurityNotice), null, null, new Dictionary<string, string?>
+        {
+            [MailTemplates.DisplayName] = "Jane", [MailTemplates.Event] = "Your password was changed", [MailTemplates.What] = "It changed.",
+            [MailTemplates.Advice] = "Tell us.", [MailTemplates.ResetLink] = link,
+        });
+
+        Assert.Equal("Your password was changed", mail.Subject);
+        Assert.Equal(link is null ? "Hi Jane,\n\nIt changed.\n\nTell us.\n" : $"Hi Jane,\n\nIt changed.\n\nTell us.\n\n{link}\n", mail.Text);
+        Assert.Equal(link is null ? 3 : 4, mail.Html.Split("<p>").Length - 1);
+        if (html is not null)
+        {
+            Assert.Contains(html, mail.Html, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void SHIPs_own_wording_reads_as_it_always_did()
     {

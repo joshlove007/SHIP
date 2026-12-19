@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Sessions;
 using Ship.Channel;
@@ -10,7 +11,7 @@ namespace Ship.Broker.Core.Questions;
 /// format. Needs a recent sign-in, so a session left open on a shared computer can't be used to plant answers.
 /// </summary>
 public sealed partial class QuestionsSaveOperation(
-    SessionResolver sessions, SecurityQuestions questions, QuestionsThrottle throttle, TimeProvider timeProvider, ILogger<QuestionsSaveOperation> logger) : IBrokerOperation
+    SessionResolver sessions, SecurityQuestions questions, QuestionsThrottle throttle, TimeProvider timeProvider, SecurityNotices notices, ILogger<QuestionsSaveOperation> logger) : IBrokerOperation
 {
     private const int MaxInputLength = 1000;
 
@@ -61,6 +62,7 @@ public sealed partial class QuestionsSaveOperation(
 
         throttle.Reset(account.Sid);
         LogSaved(logger, account.SamAccountName, answers.Count, store.Storage);
+        notices.ByOwner(SecurityEvent.SecurityQuestionsSaved, account, request);
         return BrokerResponse.Ok(request.Id, await QuestionsMineOperation.StatusAsync(questions, session, timeProvider, cancellationToken));
     }
 

@@ -101,6 +101,14 @@ public static partial class MailTemplateText
         var html = new StringBuilder($"<div style=\"{Style}\">");
         foreach (var paragraph in Paragraph().Split(source).Select(part => part.Trim('\n')).Where(part => !string.IsNullOrWhiteSpace(part)))
         {
+            var lines = paragraph.Split('\n');
+            var filled = string.Join('\n', lines.Select(line => Fill(line, values).TrimEnd()));
+            if (string.IsNullOrWhiteSpace(filled))
+            {
+                // A paragraph of placeholders with nothing in them this time (no contact line, say) isn't sent at all.
+                continue;
+            }
+
             if (text.Length > 0)
             {
                 text.Append("\n\n");
@@ -115,9 +123,8 @@ public static partial class MailTemplateText
                 continue;
             }
 
-            var lines = paragraph.Split('\n');
-            text.AppendJoin('\n', lines.Select(line => Fill(line, values).TrimEnd()));
-            html.Append("<p>").AppendJoin("<br>", lines.Select(line => FillHtml(line, values).TrimEnd())).Append("</p>");
+            text.Append(filled);
+            html.Append("<p>").AppendJoin("<br>", lines.Select(line => FillHtml(template, line, values).TrimEnd())).Append("</p>");
         }
 
         return new RenderedMail(renderedSubject, text.Append('\n').ToString(), html.Append("</div>").ToString());
@@ -151,18 +158,24 @@ public static partial class MailTemplateText
         Placeholder().Replace(text, match => Value(values, match.Groups[1].Value));
 
     // Text and values are encoded separately, in one pass, so nothing in either can turn into markup or another placeholder.
-    private static string FillHtml(string text, IReadOnlyDictionary<string, string?> values)
+    // Only link placeholders become links, and only when their value is an http or https address.
+    private static string FillHtml(MailTemplate template, string text, IReadOnlyDictionary<string, string?> values)
     {
         var html = new StringBuilder();
         var position = 0;
         foreach (Match match in Placeholder().Matches(text))
         {
-            html.Append(WebUtility.HtmlEncode(text[position..match.Index])).Append(WebUtility.HtmlEncode(Value(values, match.Groups[1].Value)));
+            var value = WebUtility.HtmlEncode(Value(values, match.Groups[1].Value));
+            html.Append(WebUtility.HtmlEncode(text[position..match.Index]))
+                .Append(template.Find(match.Groups[1].Value) is { Link: true } && IsWebAddress(Value(values, match.Groups[1].Value)) ? $"<a href=\"{value}\">{value}</a>" : value);
             position = match.Index + match.Length;
         }
 
         return html.Append(WebUtility.HtmlEncode(text[position..])).ToString();
     }
+
+    private static bool IsWebAddress(string value) =>
+        !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http";
 
     // Subjects are one header line: line breaks or other control characters in a value (a display name, say) become spaces.
     private static string OneLine(string text) => Spaces().Replace(new string([.. text.Select(c => char.IsControl(c) ? ' ' : c)]), " ").Trim();

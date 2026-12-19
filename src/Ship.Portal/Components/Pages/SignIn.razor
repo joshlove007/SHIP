@@ -4,6 +4,8 @@
 @inject RegistrationClient Registration
 @inject BrandingStore Branding
 @inject EntraSignInClient Entra
+@inject BotCheckService BotChecks
+@inject ClientAddress Client
 
 <ShipPageTitle Text="Sign in" />
 
@@ -69,6 +71,24 @@
             </div>
             <input id="password" name="password" type="password" autocomplete="current-password" required />
 
+            @if (_botCheck is { } check)
+            {
+                <input type="hidden" name="botCheck" value="@check.Token" />
+                <input type="hidden" name="botCheckSolution" value="" data-ship-bot-check="@check.NonceHex" data-difficulty="@check.Difficulty"
+                       data-expires="@check.ExpiresAt.ToUnixTimeMilliseconds()" data-worker="@Assets["js/bot-check-worker.js"]" data-refresh="@BotCheckServices.ChallengePath" />
+                <div class="ship-bot-check" data-ship-bot-check-status hidden>
+                    <span data-ship-bot-check-text role="status" aria-live="polite">Checking your browser…</span>
+                    <progress max="100" value="0" aria-label="Browser check progress"></progress>
+                </div>
+                <noscript>
+                    <div class="ship-auth-alert" role="alert">After a few unsuccessful tries, signing in needs a short check that runs in your browser. Turn on JavaScript and reload this page.</div>
+                </noscript>
+            }
+            else if (_botCheckUnavailable)
+            {
+                <div class="ship-auth-alert" role="alert">Signing in needs a short browser check that SHIP can't run right now. Try again in a few minutes.</div>
+            }
+
             <button type="submit">Sign in</button>
         </form>
 
@@ -84,6 +104,8 @@
 @code {
     private bool _registrationOpen;
     private bool _entraEnabled;
+    private BotChallenge? _botCheck;
+    private bool _botCheckUnavailable;
 
     protected override async Task OnInitializedAsync()
     {
@@ -92,7 +114,24 @@
             _registrationOpen = (await Registration.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
             _entraEnabled = (await Entra.GetSettingsAsync(CancellationToken.None)).Value?.Enabled == true;
         }
+
+        // A check is part of the form once this address has had recent failures, or after a refused sign-in said the next
+        // one needs it (the username's failures count too, and the page can't know the username before it's typed).
+        if (Check == "1" || await BotChecks.SignInNeedsCheckAsync(Client.Value, null, CancellationToken.None))
+        {
+            try
+            {
+                _botCheck = await BotChecks.IssueAsync(BotCheckPurpose.SignIn, Client.Value, CancellationToken.None);
+            }
+            catch (BotCheckUnavailableException)
+            {
+                _botCheckUnavailable = true;
+            }
+        }
     }
+
+    [SupplyParameterFromQuery(Name = "check")]
+    public string? Check { get; set; }
 
     [SupplyParameterFromQuery(Name = "error")]
     public string? Error { get; set; }

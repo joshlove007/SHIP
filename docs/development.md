@@ -52,6 +52,7 @@ Ship.Broker.Core/
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
   People/          people search: finding colleagues, their cards and the org chart
+  Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -81,6 +82,13 @@ A feature folder holds everything that belongs to the feature and nothing else:
   `MailTemplates` catalog (default subject and text, the placeholders it may use and the ones it must), so admins can
   change its wording in Settings (Emails) and preview it; a new email adds its kind and default wording there. Tests
   register a `FakeMailer` through `TestBroker.Create(..., services: ...)`.
+- **Security notices:** after a change an account's owner should hear about has succeeded, call `SecurityNotices.ByOwner`
+  (with the request, so the notice can say which IP address it came from) or `ByAdmin` with a `SecurityEvent`, and add a
+  switch for it to `NotificationsPolicy`. It only queues the notice; `NotificationWorker` (run by the host in the
+  background) looks up the addresses and sends it, so a notice can never slow down or fail the change. Portal clients pass
+  the browser's address (`ClientAddress.Value`) with `BrokerClient.CallAsync(..., clientAddress:)` for such requests; it
+  travels as `BrokerRequest.ClientAddress`, which the broker refuses unless it's an IP address and only ever puts in a notice.
+  Tests that check what was sent start the worker themselves (`built:` in `TestBroker.Create`).
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
 - **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
@@ -139,14 +147,14 @@ with `AuditScope.Begin` inside its own async method, so it never leaks into the 
 | 3000s | Service |
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
-| 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6300 to 6319: forgotten usernames and the wording of emails) |
+| 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
-Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the broker installer 3100 to 3199, direct LDAP mode
+Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
 3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399, finishing setup (the setup wizard's admin group, the
-setup code and finding the domain controller) 3400 to 3419 (the portal writes the remote install's, direct LDAP's and
+setup code and finding the domain controller) 3400 to 3419 (the portal writes the bot check's, the remote install's, direct LDAP's and
 setup's 3410s to its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
@@ -181,8 +189,9 @@ classes, so a feature never builds its own settings page:
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
   the section's settings. Don't build a separate settings page.
 - Settings that only affect how the portal looks (site name, logo, colors) are portal settings, kept in the portal's
-  `/config` folder; everything that decides who may do what stays in broker policy. The wording of emails is broker policy
-  too (`MailTemplates`), since the broker sends them.
+  `/config` folder; everything that decides who may do what stays in broker policy, even when the portal enforces it
+  (the bot check's `ProofOfWork` section: the portal asks the broker for it and uses the defaults when it can't). The
+  wording of emails is broker policy too (`MailTemplates`), since the broker sends them.
 
 ## Portal UI
 
@@ -199,6 +208,9 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   Admin, Settings and query calls go through the scoped `AdminClient`, `SettingsClient` and `QueriesClient`, which build
   the session with `ShipClaims.ToSessionRequest(user, clientAddress)` (the address SHIP can vouch for, from an explicit
   `TrustedProxyNetworks` only) so the broker can apply `Admin:AllowedNetworks`; a new admin operation's client does the same.
+  An anonymous form that makes the broker work (mail a code, create something) puts a `BotCheckStatus` on the page and
+  passes its `TakeProofAsync()` to its client, which checks it with `BotCheckService` before calling the broker and answers
+  a refusal like any other failure.
 - **Status:** `<StatusBadge Text=... Tone=... Icon=... Hint=...>` (soft tint, readable in both themes) for an object's state,
   and only for what's out of the ordinary: Disabled, Locked out, Expired, Protected, never "Enabled" on every row. Colors come
   from the theme's status palette in `ShipTheme` (`Success`, `Warning`, `Error`, `Info`, all AA as text in light and dark);

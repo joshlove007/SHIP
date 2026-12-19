@@ -28,4 +28,7 @@ public enum MailTemplateKind
 
     [Display(Name = "Password reset by an administrator", Description = "Sent to a user after an admin reset their password in the console.")]
     AdminPasswordReset,
+
+    [Display(Name = "Security notice", Description = "Sent after a change to an account its owner should know about (Settings, Notifications says which).")]
+    SecurityNotice,
 }
