@@ -375,6 +375,12 @@ public class EntraSignInTests
         _policy["EntraSignIn:RequireMfa"] = "true";
         Assert.Equal(EntraErrorCodes.MfaRequired, (await SignInAsync(Claims())).ErrorCode);
 
+        // Without the optional amr claim, the log points at the app registration instead.
+        var withoutAmr = Claims();
+        withoutAmr.Remove("amr");
+        Assert.Equal(EntraErrorCodes.MfaRequired, (await SignInAsync(withoutAmr)).ErrorCode);
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 1102 && record.Message.Contains("no amr claim at all", StringComparison.Ordinal));
+
         var claims = Claims();
         claims["amr"] = new[] { "pwd", "mfa" };
         Assert.True((await SignInAsync(claims)).Success);

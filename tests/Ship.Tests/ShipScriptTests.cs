@@ -443,7 +443,7 @@ public class ShipScriptTests
             const fetched = [];
             const self = {
               location: { origin: 'https://ship.example' },
-              registration: {},
+              registration: { navigationPreload: { enable: async () => { self.preload = 'on'; }, disable: async () => { self.preload = 'off'; } } },
               addEventListener: (type, handler) => { listeners[type] = handler; },
               skipWaiting: () => { self.skipped = true; },
             };
@@ -495,7 +495,7 @@ public class ShipScriptTests
             const dispatch = async (incoming) => {
               let responded = null;
               const waits = [];
-              listeners.fetch({ request: incoming, respondWith: (promise) => { responded = promise; }, waitUntil: (promise) => waits.push(promise), preloadResponse: Promise.resolve(undefined) });
+              listeners.fetch({ request: incoming, respondWith: (promise) => { responded = promise; }, waitUntil: (promise) => waits.push(promise), get preloadResponse() { self.usedPreload = true; return Promise.resolve(undefined); } });
               const result = responded ? await responded : null;
               await Promise.all(waits);
               return { touched: responded !== null, result };
@@ -558,6 +558,9 @@ public class ShipScriptTests
               listeners.activate({ waitUntil: (promise) => { activating = promise; } });
               await activating;
               assert.deepStrictEqual(deleted, ['ship-shell-old']);
+              // Preload would make the browser load one-time addresses (the Microsoft sign-in callback) twice.
+              assert.strictEqual(self.preload, 'off');
+              assert.strictEqual(self.usedPreload, undefined, 'pages never wait on a preload');
               console.log('passed');
             })().catch((error) => { console.error(error); process.exit(1); });
             """, reportsItself: true);
