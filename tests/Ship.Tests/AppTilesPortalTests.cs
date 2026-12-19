@@ -163,6 +163,15 @@ public class AppTilesPortalTests
         Assert.NotNull(AppIconImage.Check(WebP(Chunk("EXIF", [1, 2]))).Problem);
         Assert.NotNull(AppIconImage.Check(WebP(Chunk("VP8 ", new byte[10]))).Problem);
         Assert.NotNull(AppIconImage.Check([.. WebP(lossless), 0x00]).Problem);
+        // Every chunk must be whole and padded, and the chunks must fill the file exactly.
+        Assert.NotNull(AppIconImage.Check(WebP(lossless[..^1])).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(lossless, [.. "EXIF"u8, .. BitConverter.GetBytes(100)])).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(extended, lossy, [.. "EXIF"u8, .. BitConverter.GetBytes(100)])).Problem);
+        // An animation frame counts only with an image inside it.
+        var animation = Chunk("ANIM", new byte[6]);
+        Assert.NotNull(AppIconImage.Check(WebP(extended, animation, Chunk("ANMF", []))).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(extended, animation, Chunk("ANMF", new byte[16]))).Problem);
+        Assert.Equal("webp", AppIconImage.Check(WebP(extended, animation, Chunk("ANMF", [.. new byte[16], .. lossy]))).Extension);
     }
 
     [Fact]
