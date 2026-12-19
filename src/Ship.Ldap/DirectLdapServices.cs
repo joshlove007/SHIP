@@ -70,6 +70,7 @@ public static class DirectLdapServices
         services.AddSingleton<IAdminDelegationDirectory>(Instance);
         services.AddSingleton<ISignInActivityDirectory>(Instance);
         services.AddSingleton<Ship.Broker.Core.Hygiene.ICleanupDirectory>(Instance);
+        services.AddSingleton<Ship.Broker.Core.Family.IFamilyDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);

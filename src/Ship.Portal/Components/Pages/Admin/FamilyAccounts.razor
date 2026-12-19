@@ -1,0 +1,734 @@
+@page "/admin/family"
+@using Ship.Core.Directory
+@using Ship.Core.Naming
+@inject FamilyClient Family
+@inject BrokerClient Broker
+@inject IJSRuntime Browser
+
+@* The console's Family page: every account in the kids' OUs, who their parents are and when they can sign in. Changes run
+   as the admin; the broker checks again that each one is a kid it may change. One editor is open at a time and nothing can be
+   pressed while a change is going. *@
+
+<ShipPageTitle Text="Family · Directory admin" />
+
+<ShipPageHeader Title="Family">
+    <ChildContent>Kids' accounts: who their parents are, when they can sign in, and what parents may do from My family.</ChildContent>
+    <Actions>
+        @if (Overview is not null)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd" Disabled="_busy" OnClick="StartNewKidAsync">New kid</MudButton>
+        }
+    </Actions>
+</ShipPageHeader>
+
+@if (_off)
+{
+    <EmptyState Icon="@Icons.Material.Outlined.FamilyRestroom" Title="Family accounts are turned off">
+        <ChildContent>Turn them on in Settings, Family accounts, and list the OUs kids' accounts live in.</ChildContent>
+        <Action><MudButton Variant="Variant.Outlined" Href="/settings/Family">Open Settings</MudButton></Action>
+    </EmptyState>
+}
+else if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">
+        @_error
+        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
+    </MudAlert>
+}
+else if (Overview is not { } overview)
+{
+    <ListSkeleton Rows="5" />
+}
+else
+{
+    <p class="ship-sr-only" role="status">@_status</p>
+    @foreach (var note in overview.Notes)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-3">@note</MudAlert>
+    }
+
+    @if (_newKid is { } draft)
+    {
+        <MudPaper Class="pa-6 mb-4" Outlined="true">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">New kid</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+                @(overview.Template is { } template ? $"Made from the {template} template{(draft.TemplateProblem is { } problem ? $" (it can't be used right now: {problem})" : null)}." : "No template is set in the Family settings.")
+                No email is needed.
+            </MudText>
+            <form @onsubmit="CreateKidAsync" @onsubmit:preventDefault="true">
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.First" @bind-Value:after="SuggestUsername" Label="First name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" Error="@(_tried && string.IsNullOrWhiteSpace(draft.First))" ErrorText="Enter their first name." /></MudItem>
+                    <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.Last" @bind-Value:after="SuggestUsername" Label="Last name" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" /></MudItem>
+                    <MudItem xs="12" sm="6"><MudTextField T="string" @bind-Value="draft.Username" Label="Username" Variant="Variant.Outlined" Disabled="_busy" Error="@(_tried && string.IsNullOrWhiteSpace(draft.Username))" ErrorText="Enter a username." HelperText="@($"Sign-in name: {draft.Username}@{draft.UpnSuffix}")" /></MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudSelect T="Guid?" @bind-Value="draft.Ou" Label="Where" Variant="Variant.Outlined" Disabled="_busy" Error="@(_tried && draft.Ou is null)" ErrorText="Choose where the account goes.">
+                            @foreach (var ou in draft.Places)
+                            {
+                                <MudSelectItem T="Guid?" Value="@ou.Id">@ou.Location</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12">
+                        <MudText Typo="Typo.subtitle2" HtmlTag="h3">Parent</MudText>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                            <MudText>@(draft.Parents.Count == 0 ? "Nobody yet" : string.Join(", ", draft.Parents.Select(parent => parent.Name)))</MudText>
+                            <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="PickNewParentsAsync">@(draft.Parents.Count == 0 ? "Choose a parent" : "Change")</MudButton>
+                        </MudStack>
+                    </MudItem>
+                    <MudItem xs="12">
+                        <MudTextField T="string" @bind-Value="draft.Password" @bind-Value:after="() => draft.Refusal = null" Label="Password" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                      InputType="InputType.Text" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" Error="@(_tried && string.IsNullOrEmpty(draft.Password))" ErrorText="Choose a password." />
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" Disabled="_busy" OnClick="() => { draft.Password = Passphrase.Generate(); draft.Refusal = null; }">Suggest a passphrase</MudButton>
+                        @if (overview.PasswordPolicyId is null)
+                        {
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">There's no kids' password policy yet, so the domain's rules apply. Create one below for simpler passwords.</MudText>
+                        }
+                        <PasswordChecklist Check="NewKidCheck(draft)" Class="mt-2" />
+                    </MudItem>
+                    @if (overview.Schedules.Count > 0)
+                    {
+                        <MudItem xs="12">
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3">Sign-in hours</MudText>
+                            @foreach (var schedule in overview.Schedules)
+                            {
+                                <MudCheckBox T="bool" Value="draft.Schedules.Contains(schedule.Name)" ValueChanged="on => Toggle(draft.Schedules, schedule.Name, on)" Disabled="_busy" Color="Color.Primary"
+                                             Label="@($"{schedule.Name}: {schedule.Description}")" />
+                            }
+                        </MudItem>
+                    }
+                </MudGrid>
+                @if (_formError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_formError</MudAlert>
+                }
+                <MudStack Row="true" Spacing="2" Class="mt-4" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Creating…" : "Create the account")</MudButton>
+                    <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CloseEditors">Cancel</MudButton>
+                    @if (_tried && FormProblems(draft) is { Length: > 0 } missing)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Error">@missing</MudText>
+                    }
+                </MudStack>
+            </form>
+        </MudPaper>
+    }
+
+    @if (_hours is { } hours)
+    {
+        <MudPaper Class="pa-6 mb-4" Outlined="true">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Sign-in hours for @hours.Kid.DisplayName</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">Schedules are in @overview.TimeZone. SHIP writes them again when daylight saving time starts or ends.</MudText>
+            <form @onsubmit="SaveHoursAsync" @onsubmit:preventDefault="true">
+                <MudRadioGroup T="FamilyHoursMode" @bind-Value="hours.Mode" Disabled="_busy">
+                    <MudRadio T="FamilyHoursMode" Value="FamilyHoursMode.Schedule" Color="Color.Primary">Schedules</MudRadio>
+                    <MudRadio T="FamilyHoursMode" Value="FamilyHoursMode.Custom" Color="Color.Primary">Custom hours</MudRadio>
+                    <MudRadio T="FamilyHoursMode" Value="FamilyHoursMode.NotManaged" Color="Color.Primary">Any time</MudRadio>
+                </MudRadioGroup>
+                @if (hours.Mode == FamilyHoursMode.Schedule)
+                {
+                    <div class="mt-2">
+                        @foreach (var schedule in overview.Schedules)
+                        {
+                            <MudCheckBox T="bool" Value="hours.Schedules.Contains(schedule.Name)" ValueChanged="on => Toggle(hours.Schedules, schedule.Name, on)" Disabled="_busy" Color="Color.Primary"
+                                         Label="@($"{schedule.Name}: {schedule.Description}")" />
+                        }
+                    </div>
+                }
+                else if (hours.Mode == FamilyHoursMode.Custom)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mt-2">
+                        <MudText>@(hours.LogonHours is null ? "Any time" : $"{AccountRestrictions.Hours(hours.LogonHours).Count(allowed => allowed)} hours a week")</MudText>
+                        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Schedule" Disabled="_busy" OnClick="ChooseHoursAsync">Choose hours…</MudButton>
+                    </MudStack>
+                }
+                @if (hours.Mode != FamilyHoursMode.NotManaged)
+                {
+                    <MudSwitch T="bool" @bind-Value="hours.Bedtime" Color="Color.Primary" Disabled="@(_busy || !overview.BedtimeAllowed)" Class="mt-3"
+                               Label="Bedtime: disable the account outside these hours, for apps that ignore sign-in hours" />
+                    @if (!overview.BedtimeAllowed)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Bedtime is turned off in the Family settings.</MudText>
+                    }
+                }
+                @if (_formError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_formError</MudAlert>
+                }
+                <MudStack Row="true" Spacing="2" Class="mt-4">
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Save hours")</MudButton>
+                    <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="CloseEditors">Cancel</MudButton>
+                </MudStack>
+            </form>
+        </MudPaper>
+    }
+
+    <MudPaper Class="pa-6 mb-4 ship-card" Outlined="true">
+        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Setup</MudText>
+        <dl class="ship-details">
+            <dt>Kids' OUs</dt>
+            <dd>
+                @if (overview.KidOus.Count == 0)
+                {
+                    <DetailValue Value="@null" />
+                }
+                @foreach (var ou in overview.KidOus)
+                {
+                    <div><a href="@AdminObjectUi.Href(ou.Id)">@ou.Location</a></div>
+                }
+            </dd>
+            <dt>Parent link</dt>
+            <dd>@overview.ParentAttribute</dd>
+            <dt>My family for parents</dt>
+            <dd>
+                @if (overview.ParentsCanManage)
+                {
+                    <span>On. Give the parents' group the Family preset with Delegate control on each kids' OU (open the OU, then Permissions).</span>
+                }
+                else
+                {
+                    <span>Off</span>
+                }
+            </dd>
+            <dt>Kids' password policy</dt>
+            <dd>
+                @if (overview.PasswordPolicyName is not { } psoName)
+                {
+                    <span>None set</span>
+                }
+                else if (overview.PasswordPolicyId is { } psoId)
+                {
+                    <a href="@PasswordSettingsUi.Href(psoId)">@psoName</a>
+                }
+                else
+                {
+                    <span>@psoName doesn't exist yet. </span>
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="() => CreatePolicyAsync(psoName)">Create it</MudButton>
+                }
+            </dd>
+            <dt>Time zone</dt>
+            <dd>@overview.TimeZone</dd>
+            <dt>Bedtime</dt>
+            <dd>@(overview.BedtimeAllowed ? "Allowed" : "Off")</dd>
+        </dl>
+        <MudLink Href="/settings/Family" Class="mt-2 d-inline-block">Family settings</MudLink>
+    </MudPaper>
+
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Kids</MudText>
+    @if (overview.Truncated)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">There are more accounts in the kids' OUs than SHIP lists; only the first are shown.</MudAlert>
+    }
+    <MudTable T="FamilyKid" Items="overview.Kids" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-card-table">
+        <HeaderContent>
+            <MudTh>Name</MudTh>
+            <MudTh>Parents</MudTh>
+            <MudTh>Sign-in hours</MudTh>
+            <MudTh>Last sign-in</MudTh>
+            <MudTh><span class="ship-sr-only">Actions</span></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Name" Class="ship-card-main">
+                <a href="@AdminObjectUi.Href(AdminObjectKind.User, context.Id)" data-ship-row="@context.Id">@context.DisplayName</a>
+                <div class="ship-admin-sub">@context.SamAccountName</div>
+                <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mt-1">
+                    @if (context.Paused)
+                    {
+                        <StatusBadge Text="Paused" Tone="StatusTone.Warning" Icon="@Icons.Material.Outlined.PauseCircle" />
+                    }
+                    else if (context.AtBedtime)
+                    {
+                        <StatusBadge Text="Bedtime" Tone="StatusTone.Info" Icon="@Icons.Material.Outlined.Bedtime" />
+                    }
+                    else if (!context.Enabled)
+                    {
+                        <StatusBadge Text="Disabled" Tone="StatusTone.Error" />
+                    }
+                    @if (context.LockedOut)
+                    {
+                        <StatusBadge Text="Locked out" Tone="StatusTone.Error" />
+                    }
+                </MudStack>
+                @if (context.Problem is { } problem)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mt-1">@problem</MudText>
+                }
+            </MudTd>
+            <MudTd DataLabel="Parents">@(context.Parents.Count == 0 ? "None" : string.Join(", ", context.Parents))</MudTd>
+            <MudTd DataLabel="Sign-in hours">
+                @HoursText(context)
+                @if (context.ExtensionUntilText is { } extra)
+                {
+                    <div class="ship-admin-sub">More time until @extra</div>
+                }
+            </MudTd>
+            <MudTd DataLabel="Last sign-in" Class="ship-nowrap ship-card-hide">@ShipText.Date(context.LastSignIn)</MudTd>
+            <MudTd>
+                <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EditHours(context)" aria-label="@($"Sign-in hours for {context.DisplayName}")">Hours</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => SetParentsAsync(context)" aria-label="@($"Parents of {context.DisplayName}")">Parents</MudButton>
+                    @if (context.Paused)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, false)" aria-label="@($"Unpause {context.DisplayName}")">Unpause</MudButton>
+                    }
+                    else if (context.Enabled || context.AtBedtime)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => PauseAsync(context, true)" aria-label="@($"Pause {context.DisplayName}")">Pause</MudButton>
+                    }
+                    @if (context.ExtensionUntil is not null)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(context)" aria-label="@($"End the extra time for {context.DisplayName}")">End extra time</MudButton>
+                    }
+                </MudStack>
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
+                <MudIcon Icon="@Icons.Material.Outlined.FamilyRestroom" Size="Size.Large" Color="Color.Default" />
+                <MudText>No kids' accounts yet. Create one with New kid.</MudText>
+            </MudStack>
+        </NoRecordsContent>
+    </MudTable>
+}
+
+@code {
+    [PersistentState]
+    public FamilyAdminOverview? Overview { get; set; }
+
+    private string? _error;
+    private string? _formError;
+    private string? _status;
+    private bool _off;
+    private bool _busy;
+    private bool _tried;
+    private int _generation;
+    private NewKidDraft? _newKid;
+    private HoursDraft? _hours;
+    private PasswordPolicy? _domainPolicy;
+
+    private sealed class NewKidDraft
+    {
+        public string? First { get; set; }
+        public string? Last { get; set; }
+        public string? Username { get; set; }
+        public bool UsernameTyped { get; set; }
+        public string UpnSuffix { get; set; } = string.Empty;
+        public Guid? Ou { get; set; }
+        public List<AdminObjectSummary> Places { get; set; } = [];
+        public string? Template { get; set; }
+        public string? TemplateProblem { get; set; }
+        public List<AdminObjectSummary> Parents { get; set; } = [];
+        public string? Password { get; set; }
+        public PasswordRefusal? Refusal { get; set; }
+        public List<string> Schedules { get; set; } = [];
+    }
+
+    private sealed class HoursDraft(FamilyKid kid)
+    {
+        public FamilyKid Kid { get; } = kid;
+        public FamilyHoursMode Mode { get; set; } = kid.Mode == FamilyHoursMode.NotManaged ? FamilyHoursMode.Schedule : kid.Mode;
+        public List<string> Schedules { get; set; } = [.. kid.Schedules];
+        public string? LogonHours { get; set; } = kid.LogonHours;
+        public bool Bedtime { get; set; } = kid.Bedtime;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Overview is null)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var generation = ++_generation;
+        (_error, _off) = (null, false);
+        var user = await GetUserAsync();
+        var result = await Family.GetOverviewAsync(user, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return;
+        }
+
+        if (result.Value is { } value)
+        {
+            Overview = value;
+        }
+        else if (result.ErrorCode == FamilyErrorCodes.Disabled)
+        {
+            _off = true;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private static string HoursText(FamilyKid kid) => kid.Mode switch
+    {
+        FamilyHoursMode.Schedule => string.Join(", ", kid.Schedules),
+        FamilyHoursMode.Custom => "Custom hours",
+        _ => "Any time",
+    } + (kid.Bedtime ? ", with bedtime" : string.Empty);
+
+    private static void Toggle(List<string> list, string name, bool on)
+    {
+        list.Remove(name);
+        if (on)
+        {
+            list.Add(name);
+        }
+    }
+
+    private void CloseEditors()
+    {
+        (_newKid, _hours, _formError, _tried) = (null, null, null, false);
+    }
+
+    private async Task StartNewKidAsync()
+    {
+        if (Overview is not { } overview || _busy || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        CloseEditors();
+        var draft = new NewKidDraft { Places = [.. overview.KidOus], Schedules = [.. overview.Schedules.Select(schedule => schedule.Name)] };
+        _busy = true;
+        try
+        {
+            var user = await GetUserAsync();
+            _domainPolicy ??= (await Broker.GetPasswordPolicyAsync(CancellationToken.None)).Value;
+            var options = (await Admin.GetCreateOptionsAsync(user, AdminNewObjectKind.User, overview.KidOus.FirstOrDefault()?.Id, CancellationToken.None)).Value;
+            draft.UpnSuffix = options?.UpnSuffixes.FirstOrDefault() ?? string.Empty;
+            if (overview.Template is { } name && options?.Templates.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) is { } template)
+            {
+                draft.Template = template.Problem is null ? template.Name : null;
+                draft.TemplateProblem = template.Problem;
+                draft.UpnSuffix = template.UpnSuffix ?? draft.UpnSuffix;
+                if (template.DefaultContainer is { } place && template.Problem is null)
+                {
+                    if (!draft.Places.Any(item => item.Id == place.Id))
+                    {
+                        draft.Places.Insert(0, place);
+                    }
+
+                    draft.Ou = place.Id;
+                }
+            }
+            else if (overview.Template is not null)
+            {
+                draft.TemplateProblem = "it isn't one of the user templates in Object templates";
+            }
+
+            draft.Ou ??= draft.Places.FirstOrDefault()?.Id;
+            draft.Password = Passphrase.Generate();
+            _newKid = draft;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void SuggestUsername()
+    {
+        if (_newKid is not { } draft || Overview is not { } overview)
+        {
+            return;
+        }
+
+        var first = AccountNameGenerator.ToLoginPart(draft.First ?? string.Empty);
+        var last = AccountNameGenerator.ToLoginPart(draft.Last ?? string.Empty);
+        var name = overview.UsernameScheme switch
+        {
+            "First" => first,
+            "FirstLast" => first + last,
+            _ => last.Length == 0 ? first : $"{first}.{last}",
+        };
+        draft.Username = name[..Math.Min(name.Length, AccountNameGenerator.SamAccountNameMaxLength)].TrimEnd('.');
+        draft.Refusal = null;
+    }
+
+    private PasswordCheck NewKidCheck(NewKidDraft draft) => new(_domainPolicy, draft.Password, draft.Username, DisplayName(draft), ForSomeoneElse: true)
+    {
+        AsksTwice = false,
+        Refusal = draft.Refusal,
+    };
+
+    private static string DisplayName(NewKidDraft draft) => string.Join(' ', new[] { draft.First?.Trim(), draft.Last?.Trim() }.Where(part => !string.IsNullOrEmpty(part)));
+
+    private static string FormProblems(NewKidDraft draft)
+    {
+        var missing = new List<string>();
+        if (string.IsNullOrWhiteSpace(draft.First))
+        {
+            missing.Add("first name");
+        }
+
+        if (string.IsNullOrWhiteSpace(draft.Username))
+        {
+            missing.Add("username");
+        }
+
+        if (draft.Ou is null)
+        {
+            missing.Add("where");
+        }
+
+        if (string.IsNullOrEmpty(draft.Password))
+        {
+            missing.Add("password");
+        }
+
+        return missing.Count == 0 ? string.Empty : "Still needed: " + string.Join(", ", missing) + ".";
+    }
+
+    private async Task PickNewParentsAsync()
+    {
+        if (_newKid is not { } draft || Overview is not { } overview)
+        {
+            return;
+        }
+
+        var picked = await PickAsync("Choose the parent", "Choose", [AdminObjectFilter.User], multiple: overview.ParentAttribute != "manager");
+        if (picked.Count > 0)
+        {
+            draft.Parents = picked;
+        }
+    }
+
+    private async Task CreateKidAsync()
+    {
+        if (_busy || _newKid is not { } draft || Overview is not { } overview)
+        {
+            return;
+        }
+
+        _tried = true;
+        _formError = null;
+        if (FormProblems(draft).Length > 0 || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        var display = DisplayName(draft);
+        var username = draft.Username!.Trim();
+        var request = new AdminCreateRequest(
+            new SessionRequest(string.Empty, string.Empty),
+            AdminNewObjectKind.User,
+            draft.Ou!.Value.ToString("D"),
+            display,
+            draft.Template,
+            User: new AdminNewUser(draft.First?.Trim(), null, string.IsNullOrWhiteSpace(draft.Last) ? null : draft.Last.Trim(), display, username, draft.UpnSuffix, username, null,
+                draft.Password!, MustChangePassword: false, PasswordNeverExpires: false, Disabled: false));
+        _busy = true;
+        var generation = _generation;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.CreateAsync(user, request, CancellationToken.None);
+            if (result.Value is not { } created)
+            {
+                if (TryHandleSessionError(user, result.ErrorCode))
+                {
+                    return;
+                }
+
+                if (result.ErrorCode is PasswordQualityErrorCodes.Warning or PasswordQualityErrorCodes.NotAllowed && result.PasswordProblems is { Count: > 0 } problems)
+                {
+                    draft.Refusal = NewKidCheck(draft).Refuse(request.User!.Password, problems);
+                    _formError = ShipText.PasswordRefusedMessage(problems);
+                    return;
+                }
+
+                _formError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                return;
+            }
+
+            DirectoryChanges.Notify();
+            // The account exists from here on: what follows can only add to it, and says so when it doesn't.
+            var notes = new List<string>();
+            if (draft.Parents.Count > 0)
+            {
+                var linked = await Family.SetParentsAsync(user, created.Created.Id, [.. draft.Parents.Select(parent => parent.Id)], CancellationToken.None);
+                if (linked.Value is null)
+                {
+                    notes.Add($"linking the parent failed ({ShipText.Describe(linked.ErrorCode, linked.ErrorMessage)})");
+                }
+            }
+
+            if (draft.Schedules.Count > 0)
+            {
+                var hours = await Family.SetScheduleAsync(user, created.Created.Id, FamilyHoursMode.Schedule, [.. draft.Schedules], null, false, CancellationToken.None);
+                if (hours.Value is null)
+                {
+                    notes.Add($"applying the schedules failed ({ShipText.Describe(hours.ErrorCode, hours.ErrorMessage)})");
+                }
+            }
+
+            notes.AddRange(created.Groups.Where(group => !group.Done).Select(group => $"joining {group.Name} failed"));
+            CloseEditors();
+            _status = notes.Count == 0
+                ? $"{display}'s account was created with the password you chose."
+                : $"{display}'s account was created, but {string.Join("; ", notes)}. Fix that from the list below.";
+            Snackbar.Add(_status, notes.Count == 0 ? Severity.Success : Severity.Warning, options => options.RequireInteraction = true);
+            if (generation == _generation)
+            {
+                await LoadAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void EditHours(FamilyKid kid)
+    {
+        CloseEditors();
+        _hours = new HoursDraft(kid);
+    }
+
+    private async Task ChooseHoursAsync()
+    {
+        if (_hours is not { } hours)
+        {
+            return;
+        }
+
+        var zone = await BrowserTime.ReadAsync(Browser);
+        var dialog = await Dialogs.ShowAsync<LogonHoursDialog>("Logon hours", new DialogParameters<LogonHoursDialog>
+        {
+            { x => x.LogonHours, hours.LogonHours },
+            { x => x.Zone, zone },
+            { x => x.Name, hours.Kid.DisplayName },
+        }, new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false, Data: LogonHoursDialog.Result chosen } && _hours == hours)
+        {
+            hours.LogonHours = chosen.LogonHours;
+        }
+    }
+
+    private async Task SaveHoursAsync()
+    {
+        if (_busy || _hours is not { } hours)
+        {
+            return;
+        }
+
+        if (hours.Mode == FamilyHoursMode.Schedule && hours.Schedules.Count == 0)
+        {
+            _formError = "Choose at least one schedule, or Any time.";
+            return;
+        }
+
+        var schedules = hours.Mode == FamilyHoursMode.Schedule ? hours.Schedules : null;
+        var logonHours = hours.Mode == FamilyHoursMode.Custom ? hours.LogonHours : null;
+        var bedtime = hours.Mode != FamilyHoursMode.NotManaged && hours.Bedtime;
+        await ChangeAsync(hours.Kid, (user, ct) => Family.SetScheduleAsync(user, hours.Kid.Id, hours.Mode, schedules, logonHours, bedtime, ct), $"{hours.Kid.DisplayName}'s sign-in hours are saved.");
+    }
+
+    private async Task SetParentsAsync(FamilyKid kid)
+    {
+        if (_busy || Overview is not { } overview)
+        {
+            return;
+        }
+
+        var picked = await PickAsync($"Parents of {kid.DisplayName}", "Save", [AdminObjectFilter.User], multiple: overview.ParentAttribute != "manager", new HashSet<Guid> { kid.Id });
+        if (picked.Count > 0)
+        {
+            await ChangeAsync(kid, (user, ct) => Family.SetParentsAsync(user, kid.Id, [.. picked.Select(parent => parent.Id)], ct), $"{kid.DisplayName}'s parents are saved.");
+        }
+    }
+
+    private Task PauseAsync(FamilyKid kid, bool paused) =>
+        ChangeAsync(kid, (user, ct) => Family.PauseAsync(user, kid.Id, paused, asAdmin: true, ct), paused ? $"{kid.DisplayName} is paused." : $"{kid.DisplayName} is unpaused.");
+
+    private Task EndExtensionAsync(FamilyKid kid) =>
+        ChangeAsync(kid, (user, ct) => Family.EndExtensionAsync(user, kid.Id, asAdmin: true, ct), $"{kid.DisplayName}'s extra time ended.");
+
+    /// <summary>One change with the page locked; the kid as the broker returned them replaces the row, unless the list was loaded again meanwhile.</summary>
+    private async Task ChangeAsync(FamilyKid kid, Func<System.Security.Claims.ClaimsPrincipal, CancellationToken, Task<BrokerResult<FamilyKid>>> change, string success)
+    {
+        _busy = true;
+        _formError = null;
+        var generation = _generation;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await change(user, CancellationToken.None);
+            if (generation != _generation || Overview is not { } overview)
+            {
+                return;
+            }
+
+            if (result.Value is { } updated)
+            {
+                Overview = overview with { Kids = [.. overview.Kids.Select(item => item.Id == updated.Id ? updated : item)] };
+                if (_hours?.Kid.Id == kid.Id)
+                {
+                    _hours = null;
+                }
+
+                _status = success;
+                Snackbar.Add(success, Severity.Success);
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                var message = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+                if (_hours?.Kid.Id == kid.Id)
+                {
+                    _formError = message;
+                }
+                else
+                {
+                    Snackbar.Add(message, Severity.Error);
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CreatePolicyAsync(string name)
+    {
+        if (_busy || !await EnsureRecentSignInAsync(required: true))
+        {
+            return;
+        }
+
+        var user = await GetUserAsync();
+        Guid? created = null;
+        async Task<string?> SaveAsync(string? chosen, PasswordSettingsValues values)
+        {
+            var result = await Admin.CreatePasswordPolicyAsync(user, chosen ?? name, values, CancellationToken.None);
+            if (result.Value is { } value)
+            {
+                created = value.Id;
+                return null;
+            }
+
+            return TryHandleSessionError(user, result.ErrorCode) ? null : ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+
+        // Simple rules for kids: a passphrase of 8 or more characters, no complexity, no expiry, a gentle lockout.
+        var values = new PasswordSettingsValues(10, "Kids' passwords: simple passphrases, no expiry.",
+            new PasswordSettings(8, false, false, 0, TimeSpan.Zero, null, 10, TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(15)));
+        var dialog = await Dialogs.ShowAsync<PasswordSettingsDialog>("New password policy", new DialogParameters<PasswordSettingsDialog>
+        {
+            { x => x.Title, "Kids' password policy" },
+            { x => x.Name, name },
+            { x => x.Values, values },
+            { x => x.OnSave, SaveAsync },
+        }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        if (await dialog.Result is { Canceled: false } && created is { } id)
+        {
+            Snackbar.Add($"{name} was created. Apply it to the kids' group.", Severity.Success);
+            Navigation.NavigateTo(PasswordSettingsUi.Href(id));
+        }
+    }
+}

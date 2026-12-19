@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminLifecycle;
+using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Questions;
@@ -25,6 +26,7 @@ public sealed partial class AdminDelegationActions(
     IOptionsMonitor<HelpdeskPolicy> helpdesk,
     IOptionsMonitor<SecurityQuestionsPolicy> questions,
     IOptionsMonitor<AuthenticatorPolicy> authenticator,
+    IOptionsMonitor<FamilyPolicy> family,
     AdminGroupRoutes routes,
     ILogger<AdminDelegationActions> logger)
 {
@@ -52,11 +54,19 @@ public sealed partial class AdminDelegationActions(
         DelegationTasks.Helpdesk(helpdesk.CurrentOrNull(), questions.CurrentOrNull(), authenticator.CurrentOrNull());
 
     /// <summary>A task by key: one of the common tasks, or the Helpdesk preset; with why it can't be used, when it can't.</summary>
-    public (DelegationTasks.DelegationTask? Task, string? Unavailable) Task(string key) =>
-        key == DelegationTasks.HelpdeskKey ? HelpdeskTask() : (DelegationTasks.Find(key), null);
+    public (DelegationTasks.DelegationTask? Task, string? Unavailable) Task(string key) => key switch
+    {
+        DelegationTasks.HelpdeskKey => HelpdeskTask(),
+        DelegationTasks.FamilyKey => FamilyTask() is { Task: null, Unavailable: null } ? (null, "Family accounts are turned off.") : FamilyTask(),
+        _ => (DelegationTasks.Find(key), null),
+    };
+
+    /// <summary>The Family preset as the broker policy is now; the Family section is read leniently (unusable: unavailable, never more).</summary>
+    public (DelegationTasks.DelegationTask? Task, string? Unavailable) FamilyTask() => DelegationTasks.Family(family.CurrentOrNull());
 
     /// <summary>Every task the wizard offers now: the Helpdesk preset (when it can be used) first, then the common tasks.</summary>
-    public IReadOnlyList<DelegationTasks.DelegationTask> Tasks => HelpdeskTask().Task is { } preset ? [preset, .. DelegationTasks.All] : DelegationTasks.All;
+    public IReadOnlyList<DelegationTasks.DelegationTask> Tasks =>
+        [.. HelpdeskTask().Task is { } preset ? [preset] : Array.Empty<DelegationTasks.DelegationTask>(), .. FamilyTask().Task is { } kids ? [kids] : Array.Empty<DelegationTasks.DelegationTask>(), .. DelegationTasks.All];
 
     /// <summary>
     /// The delegation policy as it is now. Throws when the section can't be used (it breaks its rules), so the wizard and
