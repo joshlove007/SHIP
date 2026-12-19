@@ -131,8 +131,7 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
     {
         if (challenges.SetupSecretCopy(input.Challenge, pending) is not { } secret)
         {
-            LogRefused(logger, account.SamAccountName, "a code was sent before the set-up started");
-            return Wrong(request, input, pending, account, policy, "no set-up started");
+            return Wrong(request, input, pending, account, policy, "a code was sent before the set-up started");
         }
 
         AuthenticatorRecord record;
