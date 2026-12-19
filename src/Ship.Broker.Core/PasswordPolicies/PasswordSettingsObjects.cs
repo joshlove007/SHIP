@@ -122,7 +122,13 @@ public sealed partial class PasswordSettingsObjects(
             return null;
         }
 
-        return ToObject(entry, containerDn) is { } pso && pso.Id == id ? pso : null;
+        if (ToObject(entry, containerDn) is not { } pso || pso.Id != id)
+        {
+            return null;
+        }
+
+        Operations.AuditScope.AddTarget(pso.Id, null);
+        return pso;
     }
 
     /// <summary>

@@ -1,0 +1,306 @@
+@inherits AdminPageBase
+@using Ship.Portal.History
+@inject HistoryClient History
+@* An object's History tab: when each attribute last changed (Active Directory's replication metadata, read as the admin),
+   group members and other links added or removed, and what SHIP did to or as the object. *@
+
+<MudPaper Class="pa-6 mb-4" Outlined="true">
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Attribute history</MudText>
+    <MudText Class="mud-text-secondary mb-4">
+        When each attribute last changed, on which domain controller and how many times, as Active Directory keeps track of it for
+        replication. It doesn't keep old values. Secrets never show a value, only when they changed.
+    </MudText>
+
+    @if (_historyError is not null)
+    {
+        <MudAlert Severity="@(_historyRetry ? Severity.Error : Severity.Info)" Variant="Variant.Outlined" Class="mb-3">
+            @_historyError
+            @if (_historyRetry)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadHistoryAsync">Try again</MudButton>
+            }
+        </MudAlert>
+    }
+    else if (Attributes is not { } history || history.Target != TargetId)
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Loading…</MudText>
+        </MudStack>
+    }
+    else
+    {
+        @if (history.Attributes.FirstOrDefault(change => change.Kind == AdminAttributeChangeKind.Password) is { } password)
+        {
+            <MudAlert Severity="Severity.Normal" Variant="Variant.Outlined" Dense="true" Icon="@Icons.Material.Outlined.Password" Class="mb-3">
+                Password last set @ShipText.DateTime(password.Changed, "at an unknown time")@(password.Server is { } server ? $" on {server}" : null),
+                @Times(password.Version) since the account was created.
+            </MudAlert>
+        }
+        @if (history.Unreadable > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+                @history.Unreadable @(history.Unreadable == 1 ? "entry wasn't" : "entries weren't") in the format Active Directory writes, so @(history.Unreadable == 1 ? "it's" : "they're") left out.
+            </MudAlert>
+        }
+
+        <MudTextField T="string" @bind-Value="_attributeFilter" Immediate="true" DebounceInterval="200" Placeholder="Filter attributes" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList" Class="mb-3 ship-history-filter"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter attributes", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+
+        <MudTable T="AdminAttributeChange" Items="FilteredAttributes" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm"
+                  Class="ship-admin-table" RowsPerPage="25">
+            <HeaderContent>
+                <MudTh>Attribute</MudTh>
+                <MudTh>Last changed</MudTh>
+                <MudTh>Domain controller</MudTh>
+                <MudTh>Changes</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Attribute">
+                    @if (context.Kind == AdminAttributeChangeKind.Password)
+                    {
+                        <span>Password</span>
+                        <span class="ship-admin-sub">unicodePwd and the attributes kept with it</span>
+                    }
+                    else
+                    {
+                        <code>@context.Attribute</code>
+                        @if (context.Kind == AdminAttributeChangeKind.Secret)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Icon="@Icons.Material.Outlined.Lock" Class="ml-2">Secret, value never shown</MudChip>
+                        }
+                    }
+                </MudTd>
+                <MudTd DataLabel="Last changed">@ShipText.DateTime(context.Changed, "Unknown")</MudTd>
+                <MudTd DataLabel="Domain controller">@Server(context.Server, context.ServerInvocationId)</MudTd>
+                <MudTd DataLabel="Changes">@context.Version</MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_attributeFilter) ? "Active Directory returned no history for this object, or you can't read it." : "No attributes match.")</MudText>
+            </NoRecordsContent>
+            <PagerContent>
+                <MudTablePager PageSizeOptions="[25, 50, 100]" RowsPerPageString="Rows per page:" />
+            </PagerContent>
+        </MudTable>
+
+        @if (history.Values.Count > 0 || history.ValuesTruncated)
+        {
+            <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-6 mb-1">Members and other links</MudText>
+            <MudText Class="mud-text-secondary mb-3">
+                Values of linked attributes such as group members and managers, with when each was added or removed. Active Directory keeps
+                removed ones for a while (its tombstone lifetime, usually 180 days). Links added before the forest kept this (Windows Server
+                2003 forest level) aren't listed.
+            </MudText>
+            @if (history.ValuesTruncated)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+                    This object has more links than SHIP reads, so some are missing here.
+                </MudAlert>
+            }
+            <MudTextField T="string" @bind-Value="_valueFilter" Immediate="true" DebounceInterval="200" Placeholder="Filter by name or attribute" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList" Class="mb-3 ship-history-filter"
+                          UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter members and links", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
+            <MudTable T="AdminValueChange" Items="FilteredValues" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm"
+                      Class="ship-admin-table" RowsPerPage="25">
+                <HeaderContent>
+                    <MudTh>Value</MudTh>
+                    <MudTh>Attribute</MudTh>
+                    <MudTh>What happened</MudTh>
+                    <MudTh>First added</MudTh>
+                    <MudTh>Domain controller</MudTh>
+                    <MudTh>Changes</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Value">
+                        @if (context.Value is not { } link)
+                        {
+                            <span class="mud-text-secondary">Not shown (secret)</span>
+                        }
+                        else if (link.Id is { } id && !context.Removed)
+                        {
+                            <a href="@AdminObjectUi.Href(id)" title="@link.DistinguishedName">@link.Name</a>
+                        }
+                        else
+                        {
+                            <span title="@link.DistinguishedName">@link.Name</span>
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="Attribute"><code>@context.Attribute</code></MudTd>
+                    <MudTd DataLabel="What happened">
+                        @if (context.Removed)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Icon="@Icons.Material.Outlined.RemoveCircleOutline">Removed</MudChip>
+                            <span>@ShipText.DateTime(context.RemovedAt ?? context.Changed, "Unknown")</span>
+                        }
+                        else
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success" Icon="@Icons.Material.Outlined.AddCircleOutline">Added</MudChip>
+                            <span>@ShipText.DateTime(context.Changed, "Unknown")</span>
+                        }
+                    </MudTd>
+                    <MudTd DataLabel="First added">@ShipText.DateTime(context.Added, "Unknown")</MudTd>
+                    <MudTd DataLabel="Domain controller">@Server(context.Server, context.ServerInvocationId)</MudTd>
+                    <MudTd DataLabel="Changes">@context.Version</MudTd>
+                </RowTemplate>
+                <NoRecordsContent>
+                    <MudText Class="py-4">Nothing matches.</MudText>
+                </NoRecordsContent>
+                <PagerContent>
+                    <MudTablePager PageSizeOptions="[25, 50, 100]" RowsPerPageString="Rows per page:" />
+                </PagerContent>
+            </MudTable>
+        }
+    }
+</MudPaper>
+
+<MudPaper Class="pa-6" Outlined="true">
+    <div class="ship-query-toolbar mb-1">
+        <MudText Typo="Typo.h6" HtmlTag="h2">SHIP activity</MudText>
+        <MudButton Href="@ActivityEndpoints.Url(new ActivityFilter(Target: TargetId))" Variant="Variant.Text" Size="Size.Small" Color="Color.Primary"
+                   EndIcon="@Icons.Material.Outlined.ArrowForward">All of it on the Activity page</MudButton>
+    </div>
+    <MudText Class="mud-text-secondary mb-4">
+        What SHIP did to this object, or as it: sign-ins, password changes and resets, changes made in this console. The newest
+        @ActivityPageSize, from the broker's event log on the domain controller.
+    </MudText>
+    @if (_activityError is not null)
+    {
+        <MudAlert Severity="@(_activityRetry ? Severity.Error : Severity.Info)" Variant="Variant.Outlined">
+            @_activityError
+            @if (_activityRetry)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadActivityAsync">Try again</MudButton>
+            }
+        </MudAlert>
+    }
+    else
+    {
+        @if (ObjectActivity is { Truncated: true })
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-3">
+                SHIP did more in this time than it reads at once, so only the newest events were searched. The Activity page can narrow it down.
+            </MudAlert>
+        }
+        <ActivityTable Events="@(ObjectActivity is { } found && ActivityTarget == TargetId ? found.Events : [])" Loading="@(ObjectActivity is null || ActivityTarget != TargetId)" Dense="true"
+                       Empty="SHIP hasn't done anything with this object in the time it looks back." />
+    }
+</MudPaper>
+
+@code {
+    private const int ActivityPageSize = 20;
+
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    // Fetched while prerendering and handed over to the interactive session.
+    [PersistentState]
+    public AdminAttributeHistory? Attributes { get; set; }
+
+    [PersistentState]
+    public AdminActivityPage? ObjectActivity { get; set; }
+
+    [PersistentState]
+    public Guid? ActivityTarget { get; set; }
+
+    private string? _attributeFilter;
+    private string? _valueFilter;
+    private string? _historyError;
+    private string? _activityError;
+    private bool _historyRetry;
+    private bool _activityRetry;
+    private int _historyGeneration;
+    private int _activityGeneration;
+    private Guid? _requested;
+
+    private IEnumerable<AdminAttributeChange> FilteredAttributes => (Attributes?.Attributes ?? []).Where(change =>
+        string.IsNullOrWhiteSpace(_attributeFilter) || change.Attribute.Contains(_attributeFilter.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        (change.Kind == AdminAttributeChangeKind.Password && "password".Contains(_attributeFilter.Trim(), StringComparison.OrdinalIgnoreCase)));
+
+    private IEnumerable<AdminValueChange> FilteredValues => (Attributes?.Values ?? []).Where(change =>
+        string.IsNullOrWhiteSpace(_valueFilter) || change.Attribute.Contains(_valueFilter.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        change.Value?.Name.Contains(_valueFilter.Trim(), StringComparison.CurrentCultureIgnoreCase) == true);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_requested == TargetId)
+        {
+            return;
+        }
+
+        var first = _requested is null;
+        _requested = TargetId;
+        _attributeFilter = _valueFilter = null;
+        // Handed over from prerendering for this object: nothing to ask again.
+        var loads = new List<Task>();
+        if (!(first && Attributes?.Target == TargetId))
+        {
+            loads.Add(LoadHistoryAsync());
+        }
+
+        if (!(first && ObjectActivity is not null && ActivityTarget == TargetId))
+        {
+            loads.Add(LoadActivityAsync());
+        }
+
+        await Task.WhenAll(loads);
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        var generation = ++_historyGeneration;
+        var id = TargetId;
+        Attributes = null;
+        _historyError = null;
+        var user = await GetUserAsync();
+        var result = await History.GetAttributeHistoryAsync(user, id, CancellationToken.None);
+        if (generation != _historyGeneration || id != TargetId)
+        {
+            return;
+        }
+
+        if (result.Value is { } value && value.Target == id)
+        {
+            Attributes = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _historyRetry = Retryable(result.ErrorCode);
+            _historyError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task LoadActivityAsync()
+    {
+        var generation = ++_activityGeneration;
+        var id = TargetId;
+        ObjectActivity = null;
+        ActivityTarget = null;
+        _activityError = null;
+        var user = await GetUserAsync();
+        var result = await History.SearchAsync(user, new ActivityFilter(Target: id), 0, ActivityPageSize, CancellationToken.None);
+        if (generation != _activityGeneration || id != TargetId)
+        {
+            return;
+        }
+
+        if (result.Value is { } value && value.Target?.Id == id)
+        {
+            ObjectActivity = value;
+            ActivityTarget = id;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _activityRetry = Retryable(result.ErrorCode);
+            _activityError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private static bool Retryable(string? code) =>
+        code is BrokerErrorCodes.Busy or BrokerErrorCodes.Unavailable or BrokerErrorCodes.BrokerError or AdminHistoryErrorCodes.LogUnreadable or null;
+
+    private static string Times(long version) => version == 1 ? "once" : $"{version:N0} times";
+
+    private static string Server(string? server, Guid? invocation) =>
+        server ?? (invocation is { } id ? $"Unknown (database ID {id:D})" : "Unknown");
+}

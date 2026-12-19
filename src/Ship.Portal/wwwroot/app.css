@@ -2556,3 +2556,27 @@ html .ship-hours-toggle:focus-visible {
   flex: 0 1 12rem;
 }
 
+/* History tab and Activity page. */
+.ship-activity-filters .ship-activity-object {
+  display: flex;
+  align-items: center;
+  min-height: 2.5rem;
+}
+
+.ship-activity-message {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ship-history-filter {
+  max-width: 24rem;
+}
+
+@media (max-width: 600px) {
+  .ship-activity-filters .mud-input-control,
+  .ship-history-filter {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+

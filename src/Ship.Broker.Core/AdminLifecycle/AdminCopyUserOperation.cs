@@ -151,7 +151,7 @@ public sealed class AdminCopyUserOperation(AdminLifecycleActions actions, AdminU
         }
 
         var sourceLabel = AdminLifecycleActions.Label(source);
-        var outcomes = await creation.JoinGroupsAsync(request, admin, dn, names.Name, groups);
+        var outcomes = await creation.JoinGroupsAsync(request, admin, id, dn, names.Name, groups);
         if (await creation.CheckAfterGroupsAsync(request, admin, id, dn, what, start) is { } undone)
         {
             return undone;
