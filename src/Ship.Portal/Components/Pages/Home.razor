@@ -10,7 +10,7 @@
 
 <section class="ship-hero">
     <MudText Typo="Typo.h4" HtmlTag="h1">@(View?.FirstName is { } name ? $"Hi {name}" : "Welcome")</MudText>
-    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">Keep your profile up to date and your password fresh.</MudText>
+    <MudText Typo="Typo.subtitle1" Class="mud-text-secondary">Your account, password and contact details in one place.</MudText>
 </section>
 
 @if (View?.PromptQuestions == true && !_questionsPromptDismissed)
@@ -63,8 +63,8 @@
     // Each feature keeps the icon and color its own page header uses. Signed-out visitors land on the sign-in page,
     // which links to forgot password, change password and registration.
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
-    private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
-    private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
+    private static readonly Feature ChangePassword = new("Change password", "Pick a new password. We'll show the rules as you type.", Icons.Material.Outlined.Password, Color.Primary, "/password");
+    private static readonly Feature People = new("People", "Look up family and colleagues: phone, email, photo.", Icons.Material.Outlined.Groups, Color.Tertiary);
     private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Info, "/settings");
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 

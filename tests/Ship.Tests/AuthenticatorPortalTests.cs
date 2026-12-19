@@ -66,7 +66,7 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("/me", right.Headers.Location?.OriginalString);
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Contains("Authenticator app", profile, StringComparison.Ordinal);
-        Assert.Contains("On: signing in asks for a code", profile, StringComparison.Ordinal);
+        Assert.Contains("On. You'll be asked for a code when you sign in.", System.Net.WebUtility.HtmlDecode(profile), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
     }
 
-    [GeneratedRegex(@"<code>([A-Z2-7 ]{20,})</code>")]
+    [GeneratedRegex(@"<code[^>]*>([A-Z2-7 ]{20,})</code>")]
     private static partial Regex GroupedKey();
 
     [GeneratedRegex(@"<code>[a-z2-9]{5}-[a-z2-9]{5}</code>")]

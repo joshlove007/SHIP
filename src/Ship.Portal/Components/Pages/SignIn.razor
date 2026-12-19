@@ -2,29 +2,25 @@
 @attribute [ExcludeFromInteractiveRouting]
 @inject BrokerHub Hub
 @inject RegistrationClient Registration
-@inject BrandingStore Branding
 @inject EntraSignInClient Entra
 
 <ShipPageTitle Text="Sign in" />
 
-<div class="ship-auth">
-    <div class="ship-auth-card">
-        <img class="ship-auth-logo" src="@Branding.Current.LogoUrl" alt="" width="56" height="56" />
-        <h1>Sign in</h1>
-        <p class="ship-auth-muted">Use your network account, for example <em>jane.doe</em> or <em>jane.doe@example.com</em>.</p>
-
+<AuthShell Title="Sign in" Footer="@(_registrationOpen ? RegisterLink : null)">
+    <Subtitle>Use your username, for example <em>jane.doe</em>, and your password.</Subtitle>
+    <ChildContent>
         @if (Error == BrokerErrorCodes.PasswordChangeRequired)
         {
             <div class="ship-auth-alert ship-auth-alert-info" role="alert">
-                Your password has expired and must be changed before you can sign in.
+                Your password has expired. Change it to sign in.
                 <a href="/password?user=@Uri.EscapeDataString(User ?? string.Empty)">Change it now</a>
             </div>
         }
         else if (Error == BrokerErrorCodes.PasswordExpiredNoChange)
         {
             <div class="ship-auth-alert" role="alert">
-                Your password has expired, and it can't be used to change it any more.
-                <a href="/forgot">Reset it with "Forgot password"</a>, or ask an administrator to reset it.
+                Your password has expired, and it's too old to change it here.
+                <a href="/forgot">Reset it with "Forgot your password?"</a>, or ask your administrator to reset it.
             </div>
         }
         else if (Message is not null)
@@ -33,9 +29,7 @@
         }
         else if (!Hub.Status.IsConnected)
         {
-            <div class="ship-auth-alert ship-auth-alert-info" role="status">
-                SHIP can't reach the domain controller right now, so signing in won't work until it reconnects.
-            </div>
+            <div class="ship-auth-alert ship-auth-alert-info" role="status">@UnavailableText</div>
         }
 
         @if (_entraEnabled)
@@ -61,24 +55,20 @@
 
             <div class="ship-auth-label-row">
                 <label for="password">Password</label>
-                <a href="/forgot">Forgot password?</a>
+                <a href="/forgot">Forgot your password?</a>
             </div>
             <input id="password" name="password" type="password" autocomplete="current-password" required />
 
             <button type="submit">Sign in</button>
         </form>
 
-        <a class="ship-auth-link" href="/password">Change an expired password</a>
-
-        @if (_registrationOpen)
-        {
-            <p class="ship-auth-register">New here? <a href="/register">Create an account</a></p>
-        }
-    </div>
-</div>
-
+        <p class="ship-auth-path">Know your password? <a href="/password">Change it, even if it has expired</a></p>
+    </ChildContent>
+</AuthShell>
 @code {
     private bool _registrationOpen;
+
+    private static readonly RenderFragment RegisterLink = @<span>New here? <a href="/register">Create an account</a></span>;
     private bool _entraEnabled;
 
     protected override async Task OnInitializedAsync()
@@ -107,12 +97,14 @@
         $"{EntraSignInEndpoints.StartPath}?returnUrl={Uri.EscapeDataString(ReturnUrl)}" +
         (Error is AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired ? "&reauth=1" : string.Empty);
 
+    private const string UnavailableText = "Sign-in is temporarily unavailable. Try again shortly.";
+
     private string? Message => Error switch
     {
         null or "" => null,
         BrokerErrorCodes.InvalidCredentials => "That username and password didn't work. Check them and try again.",
         BrokerErrorCodes.Throttled => "Too many attempts. Wait a few minutes and try again.",
-        BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
+        BrokerErrorCodes.Unavailable => UnavailableText,
         BrokerErrorCodes.InvalidSession => "Your session has ended. Please sign in again.",
         AdminErrorCodes.ReauthenticationRequired or QuestionsErrorCodes.ReauthenticationRequired or AuthenticatorErrorCodes.ReauthenticationRequired => "For your security, sign in again to continue.",
         AuthenticatorErrorCodes.ChallengeExpired => "That sign-in took too long or had too many wrong codes. Sign in again.",

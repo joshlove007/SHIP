@@ -62,7 +62,7 @@ public class ContactVerificationPortalTests
         var proof = (await registration.ConfirmEmailAsync(request.RecoveryEmail, FakeMailer.CodeIn(await mailer.NextAsync()), PortalSession, ct)).Value!;
         var created = await registration.RegisterAsync(request with { EmailProof = proof.Proof, PortalSessionId = PortalSession }, ct);
 
-        Assert.Contains("a code to your recovery email to confirm it", page, StringComparison.Ordinal);
+        Assert.Contains("email it a code now to confirm it", page, StringComparison.Ordinal);
         Assert.Equal("ann.smith", created.Value?.SamAccountName);
     }
 }

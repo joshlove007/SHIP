@@ -5,17 +5,17 @@
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
-@inject IJSRuntime JS
+
 @inject ISnackbar Snackbar
 @inject TimeProvider Time
 
 <MudPaper Class="pa-6 ship-card" Outlined="true" id="authenticator">
     <div class="ship-card-header">
-        <MudText Typo="Typo.h6">Authenticator app</MudText>
+        <MudText Typo="Typo.h6" HtmlTag="h2">Authenticator app</MudText>
         @if (_mode == Mode.View && !_busy)
         {
             <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock"
-                       OnClick="BeginSetupAsync">@(Status.IsSet ? "Replace" : "Set up")</MudButton>
+                       OnClick="BeginSetupAsync">@(Status.IsSet && !Status.Unreadable ? "Set up a new phone…" : "Set up")</MudButton>
         }
     </div>
 
@@ -28,30 +28,16 @@
     {
         case Mode.Setup when _setup is { } setup:
             <MudText Typo="Typo.body2" Class="mb-3">
-                Install an authenticator app on your phone (for example Microsoft Authenticator, Google Authenticator or 2FAS), add an
-                account in it and scan this QR code. Then enter the code the app shows.
+                @(Status.IsSet ? "Set up your new phone. Your old phone stops working once you turn this one on." : "Install an authenticator app on your phone first, for example Microsoft Authenticator, Google Authenticator or 2FAS.")
             </MudText>
-            <div class="ship-qr-box">@((MarkupString)QrCodeSvg.Render(setup.OtpAuthUri, "QR code to scan with your authenticator app"))</div>
-            <details class="ship-auth-details">
-                <summary>Can't scan it? Type in a key instead</summary>
-                <dl class="ship-auth-key">
-                    <dt>Account</dt>
-                    <dd>@setup.AccountName</dd>
-                    <dt>Key</dt>
-                    <dd>
-                        <code class="ship-secret-key">@QrCodeSvg.Grouped(setup.Secret)</code>
-                        <MudIconButton Icon="@Icons.Material.Outlined.ContentCopy" Size="Size.Small" aria-label="Copy the key" OnClick="() => CopyAsync(setup.Secret)" />
-                    </dd>
-                    <dt>Type</dt>
-                    <dd>Time-based, @setup.Digits digits</dd>
-                </dl>
-            </details>
-            <form @onsubmit="ConfirmAsync">
-                <MudTextField @bind-Value="_code" Label="Code from the app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="16"
+            <AuthenticatorSetupSteps Setup="setup" />
+            <form @onsubmit="ConfirmAsync" novalidate>
+                <MudTextField @ref="_codeField" @bind-Value="_code" Label="Code from the app" Variant="Variant.Outlined" Immediate="true" Disabled="_busy" MaxLength="16"
+                              Error="@(_codeMissing && string.IsNullOrWhiteSpace(_code))" ErrorText="Enter the 6-digit code the app shows."
                               UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["spellcheck"] = "false" })" />
                 <div class="ship-form-actions">
                     <MudButton Variant="Variant.Text" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_code))">
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">
                         @if (_busy)
                         {
                             <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -70,7 +56,7 @@
             <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Dense="true" Class="mb-3">
                 Save these recovery codes. Each one works once instead of a code from the app, if your phone is lost. They're shown only now.
             </MudAlert>
-            <RecoveryCodeList Codes="codes" OnCopy="CopyAsync" />
+            <RecoveryCodeList Codes="codes" />
             <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" EndIcon="@Icons.Material.Outlined.ArrowForward"
                        OnClick="DoneWithCodes">I've saved them</MudButton>
             break;
@@ -84,7 +70,7 @@
             @if (Status.Unreadable)
             {
                 <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mb-3">
-                    Your authenticator can't be read (for example it was set up in the old password portal with its own encryption). Set it up again, or ask your administrator to reset it.
+                    Your authenticator app can't be read (for example it was set up on your old password site). Set it up again, or ask your administrator to reset it.
                 </MudAlert>
             }
             else if (Status.Required && !Status.IsSet)
@@ -150,11 +136,13 @@
     private string? _code;
     private string? _error;
     private bool _busy;
+    private bool _codeMissing;
+    private MudTextField<string>? _codeField;
 
     private string StatusText => Status switch
     {
         { Unreadable: true } => "Can't be read",
-        { IsSet: true, AskedAtSignIn: true } => "On: signing in asks for a code",
+        { IsSet: true, AskedAtSignIn: true } => "On. You'll be asked for a code when you sign in.",
         { IsSet: true } => "Set up",
         _ => "Not set up",
     };
@@ -173,6 +161,7 @@
             {
                 _setup = setup;
                 _code = null;
+                _codeMissing = false;
                 _mode = Mode.Setup;
             }
             else
@@ -184,8 +173,19 @@
 
     private async Task ConfirmAsync()
     {
-        if (_busy || string.IsNullOrWhiteSpace(_code))
+        if (_busy)
         {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_code))
+        {
+            _codeMissing = true;
+            if (_codeField is not null)
+            {
+                await _codeField.FocusAsync();
+            }
+
             return;
         }
 
@@ -272,18 +272,6 @@
         _mode = Mode.View;
     }
 
-    private async Task CopyAsync(string text)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("ship.copyText", text);
-            Snackbar.Add("Copied.", Severity.Info);
-        }
-        catch (JSException)
-        {
-            Snackbar.Add("Copying didn't work here. Select the text and copy it yourself.", Severity.Warning);
-        }
-    }
 
     // Changes need a recent sign-in; ask for it now rather than after the user scanned a code.
     private bool EnsureRecentSignIn()

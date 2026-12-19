@@ -37,7 +37,7 @@ public sealed partial class AuthenticatorRemoveOperation(
         if (await authenticators.ClearAsync(account, account, cancellationToken) is var outcome && outcome != AuthenticatorWriteOutcome.Written)
         {
             gate.Refused("remove", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory doesn't let the account or the broker write it" : "the store refused it");
-            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be removed. Ask your administrator to check the broker's event log.");
+            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be removed. Try again, or ask your administrator for help.");
         }
 
         LogRemoved(logger, account.SamAccountName);

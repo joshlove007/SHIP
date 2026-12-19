@@ -34,7 +34,7 @@ public sealed partial class AuthenticatorNewRecoveryCodesOperation(
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
             gate.Refused("new recovery codes", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory refused the change" : "the store refused it");
-            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "New recovery codes couldn't be saved. Ask your administrator to check the broker's event log.");
+            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "New recovery codes couldn't be saved. Try again, or ask your administrator for help.");
         }
 
         LogNewCodes(logger, account.SamAccountName, codes.Count);

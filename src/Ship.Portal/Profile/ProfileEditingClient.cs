@@ -40,8 +40,8 @@ internal sealed class ProfileEditingClient(BrokerClient broker)
         ArgumentNullException.ThrowIfNull(result);
         return result.ErrorCode switch
         {
-            BrokerErrorCodes.Unavailable => "SHIP can't reach the domain controller right now. Try again shortly.",
-            BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before profiles can be edited.",
+            BrokerErrorCodes.Unavailable => Components.Common.ShipText.UnavailableForEveryone,
+            BrokerErrorCodes.UnknownOperation => Components.Common.ShipText.NeedsUpdateForEveryone,
             BrokerErrorCodes.Denied or ProfileErrorCodes.NotEditable or ProfileErrorCodes.InvalidValue or ProfileErrorCodes.InvalidPhoto or ProfileErrorCodes.PhotoDisabled or
                 ProfileErrorCodes.PartlySaved or ProfileErrorCodes.VerificationRequired or BrokerErrorCodes.Throttled or ContactVerificationErrorCodes.InvalidCode or
                 ContactVerificationErrorCodes.Unavailable or ContactVerificationErrorCodes.SendFailed

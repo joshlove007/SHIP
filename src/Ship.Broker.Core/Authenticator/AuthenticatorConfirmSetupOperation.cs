@@ -70,7 +70,7 @@ public sealed partial class AuthenticatorConfirmSetupOperation(
         if (outcome != AuthenticatorWriteOutcome.Written)
         {
             gate.Refused("confirm set-up", account, outcome == AuthenticatorWriteOutcome.Denied ? "the directory doesn't let the account or the broker write it" : "the store refused it");
-            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be saved. Ask your administrator to check the broker's event log.");
+            return BrokerResponse.Fail(request.Id, AuthenticatorErrorCodes.NotSaved, "Your authenticator app couldn't be saved. Try again, or ask your administrator for help.");
         }
 
         setups.Remove(portalSessionId, account.Sid, lease);

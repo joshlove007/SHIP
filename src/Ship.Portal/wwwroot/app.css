@@ -59,11 +59,25 @@ h1:focus {
   z-index: 1000;
 }
 
+#blazor-error-ui .reload {
+  margin-left: .5rem;
+  font-weight: 600;
+  color: inherit;
+}
+
 #blazor-error-ui .dismiss {
   cursor: pointer;
   position: absolute;
-  right: .75rem;
-  top: .5rem;
+  right: .5rem;
+  top: .25rem;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
 }
 
 .ship-command {
@@ -140,13 +154,15 @@ h1:focus {
 
 /* Primary actions share the brand gradient (the logo's blue to teal), including the plain-HTML sign-in button. */
 .mud-button-filled.mud-button-filled-primary:not(:disabled),
-.ship-auth-form button {
+.ship-auth-form button,
+.ship-auth-button {
   color: var(--mud-palette-primary-text);
   background: linear-gradient(135deg, var(--mud-palette-primary), var(--mud-palette-secondary));
 }
 
 .mud-button-filled.mud-button-filled-primary:not(:disabled):hover,
-.ship-auth-form button:hover {
+.ship-auth-form button:hover,
+.ship-auth-button:hover {
   filter: brightness(1.08);
 }
 
@@ -160,42 +176,97 @@ h1:focus {
   text-transform: none;
 }
 
-/* Sign-in page (rendered as plain HTML, so it styles itself from MudBlazor's palette variables) */
+/* The public and sign-in pages (AuthShell): one centered card with the logo, a heading and the page. The static pages
+   use plain HTML fields and the interactive ones MudBlazor fields; both look alike: the label above a 44px field. */
 .ship-auth {
   display: flex;
   justify-content: center;
-  padding: 2rem 0 4rem;
+  padding: 0 0 3rem;
 }
 
 .ship-auth-card {
   width: 100%;
-  max-width: 420px;
-  padding: 2.5rem 2rem;
+  max-width: 440px;
+  padding: 2rem 2rem 1.75rem;
   border-radius: 16px;
   background: var(--mud-palette-surface);
   border: 1px solid var(--mud-palette-lines-default);
   box-shadow: 0 20px 50px -24px rgba(15, 23, 42, .35);
+}
+
+.ship-auth-card.wide {
+  max-width: 640px;
+}
+
+.ship-auth-head {
+  margin-bottom: 1.5rem;
   text-align: center;
 }
 
 .ship-auth-card h1 {
-  margin: .75rem 0 .25rem;
-  font-size: 1.6rem;
+  margin: .6rem 0 .3rem;
+  font-size: 1.5rem;
   font-weight: 650;
+  line-height: 1.25;
   letter-spacing: -.02em;
 }
 
 .ship-auth-muted {
-  margin: 0 0 1.5rem;
+  margin: 0;
   color: var(--mud-palette-text-secondary);
   font-size: .9rem;
+}
+
+.ship-auth-body {
+  text-align: left;
+}
+
+.ship-auth-footer {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--mud-palette-lines-default);
+  text-align: center;
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-auth-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .5rem 1.5rem;
+}
+
+.ship-auth-footer a,
+.ship-auth-path a,
+.ship-auth-alert a {
+  color: var(--mud-palette-primary);
+  font-weight: 600;
+}
+
+.ship-auth-path {
+  margin: 1.25rem 0 0;
+  text-align: center;
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-auth-path a,
+.ship-auth-footer a {
+  display: inline-block;
+  padding: .35rem 0;
+}
+
+.ship-auth-note {
+  margin: 1rem 0;
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
 }
 
 .ship-auth-form {
   display: flex;
   flex-direction: column;
   gap: .4rem;
-  text-align: left;
 }
 
 .ship-auth-form label {
@@ -206,7 +277,9 @@ h1:focus {
 
 .ship-auth-form input {
   font: inherit;
-  padding: .7rem .85rem;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: .65rem .85rem;
   border-radius: 10px;
   border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
   background: var(--mud-palette-background);
@@ -217,12 +290,14 @@ h1:focus {
 .ship-auth-form input:focus {
   outline: none;
   border-color: var(--mud-palette-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mud-palette-primary) 25%, transparent);
+  box-shadow: 0 0 0 1px var(--mud-palette-primary);
 }
 
-.ship-auth-form button {
+.ship-auth-form button,
+.ship-auth-button {
   margin-top: 1.25rem;
-  padding: .75rem;
+  min-height: 44px;
+  padding: .7rem;
   border: 0;
   border-radius: 10px;
   font: inherit;
@@ -230,19 +305,122 @@ h1:focus {
   cursor: pointer;
 }
 
+.ship-auth-button {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+}
+
+.ship-auth-code,
+.ship-auth-card .ship-code-input input {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 1.25rem !important;
+  letter-spacing: .2em;
+}
+
+/* Focus moved to a field (the first one to fix) leaves room for the app bar and the field's label. */
+.ship-auth-card input {
+  scroll-margin-top: 7rem;
+}
+
+/* MudBlazor fields in the card: the label sits above the field instead of floating on its border. */
+.ship-auth-card .mud-input-control-input-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.ship-auth-card .mud-input-control-input-container > label.mud-input-label-outlined {
+  position: static;
+  order: -1;
+  transform: none !important;
+  max-width: none;
+  margin: 0 0 .4rem;
+  padding: 0 !important;
+  font-size: .85rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  color: var(--mud-palette-text-primary);
+  pointer-events: auto;
+}
+
+.ship-auth-card .mud-input-error ~ label.mud-input-label-outlined {
+  color: var(--mud-palette-error);
+}
+
+.ship-auth-card .mud-input.mud-input-outlined {
+  border-radius: 10px;
+  background: var(--mud-palette-background);
+}
+
+.ship-auth-card .mud-input.mud-input-outlined .mud-input-outlined-border {
+  border-radius: 10px;
+}
+
+.ship-auth-card .mud-input.mud-input-outlined .mud-input-outlined-border legend {
+  display: none;
+}
+
+.ship-auth-card .mud-input-outlined input.mud-input-root,
+.ship-auth-card .mud-input-outlined .mud-select-input .mud-input-slot {
+  padding-top: .65rem;
+  padding-bottom: .65rem;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+
+.ship-auth-card .mud-button-filled-primary {
+  min-height: 44px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+/* Alerts in the card: readable text whatever the status color, with the color as a bar. */
 .ship-auth-alert {
   margin-bottom: 1rem;
   padding: .75rem 1rem;
   border-radius: 10px;
+  border-left: 4px solid var(--mud-palette-error);
   text-align: left;
   font-size: .9rem;
-  background: color-mix(in srgb, var(--mud-palette-error) 12%, transparent);
-  color: var(--mud-palette-error);
+  background: color-mix(in srgb, var(--mud-palette-error) 10%, transparent);
+  color: var(--mud-palette-text-primary);
 }
 
 .ship-auth-alert-info {
-  background: color-mix(in srgb, var(--mud-palette-warning) 14%, transparent);
-  color: var(--mud-palette-text-primary);
+  border-left-color: var(--mud-palette-warning);
+  background: color-mix(in srgb, var(--mud-palette-warning) 12%, transparent);
+}
+
+.ship-auth-alert-success {
+  border-left-color: var(--mud-palette-success);
+  background: color-mix(in srgb, var(--mud-palette-success) 12%, transparent);
+}
+
+/* After pressing a button with something missing: one line naming the fields to fix. */
+.ship-form-summary {
+  margin: 1rem 0 0;
+  padding: .6rem .9rem;
+  border-radius: 10px;
+  border-left: 4px solid var(--mud-palette-error);
+  background: color-mix(in srgb, var(--mud-palette-error) 8%, transparent);
+  font-size: .9rem;
+}
+
+@media (max-width: 600px) {
+  .ship-auth {
+    padding-bottom: 1.5rem;
+  }
+
+  .ship-auth-card {
+    padding: 1.5rem 1.1rem 1.25rem;
+    border-radius: 12px;
+    box-shadow: none;
+  }
 }
 
 /* "Sign in with Microsoft": Microsoft's logo on a plain outlined button, as their branding asks */
@@ -284,11 +462,61 @@ h1:focus {
   border-top: 1px solid var(--mud-palette-lines-default);
 }
 
-.ship-auth-link {
-  display: inline-block;
+/* The password checklist: live rules in one or two columns (by the room it has), then one line for what's checked on submit. */
+.ship-checklist-block {
+  container-type: inline-size;
   margin-top: 1.25rem;
-  font-size: .85rem;
-  color: var(--mud-palette-primary);
+}
+
+.ship-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .35rem 1.25rem;
+  font-size: .875rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+@container (min-width: 520px) {
+  .ship-checklist {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.ship-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: .45rem;
+  line-height: 1.35;
+}
+
+.ship-checklist li .mud-icon-root {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  font-size: 1.1rem;
+  margin-top: .05rem;
+}
+
+.ship-checklist li.met,
+.ship-checklist li.failed,
+.ship-checklist li.warning {
+  color: var(--mud-palette-text-primary);
+}
+
+.ship-checklist-also {
+  margin: .6rem 0 0;
+  font-size: .8rem;
+  line-height: 1.4;
+  color: var(--mud-palette-text-secondary);
+}
+
+@media (max-width: 600px) {
+  .ship-checklist {
+    gap: .2rem;
+    font-size: .85rem;
+  }
 }
 
 /* Profile */
@@ -333,6 +561,52 @@ h1:focus {
   overflow-wrap: anywhere;
 }
 
+/* My profile: "Sign-in & recovery" answers "can I get back in?" with what's set up and what's missing. */
+.ship-recovery-answer {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  margin-bottom: 1rem;
+}
+
+.ship-recovery-ways {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ship-recovery-ways li {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .65rem 0;
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ship-recovery-way-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ship-recovery-way-name {
+  font-weight: 600;
+}
+
+.ship-recovery-way-detail {
+  font-size: .875rem;
+  color: var(--mud-palette-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ship-tech-details summary {
+  cursor: pointer;
+}
+
+.ship-tech-details summary h2 {
+  display: inline;
+}
 .ship-question-list {
   margin: 0;
   padding-left: 1.25rem;
@@ -346,32 +620,6 @@ h1:focus {
 .ship-narrow {
   max-width: 560px;
   margin: 0 auto;
-}
-
-.ship-checklist {
-  list-style: none;
-  margin: 1.25rem 0 0;
-  padding: 0;
-  display: grid;
-  gap: .4rem;
-  font-size: .9rem;
-  color: var(--mud-palette-text-secondary);
-}
-
-.ship-checklist li {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-}
-
-.ship-checklist li.met {
-  color: var(--mud-palette-text-primary);
-}
-
-.ship-checklist li.failed,
-.ship-checklist li.warning {
-  align-items: flex-start;
-  color: var(--mud-palette-text-primary);
 }
 
 .ship-strength {
@@ -407,32 +655,11 @@ h1:focus {
   background: var(--mud-palette-success);
 }
 
-.ship-auth-link + .ship-auth-link {
-  margin-left: 1rem;
-}
-
-.ship-auth-register {
-  margin: 1.5rem 0 0;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--mud-palette-lines-default);
-  font-size: .9rem;
-  color: var(--mud-palette-text-secondary);
-}
-
-.ship-auth-register a {
-  color: var(--mud-palette-primary);
-  font-weight: 600;
-}
-
 /* Registration */
-.ship-register {
-  max-width: 760px;
-  margin: 0 auto;
-}
-
 .ship-register-section {
-  margin: 1.5rem 0 .5rem;
-  font-weight: 600;
+  margin: 1.75rem 0 .75rem;
+  font-size: 1rem;
+  font-weight: 650;
 }
 
 .ship-register-section:first-child {
@@ -452,7 +679,8 @@ h1:focus {
 }
 
 .ship-auth-label-row a {
-  font-size: .8rem;
+  padding: .35rem 0;
+  font-size: .85rem;
   color: var(--mud-palette-primary);
   text-decoration: none;
 }
@@ -478,7 +706,8 @@ h1:focus {
 }
 
 .ship-steps li {
-  flex: 1;
+  flex: 1 1 auto;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: .5rem;
@@ -514,8 +743,12 @@ h1:focus {
 
 .ship-steps li.done .ship-step-dot {
   border-color: transparent;
-  color: #fff;
+  color: var(--mud-palette-primary-text);
   background: var(--mud-palette-primary);
+}
+
+.ship-steps-caption {
+  display: none;
 }
 
 .ship-code-input input {
@@ -546,18 +779,32 @@ h1:focus {
     font-size: 1.6rem;
   }
 
+  /* On a phone the bar shows "Step 2 of 3 · Verify" once; the step names stay for screen readers. */
   .ship-step-label {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
-  .ship-steps li.current .ship-step-label {
-    display: inline;
+  .ship-steps {
+    margin-bottom: .5rem;
+  }
+
+  .ship-steps-caption {
+    display: block;
+    margin: 0 0 1.25rem;
+    font-size: .85rem;
+    color: var(--mud-palette-text-secondary);
   }
 }
 
 /* Profile editing */
 .ship-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
@@ -2065,6 +2312,95 @@ img.ship-avatar {
 
 .ship-recovery-codes code {
   letter-spacing: .05em;
+}
+
+.ship-recovery-keep {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+
+.ship-recovery-keep .mud-button-root {
+  flex: 1 1 auto;
+}
+
+/* Adding an authenticator: on a phone the "Open in my authenticator app" link comes first, the QR code second. */
+.ship-open-app {
+  display: none;
+  margin-bottom: 1.25rem;
+  text-align: center;
+}
+
+.ship-open-app .ship-auth-button {
+  margin-top: 0;
+}
+
+.ship-setup-scan {
+  margin: 0 0 .75rem;
+  text-align: center;
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-when-touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .ship-open-app {
+    display: block;
+  }
+
+  .ship-when-touch {
+    display: inline;
+  }
+
+  .ship-when-pointer {
+    display: none;
+  }
+}
+
+.ship-copy-button {
+  margin-left: .5rem;
+  min-height: 32px;
+  padding: .2rem .7rem;
+  border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mud-palette-primary);
+  font: inherit;
+  font-size: .85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Printing recovery codes prints only them. */
+.ship-print-only {
+  display: none;
+}
+
+@media print {
+  body:has(.ship-print-area) * {
+    visibility: hidden;
+  }
+
+  .ship-print-area,
+  .ship-print-area * {
+    visibility: visible;
+    color: #000;
+  }
+
+  .ship-print-area {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  .ship-print-only {
+    display: block;
+  }
 }
 /* A user's Account and Organization tabs. */
 .ship-locked-notes {

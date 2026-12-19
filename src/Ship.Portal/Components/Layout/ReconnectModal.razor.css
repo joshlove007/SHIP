@@ -19,36 +19,37 @@
     display: block;
 }
 
-
+/* The page's own card look: surface color, rounded corners, the brand gradient on the main button. */
 #components-reconnect-modal {
-    background-color: white;
-    width: 20rem;
+    box-sizing: border-box;
+    width: min(22rem, calc(100vw - 2rem));
     margin: 20vh auto;
-    padding: 2rem;
-    border: 0;
-    border-radius: 0.5rem;
-    box-shadow: 0 3px 6px 2px rgba(0, 0, 0, 0.3);
+    padding: 1.75rem 1.5rem 1.5rem;
+    border: 1px solid var(--mud-palette-lines-default, #e2e8f0);
+    border-radius: 16px;
+    background-color: var(--mud-palette-surface, #fff);
+    color: var(--mud-palette-text-primary, #0f172a);
+    box-shadow: 0 20px 50px -24px rgba(15, 23, 42, .45);
+    font-family: inherit;
     opacity: 0;
     transition: display 0.5s allow-discrete, overlay 0.5s allow-discrete;
     animation: components-reconnect-modal-fadeOutOpacity 0.5s both;
-    &[open]
+}
 
-{
-    animation: components-reconnect-modal-slideUp 1.5s cubic-bezier(.05, .89, .25, 1.02) 0.3s, components-reconnect-modal-fadeInOpacity 0.5s ease-in-out 0.3s;
+#components-reconnect-modal[open] {
+    animation: components-reconnect-modal-slideUp 0.6s cubic-bezier(.05, .89, .25, 1.02) 0.3s, components-reconnect-modal-fadeInOpacity 0.5s ease-in-out 0.3s;
     animation-fill-mode: both;
 }
 
-}
-
 #components-reconnect-modal::backdrop {
-    background-color: rgba(0, 0, 0, 0.4);
+    background-color: rgba(15, 23, 42, 0.45);
     animation: components-reconnect-modal-fadeInOpacity 0.5s ease-in-out;
     opacity: 1;
 }
 
 @keyframes components-reconnect-modal-slideUp {
     0% {
-        transform: translateY(30px) scale(0.95);
+        transform: translateY(20px) scale(0.97);
     }
 
     100% {
@@ -80,68 +81,101 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 1rem;
+    gap: .75rem;
+    text-align: center;
 }
 
 #components-reconnect-modal p {
     margin: 0;
-    text-align: center;
+    font-size: .95rem;
+    line-height: 1.45;
+    color: var(--mud-palette-text-secondary, #475569);
+}
+
+#components-reconnect-modal .components-reconnect-title {
+    font-size: 1.15rem;
+    font-weight: 650;
+    color: var(--mud-palette-text-primary, #0f172a);
+}
+
+.components-reconnect-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: .5rem;
+    margin-top: .5rem;
 }
 
 #components-reconnect-modal button {
-    border: 0;
-    background-color: #6b9ed2;
-    color: white;
-    padding: 4px 24px;
-    border-radius: 4px;
+    margin: 0;
+    min-height: 44px;
+    text-transform: none;
+    letter-spacing: normal;
+    padding: .6rem 1.25rem;
+    border: 1px solid var(--mud-palette-lines-inputs, #cbd5e1);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--mud-palette-primary, #2563eb);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
 }
 
-    #components-reconnect-modal button:hover {
-        background-color: #3b6ea2;
-    }
+#components-reconnect-modal button.components-reconnect-primary {
+    border: 0;
+    color: var(--mud-palette-primary-text, #fff);
+    background: linear-gradient(135deg, var(--mud-palette-primary, #2563eb), var(--mud-palette-secondary, #0d9488));
+}
 
-    #components-reconnect-modal button:active {
-        background-color: #6b9ed2;
-    }
+#components-reconnect-modal button:hover {
+    filter: brightness(1.08);
+}
 
+#components-reconnect-modal button:focus-visible {
+    outline: 2px solid var(--mud-palette-primary, #2563eb);
+    outline-offset: 2px;
+}
+
+/* A ring in the brand colors that grows and fades, like the logo's shield pulsing. */
 .components-rejoining-animation {
     position: relative;
-    width: 80px;
-    height: 80px;
+    width: 64px;
+    height: 64px;
 }
 
-    .components-rejoining-animation div {
-        position: absolute;
-        border: 3px solid #0087ff;
-        opacity: 1;
-        border-radius: 50%;
-        animation: components-rejoining-animation 1.5s cubic-bezier(0, 0.2, 0.8, 1) infinite;
-    }
+.components-rejoining-animation div {
+    position: absolute;
+    border: 3px solid var(--mud-palette-primary, #2563eb);
+    opacity: 1;
+    border-radius: 50%;
+    animation: components-rejoining-animation 1.5s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+}
 
-        .components-rejoining-animation div:nth-child(2) {
-            animation-delay: -0.5s;
-        }
+.components-rejoining-animation div:nth-child(2) {
+    border-color: var(--mud-palette-secondary, #0d9488);
+    animation-delay: -0.5s;
+}
 
 @keyframes components-rejoining-animation {
     0% {
-        top: 40px;
-        left: 40px;
+        top: 32px;
+        left: 32px;
         width: 0;
         height: 0;
         opacity: 0;
     }
 
     4.9% {
-        top: 40px;
-        left: 40px;
+        top: 32px;
+        left: 32px;
         width: 0;
         height: 0;
         opacity: 0;
     }
 
     5% {
-        top: 40px;
-        left: 40px;
+        top: 32px;
+        left: 32px;
         width: 0;
         height: 0;
         opacity: 1;
@@ -150,8 +184,17 @@
     100% {
         top: 0px;
         left: 0px;
-        width: 80px;
-        height: 80px;
+        width: 64px;
+        height: 64px;
         opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #components-reconnect-modal,
+    #components-reconnect-modal[open],
+    .components-rejoining-animation div {
+        animation-duration: .01ms;
+        animation-iteration-count: 1;
     }
 }

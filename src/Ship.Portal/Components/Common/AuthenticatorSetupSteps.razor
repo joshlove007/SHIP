@@ -1,0 +1,35 @@
+@* Adding this site to an authenticator app, while signing in or in My profile. On a phone, a link opens the app with
+   everything filled in (the same otpauth address the QR code holds); elsewhere the QR code comes first; the key can be
+   typed in or copied. Plain markup plus ship.js, so it works on the static sign-in pages too. *@
+@using Ship.Portal.Profile
+
+<div class="ship-setup-methods">
+    <div class="ship-open-app">
+        <a class="ship-auth-button" href="@Setup.OtpAuthUri">Open in my authenticator app</a>
+        <p class="ship-auth-hint">Adds your account to the app on this phone. Then come back here and enter the code it shows.</p>
+    </div>
+    <p class="ship-setup-scan">
+        <span class="ship-when-touch">Or scan this QR code with the app from another screen.</span>
+        <span class="ship-when-pointer">Scan this QR code with the app on your phone.</span>
+    </p>
+    <div class="ship-qr-box">@((MarkupString)QrCodeSvg.Render(Setup.OtpAuthUri, "QR code to scan with your authenticator app"))</div>
+    <details class="ship-auth-details">
+        <summary>Can't scan it? Type in a key instead</summary>
+        <dl class="ship-auth-key">
+            <dt>Account</dt>
+            <dd>@Setup.AccountName</dd>
+            <dt>Key</dt>
+            <dd>
+                <code id="ship-setup-key" class="ship-secret-key" data-ship-copy-compact>@QrCodeSvg.Grouped(Setup.Secret)</code>
+                <button type="button" class="ship-copy-button" data-ship-copy="ship-setup-key" aria-label="Copy the key"><span data-ship-copy-label>Copy</span></button>
+            </dd>
+            <dt>Type</dt>
+            <dd>Time-based, @Setup.Digits digits</dd>
+        </dl>
+    </details>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public AuthenticatorSetup Setup { get; set; } = default!;
+}

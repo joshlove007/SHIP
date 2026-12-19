@@ -69,7 +69,7 @@ public sealed partial class ChangePasswordOperation(
                 gate.Succeeded(account);
                 LogPasswordChangeRefused(logger, account.SamAccountName, "new password breaks a domain rule");
                 return BrokerResponse.Fail(request.Id, BrokerErrorCodes.PasswordRejected,
-                    "The new password doesn't meet the domain's rules. It may be too short or too simple, match a recent password, or your password may have been changed too recently.");
+                    "The new password wasn't accepted. It may be too short or too simple, match one of your recent passwords, or your password may have been changed too recently.");
 
             case PasswordChangeOutcome.ExpiredNoChange:
                 gate.Succeeded(account);
