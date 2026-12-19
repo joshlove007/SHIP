@@ -8,7 +8,14 @@ using Ship.Channel;
 namespace Ship.Broker.Core.Hygiene;
 
 /// <summary>A group whose members are never stale, as the directory named it.</summary>
-public sealed record ExcludedGroup(string DistinguishedName, string Sid);
+public sealed record ExcludedGroup(string DistinguishedName, string Sid)
+{
+    /// <summary>The groups nested in it: their primary-group members are its members too.</summary>
+    public IReadOnlyList<string> NestedSids { get; init; } = [];
+
+    /// <summary>Its own SID and its nested groups'.</summary>
+    public IEnumerable<string> AllSids => NestedSids.Prepend(Sid);
+}
 
 /// <summary>What <see cref="StaleRules.Classify"/> made of one object.</summary>
 public enum StaleVerdict
@@ -98,7 +105,7 @@ public sealed record StaleRules(
 
         var exclusions = string.Concat(ExcludedGroups.Select(group =>
             $"(!(memberOf:{QueryText.InChain}:={LdapFilter.Escape(group.DistinguishedName)}))" +
-            (Rid(group.Sid) is { } rid ? $"(!(primaryGroupID={rid}))" : string.Empty)));
+            string.Concat(group.AllSids.Select(Rid).OfType<string>().Distinct(StringComparer.Ordinal).Select(rid => $"(!(primaryGroupID={rid}))"))));
         var enabled = IncludeDisabled ? string.Empty : Not(AccountDisabled);
         return $"(&(|{string.Concat(kinds)}){enabled}(!(isCriticalSystemObject=TRUE))(|{rules}){exclusions})";
     }
@@ -180,7 +187,7 @@ public sealed record StaleRules(
         var primary = entry.Number("primaryGroupID")?.ToString(CultureInfo.InvariantCulture);
         var memberOf = entry.Texts("memberOf").Select(value => AdminObjectText.ParseLink(value).DistinguishedName).ToList();
         return ExcludedGroups.Any(group =>
-            (primary is not null && sid is not null && SameDomain(group.Sid, sid) && Rid(group.Sid) == primary) ||
+            (primary is not null && sid is not null && group.AllSids.Any(groupSid => SameDomain(groupSid, sid) && Rid(groupSid) == primary)) ||
             memberOf.Any(dn => AdminDirectoryText.SameDn(dn, group.DistinguishedName)));
     }
 

@@ -19,12 +19,17 @@ public sealed record StaleScan(IReadOnlyList<StaleCandidate> Stale, int Excluded
 /// </summary>
 public static class StaleScanner
 {
+    /// <summary>The most groups nested in one excluded group that are read for their primary-group members.</summary>
+    public const int MaxNestedGroups = 500;
+
     /// <summary>
-    /// The excluded groups as the directory names them, or the first one that can't be found (or is ambiguous): then nothing
-    /// may be listed, since its members can't be told apart.
+    /// The excluded groups as the directory names them, with every group nested in each (whose primary-group members belong
+    /// to it too, which memberOf doesn't show), or the first one that can't be found, is ambiguous or has more nested groups
+    /// than SHIP reads: then nothing may be listed, since its members can't be told apart.
     /// </summary>
+    /// <param name="search">Runs a filter over the domain and returns at most the given number of entries (and whether there were more).</param>
     public static async Task<(IReadOnlyList<ExcludedGroup>? Groups, string? Missing)> ResolveGroupsAsync(
-        IReadOnlyList<string> names, Func<string, Task<AdminEntryPage>> search)
+        IReadOnlyList<string> names, Func<string, int, Task<AdminEntryPage>> search)
     {
         ArgumentNullException.ThrowIfNull(names);
         ArgumentNullException.ThrowIfNull(search);
@@ -32,7 +37,7 @@ public static class StaleScanner
         foreach (var name in names)
         {
             var value = LdapFilter.Escape(name);
-            var found = await search($"(&(objectCategory=group)(|(sAMAccountName={value})(distinguishedName={value})))");
+            var found = await search($"(&(objectCategory=group)(|(sAMAccountName={value})(distinguishedName={value})))", 2);
             var matches = found.Entries
                 .Where(entry => AdminPolicy.Names(name, entry.Text("sAMAccountName"), AdminObjectText.ParseLink(entry.DistinguishedName).DistinguishedName))
                 .Select(entry => (DistinguishedName: AdminObjectText.ParseLink(entry.DistinguishedName).DistinguishedName, Sid: AdminObjectText.SidText(entry.Bytes("objectSid"))))
@@ -42,7 +47,16 @@ public static class StaleScanner
                 return (null, name);
             }
 
-            groups.Add(new ExcludedGroup(only.DistinguishedName, sid));
+            var nested = await search($"(&(objectCategory=group)(memberOf:{Queries.QueryText.InChain}:={LdapFilter.Escape(only.DistinguishedName)}))", MaxNestedGroups);
+            if (nested.More)
+            {
+                return (null, name);
+            }
+
+            groups.Add(new ExcludedGroup(only.DistinguishedName, sid)
+            {
+                NestedSids = [.. nested.Entries.Select(entry => AdminObjectText.SidText(entry.Bytes("objectSid"))).OfType<string>()],
+            });
         }
 
         return (groups, null);

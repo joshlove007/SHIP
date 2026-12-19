@@ -441,6 +441,37 @@ public class HygieneTests
         Assert.Equal(AdminHygieneErrorCodes.RunNotFound, (await Broker.SendAsync(_time, AdminHygieneOperations.Run, new AdminCleanupRunRequest(session, Guid.NewGuid()))).ErrorCode);
     }
 
+    [Fact]
+    public async Task A_run_never_changes_admins_through_a_nested_primary_group_or_who_joined_or_signed_in_while_it_ran()
+    {
+        // Console Helpers is inside the admin group; Primary Helper is in it only through primaryGroupID, which memberOf leaves out.
+        var helpers = _directory.AddGroup(7010, "Console Helpers");
+        _directory.Object(FakeDirectory.ShipAdminsGroupId).Values["member"].Add(_directory.Object(helpers).DistinguishedName);
+        var primary = _directory.AddStale(1, "Primary Helper", "primary.helper", Now.AddDays(-900), Now.AddDays(-400));
+        primary.Values["primaryGroupID"] = ["7010"];
+        var first = _directory.AddStale(2, "OLD-PC", "old-pc", Now.AddDays(-900), Now.AddDays(-300), computer: true);
+        var joins = _directory.AddStale(3, "JOIN-PC", "join-pc", Now.AddDays(-900), Now.AddDays(-200), computer: true);
+        var returns = _directory.AddStale(4, "BACK-PC", "back-pc", Now.AddDays(-900), Now.AddDays(-150), computer: true);
+        _policy["Cleanup:ScheduleEnabled"] = "true";
+        _policy["Cleanup:ScheduledAction"] = "Disable";
+        _policy["Cleanup:Ous:0"] = Staff;
+        // While the first one is being disabled, one joins the admin group through Console Helpers and another signs in.
+        _directory.BeforeNextCleanupChange = () =>
+        {
+            _directory.Object(helpers).Values["member"] = [joins.DistinguishedName];
+            returns.Values["lastLogon"] = [FileTime(Now)];
+        };
+
+        var report = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(report!.Entries, entry => entry.Id == primary.Id);
+        Assert.Equal(AdminCleanupOutcome.Disabled, Outcome(report, first.Id));
+        Assert.Equal(AdminCleanupOutcome.Skipped, Outcome(report, joins.Id));
+        Assert.Equal(AdminCleanupOutcome.Skipped, Outcome(report, returns.Id));
+        Assert.Equal([$"disable {first.Id:D}"], _directory.CleanupCalls);
+        Assert.Equal("512", primary.Text("userAccountControl"));
+    }
+
     private static AdminCleanupOutcome Outcome(CleanupReport report, Guid id) => report.Entries.Single(entry => entry.Id == id).Outcome;
 
     private Task<BrokerResponse> PreviewAsync(SessionRequest session, AdminBulkAction action, IEnumerable<Guid> targets, string? value = null) =>

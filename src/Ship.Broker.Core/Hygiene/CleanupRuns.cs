@@ -252,7 +252,7 @@ public sealed partial class CleanupRuns(
             names.Add(adminGroup.Trim());
         }
 
-        var (groups, missing) = await StaleScanner.ResolveGroupsAsync(names, filter => directory.SearchAsync([], filter, ["objectSid", "sAMAccountName"], 2, cancellationToken));
+        var (groups, missing) = await StaleScanner.ResolveGroupsAsync(names, (filter, max) => directory.SearchAsync([], filter, ["objectSid", "sAMAccountName"], max, cancellationToken));
         if (groups is null)
         {
             return (null, $"the group '{missing}' wasn't found (or more than one has that name)");
@@ -337,28 +337,40 @@ public sealed partial class CleanupRuns(
             }
         }
 
-        // Read and checked again right before the change: anything that changed since the search counts.
-        var fresh = await directory.ReadAsync(item.Id, Attributes, cancellationToken);
-        if (fresh is null)
+        // Read and checked again right before the change, all of it: the cleanup filter itself (so a group the account joined
+        // since the search, nested or primary, still excludes it), every DC's sign-in again, and the rules on what was read.
+        var located = await directory.ReadAsync(item.Id, ["objectGUID"], cancellationToken);
+        if (located is null)
         {
             return Skip("It doesn't exist anymore.", "it disappeared");
         }
 
-        var (verdict, again) = plan.Rules.Classify(fresh, candidate.Exact ? candidate.LastSignIn : null, candidate.Exact);
-        if (verdict != StaleVerdict.Stale || again!.Item.IsProtected || !plan.Ous.Any(ou => PeopleDirectoryText.IsWithin(PlainDn(fresh), ou)))
+        var found = await directory.SearchAsync(plan.Ous, $"(&(distinguishedName={LdapFilter.Escape(PlainDn(located))}){plan.Rules.Filter()})", Attributes, 2, cancellationToken);
+        var fresh = found.Entries.FirstOrDefault(entry => AdminObjects.Id(entry) == item.Id);
+        var (verdict, again) = fresh is null ? (StaleVerdict.NotStale, null) : plan.Rules.Classify(fresh);
+        if (verdict == StaleVerdict.Stale && again!.Reasons.Any(reason => reason != AdminStaleReason.Expired))
         {
-            return Skip("It changed since the search (it signed in, became protected, moved or was excluded), so it was left alone.", "it changed since the search");
+            var recheck = await exact.ReadAsync([again], localRead: true, ExactBudget, cancellationToken);
+            (verdict, again) = recheck.LastSignIns.TryGetValue(item.Id, out var newest)
+                ? plan.Rules.Classify(fresh!, newest, exactKnown: true)
+                : again.Reasons.Contains(AdminStaleReason.Expired) ? (verdict, again with { Reasons = [AdminStaleReason.Expired] }) : (StaleVerdict.NotStale, null);
+        }
+
+        if (verdict != StaleVerdict.Stale || again!.Item.IsProtected || !plan.Ous.Any(ou => PeopleDirectoryText.IsWithin(PlainDn(fresh!), ou)))
+        {
+            return Skip("It changed since the search (it signed in, became protected, moved or was excluded), or not every domain controller confirmed it's unused, so it was left alone.",
+                "it changed since the search, or its last sign-in couldn't be confirmed again on every domain controller");
         }
 
         AdminChangeOutcome outcome;
         if (current.ScheduledAction == AdminCleanupMode.Disable)
         {
-            var flags = fresh.Number("userAccountControl")!.Value;
+            var flags = fresh!.Number("userAccountControl")!.Value;
             outcome = await directory.DisableAsync(item.Id, flags, cancellationToken);
         }
-        else if (AdminLifecycle.AdminLifecycleText.RdnType(PlainDn(fresh)) is { } type)
+        else if (AdminLifecycle.AdminLifecycleText.RdnType(PlainDn(fresh!)) is { } type)
         {
-            var rdn = AdminLifecycle.AdminLifecycleText.Rdn(type, AdminObjectText.ParseLink(fresh.DistinguishedName).Name);
+            var rdn = AdminLifecycle.AdminLifecycleText.Rdn(type, AdminObjectText.ParseLink(fresh!.DistinguishedName).Name);
             outcome = await directory.MoveAsync(item.Id, rdn, plan.MoveTo!, cancellationToken);
         }
         else

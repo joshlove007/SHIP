@@ -23,10 +23,10 @@ public sealed class CleanupSettingsCheck(ICleanupDirectory directory, IAdminObje
         var errors = new List<SettingFieldError>();
         foreach (var group in policy.ExcludedGroups)
         {
-            var (found, _) = await StaleScanner.ResolveGroupsAsync([group], filter => directory.SearchAsync([], filter, ["objectSid", "sAMAccountName"], 2, cancellationToken));
+            var (found, _) = await StaleScanner.ResolveGroupsAsync([group], (filter, max) => directory.SearchAsync([], filter, ["objectSid", "sAMAccountName"], max, cancellationToken));
             if (found is null)
             {
-                errors.Add(new SettingFieldError(nameof(CleanupPolicy.ExcludeGroups), $"There's no group '{group}' in the directory (or more than one). Check the name, or remove it."));
+                errors.Add(new SettingFieldError(nameof(CleanupPolicy.ExcludeGroups), $"There's no group '{group}' in the directory (or more than one, or more than {StaleScanner.MaxNestedGroups} groups nested in it). Check the name, or remove it."));
             }
         }
 

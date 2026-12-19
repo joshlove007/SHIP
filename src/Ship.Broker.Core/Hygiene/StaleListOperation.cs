@@ -60,7 +60,7 @@ public sealed partial class StaleListOperation(
 
         var attributes = objects.Rules.Without(StaleRules.Attributes);
         Task<AdminEntryPage> Search(string filter, int max) => queries.SearchAsync(admin.Account, new QuerySearch(filter, attributes, max), cancellationToken);
-        var (groups, missing) = await StaleScanner.ResolveGroupsAsync(current.ExcludedGroups, filter => Search(filter, 2));
+        var (groups, missing) = await StaleScanner.ResolveGroupsAsync(current.ExcludedGroups, Search);
         if (groups is null)
         {
             return Refuse(request, admin, AdminHygieneErrorCodes.ExclusionUnknown,
