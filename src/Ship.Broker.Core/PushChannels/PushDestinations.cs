@@ -61,7 +61,14 @@ public sealed partial class PushDestinations(
             return null;
         }
 
-        var read = await ReadAsync(account, cancellationToken);
+        return Usable(await ReadAsync(account, cancellationToken), current);
+    }
+
+    /// <summary>The destination of <paramref name="read"/> when SHIP may send to it under <paramref name="current"/> (<see cref="UsableAsync"/>), or null.</summary>
+    public static PushDestination? Usable(PushDestinationRead read, PushChannelsPolicy current)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(current);
         return read.Destination is { } destination && current.IsOn(destination.Kind) && IsCurrent(destination, current) ? destination : null;
     }
 
