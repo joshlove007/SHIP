@@ -67,7 +67,7 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("/me", right.Headers.Location?.OriginalString);
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Contains("Authenticator app", profile, StringComparison.Ordinal);
-        Assert.Contains("On: signing in asks for a code", profile, StringComparison.Ordinal);
+        Assert.Contains("On. You'll be asked for a code when you sign in.", System.Net.WebUtility.HtmlDecode(profile), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -88,6 +88,24 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
         Assert.Empty(portal.Factory.Services.GetRequiredService<SessionActivity>().ListFor(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
+    public async Task A_sign_in_setting_up_an_authenticator_cant_save_one_once_the_accounts_sessions_were_ended()
+    {
+        await using var portal = await StartAsync(signIn: "RequiredForEveryone");
+        using var browser = portal.CreateBrowser();
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        var setup = await browser.GetStringAsync(new Uri("/signin/setup", UriKind.Relative), TestContext.Current.CancellationToken);
+        var secret = Base32.Decode(GroupedKey().Match(setup).Groups[1].Value)!;
+        // The owner reset the password meanwhile: even the right code never reaches the broker, and nothing is saved.
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().PasswordRecovered(FakeDirectory.Josh.Sid, "josh.lovelace");
+        using var code = await PostCodeAsync(browser, "/signin/setup", CurrentCode(secret));
+
+        Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
+        Assert.False(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
     }
 
     [Fact]
@@ -207,7 +225,7 @@ public partial class AuthenticatorPortalTests
         Assert.Equal("josh.lovelace", reset.Value?.SamAccountName);
     }
 
-    [GeneratedRegex(@"<code>([A-Z2-7 ]{20,})</code>")]
+    [GeneratedRegex(@"<code[^>]*>([A-Z2-7 ]{20,})</code>")]
     private static partial Regex GroupedKey();
 
     [GeneratedRegex(@"<code>[a-z2-9]{5}-[a-z2-9]{5}</code>")]

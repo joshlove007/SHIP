@@ -1140,7 +1140,8 @@ sessions ended the file is removed rather than left to bring them back.
   out everywhere else**.
 - **Ending a session takes effect at once**, also in pages already open: their live connection sees it and goes to sign-in.
   When all of an account's sessions end (a password change or reset, an admin, "Wasn't me", signing out everywhere else),
-  a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either: the
+  a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either, nor set
+  up an authenticator app (the code never reaches the broker): the
   portal remembers that moment for an hour, in the same file, and refuses sign-ins that started before it. A session list
   that can't be read refuses every sign-in that started before the portal did.
 - **A password change** (My profile, or the change password page before signing in) ends every other session of the

@@ -250,7 +250,7 @@ public class SignInTests
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(
             new Uri($"/signin?error={BrokerErrorCodes.PasswordExpiredNoChange}", UriKind.Relative), TestContext.Current.CancellationToken));
 
-        Assert.Contains("can't be used to change it any more", page, StringComparison.Ordinal);
+        Assert.Contains("it's too old to change it here", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/forgot\">Reset it with", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Change it now", page, StringComparison.Ordinal);
     }
@@ -289,7 +289,7 @@ public class SignInTests
         Assert.Equal("/signin?error=password_change_required&user=old.timer", location);
         Assert.Contains("href=\"/password?user=old.timer\"", signInPage, StringComparison.Ordinal);
         Assert.Contains("Current password", changePage, StringComparison.Ordinal);
-        Assert.Contains("Not one of your last 24 passwords", changePage, StringComparison.Ordinal);
+        Assert.Contains("isn't one of your last 24 passwords", WebUtility.HtmlDecode(changePage), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -328,7 +328,7 @@ public class SignInTests
 
         var page = await browser.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken);
 
-        Assert.Contains("(checked when you submit)", page, StringComparison.Ordinal);
+        Assert.Contains("When you submit, we also check that it", page, StringComparison.Ordinal);
         Assert.Contains("You can change it again 1 day after the last change", page, StringComparison.Ordinal);
     }
 

@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Components.Web.HtmlRendering;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Ship.Channel;
@@ -35,8 +36,7 @@ public class PasswordQualityPortalTests
 
         Assert.Contains("At least 14 characters", page, StringComparison.Ordinal);
         Assert.DoesNotContain("At least 10 characters", page, StringComparison.Ordinal);
-        Assert.Contains("Hasn't appeared in a known data breach (checked when you submit)", page, StringComparison.Ordinal);
-        Assert.Contains("Doesn't contain a word your organization doesn't allow", page, StringComparison.Ordinal);
+        Assert.Contains("When you submit, we also check that it doesn't contain your username or name, doesn't use a word your organization blocks, hasn't appeared in a known data breach, and isn't one of your last 24 passwords.", page, StringComparison.Ordinal);
         Assert.DoesNotContain("contoso", page, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -48,7 +48,7 @@ public class PasswordQualityPortalTests
 
         var page = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/password", UriKind.Relative), TestContext.Current.CancellationToken));
 
-        Assert.Contains("SHIP couldn't load your domain's password rules", page, StringComparison.Ordinal);
+        Assert.Contains("We can't check new passwords right now", page, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public class PasswordQualityPortalTests
         var html = await RenderAsync(refused);
 
         Assert.Contains("This password has appeared in a known data breach.", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Hasn't appeared in a known data breach", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("known data breach", html.Replace("This password has appeared in a known data breach.", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("role=\"meter\"", html, StringComparison.Ordinal);
         Assert.Contains("aria-valuetext=\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Breached-Pass-77", html, StringComparison.Ordinal);
@@ -107,7 +107,40 @@ public class PasswordQualityPortalTests
 
         Assert.Equal(canSubmit, check.AllMet);
         Assert.Equal(mode == PasswordRuleMode.Warn, check.QualityWarnsOnly);
-        Assert.Equal(mode != PasswordRuleMode.Off, check.Rules.Any(rule => rule.Description == "At least 14 characters"));
+        Assert.Equal(mode != PasswordRuleMode.Off, check.Rules.Any(rule => rule.Description.StartsWith("At least 14 characters", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task The_checklist_ticks_nothing_before_typing_and_screen_readers_hear_a_summary_once_typing_pauses()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new PortalFactory { TestServices = services => services.AddSingleton<TimeProvider>(time) };
+        await using var scope = factory.Services.CreateAsyncScope();
+        ((IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>()).Initialize("http://localhost/", "http://localhost/password");
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        Task<HtmlRootComponent> Render(PasswordCheck check) => renderer.Dispatcher.InvokeAsync(() =>
+            renderer.RenderComponentAsync<PasswordChecklist>(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Check"] = check })));
+        Task<string> Html(HtmlRootComponent root) => renderer.Dispatcher.InvokeAsync(() => WebUtility.HtmlDecode(root.ToHtmlString()));
+
+        var empty = await Html(await Render(new PasswordCheck(Policy, null, "josh.lovelace", "Josh Lovelace")));
+        var typed = await Render(new PasswordCheck(Policy, "Quiet-Rivers-Glow-7x", "josh.lovelace", "Josh Lovelace", Confirm: "Quiet-Rivers-Glow-7x"));
+        var beforePause = await Html(typed);
+        time.Advance(PasswordChecklist.AnnounceAfter);
+        var afterPause = beforePause;
+        for (var tries = 0; tries < 100 && !afterPause.Contains("All password rules met.", StringComparison.Ordinal); tries++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            afterPause = await Html(typed);
+        }
+
+        // Empty rules aren't "met", not even the ones an empty password can't break (no repeated characters, no season).
+        Assert.DoesNotContain("class=\"met\"", empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(": met", empty, StringComparison.Ordinal);
+        Assert.Contains("class=\"met\"", beforePause, StringComparison.Ordinal);
+        // The list itself isn't live (every key would re-read it); one short status is, and only after a pause.
+        Assert.DoesNotMatch("<ul[^>]*aria-live", beforePause);
+        Assert.DoesNotContain("All password rules met.", beforePause, StringComparison.Ordinal);
+        Assert.Contains("All password rules met.", afterPause, StringComparison.Ordinal);
     }
 
     private static async Task<string> RenderAsync(PasswordCheck check)

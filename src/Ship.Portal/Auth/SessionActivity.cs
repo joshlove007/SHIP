@@ -285,6 +285,18 @@ internal sealed partial class SessionActivity
         return true;
     }
 
+    /// <summary>
+    /// Whether the account's sessions were all ended at or after <paramref name="proved"/> (or the portal can't tell), so a
+    /// sign-in that started then must not go on.
+    /// </summary>
+    public bool EndedSince(string sid, string account, DateTimeOffset proved)
+    {
+        lock (_gate)
+        {
+            return EndedSince(new SessionDetails(sid, account, string.Empty, null, string.Empty, DateTimeOffset.MaxValue), proved);
+        }
+    }
+
     private static string EndedKey(string? sid, string? account) =>
         !string.IsNullOrEmpty(sid) ? "sid:" + sid.ToUpperInvariant() : "name:" + account!.ToLowerInvariant();
 

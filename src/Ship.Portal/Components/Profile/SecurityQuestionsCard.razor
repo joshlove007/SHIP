@@ -28,15 +28,18 @@
         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
             Choose @rules.QuestionsToSet questions only you know the answers to. You'll need to give the same answers if you ever forget your password, and they're never shown again.
         </MudText>
-        <form @onsubmit="SaveAsync">
+        <form @onsubmit="SaveAsync" novalidate>
             <MudStack Spacing="4">
                 @for (var index = 0; index < _drafts.Count; index++)
                 {
                     var draft = _drafts[index];
                     var number = index + 1;
+                    var questionError = _attempted ? QuestionError(draft) : null;
+                    var answerError = _attempted ? AnswerError(draft, rules) : null;
                     <MudStack Spacing="2">
-                        <MudSelect T="string" Value="draft.Choice" ValueChanged="@(value => draft.Choice = value)" Label="@($"Question {number}")"
-                                   Variant="Variant.Outlined" Disabled="_saving" AnchorOrigin="Origin.BottomCenter">
+                        <MudSelect T="string" @ref="draft.QuestionField" Value="draft.Choice" ValueChanged="@(value => draft.Choice = value)" Label="@($"Question {number}")"
+                                   Variant="Variant.Outlined" Disabled="_saving" AnchorOrigin="Origin.BottomCenter"
+                                   Error="@(questionError is not null && draft.Choice != CustomChoice)" ErrorText="@questionError">
                             @foreach (var question in Choices(draft))
                             {
                                 <MudSelectItem T="string" Value="@question">@question</MudSelectItem>
@@ -48,10 +51,11 @@
                         </MudSelect>
                         @if (draft.Choice == CustomChoice)
                         {
-                            <MudTextField @bind-Value="draft.CustomQuestion" Label="Your question" Variant="Variant.Outlined" Immediate="true"
-                                          MaxLength="rules.MaximumQuestionLength" Disabled="_saving" />
+                            <MudTextField @ref="draft.CustomField" @bind-Value="draft.CustomQuestion" Label="Your question" Variant="Variant.Outlined" Immediate="true"
+                                          MaxLength="rules.MaximumQuestionLength" Disabled="_saving" Error="@(questionError is not null)" ErrorText="@questionError" />
                         }
-                        <MudTextField @bind-Value="draft.Answer" Label="Answer" Variant="Variant.Outlined" Immediate="true" Disabled="_saving"
+                        <MudTextField @ref="draft.AnswerField" @bind-Value="draft.Answer" Label="@($"Answer {number}")" Variant="Variant.Outlined" Immediate="true" Disabled="_saving"
+                                      Error="@(answerError is not null)" ErrorText="@answerError"
                                       InputType="@(draft.Show ? InputType.Text : InputType.Password)" MaxLength="rules.MaximumAnswerLength"
                                       HelperText="@($"At least {rules.MinimumAnswerLength} characters")"
                                       Adornment="Adornment.End" AdornmentIcon="@(draft.Show ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
@@ -60,9 +64,13 @@
                     </MudStack>
                 }
             </MudStack>
+            @if (_attempted && FieldsToFix(rules) is { Count: > 0 } fix)
+            {
+                <p class="ship-form-summary" role="alert">@FormProblems.Summary([.. fix.Select(field => field.Label)])</p>
+            }
             <div class="ship-form-actions">
                 <MudButton Variant="Variant.Text" OnClick="CancelEditing" Disabled="_saving">Cancel</MudButton>
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_saving || !CanSave(rules))">
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">
                     @if (_saving)
                     {
                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -101,7 +109,7 @@
         @if (Status.NeedsUpgrade)
         {
             <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mt-3">
-                These were saved by the old password portal. Save them again to protect your answers with SHIP's stronger format.
+                These were saved on your old password site. Save them again so your answers are better protected.
             </MudAlert>
         }
     }
@@ -124,6 +132,9 @@
     private bool _saving;
     private string? _error;
 
+    // Set when Save was pressed with something missing; from then on each question says what it needs.
+    private bool _attempted;
+
     private sealed class Draft
     {
         public string? Choice { get; set; }
@@ -133,6 +144,12 @@
         public string? Answer { get; set; }
 
         public bool Show { get; set; }
+
+        public MudSelect<string>? QuestionField { get; set; }
+
+        public MudTextField<string>? CustomField { get; set; }
+
+        public MudTextField<string>? AnswerField { get; set; }
 
         public string? Question => Choice == CustomChoice ? CustomQuestion?.Trim() : Choice;
     }
@@ -144,6 +161,42 @@
     private bool CanSave(SecurityQuestionsRules rules) =>
         _drafts.All(draft => !string.IsNullOrWhiteSpace(draft.Question) && (draft.Answer?.Trim().Length ?? 0) >= rules.MinimumAnswerLength) &&
         _drafts.Select(draft => draft.Question!.ToUpperInvariant()).Distinct().Count() == _drafts.Count;
+
+    private string? QuestionError(Draft draft)
+    {
+        if (string.IsNullOrWhiteSpace(draft.Question))
+        {
+            return draft.Choice == CustomChoice ? "Write your question." : "Choose a question.";
+        }
+
+        return _drafts.Any(other => other != draft && string.Equals(other.Question, draft.Question, StringComparison.OrdinalIgnoreCase))
+            ? "Choose a different question from the others."
+            : null;
+    }
+
+    /// <summary>The questions and answers that still need something, in page order, with a way to focus each.</summary>
+    private List<(string Label, Func<ValueTask>? Focus)> FieldsToFix(SecurityQuestionsRules rules)
+    {
+        var fields = new List<(string, Func<ValueTask>?)>();
+        for (var index = 0; index < _drafts.Count; index++)
+        {
+            var draft = _drafts[index];
+            if (QuestionError(draft) is not null)
+            {
+                fields.Add(($"Question {index + 1}", draft.Choice == CustomChoice ? (draft.CustomField is { } custom ? custom.FocusAsync : null) : (draft.QuestionField is { } select ? select.FocusAsync : null)));
+            }
+
+            if (AnswerError(draft, rules) is not null)
+            {
+                fields.Add(($"Answer {index + 1}", draft.AnswerField is { } answer ? answer.FocusAsync : null));
+            }
+        }
+
+        return fields;
+    }
+
+    private static string? AnswerError(Draft draft, SecurityQuestionsRules rules) =>
+        (draft.Answer?.Trim().Length ?? 0) >= rules.MinimumAnswerLength ? null : $"Write at least {rules.MinimumAnswerLength} characters.";
 
     private void StartEditing()
     {
@@ -163,6 +216,7 @@
             return new Draft { Choice = choice, CustomQuestion = choice == CustomChoice ? existing : null };
         })];
         _error = null;
+        _attempted = false;
         _editing = true;
     }
 
@@ -175,8 +229,20 @@
 
     private async Task SaveAsync()
     {
-        if (_saving || Status.Rules is not { } rules || !CanSave(rules))
+        if (_saving || Status.Rules is not { } rules)
         {
+            return;
+        }
+
+        if (!CanSave(rules))
+        {
+            _attempted = true;
+            _error = null;
+            if (FieldsToFix(rules).FirstOrDefault().Focus is { } focus)
+            {
+                await focus();
+            }
+
             return;
         }
 

@@ -6,59 +6,39 @@
 
 <ShipPageTitle Text="Set up an authenticator app" />
 
-<div class="ship-auth">
-    <div class="ship-auth-card">
-        <img class="ship-auth-logo" src="@Branding.Current.LogoUrl" alt="" width="56" height="56" />
-        <h1>Set up an authenticator app</h1>
-
-        @if (_pending is null || _setup is null)
+<AuthShell Title="Set up an authenticator app" Subtitle="@(_setup is null ? null : Instructions)" Footer="@(_setup is null ? null : CancelLink)">
+    @if (_pending is null || _setup is null)
+    {
+        <div class="ship-auth-alert" role="alert">@(_problem ?? "This sign-in has expired. Sign in again to get a new one.")</div>
+        <a class="ship-auth-button" href="/signin">Sign in again</a>
+    }
+    else
+    {
+        @if (Message is not null)
         {
-            <div class="ship-auth-alert" role="alert">@(_problem ?? "This sign-in has expired. Sign in again to get a new one.")</div>
-            <a class="ship-auth-link" href="/signin">Sign in again</a>
+            <div class="ship-auth-alert" role="alert">@Message</div>
         }
-        else
-        {
-            <p class="ship-auth-muted">
-                Your account needs a code from an authenticator app to sign in. Install one on your phone (for example Microsoft
-                Authenticator, Google Authenticator or 2FAS), add an account in it and scan this QR code.
-            </p>
 
-            @if (Message is not null)
-            {
-                <div class="ship-auth-alert" role="alert">@Message</div>
-            }
+        <AuthenticatorSetupSteps Setup="_setup" />
 
-            <div class="ship-qr-box">@((MarkupString)QrCodeSvg.Render(_setup.OtpAuthUri, "QR code to scan with your authenticator app"))</div>
+        <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
+            <AntiforgeryToken />
 
-            <details class="ship-auth-details">
-                <summary>Can't scan it? Type in a key instead</summary>
-                <dl class="ship-auth-key">
-                    <dt>Account</dt>
-                    <dd>@_setup.AccountName</dd>
-                    <dt>Key</dt>
-                    <dd><code>@QrCodeSvg.Grouped(_setup.Secret)</code></dd>
-                    <dt>Type</dt>
-                    <dd>Time-based, @_setup.Digits digits</dd>
-                </dl>
-            </details>
+            <label for="code">Code from the app</label>
+            <input id="code" name="code" class="ship-auth-code" autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" maxlength="16"
+                   aria-describedby="code-help" required />
+            <p id="code-help" class="ship-auth-hint">Enter the 6-digit code the app now shows for @Branding.Current.SiteName, to check it's set up right.</p>
 
-            <form method="post" action="@SecondFactorSignIn.PostPath" class="ship-auth-form">
-                <AntiforgeryToken />
-
-                <label for="code">Code from the app</label>
-                <input id="code" name="code" autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" maxlength="16"
-                       aria-describedby="code-help" required />
-                <p id="code-help" class="ship-auth-hint">Enter the 6-digit code the app now shows for @Branding.Current.SiteName, to check it's set up right.</p>
-
-                <button type="submit">Finish setting up</button>
-            </form>
-
-            <a class="ship-auth-link" href="/signin">Cancel</a>
-        }
-    </div>
-</div>
-
+            <button type="submit">Finish setting up</button>
+        </form>
+    }
+</AuthShell>
 @code {
+    private static readonly RenderFragment Instructions =
+        @<span>Your account needs a code from an authenticator app to sign in. Install one on your phone first, for example Microsoft Authenticator, Google Authenticator or 2FAS.</span>;
+
+    private static readonly RenderFragment CancelLink = @<a href="/signin">Cancel</a>;
+
     private SecondFactorSignIn.Pending? _pending;
     private AuthenticatorSetup? _setup;
     private string? _problem;
@@ -84,7 +64,7 @@
         _setup = result.Value;
         if (_setup is null && result.ErrorCode != AuthenticatorErrorCodes.ChallengeExpired)
         {
-            _problem = ShipText.Describe(result.ErrorCode, "Setting up an authenticator app didn't work. Try again.");
+            _problem = ShipText.DescribeForEveryone(result.ErrorCode, "Setting up an authenticator app didn't work. Try again.");
         }
     }
 

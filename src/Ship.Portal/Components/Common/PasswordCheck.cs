@@ -97,7 +97,10 @@ public sealed record PasswordCheck(
         }
     }
 
-    /// <summary>The checks only the broker makes, mentioned until it has refused the password for one of them.</summary>
+    /// <summary>
+    /// The checks only the broker makes, as clauses of the checklist's "When you submit, we also check that it ..." sentence,
+    /// mentioned until it has refused the password for one of them.
+    /// </summary>
     public IReadOnlyList<string> CheckedOnSubmit
     {
         get
@@ -111,12 +114,12 @@ public sealed record PasswordCheck(
             var notes = new List<string>();
             if (quality.ChecksBannedWords && !refused.Contains(PasswordProblemCodes.BannedWord))
             {
-                notes.Add("Doesn't contain a word your organization doesn't allow, such as its name (checked when you submit)");
+                notes.Add("doesn't use a word your organization blocks");
             }
 
             if (quality.ChecksBreaches && !refused.Contains(PasswordProblemCodes.Breached) && !refused.Contains(PasswordProblemCodes.BreachCheckUnavailable))
             {
-                notes.Add("Hasn't appeared in a known data breach (checked when you submit)");
+                notes.Add("hasn't appeared in a known data breach");
             }
 
             return notes;

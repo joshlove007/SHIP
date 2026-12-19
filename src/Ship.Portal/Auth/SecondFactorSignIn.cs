@@ -30,7 +30,10 @@ internal static class SecondFactorSignIn
     /// When the first step started: sessions of the account ended after that (a password reset, "Wasn't me") stop this
     /// sign-in from finishing (<see cref="SessionActivity.Start"/>). Unknown counts as long ago.
     /// </param>
-    internal sealed record Pending(string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null)
+    /// <param name="Sid">The account the first step proved, so a code isn't even sent to the broker once its sessions were ended.</param>
+    /// <param name="Account">The account's username, for the same check.</param>
+    internal sealed record Pending(
+        string Challenge, string PortalSessionId, string ReturnUrl, bool Setup, string? Method = null, DateTimeOffset? ProvedAt = null, string? Sid = null, string? Account = null)
     {
         public override string ToString() => $"{nameof(Pending)} {{ ReturnUrl = {ReturnUrl}, Setup = {Setup} }}";
     }
@@ -57,7 +60,7 @@ internal static class SecondFactorSignIn
 
             var lifetime = challenge.ExpiresAt - context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
             lifetime = lifetime > MaxLifetime || lifetime <= TimeSpan.Zero ? MaxLifetime : lifetime;
-            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt);
+            var pending = new Pending(challenge.Token, portalSessionId, returnUrl, challenge.SetupRequired, method, provedAt, signIn.Account.Sid, signIn.Account.SamAccountName);
             var cookie = CookieOptions(context);
             cookie.MaxAge = lifetime;
             context.Response.Cookies.Append(PendingCookie, Protector(context).Protect(JsonSerializer.Serialize(pending), lifetime), cookie);
@@ -110,11 +113,20 @@ internal static class SecondFactorSignIn
     public static string PageWithError(bool setup, string error) => $"{(setup ? SetupPath : CodePath)}?error={Uri.EscapeDataString(error)}";
 
     private static async Task<IResult> VerifyAsync(
-        [FromForm] string? code, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter)
+        [FromForm] string? code, HttpContext context, AuthenticatorClient authenticators, PasswordAttemptLimiter limiter, SessionActivity activity)
     {
         if (ReadPending(context) is not { } pending)
         {
             return Results.LocalRedirect(ShipAuthentication.SignInPage(AuthenticatorErrorCodes.ChallengeExpired, "/"));
+        }
+
+        // Checked before the broker sees the code: a sign-in that started before the account's sessions were ended (a password
+        // reset, "Wasn't me") mustn't finish, and mustn't set up an authenticator on the account either. One from before this
+        // check existed names no account and is treated the same.
+        if (pending is not { Sid.Length: > 0, Account.Length: > 0, ProvedAt: { } proved } || activity.EndedSince(pending.Sid, pending.Account, proved))
+        {
+            context.Response.Cookies.Delete(PendingCookie, CookieOptions(context));
+            return Results.LocalRedirect(ShipAuthentication.SignInPage(BrokerErrorCodes.InvalidSession, pending.ReturnUrl));
         }
 
         if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
