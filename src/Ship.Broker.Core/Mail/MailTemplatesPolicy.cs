@@ -12,7 +12,6 @@ namespace Ship.Broker.Core.Mail;
 /// <example>
 /// <code>
 /// "MailTemplates": {
-///   "PortalAddress": "https://ship.example.com",
 ///   "Templates": [
 ///     { "Mail": "RecoveryCode", "Subject": "Your Example Co. reset code",
 ///       "Body": "Hi {DisplayName},\n\nHere's your code:\n\n{Code}\n\nIt expires in {ExpiresIn}. Reset at {PortalAddress}." }
@@ -25,8 +24,11 @@ public sealed class MailTemplatesPolicy : IValidatableObject
 {
     public const string SectionName = MailTemplates.SectionName;
 
-    /// <summary>The address people use to reach SHIP, for <c>{PortalAddress}</c>. Default: none.</summary>
-    [Display(Name = "Portal address", Description = "The address people use to reach SHIP, for example https://ship.example.com. Emails can include it as {PortalAddress}.", Order = 10)]
+    /// <summary>
+    /// Obsolete: emails use <c>Notifications:PortalAddress</c>. Still read when that one is empty, so settings saved before
+    /// keep working. Default: none.
+    /// </summary>
+    [Display(Name = "Portal address (old setting)", Description = "No longer needed: set the portal address under Notifications, which every email uses. This one only counts while that one is empty.", Order = 10)]
     [MaxLength(200)]
     public string? PortalAddress { get; set; }
 
@@ -61,16 +63,6 @@ public sealed class MailTemplatesPolicy : IValidatableObject
                 yield return new ValidationResult("This email is listed more than once. Keep one entry for it.", [$"{nameof(Templates)}[{i}].{nameof(MailTemplateOverride.Mail)}"]);
             }
 
-            if (EffectivePortalAddress is null)
-            {
-                foreach (var (field, text) in new[] { (nameof(MailTemplateOverride.Subject), template.Subject), (nameof(MailTemplateOverride.Body), template.Body) })
-                {
-                    if (MailTemplateText.PlaceholdersIn(text).Contains(MailTemplates.PortalAddress, StringComparer.Ordinal))
-                    {
-                        yield return new ValidationResult("{PortalAddress} needs the portal address set above.", [$"{nameof(Templates)}[{i}].{field}"]);
-                    }
-                }
-            }
         }
     }
 

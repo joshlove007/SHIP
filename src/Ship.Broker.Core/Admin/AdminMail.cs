@@ -17,6 +17,7 @@ public static class AdminMail
         {
             [MailTemplates.DisplayName] = account.DisplayName,
             [MailTemplates.Username] = account.SamAccountName,
+            [MailTemplates.SecureLink] = composer.SecureLinkFor(account),
             [MailTemplates.When] = RecoveryMail.When(resetAt),
             [MailTemplates.Admin] = admin,
             [MailTemplates.NextStep] = mustChange ? "When you sign in with it, you'll be asked to choose your own." : null,

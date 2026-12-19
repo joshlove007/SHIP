@@ -1,0 +1,98 @@
+@* My profile: "Where you're signed in", with sign out for each other session and everywhere else. *@
+@using System.Security.Claims
+@implements IDisposable
+@inject SessionActivity Activity
+@inject SessionRevocations Revocations
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+
+<MudPaper Class="pa-6 ship-card" Outlined="true" id="sessions">
+    <div class="ship-card-header ship-session-header">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Where you're signed in</MudText>
+        @if (_sessions.Any(session => session.Id != _currentId))
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Logout"
+                       Disabled="_busy" OnClick="SignOutOthersAsync">Sign out everywhere else</MudButton>
+        }
+    </div>
+    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+        Your SHIP sessions right now. If you don't recognize one, sign it out and change your password.
+    </MudText>
+    <SessionList Sessions="_sessions" CurrentId="@_currentId" OnSignOut="SignOutAsync" Busy="_busy" EmptyText="Only this browser." />
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public ClaimsPrincipal User { get; set; } = default!;
+
+    private IReadOnlyList<SessionRecord> _sessions = [];
+    private string? _currentId;
+    private bool _busy;
+
+    protected override void OnInitialized()
+    {
+        Activity.Ended += OnSessionsEnded;
+        Reload();
+    }
+
+    public void Dispose() => Activity.Ended -= OnSessionsEnded;
+
+    private void Reload()
+    {
+        _currentId = User.FindFirstValue(ShipClaims.PortalSession) is { Length: > 0 } own ? SessionActivity.IdOf(own) : null;
+        _sessions = Activity.ListFor(User.FindFirstValue(ClaimTypes.PrimarySid));
+    }
+
+    // Another device (or an admin) ended sessions: show the list as it is now.
+    private void OnSessionsEnded(IReadOnlySet<string> ended)
+    {
+        if (_sessions.Any(session => ended.Contains(session.Id)))
+        {
+            _ = InvokeAsync(() =>
+            {
+                Reload();
+                StateHasChanged();
+            });
+        }
+    }
+
+    private async Task SignOutAsync(SessionRecord session)
+    {
+        if (_busy || await Dialogs.ShowMessageBoxAsync("Sign out this session?", $"{session.Device} will need to sign in again.", yesText: "Sign out", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            Snackbar.Add(Revocations.SignOutOne(User, session.Id) ? $"{session.Device} is signed out." : "That session had already ended.", Severity.Success);
+            Reload();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SignOutOthersAsync()
+    {
+        if (_busy || await Dialogs.ShowMessageBoxAsync("Sign out everywhere else?", "Every other browser and device signed in to SHIP as you will need to sign in again. This one stays signed in.",
+                yesText: "Sign out everywhere else", cancelText: "Cancel") != true)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var count = Revocations.SignOutOthers(User);
+            Snackbar.Add(count == 1 ? "1 other session is signed out." : $"{count} other sessions are signed out.", Severity.Success);
+            Reload();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

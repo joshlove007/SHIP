@@ -59,6 +59,7 @@ public static class ContactMail
             {
                 [MailTemplates.DisplayName] = account.DisplayName,
                 [MailTemplates.Username] = account.SamAccountName,
+                [MailTemplates.SecureLink] = composer.SecureLinkFor(account),
                 [MailTemplates.When] = when,
                 [MailTemplates.Change] = what,
             },

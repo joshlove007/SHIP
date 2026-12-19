@@ -32,6 +32,7 @@ public static class RecoveryMail
         {
             [MailTemplates.DisplayName] = account.Account.DisplayName,
             [MailTemplates.Username] = account.Account.SamAccountName,
+            [MailTemplates.SecureLink] = composer.SecureLinkFor(account.Account),
             [MailTemplates.When] = When(resetAt) + (clientAddress is null ? string.Empty : " from " + clientAddress),
             [MailTemplates.How] = how,
         });
@@ -46,6 +47,7 @@ public static class RecoveryMail
         {
             [MailTemplates.DisplayName] = account.Account.DisplayName,
             [MailTemplates.Username] = account.Account.SamAccountName,
+            [MailTemplates.SecureLink] = composer.SecureLinkFor(account.Account),
             [MailTemplates.WrongAnswers] = wrongAnswers.ToString(CultureInfo.InvariantCulture),
             [MailTemplates.PausedFor] = Minutes(pause),
         });

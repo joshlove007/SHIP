@@ -55,6 +55,7 @@ Ship.Broker.Core/
   People/          people search: finding colleagues, their cards and the org chart
   Helpdesk/        the helpdesk: helping callers after checking it's them, and set-password links
   Notifications/   security notices (SecurityNotices) and password expiry reminders, sent in the background (NotificationWorker)
+  SecureAccount/   "Wasn't me" links in security emails (issued and checked here), and the policy for them
 ```
 
 A feature folder holds everything that belongs to the feature and nothing else:
@@ -93,6 +94,12 @@ A feature folder holds everything that belongs to the feature and nothing else:
   Tests that check what was sent start the worker themselves (`built:` in `TestBroker.Create`).
 - **Errors:** generic failures use `BrokerErrorCodes` (`InvalidRequest`, `InvalidSession`, `Denied`, ...). Anything
   specific to a feature goes in its `<Feature>ErrorCodes` class in Ship.Channel. Wire strings never change once released.
+- **Security emails:** a message that tells an account's owner about a change to their account (a password reset, a new
+  recovery email, a new sign-in) ends with the "Wasn't me" link: give its template a `{SecureLink}` paragraph (with
+  `SecureLinkValue` in `MailTemplates`) and fill it with `composer.SecureLinkFor(account)`. That's null when links are off
+  or there's no portal address, which leaves the paragraph out, and never fails the mail. Links in emails use
+  `PortalAddress` (`Notifications:PortalAddress`), never a setting of their own. Only put it in mail to the account's owner. The portal ends sessions through `SessionRevocations`
+  (password changes and resets already do), never by editing `SessionActivity` directly.
 - **New passwords:** every operation that sets a password someone chose calls `PasswordQualityChecker.CheckAsync` (SHIP's
   `PasswordRules`) after its proof is checked and before the directory call, and answers a refusal with
   `verdict.ToResponse(request)`. The page keeps the refusal as a `PasswordRefusal` on its `PasswordCheck`, so the
@@ -150,7 +157,7 @@ it's about.
 | 2000s | Channel |
 | 3000s | Service |
 | 4000s | Self-registration |
-| 5000s | Profile editing (5100s: confirming a new recovery email) |
+| 5000s | Profile editing (5100s: confirming a new recovery email; 5200 to 5219: signed-in sessions and "Wasn't me" links, 5210 and up written by the portal) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles; 6200 to 6249: notifications; 6300 to 6319: forgotten usernames and the wording of emails; 6400 to 6429: push channels) |
 | 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7530 to 7559: the Permissions tab and Delegate control; 7560 to 7599: the helpdesk; 7600 to 7619: who may use the console from where, and admins' changes to their own account; 7620 to 7639: a user's sign-ins across DCs and where lockouts come from) |
 | 8000s | Settings (policy changes) |

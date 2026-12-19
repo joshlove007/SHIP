@@ -1,0 +1,85 @@
+@page "/secure-account"
+@attribute [ExcludeFromInteractiveRouting]
+@inject BrandingStore Branding
+
+<ShipPageTitle Text="Secure your account" />
+
+<div class="ship-auth">
+    <div class="ship-auth-card">
+        <img class="ship-auth-logo" src="@Branding.Current.LogoUrl" alt="" width="56" height="56" />
+        <h1>Secure your account</h1>
+
+        @switch (Result)
+        {
+            case SecureAccountEndpoints.Done:
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    Done. Your account is now signed out of SHIP everywhere, on every device.
+                </div>
+                <p class="ship-auth-muted">
+                    Now change your password, so whoever made the change can't sign in again. If you can't sign in with your
+                    password any more, reset it with "Forgot password".
+                </p>
+                @NextSteps()
+                break;
+
+            case SecureAccountEndpoints.Invalid:
+                <div class="ship-auth-alert" role="alert">
+                    This link can't be used. It may have expired or been used already.
+                </div>
+                <p class="ship-auth-muted">
+                    If you didn't make the change the email was about, change your password now. If you can't sign in with it
+                    any more, reset it with "Forgot password", or ask your administrator for help.
+                </p>
+                @NextSteps()
+                break;
+
+            default:
+                @if (Result == SecureAccountEndpoints.Unavailable)
+                {
+                    <div class="ship-auth-alert" role="alert">SHIP couldn't secure your account just now. Wait a minute, then try again.</div>
+                }
+
+                <p class="ship-auth-muted">
+                    You opened this from an email about a change to your account. If you didn't make that change, secure your
+                    account: SHIP signs it out everywhere, on every device. Then change your password right away.
+                </p>
+                <form method="post" action="@SecureAccountEndpoints.PostPath" class="ship-auth-form">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="token" value="@Token" />
+                    <button type="submit">Secure my account</button>
+                </form>
+                <a class="ship-auth-link" href="/">It was me: nothing to do</a>
+                break;
+        }
+    </div>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "t")]
+    public string? Token { get; set; }
+
+    [SupplyParameterFromQuery(Name = "result")]
+    public string? Result { get; set; }
+
+    protected override void OnInitialized()
+    {
+        // The address carries the link's token: keep it out of caches and out of the Referer of the next page.
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+        if (Token is { Length: > SecureAccountRequest.MaxTokenLength })
+        {
+            Token = null;
+        }
+    }
+
+    private static RenderFragment NextSteps() => __builder =>
+    {
+        <form method="get" action="/password" class="ship-auth-form">
+            <button type="submit">Change your password</button>
+        </form>
+        <a class="ship-auth-link" href="/forgot">Forgot your password?</a>
+    };
+}

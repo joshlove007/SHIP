@@ -151,7 +151,7 @@ public sealed partial class RecoveryResetOperation(
                 _ = Task.Run(() => pushNotices.SendAsync(account, notice, "password reset", CancellationToken.None));
             }
 
-            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers));
+            return BrokerResponse.Ok(request.Id, new RecoveryResetResult(account.SamAccountName, proven.UsedPwmAnswers, account.Sid));
         }
         finally
         {

@@ -52,7 +52,7 @@ builder.AddShipBrokerChannel(hosting, channel);
 builder.AddShipDirectLdap(hosting);
 builder.Services.AddSingleton(services => new EnrolledAuthenticators(
     hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<EnrolledAuthenticators>>()));
-builder.AddShipAuthentication();
+builder.AddShipAuthentication(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipBotCheck(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();

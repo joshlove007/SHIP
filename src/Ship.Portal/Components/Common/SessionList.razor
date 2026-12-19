@@ -1,0 +1,64 @@
+@* A list of SHIP sessions (My profile's "Where you're signed in" and a user's page in the admin console). Session ids stay on the server. *@
+@inject TimeProvider Time
+
+@if (Sessions.Count == 0)
+{
+    <MudText Class="mud-text-secondary">@EmptyText</MudText>
+}
+else
+{
+    <ul class="ship-session-list">
+        @foreach (var session in Sessions)
+        {
+            var current = session.Id == CurrentId;
+            <li class="ship-session" @key="session.Id">
+                <MudIcon Icon="@IconFor(session.Device)" Class="ship-session-icon" aria-hidden="true" />
+                <div class="ship-session-text">
+                    <div class="ship-session-title">
+                        <span>@session.Device</span>
+                        @if (current)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Class="ma-0">This device</MudChip>
+                        }
+                    </div>
+                    <div class="ship-session-meta">@(session.Address ?? "Address unknown") · @SignInMethods.Describe(session.Method)</div>
+                    <div class="ship-session-meta">
+                        Signed in <span title="@ShipText.DateTime(session.SignedInAt)">@ShipText.Relative(session.SignedInAt, Now)</span>
+                        · active <span title="@ShipText.DateTime(session.LastSeen)">@(current ? "now" : ShipText.Relative(session.LastSeen, Now))</span>
+                    </div>
+                </div>
+                @if (OnSignOut.HasDelegate && !current)
+                {
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" Disabled="Busy" Class="ship-session-action"
+                               OnClick="() => OnSignOut.InvokeAsync(session)" aria-label="@($"Sign out {session.Device}, signed in {ShipText.Relative(session.SignedInAt, Now)}")">Sign out</MudButton>
+                }
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<SessionRecord> Sessions { get; set; } = [];
+
+    /// <summary>The id (<see cref="SessionActivity.IdOf"/>) of the session this page is open in, marked "This device".</summary>
+    [Parameter]
+    public string? CurrentId { get; set; }
+
+    /// <summary>Offers "Sign out" on every session but the current one.</summary>
+    [Parameter]
+    public EventCallback<SessionRecord> OnSignOut { get; set; }
+
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public string EmptyText { get; set; } = "No active sessions.";
+
+    private DateTimeOffset Now => Time.GetUtcNow();
+
+    private static string IconFor(string device) =>
+        device.Contains("iPhone", StringComparison.Ordinal) || device.Contains("Android", StringComparison.Ordinal) ? Icons.Material.Outlined.Smartphone
+        : device.Contains("iPad", StringComparison.Ordinal) ? Icons.Material.Outlined.Tablet
+        : Icons.Material.Outlined.Computer;
+}

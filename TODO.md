@@ -125,6 +125,11 @@ Beyond:
       won't save a list that leaves out the saving admin (7601)
 - [~] Extra host names (`Ship__Hosting__PublicUrl`, `Ship__Hosting__HostRedirects__<host>`): each redirects to its configured
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
+- [~] B24 Where you're signed in: My profile lists your SHIP sessions (browser, address, how and when) with sign out for
+      each and everywhere else; ending takes effect in open pages at once; password changes and resets (self, Forgot
+      password, admin) end the other sessions; admins see a user's sessions and sign them out (broker-checked, 5200)
+- [~] C10 "Wasn't me" link in security emails (`SecureAccount`): broker-made, single-use, 7 days by default, signs the account
+      out everywhere and asks for a password change (5201, Critical); same answer for every link that can't be used
 - [~] One change at a time: every directory-changing broker operation (admin console, helpdesk, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
 - [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
@@ -210,6 +215,22 @@ Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guar
 - The Deleted objects, Password policies and Delegate control dialogs don't treat "only available from your network" as
   lost access the way the wave 4 dialogs do; they show it as an error message.
 
+From the sessions and "Wasn't me" review (feature/sessions), non-blockers:
+
+- A "Wasn't me" link is used up when the broker accepts it. If the broker's answer never reaches the portal (a broker
+  timeout or a dropped channel at that moment), the sessions stay signed in and trying the link again says it can't be
+  used. The page still tells them to change their password, which (through SHIP) ends the sessions. A short grace period
+  in which the same link repeats its success would close it.
+- If saving the session list fails after sessions ended and removing the file fails too, the old file can bring those
+  sessions back after a portal restart (5218 is logged twice). Keep a revocation marker elsewhere, or start empty then.
+- A reset with Forgot password whose answer is lost (broker error or timeout after the password was written) doesn't end
+  the account's sessions; neither does an admin reset that partly applied when the user can't be read back afterwards.
+- Password changes made outside SHIP (ADUC, Windows) don't end SHIP sessions until the broker refuses their tickets.
+- The session list is written whole on every sign-in and sign-out (up to 2,000 sessions, about 1 MB); fine for a home
+  or small office, worth batching for bigger sites.
+- "Wasn't me" links use `Notifications:PortalAddress`, so a `Notifications` section that can't be used also leaves the
+  link out of the older notices (admin reset, Forgot password reset, recovery email changed); the emails still go out.
+
 ## Backlog
 
 ADUC replacement: A2 Advanced Features view · A9 protect from accidental deletion · A10 object picker · A12 group
@@ -226,11 +247,11 @@ A51 authentication policies and silos.
 PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
 details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 SMS codes (push channels are done) · B20 helpdesk-only
-questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
+questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 
 Beyond: C4 fuzzy banned terms · C5 existing-hash audit (admin CLI only, never in the broker) · C7 step-up rules · C8
-risk signals · C9 security info page · C10 "wasn't me" link · C11 canary accounts · C13 break-glass controls · C14
+risk signals · C9 security info page · C11 canary accounts · C13 break-glass controls · C14
 helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
 recovery · C21 stale account cleanup · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
 object timeline ([~] with A39) · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29

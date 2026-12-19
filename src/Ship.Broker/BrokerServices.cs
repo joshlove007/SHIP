@@ -84,9 +84,10 @@ internal static class BrokerServices
         services.AddSingleton<IReminderStateStore>(new ReminderStateFile(Path.Combine(BrokerDataDirectory.Path, "reminders.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
-    /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>,
-    /// the authenticator key and encrypted authenticator files for <see cref="AuthenticatorStorage.BrokerFiles"/>, and the
-    /// encrypted push destination files for <see cref="PushDestinationStorage.BrokerFiles"/>. Registered
+    /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, the
+    /// key and the list of used links for "Wasn't me" links, the authenticator key and encrypted authenticator files for
+    /// <see cref="AuthenticatorStorage.BrokerFiles"/>, and the encrypted push destination files for
+    /// <see cref="PushDestinationStorage.BrokerFiles"/>. Registered
     /// before the broker core, which only adds in-memory keys when the host has none.
     /// </summary>
     public static IServiceCollection AddBrokerSecrets(this IServiceCollection services)
@@ -96,6 +97,8 @@ internal static class BrokerServices
         services.AddSingleton<IAuthenticatorKey, AuthenticatorKeyFile>();
         services.AddSingleton<IAuthenticatorStore, BrokerAuthenticatorFiles>();
         services.AddSingleton<IPushDestinationStore, BrokerPushDestinationFiles>();
+        services.AddSingleton<Core.SecureAccount.ISecureLinkKey, SecureLinkKeyFile>();
+        services.AddSingleton(new Core.SecureAccount.SecureLinkStorage(Path.Combine(BrokerDataDirectory.Path, "secure-links-used.json"), BrokerDataDirectory.Protect));
         return services;
     }
 

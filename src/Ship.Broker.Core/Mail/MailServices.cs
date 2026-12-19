@@ -23,6 +23,7 @@ public static class MailServices
     {
         services.AddBrokerPolicy<MailPolicy>(policy, MailPolicy.SectionName);
         services.AddBrokerPolicy<MailTemplatesPolicy>(policy, MailTemplatesPolicy.SectionName);
+        services.AddSingleton<PortalAddress>();
         services.AddSingleton<MailComposer>();
         services.AddSingleton<ISettingsAction, MailTestAction>();
         services.AddSingleton<ISettingsAction, MailTemplateTestAction>();

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Ship.Broker.Core.Authenticator;
 using Ship.Channel;
+using Ship.Portal.Auth;
 using Ship.Portal.Profile;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -67,6 +68,44 @@ public partial class AuthenticatorPortalTests
         var profile = await browser.GetStringAsync(new Uri("/me", UriKind.Relative), ct);
         Assert.Contains("Authenticator app", profile, StringComparison.Ordinal);
         Assert.Contains("On. You'll be asked for a code when you sign in.", System.Net.WebUtility.HtmlDecode(profile), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_waiting_for_its_code_cant_finish_once_the_accounts_sessions_were_ended()
+    {
+        await using var portal = await StartAsync();
+        var secret = Enroll();
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        // Meanwhile the owner used a "Wasn't me" link (a password reset or an admin would do the same).
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().SecureAccount(FakeDirectory.Josh.Sid, "josh.lovelace");
+        using var code = await PostCodeAsync(browser, "/signin/code", CurrentCode(secret));
+        using var profile = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+
+        Assert.Equal("/signin/code", signIn.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.Redirect, profile.StatusCode);
+        Assert.Empty(portal.Factory.Services.GetRequiredService<SessionActivity>().ListFor(FakeDirectory.Josh.Sid));
+    }
+
+    [Fact]
+    public async Task A_sign_in_setting_up_an_authenticator_cant_save_one_once_the_accounts_sessions_were_ended()
+    {
+        await using var portal = await StartAsync(signIn: "RequiredForEveryone");
+        using var browser = portal.CreateBrowser();
+
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password, "/me");
+        var setup = await browser.GetStringAsync(new Uri("/signin/setup", UriKind.Relative), TestContext.Current.CancellationToken);
+        var secret = Base32.Decode(GroupedKey().Match(setup).Groups[1].Value)!;
+        // The owner reset the password meanwhile: even the right code never reaches the broker, and nothing is saved.
+        portal.Factory.Services.GetRequiredService<SessionRevocations>().PasswordRecovered(FakeDirectory.Josh.Sid, "josh.lovelace");
+        using var code = await PostCodeAsync(browser, "/signin/setup", CurrentCode(secret));
+
+        Assert.Equal("/signin/setup", signIn.Headers.Location?.OriginalString);
+        Assert.Equal("/signin?error=invalid_session&returnUrl=%2Fme", code.Headers.Location?.OriginalString);
+        Assert.False(_files.Files.ContainsKey(FakeDirectory.Josh.Sid));
     }
 
     [Fact]
