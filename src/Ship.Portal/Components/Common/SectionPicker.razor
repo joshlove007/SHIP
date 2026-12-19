@@ -58,10 +58,18 @@
 
     // The section just picked, rendered once so the list matches what the browser shows. The render after that goes back to
     // Current: the new section after a navigation, or the same one when leaving was cancelled (Settings asks first when
-    // there are unsaved changes), which puts the list back.
+    // there are unsaved changes, and refuses while a save is in flight), which puts the list back. A cancelled navigation
+    // changes nothing else on the page, so the picker asks for that render itself.
     private string? _picked;
 
-    protected override void OnAfterRender(bool firstRender) => _picked = null;
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (_picked is not null)
+        {
+            _picked = null;
+            StateHasChanged();
+        }
+    }
 
     private void OnChange(ChangeEventArgs e)
     {

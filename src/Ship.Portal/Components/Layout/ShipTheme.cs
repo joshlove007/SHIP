@@ -12,9 +12,22 @@ internal static class ShipTheme
     // Large headings use the display cut of Segoe UI Variable where there is one.
     private static readonly string[] DisplayFontStack = ["\"Segoe UI Variable Display\"", .. FontStack];
 
-    // Text on the brand colors: white on the light theme's darker colors, navy on the dark theme's lighter ones.
+    // Text on the brand colors: white on the light theme's darker colors, navy on the dark theme's lighter ones, and black
+    // on mid-tones where neither reaches 4.5:1.
     private const string White = "#ffffff";
     private const string Navy = "#0f172a";
+    private const string Black = "#000000";
+
+    /// <summary>The light page background, the lightest thing an accent focus ring or link sits on in light mode.</summary>
+    internal const string LightBackground = "#f6f8fb";
+
+    /// <summary>The dark theme's cards, the lightest thing an accent sits on in dark mode.</summary>
+    internal const string DarkSurface = "#131d33";
+
+    /// <summary>What an accent needs against the page to show as a focus ring, a link or a highlight (WCAG non-text contrast).</summary>
+    internal const double MinimumAccentContrast = 3;
+
+    private const double MinimumTextContrast = 4.5;
 
     private static readonly ConcurrentDictionary<string, MudTheme> Accented = new(StringComparer.OrdinalIgnoreCase);
 
@@ -26,8 +39,10 @@ internal static class ShipTheme
 
     private static MudTheme Create(string? accent)
     {
-        var lightPrimary = accent ?? "#1d4ed8";
-        var darkPrimary = accent is null ? "#60a5fa" : Lighten(accent, 0.35);
+        // An accent too light (or, in dark mode, too dark) to see against the page is shaded until it is; Settings refuses
+        // such colors, so this only matters for one saved before it did.
+        var lightPrimary = accent is null ? "#1d4ed8" : Shade(accent, Darken, LightBackground);
+        var darkPrimary = accent is null ? "#60a5fa" : Shade(Lighten(accent, 0.35), Lighten, DarkSurface);
         var lightText = ReadableTextOn(lightPrimary);
         var darkText = ReadableTextOn(darkPrimary);
         return new MudTheme
@@ -39,7 +54,7 @@ internal static class ShipTheme
                 Primary = lightPrimary,
                 PrimaryContrastText = lightText,
                 // The primary gradient ends in teal: a shade the primary's text color is readable on too.
-                Secondary = lightText == White ? "#0f766e" : "#0d9488",
+                Secondary = GradientEnd(lightPrimary, lightText, lightText == White ? "#0f766e" : "#0d9488"),
                 SecondaryContrastText = lightText,
                 Tertiary = "#7c3aed",
                 Success = "#15803d",
@@ -52,7 +67,7 @@ internal static class ShipTheme
                 InfoDarken = "#075985",
                 AppbarBackground = "#0f172a",
                 AppbarText = "#f8fafc",
-                Background = "#f6f8fb",
+                Background = LightBackground,
                 Surface = "#ffffff",
                 DrawerBackground = "#ffffff",
                 TextPrimary = "#0f172a",
@@ -65,7 +80,7 @@ internal static class ShipTheme
             {
                 Primary = darkPrimary,
                 PrimaryContrastText = darkText,
-                Secondary = darkText == Navy ? "#2dd4bf" : "#0f766e",
+                Secondary = GradientEnd(darkPrimary, darkText, darkText == White ? "#0f766e" : "#2dd4bf"),
                 SecondaryContrastText = darkText,
                 Tertiary = "#a78bfa",
                 TertiaryContrastText = Navy,
@@ -85,7 +100,7 @@ internal static class ShipTheme
                 AppbarBackground = "#0f172a",
                 AppbarText = "#e2e8f0",
                 Background = "#0b1220",
-                Surface = "#131d33",
+                Surface = DarkSurface,
                 DrawerBackground = "#0f172a",
                 TextPrimary = "#e2e8f0",
                 TextSecondary = "#94a3b8",
@@ -113,9 +128,45 @@ internal static class ShipTheme
         };
     }
 
-    /// <summary>White or navy, whichever reads better on the color (an admin's accent can be light or dark).</summary>
-    internal static string ReadableTextOn(string color) =>
-        Contrast(color, White) >= Contrast(color, Navy) ? White : Navy;
+    /// <summary>
+    /// White or navy, whichever reads better on the color (an admin's accent can be light or dark), or black for a mid-tone
+    /// on which neither reaches 4.5:1.
+    /// </summary>
+    internal static string ReadableTextOn(string color)
+    {
+        var text = Contrast(color, White) >= Contrast(color, Navy) ? White : Navy;
+        return Contrast(color, text) < MinimumTextContrast && Contrast(color, Black) > Contrast(color, text) ? Black : text;
+    }
+
+    // Primary buttons run from the primary to the secondary (app.css). The teal end is used when the text reads on every
+    // color along the way; otherwise the button is plain primary, which the text was chosen for.
+    private static string GradientEnd(string primary, string text, string teal)
+    {
+        for (var step = 0; step <= 20; step++)
+        {
+            if (Contrast(Blend(primary, teal, step / 20.0), text) < MinimumTextContrast)
+            {
+                return primary;
+            }
+        }
+
+        return teal;
+    }
+
+    /// <summary>Whether an accent shows against the light page: focus rings, links and highlights are drawn in it.</summary>
+    internal static bool IsVisibleAccent(string color) => Contrast(color, LightBackground) >= MinimumAccentContrast;
+
+    // Mixes the color further towards black or white, a step at a time, until it reaches 3:1 against the background.
+    private static string Shade(string color, Func<string, double, string> mix, string background)
+    {
+        var shaded = color;
+        for (var step = 1; step <= 20 && Contrast(shaded, background) < MinimumAccentContrast; step++)
+        {
+            shaded = mix(color, step * 0.05);
+        }
+
+        return shaded;
+    }
 
     /// <summary>The WCAG contrast ratio between two #rrggbb colors.</summary>
     internal static double Contrast(string first, string second)
@@ -137,10 +188,20 @@ internal static class ShipTheme
     }
 
     /// <summary>Mixes a #rrggbb color with white, so an accent chosen for light mode stays readable on dark backgrounds.</summary>
-    private static string Lighten(string color, double amount)
+    private static string Lighten(string color, double amount) => Blend(color, White, amount);
+
+    private static string Darken(string color, double amount) => Blend(color, Black, amount);
+
+    /// <summary>The #rrggbb color part of the way from one color to another, the way a CSS gradient mixes them.</summary>
+    private static string Blend(string from, string to, double amount)
     {
-        var rgb = Convert.ToInt32(color[1..], 16);
-        int Mix(int channel) => (int)Math.Round(channel + ((255 - channel) * amount));
-        return string.Create(CultureInfo.InvariantCulture, $"#{Mix((rgb >> 16) & 0xff):x2}{Mix((rgb >> 8) & 0xff):x2}{Mix(rgb & 0xff):x2}");
+        var (a, b) = (Convert.ToInt32(from[1..], 16), Convert.ToInt32(to[1..], 16));
+        int Channel(int shift)
+        {
+            var start = (a >> shift) & 0xff;
+            return (int)Math.Round(start + ((((b >> shift) & 0xff) - start) * amount));
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"#{Channel(16):x2}{Channel(8):x2}{Channel(0):x2}");
     }
 }
