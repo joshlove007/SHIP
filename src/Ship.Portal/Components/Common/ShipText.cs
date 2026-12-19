@@ -14,8 +14,9 @@ internal static class ShipText
     public const string PasswordNotAllowed = "That password isn't allowed here. The list below says why; choose a different one.";
     public const string PasswordNotChecked = "SHIP couldn't check that password against known data breaches just now. Try again in a moment.";
     public const string OutsideAllowedNetworks = "The admin console is only available from your network.";
+    public const string HelpdeskOutsideAllowedNetworks = "The helpdesk is only available from your network.";
     public const string OutsideAllowedNetworksDetail =
-        "Your administrator has limited the directory admin console and Settings to certain networks, and this connection isn't from one of them. Sign-in, password changes, My profile and People still work from here.";
+        "Your administrator has limited the directory admin console, the helpdesk and Settings to certain networks, and this connection isn't from one of them. Sign-in, password changes, My profile and People still work from here.";
 
     public const string UnavailableForEveryone = "This isn't working right now. Try again in a few minutes.";
     public const string BusyForEveryone = "Things are busy right now. Try again in a moment.";

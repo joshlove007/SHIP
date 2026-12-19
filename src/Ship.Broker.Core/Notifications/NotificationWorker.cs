@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Operations;
 
 namespace Ship.Broker.Core.Notifications;
 
@@ -13,6 +14,9 @@ public sealed partial class NotificationWorker(
 {
     /// <summary>Notices sent at once, so one waiting to be retried doesn't hold up the rest.</summary>
     public const int Senders = 2;
+
+    /// <summary>The audit scope's operation for sending one security notice.</summary>
+    public const string NoticeOperation = "notifications.securityNotice";
 
     /// <summary>How often the schedule is checked.</summary>
     public static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
@@ -51,7 +55,7 @@ public sealed partial class NotificationWorker(
             {
                 try
                 {
-                    await sender.SendAsync(notice, stoppingToken);
+                    await SendAsync(notice, stoppingToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -59,6 +63,22 @@ public sealed partial class NotificationWorker(
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Sends one notice in an audit scope of its own, naming who made the change and the account it's about, so the events about
+    /// it show up with the request that caused it and on the account's SHIP activity.
+    /// </summary>
+    private async Task SendAsync(SecurityNotice notice, CancellationToken stoppingToken)
+    {
+        using var scope = AuditScope.Begin(logger, NoticeOperation);
+        if (notice.Actor is { } actor)
+        {
+            AuditScope.SetActor(actor.Name, actor.Sid);
+        }
+
+        AuditScope.AddTarget(null, notice.Sid);
+        await sender.SendAsync(notice, stoppingToken);
     }
 
     private async Task ScheduleAsync(CancellationToken stoppingToken)

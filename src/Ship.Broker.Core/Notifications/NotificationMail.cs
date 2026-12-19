@@ -19,7 +19,7 @@ public static class NotificationMail
         var account = contact.Account;
         var when = notice.At.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
         var name = account.SamAccountName;
-        var by = notice.Admin is { } admin ? $" by an administrator ({admin})" : string.Empty;
+        var by = notice.Admin is { } admin ? (notice.ByHelpdesk ? $" by the helpdesk ({admin})" : $" by an administrator ({admin})") : string.Empty;
         var from = notice.Admin is null && notice.ClientAddress is { } ip ? $" from {ip}" : string.Empty;
         var (subject, what) = notice.Kind switch
         {
@@ -35,6 +35,9 @@ public static class NotificationMail
             SecurityEvent.AccountUnlocked => ("Your account was unlocked", $"Your account {name} was unlocked on {when}{by}."),
             SecurityEvent.NewSignIn => ("New sign-in to your account",
                 $"Someone signed in to your account {name} on {when}{from} with a browser it hasn't been used with before{(notice.Browser is { } browser ? $" ({browser})" : string.Empty)}."),
+            SecurityEvent.PasswordReset => ("Your password was reset", $"The password of your account {name} was reset on {when}{by}."),
+            SecurityEvent.PasswordSetWithLink => ("Your password was set",
+                $"The password of your account {name} was set on {when}{(notice.ClientAddress is { } owner ? $" from {owner}" : string.Empty)} with a set-password link{(notice.Admin is { } sender ? $" the helpdesk ({sender}) sent" : string.Empty)}."),
             _ => throw new ArgumentOutOfRangeException(nameof(notice), notice.Kind, "Not a security notice."),
         };
 

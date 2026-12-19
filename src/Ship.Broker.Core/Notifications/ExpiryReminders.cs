@@ -26,6 +26,9 @@ public sealed partial class ExpiryReminders(
     /// <summary>The most directory entries one run reads.</summary>
     public const int MaxScanned = 50_000;
 
+    /// <summary>The audit scope's operation for a run outside a request (the daily one, or one an admin asked for in Settings).</summary>
+    public const string RunOperation = "notifications.reminders";
+
     /// <summary>How many people a preview lists by name.</summary>
     public const int PreviewLines = 50;
 
@@ -100,6 +103,8 @@ public sealed partial class ExpiryReminders(
 
         try
         {
+            // Run by the worker, outside any request: the run gets an audit scope of its own, and each reminder names its account.
+            using var scope = Operations.AuditScope.Current is null ? Operations.AuditScope.Begin(logger, RunOperation) : null;
             return await RunOnceAsync(trigger, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -205,6 +210,7 @@ public sealed partial class ExpiryReminders(
 
                 var reminder = plan.Due[i];
                 var account = reminder.Candidate.Account;
+                using var focus = Operations.AuditScope.Focus([(null, account.Sid)]);
                 Exception? failure = null;
                 var recorded = false;
                 foreach (var address in reminder.Addresses)

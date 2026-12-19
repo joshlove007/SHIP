@@ -61,7 +61,7 @@ public sealed class NotificationsPolicy : IValidatableObject
     public string? ContactText { get; set; }
 
     /// <summary>Tells people when their password was changed with their current password (signed in, or at sign-in when it expired). Default: on.</summary>
-    [Display(Name = "Password changed", Description = "When someone changes their password with their current one. Resets through Forgot password and by admins have their own setting (Forgotten passwords, and the reset dialog).", GroupName = "Security notices", Order = 10)]
+    [Display(Name = "Password changed", Description = "When someone changes their password with their current one. Resets through Forgot password and in the admin console have their own setting (Forgotten passwords, and the reset dialog); the helpdesk's are below.", GroupName = "Security notices", Order = 10)]
     public bool PasswordChanged { get; set; } = true;
 
     /// <summary>Tells people when their recovery email or mobile phone was changed in My profile. Default: on.</summary>
@@ -69,15 +69,15 @@ public sealed class NotificationsPolicy : IValidatableObject
     public bool ContactChanged { get; set; } = true;
 
     /// <summary>Tells people when an authenticator app was set up, removed or reset by an admin, or new recovery codes were made. Default: on.</summary>
-    [Display(Name = "Authenticator app changed", Description = "Set up, removed, reset by an admin, or new recovery codes made.", GroupName = "Security notices", Order = 12)]
+    [Display(Name = "Authenticator app changed", Description = "Set up, removed, reset by an admin or the helpdesk, or new recovery codes made.", GroupName = "Security notices", Order = 12)]
     public bool AuthenticatorChanged { get; set; } = true;
 
-    /// <summary>Tells people when their security questions were saved or cleared by an admin. Default: on.</summary>
-    [Display(Name = "Security questions changed", Description = "Saved in My profile, or cleared by an admin.", GroupName = "Security notices", Order = 13)]
+    /// <summary>Tells people when their security questions were saved, or cleared by an admin or the helpdesk. Default: on.</summary>
+    [Display(Name = "Security questions changed", Description = "Saved in My profile, or cleared by an admin or the helpdesk.", GroupName = "Security notices", Order = 13)]
     public bool SecurityQuestionsChanged { get; set; } = true;
 
-    /// <summary>Tells people when an admin unlocked their account. Default: on.</summary>
-    [Display(Name = "Account unlocked by an admin", GroupName = "Security notices", Order = 14)]
+    /// <summary>Tells people when an admin or the helpdesk unlocked their account. Default: on.</summary>
+    [Display(Name = "Account unlocked by an admin or the helpdesk", GroupName = "Security notices", Order = 14)]
     public bool AccountUnlocked { get; set; } = true;
 
     /// <summary>
@@ -86,6 +86,13 @@ public sealed class NotificationsPolicy : IValidatableObject
     /// </summary>
     [Display(Name = "Sign-in from a new browser", Description = "The portal remembers the browsers each person signed in with, in a cookie. Clearing cookies makes a browser new again.", GroupName = "Security notices", Order = 15)]
     public bool NewSignIn { get; set; }
+
+    /// <summary>
+    /// Tells people when the helpdesk reset their password, or they set one with a set-password link the helpdesk sent, naming
+    /// the helpdesk user. Default: on.
+    /// </summary>
+    [Display(Name = "Password reset by the helpdesk", Description = "When the helpdesk resets someone's password, or they set one with a link the helpdesk sent.", GroupName = "Security notices", Order = 16)]
+    public bool PasswordReset { get; set; } = true;
 
     /// <summary>Emails people before their password expires. Needs <see cref="PortalAddress"/> and <see cref="ReminderOus"/>. Default: off.</summary>
     [Display(Name = "Send password expiry reminders", Description = "Once a day, to people whose password expires soon. Accounts that are disabled, whose password never expires, or that need a smart card are skipped.", GroupName = "Password expiry reminders", Order = 20)]
@@ -172,6 +179,7 @@ public sealed class NotificationsPolicy : IValidatableObject
         SecurityEvent.SecurityQuestionsSaved or SecurityEvent.SecurityQuestionsCleared => SecurityQuestionsChanged,
         SecurityEvent.AccountUnlocked => AccountUnlocked,
         SecurityEvent.NewSignIn => NewSignIn,
+        SecurityEvent.PasswordReset or SecurityEvent.PasswordSetWithLink => PasswordReset,
         _ => false,
     };
 

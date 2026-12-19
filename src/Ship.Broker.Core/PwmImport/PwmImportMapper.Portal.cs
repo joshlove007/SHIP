@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Net.Mail;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.Notifications;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.PwmImport;
@@ -213,13 +215,55 @@ public static partial class PwmImportMapper
             }
         }
 
+        MapAddress(context);
+    }
+
+    /// <summary>
+    /// PWM's own address as people open it (Site URL, <c>pwm.selfURL</c>; older files call it <c>pwm.siteURL</c>), which its
+    /// emails linked to: SHIP's emails link to <c>Notifications:PortalAddress</c>, and helpdesk set-password links to
+    /// <c>Helpdesk:SetPasswordLinkAddress</c>, the same address. SHIP runs at the root of its site, so PWM's path (usually
+    /// <c>/pwm</c>) is left off, and it's only picked while SHIP has no address yet: it's where PWM was, which may not be where
+    /// SHIP goes. Settings checks it as usual (https, apart from this machine).
+    /// </summary>
+    private static void MapAddress(Context context)
+    {
+        string? from = null;
+        string? url = null;
         foreach (var key in new[] { "pwm.selfURL", "pwm.siteURL" })
         {
-            if (context.Text(key, SignInArea) is { } url)
+            if (context.Text(key, GeneralArea)?.Trim() is not { Length: > 0 } text)
             {
-                context.Note(SignInArea, key, url, "SHIP takes its address from the requests your reverse proxy forwards.");
+                continue;
+            }
+
+            if (url is null)
+            {
+                (from, url) = (key, text);
+            }
+            else if (!string.Equals(text, url, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Note(GeneralArea, key, text, $"SHIP has one address; it took the one in {from}.");
             }
         }
+
+        if (url is null || from is null)
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            context.Note(GeneralArea, from, url, "This isn't a web address SHIP can use. Set the address people open SHIP at under Notifications.");
+            return;
+        }
+
+        var site = uri.GetLeftPart(UriPartial.Authority);
+        var note = uri.AbsolutePath is "/" or ""
+            ? "PWM's address. Check it's where people will open SHIP."
+            : $"PWM's address was {Shown(url)}; SHIP runs at the root of its site, so this leaves PWM's path off. Check it's where people will open SHIP.";
+        context.Propose(new PwmProposal(NotificationsPolicy.SectionName, nameof(NotificationsPolicy.PortalAddress), site, [from]) { Note = note, OnlyWhenUnset = true });
+        context.Propose(new PwmProposal(HelpdeskPolicy.SectionName, nameof(HelpdeskPolicy.SetPasswordLinkAddress), site, [from]) { Note = note, OnlyWhenUnset = true });
     }
 
     /// <summary>A PNG, JPEG or WebP image from a data URL's base64, or null when it isn't one or is too large.</summary>
