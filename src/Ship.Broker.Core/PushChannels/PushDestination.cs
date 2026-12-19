@@ -41,7 +41,9 @@ public static partial class PushDestinationRules
             PushChannelKind.Ntfy when NtfyTopic().IsMatch(text) => text,
             PushChannelKind.Gotify when GotifyToken().IsMatch(text) => text,
             PushChannelKind.Pushover when PushoverKey().IsMatch(text) => text,
-            PushChannelKind.Telegram when TelegramChat().IsMatch(text) && long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _) => text,
+            // One chat id, one destination: 0123 and 123 are the same chat to Telegram, so they share codes and limits here.
+            PushChannelKind.Telegram when TelegramChat().IsMatch(text) && long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var chat) =>
+                chat.ToString(CultureInfo.InvariantCulture),
             PushChannelKind.Signal when PhoneNumber().IsMatch(PhoneDigits(text)) => PhoneDigits(text),
             _ => null,
         };

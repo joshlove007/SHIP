@@ -57,11 +57,24 @@ public sealed partial class PushSecrets(IEnumerable<PushSecretStore> stores, ILo
     /// The token for <paramref name="kind"/>, if one was saved for the server <paramref name="policy"/> names; null when none
     /// is saved. Throws (and logs) when the saved one is for another server.
     /// </summary>
-    /// <exception cref="PushSendException">The token was saved for a different server.</exception>
+    /// <exception cref="PushSendException">The token was saved for a different server, or its file can't be read.</exception>
     public string? TokenFor(PushChannelKind kind, PushChannelsPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        if (StoreFor(kind)?.Load() is not { } stored)
+        MailPasswordSnapshot? stored;
+        try
+        {
+            stored = StoreFor(kind)?.Load();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A damaged or unreadable file (I/O, permissions, DPAPI): reported like any send that didn't go out. Only the
+            // exception's type is kept, so nothing from the file can end up in a log.
+            LogUnreadable(logger, kind, ex.GetType().Name);
+            throw new PushSendException($"the {kind} token couldn't be read; enter it again in Settings (Push channels)");
+        }
+
+        if (stored is null)
         {
             return null;
         }
@@ -97,6 +110,9 @@ public sealed partial class PushSecrets(IEnumerable<PushSecretStore> stores, ILo
 
     [LoggerMessage(EventId = 6422, Level = LogLevel.Warning, Message = "The {Kind} token wasn't sent: it was saved for a different server. Enter it again in Settings (Push channels).")]
     private static partial void LogHeldBack(ILogger logger, PushChannelKind kind);
+
+    [LoggerMessage(EventId = 6424, Level = LogLevel.Error, Message = "The {Kind} token can't be read ({Reason}), so nothing was sent through it. Enter it again in Settings (Push channels).")]
+    private static partial void LogUnreadable(ILogger logger, PushChannelKind kind, string reason);
 }
 
 /// <summary>One channel's write-only token in Settings, tied to the server it's for.</summary>
@@ -130,15 +146,17 @@ public sealed class PushEndpointCheck(PushSecrets secrets) : ISettingsCheck
             foreach (var (kind, setting) in PushSecrets.Settings)
             {
                 var changed = change.ChangedSecrets.Contains(setting, StringComparer.OrdinalIgnoreCase);
+                var cleared = change.ClearedSecrets.Contains(setting, StringComparer.OrdinalIgnoreCase);
                 if (!changed && secrets.IsSet(kind) && change.Previous is PushChannelsPolicy before &&
                     PushSecrets.Endpoint(kind, now) != PushSecrets.Endpoint(kind, before))
                 {
                     errors.Add(new SettingFieldError(setting, "You changed the server. Enter the token again for the new server (or clear it) to save."));
                 }
 
-                if (kind != PushChannelKind.Ntfy && now.IsOn(kind) && !changed && !secrets.IsSet(kind))
+                // Pushover and Telegram can't send without their token: on needs one saved before, or a new one in this save.
+                if (kind != PushChannelKind.Ntfy && now.IsOn(kind) && (cleared || (!changed && !secrets.IsSet(kind))))
                 {
-                    errors.Add(new SettingFieldError(setting, $"Enter the token to turn {kind} on."));
+                    errors.Add(new SettingFieldError(setting, cleared ? $"Turn {kind} off to clear its token, or enter a new one." : $"Enter the token to turn {kind} on."));
                 }
             }
         }
