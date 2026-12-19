@@ -26,10 +26,10 @@ internal sealed partial class FakeDirectory : ICleanupDirectory
         string container = "OU=Staff," + DomainDn, int userAccountControl = 0x200, bool computer = false, DateTimeOffset? lastLogon = null)
     {
         var item = computer
-            ? Make(ObjectId(50_000 + number), $"CN={name},{container}", ["top", "person", "organizationalPerson", "user", "computer"],
-                ("sAMAccountName", sam + "$"), ("objectSid", $"{DomainSid}-{60_000 + number}"), ("dNSHostName", $"{name.ToLowerInvariant()}.example.test"),
+            ? Make(ObjectId(70_000 + number), $"CN={name},{container}", ["top", "person", "organizationalPerson", "user", "computer"],
+                ("sAMAccountName", sam + "$"), ("objectSid", $"{DomainSid}-{80_000 + number}"), ("dNSHostName", $"{name.ToLowerInvariant()}.example.test"),
                 ("primaryGroupID", "515"))
-            : UserObject(ObjectId(50_000 + number), $"CN={name},{container}", name, sam, $"-{60_000 + number}");
+            : UserObject(ObjectId(70_000 + number), $"CN={name},{container}", name, sam, $"-{80_000 + number}");
         item.Values["userAccountControl"] = [(computer ? userAccountControl | 0x1000 : userAccountControl).ToString(CultureInfo.InvariantCulture)];
         if (created is { } made)
         {

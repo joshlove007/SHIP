@@ -76,7 +76,7 @@ public sealed class CleanupPolicy : IValidatableObject
     public IReadOnlyList<string> ExcludeOus { get; set; } = [];
 
     /// <summary>The most objects the stale accounts page and a scheduled run look at. Default: 5,000.</summary>
-    [Display(Name = "Most objects looked at", Description = "When more match, the list stops there and says so.", GroupName = "Rules", Order = 70)]
+    [Display(Name = "Most objects looked at", Description = "When more match, the list stops there and says so.", GroupName = "Rules", Order = 45)]
     [Range(100, 20000)]
     public int MaxScanned { get; set; } = 5000;
 

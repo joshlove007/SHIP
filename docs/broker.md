@@ -2212,7 +2212,7 @@ as CSV (cells that start like a formula are prefixed with an apostrophe).
   an authenticator app, security questions and a push channel, and at least one way to recover, in total and per OU. Users
   are found as the admin (S4U); whether each has an authenticator, answers or a push channel is read the way a user's page
   reads it, and only counted. Methods turned off here are listed as not in use.
-- **Usage**: per day (UTC) for the last 7, 30 or 90 days, from SHIP's activity log: sign-ins (1001, 1101, 1201, 1209),
+- **Usage**: per day (UTC) for the last 7, 30 or 90 days, from SHIP's activity log: sign-ins (1001, 1101, 1201, 1209, and 1211, which also counts as a method set up),
   refused sign-ins (1002), passwords reset with Forgot password (6006), accounts created (4001) and methods set up (1203,
   1211, 6104, 5104, 6403). It needs `History:Activity` and a broker (not direct LDAP mode).
 - **Passwords expiring** in the next 14 days is the built-in query (so it follows `Queries`), shown without bulk actions,

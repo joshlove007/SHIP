@@ -50,14 +50,15 @@ public sealed class ReportsTests : IDisposable
         var day = new DateTimeOffset(2026, 12, 16, 23, 59, 0, TimeSpan.Zero);
         var report = UsageTally.Count(
         [
-            (day, 1001), (day, 1201), (day, 1002), (day, 6006), (day.AddMinutes(2), 4001), (day.AddMinutes(2), 6104), (day.AddMinutes(2), 1203),
+            (day, 1001), (day, 1201), (day, 1002), (day, 6006), (day.AddMinutes(2), 4001), (day.AddMinutes(2), 6104), (day.AddMinutes(2), 1211),
             (day.AddDays(-5), 1001), (day, 7001),
         ], first, 3, truncated: false);
 
         Assert.Equal([new DateOnly(2026, 12, 17), new DateOnly(2026, 12, 16), new DateOnly(2026, 12, 15)], report.Rows.Select(row => row.Day));
         Assert.Equal(new AdminUsageDay(new DateOnly(2026, 12, 16), 2, 1, 1, 0, 0), report.Rows[1]);
-        Assert.Equal(new AdminUsageDay(new DateOnly(2026, 12, 17), 0, 0, 0, 1, 2), report.Rows[0]);
-        Assert.Equal(new AdminUsageDay(first, 2, 1, 1, 1, 2), report.Total);
+        // Setting up an authenticator while signing in finishes the sign-in too.
+        Assert.Equal(new AdminUsageDay(new DateOnly(2026, 12, 17), 1, 0, 0, 1, 2), report.Rows[0]);
+        Assert.Equal(new AdminUsageDay(first, 3, 1, 1, 1, 2), report.Total);
     }
 
     [Fact]

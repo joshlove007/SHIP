@@ -118,8 +118,10 @@ else
                 </MudTd>
             }
             <MudTd DataLabel="Name" Class="ship-card-main">
-                <ObjectName Item="context.Item" Sub="@(context.Item.SamAccountName ?? context.Item.Detail)" />
-                <ObjectStatusChips Item="context.Item" />
+                <div>
+                    <ObjectName Item="context.Item" Sub="@(context.Item.SamAccountName ?? context.Item.Detail)" />
+                    <ObjectStatusChips Item="context.Item" />
+                </div>
             </MudTd>
             <MudTd DataLabel="Why">
                 <div class="ship-chips">

@@ -10,7 +10,8 @@ namespace Ship.Broker.Core.Reports;
 /// </summary>
 public static class UsageTally
 {
-    public static IReadOnlyList<int> SignIns { get; } = [1001, 1101, 1201, 1209];
+    /// <summary>Finished sign-ins, including one finished by setting up an authenticator app (which counts as a method set up too).</summary>
+    public static IReadOnlyList<int> SignIns { get; } = [1001, 1101, 1201, 1209, 1211];
 
     public static IReadOnlyList<int> FailedSignIns { get; } = [1002];
 
@@ -23,7 +24,7 @@ public static class UsageTally
 
     /// <summary>The event IDs the report reads, as ranges of one.</summary>
     public static IReadOnlyList<(int First, int Last)> Ranges { get; } =
-        [.. SignIns.Concat(FailedSignIns).Concat(Recoveries).Concat(Registrations).Concat(MethodsSetUp).Order().Select(id => (id, id))];
+        [.. SignIns.Concat(FailedSignIns).Concat(Recoveries).Concat(Registrations).Concat(MethodsSetUp).Distinct().Order().Select(id => (id, id))];
 
     /// <summary>Counts <paramref name="events"/> per day from <paramref name="firstDay"/>, for <paramref name="days"/> days, newest day first.</summary>
     public static AdminUsageReport Count(IEnumerable<(DateTimeOffset Time, int EventId)> events, DateOnly firstDay, int days, bool truncated)
@@ -42,10 +43,13 @@ public static class UsageTally
                 continue;
             }
 
-            var column = SignIns.Contains(id) ? 0 : FailedSignIns.Contains(id) ? 1 : Recoveries.Contains(id) ? 2 : Registrations.Contains(id) ? 3 : MethodsSetUp.Contains(id) ? 4 : -1;
-            if (column >= 0)
+            IReadOnlyList<int>[] columns = [SignIns, FailedSignIns, Recoveries, Registrations, MethodsSetUp];
+            for (var column = 0; column < columns.Length; column++)
             {
-                counts[column]++;
+                if (columns[column].Contains(id))
+                {
+                    counts[column]++;
+                }
             }
         }
 

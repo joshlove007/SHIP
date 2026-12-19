@@ -190,7 +190,7 @@ public sealed record StaleRules(
         (IncludeExpired && Users ? ", or expired" : string.Empty) +
         $"; {(Users && Computers ? "users and computers" : Users ? "users" : "computers")}" +
         (IncludeDisabled ? ", disabled ones included" : string.Empty) +
-        (ExcludedGroups.Count + ExcludedOus.Count > 0 ? $"; {ExcludedGroups.Count + ExcludedOus.Count} exclusions" : string.Empty);
+        (ExcludedGroups.Count + ExcludedOus.Count) switch { 0 => string.Empty, 1 => "; 1 exclusion", var count => $"; {count} exclusions" };
 
     private static string Not(long flag) => $"(!{QueryText.Flag(flag)})";
 

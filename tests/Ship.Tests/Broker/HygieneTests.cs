@@ -147,6 +147,7 @@ public class HygieneTests
         _directory.AddStale(4, "Busy Elsewhere", "busy.elsewhere", Now.AddDays(-400), Now.AddDays(-200), lastLogon: Now.AddDays(-1));
         var service = _directory.AddStale(5, "Old Service", "svc.old", Now.AddDays(-400), Now.AddDays(-300));
         _directory.AddStale(6, "OLD-PC", "old-pc", Now.AddDays(-400), Now.AddDays(-150), container: "OU=Computers," + FakeDirectory.DomainDn, computer: true);
+        _directory.AddStale(7, "Expired Vendor", "expired.vendor", Now.AddDays(-400), Now.AddDays(-20)).Values["accountExpires"] = [FileTime(Now.AddDays(-3))];
         var services = _directory.AddGroup(7001, "Service Accounts", service.DistinguishedName);
         var nested = _directory.AddGroup(7002, "Excluded Parent", _directory.Object(services).DistinguishedName);
         // Named by DN, as Settings allows.
@@ -155,11 +156,11 @@ public class HygieneTests
 
         var result = await StaleAsync(session);
 
-        Assert.Equal(["Never Used", "Long Gone", "OLD-PC"], Names(result));
+        Assert.Equal(["Never Used", "Long Gone", "OLD-PC", "Expired Vendor"], Names(result));
         Assert.Equal(1, result.SignedInSince);
         Assert.Equal(AdminSignInSource.AllDomainControllers, result.Accounts[1].Source);
         Assert.Null(result.ExactNote);
-        Assert.Equal(["Never Used"], Names(await StaleAsync(session, inactive: 3650)));
+        Assert.Equal(["Never Used", "Expired Vendor"], Names(await StaleAsync(session, inactive: 3650)));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7640);
     }
 
