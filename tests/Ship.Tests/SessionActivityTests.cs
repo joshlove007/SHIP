@@ -120,6 +120,25 @@ public class SessionActivityTests
         Assert.True(later.IsActive("phone"));
         Assert.True(later.IsActive("ann"));
         Assert.False(later.IsActive("laptop"));
+        Assert.False(later.Start("josh-under-way", Josh() with { ProvedAt = started }));
+    }
+
+    [Fact]
+    public void After_a_list_that_cant_be_used_no_sign_in_under_way_then_finishes_even_after_the_next_save_and_restart()
+    {
+        using var folder = new TempDirectory();
+        var path = Path.Combine(folder.Path, SessionStore.FileName);
+        File.WriteAllText(path, "{");
+        var started = _time.GetUtcNow();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var damaged = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.True(damaged.Start("ann", Ann() with { ProvedAt = _time.GetUtcNow() }));
+        var restarted = new SessionActivity(_time, new SessionStore(path), NullLogger<SessionActivity>.Instance);
+
+        Assert.True(restarted.IsActive("ann"));
+        Assert.False(restarted.Start("josh-under-way", Josh() with { ProvedAt = started }));
     }
 
     [Fact]
@@ -357,14 +376,14 @@ public class SessionActivityTests
     {
         public bool Stuck { get; set; }
 
-        public override void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended)
+        public override void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded)
         {
             if (Stuck)
             {
                 throw new IOException("The file is in use.");
             }
 
-            base.Save(sessions, ended);
+            base.Save(sessions, ended, everythingEnded);
         }
 
         public override void Delete()

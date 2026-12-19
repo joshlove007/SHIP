@@ -73,7 +73,12 @@ internal sealed partial class SessionActivity
         var now = timeProvider.GetUtcNow();
         try
         {
-            var (sessions, ended) = store.Load();
+            var (sessions, ended, everythingEnded) = store.Load();
+            if (everythingEnded is { } all && now - all < EndedMarkLifetime)
+            {
+                _everythingEndedAt = all;
+            }
+
             foreach (var session in sessions)
             {
                 if (session is { Id.Length: > 0 } && IsLive(session, now))
@@ -372,7 +377,7 @@ internal sealed partial class SessionActivity
         removed |= _endedUnsaved;
         try
         {
-            _store.Save([.. _sessions.Values], _endedAt);
+            _store.Save([.. _sessions.Values], _endedAt, now - _everythingEndedAt < EndedMarkLifetime ? _everythingEndedAt : null);
             _unsaved = false;
             _endedUnsaved = false;
         }

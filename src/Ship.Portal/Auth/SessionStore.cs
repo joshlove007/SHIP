@@ -31,10 +31,11 @@ internal class SessionStore(string path)
     public string EndedMarkerPath => Path + ".ended";
 
     /// <summary>
-    /// The saved sessions, and when each account's sessions were last all ended; empty when there is no file. Throws when the
-    /// file can't be read, isn't one SHIP wrote, or sessions ended after it was saved (<see cref="EndedMarkerPath"/>).
+    /// The saved sessions, when each account's sessions were last all ended, and before when no sign-in under way may finish
+    /// at all (after a list that couldn't be used); empty when there is no file. Throws when the file can't be read, isn't
+    /// one SHIP wrote, or sessions ended after it was saved (<see cref="EndedMarkerPath"/>).
     /// </summary>
-    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended) Load()
+    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended, DateTimeOffset? EverythingEnded) Load()
     {
         if (File.Exists(EndedMarkerPath))
         {
@@ -51,12 +52,12 @@ internal class SessionStore(string path)
 
             var file = JsonSerializer.Deserialize<StoredSessions>(stream);
             return file is { Version: 1, Sessions: { } sessions }
-                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>())
+                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>(), file.EverythingEnded)
                 : throw new InvalidDataException("The file isn't a SHIP session list.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return ([], new Dictionary<string, DateTimeOffset>());
+            return ([], new Dictionary<string, DateTimeOffset>(), null);
         }
     }
 
@@ -64,9 +65,9 @@ internal class SessionStore(string path)
     /// Replaces the file, trying again briefly when it's held by something else for a moment, then removes the
     /// <see cref="EndedMarkerPath"/> marker, since the list is current again. Throws when either can't be done.
     /// </summary>
-    public virtual void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended)
+    public virtual void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded)
     {
-        var content = JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended)));
+        var content = JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended), everythingEnded));
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -95,7 +96,8 @@ internal class SessionStore(string path)
         }
     }
 
-    private sealed record StoredSessions(int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null);
+    private sealed record StoredSessions(
+        int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null, DateTimeOffset? EverythingEnded = null);
 }
 
 /// <summary>One signed-in session, as the portal remembers it.</summary>

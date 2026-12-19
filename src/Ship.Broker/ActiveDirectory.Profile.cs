@@ -40,9 +40,10 @@ internal sealed partial class ActiveDirectory : IProfileDirectory
     /// </summary>
     private static List<string> AllTexts(LdapConnection connection, SearchResultEntry entry, string name)
     {
-        if (entry.Attributes.Contains(name))
+        // AD may send an empty plain attribute next to the ranged one: only values count.
+        if (Texts(entry, name) is { Length: > 0 } plain)
         {
-            return [.. Texts(entry, name)];
+            return [.. plain];
         }
 
         var values = new List<string>();
