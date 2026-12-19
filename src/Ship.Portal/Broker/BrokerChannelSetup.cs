@@ -11,10 +11,20 @@ internal static partial class BrokerChannelSetup
 {
     /// <summary>Registers the channel services and, when <see cref="BrokerChannelOptions.ChannelPort"/> is set, the TLS listener for it.</summary>
     // Read strictly: a value that isn't Auto or Always stops the portal starting rather than silently skipping the code.
-    private static SetupOptions SetupOptionsFrom(ConfigurationManager configuration)
+    private static SetupOptions SetupOptionsFrom(ConfigurationManager configuration, PortalHostingOptions hosting)
     {
         var options = new SetupOptions();
         configuration.GetSection(SetupOptions.SectionName).Bind(options);
+        // The site's own names count as trusted for skipping the setup code; anything else could be a rebound name.
+        if (Uri.TryCreate(hosting.PublicUrl, UriKind.Absolute, out var url))
+        {
+            options.TrustedHosts.Add(url.Host);
+        }
+
+        foreach (var host in hosting.HostRedirects.Keys)
+        {
+            options.TrustedHosts.Add(host);
+        }
         return Enum.IsDefined(options.RequireCode) ? options : throw new InvalidOperationException($"{SetupOptions.SectionName}:RequireCode must be Auto or Always.");
     }
 
@@ -28,7 +38,7 @@ internal static partial class BrokerChannelSetup
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton(new BrokerTrustStore(dataPath));
         builder.Services.AddSingleton<EnrollmentService>();
-        builder.Services.AddSingleton(SetupOptionsFrom(builder.Configuration));
+        builder.Services.AddSingleton(SetupOptionsFrom(builder.Configuration, hosting));
         builder.Services.AddSingleton<SetupCodeService>();
         builder.Services.AddSingleton<BrokerHub>();
         builder.Services.AddSingleton(BrokerRelease.FromConfiguration(builder.Configuration));

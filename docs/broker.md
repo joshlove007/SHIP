@@ -100,6 +100,11 @@ local) **and** SHIP can vouch for that address:
 - it came through a proxy in an explicit `Ship__Hosting__TrustedProxyNetworks` list, whose `X-Forwarded-For` names a
   private address (a chain of several addresses doesn't count, and an `X-Real-IP` must name the same address).
 
+The request must also name the portal by an IP address, `localhost`, the host of `Ship__Hosting__PublicUrl`, a
+`Ship__Hosting__HostRedirects` host, or a name in `Ship__Setup__TrustedHosts__0` (and so on). Any other name could be a
+stranger's, pointed at the portal's LAN address so a browser on your network opens setup for them (DNS rebinding), so
+it needs the code.
+
 Anything else needs the code: forwarding headers from anything but an explicitly trusted proxy, any proxied request while
 no proxy is trusted explicitly, a trusted proxy that doesn't say who it's for, and every internet address. For example, a
 NAS whose reverse proxy is `172.16.91.1/32` in `TrustedProxyNetworks` and whose LAN clients arrive (through hairpin NAT) as

@@ -117,6 +117,7 @@ public class SetupHomeNetworkTests
         var home = new DefaultHttpContext();
         home.Connection.RemoteIpAddress = IPAddress.Parse("192.168.0.20");
         home.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.0.20")));
+        home.Request.Host = new HostString("192.168.0.5:8091");
         return (setup, home);
     }
 
@@ -145,6 +146,42 @@ public class SetupHomeNetworkTests
         Assert.Null(setup.UnlockFromHomeNetwork(home));
     }
 
+    [Theory]
+    [InlineData("192.168.0.5:8091", true)]
+    [InlineData("[fd00::5]:8091", true)]
+    [InlineData("localhost:8091", true)]
+    [InlineData("ship.example.com", true)]
+    [InlineData("SHIP.example.com.", true)]
+    [InlineData("nas.lan", true)]
+    // DNS rebinding: a stranger's name pointed at the portal's LAN address, opened by a browser on the LAN.
+    [InlineData("evil.example", false)]
+    [InlineData("ship.example.com.evil.example", false)]
+    [InlineData("", false)]
+    public void The_code_is_only_skipped_for_the_portals_own_names(string host, bool skipped)
+    {
+        using var data = new TempDirectory();
+        var options = new SetupOptions();
+        options.TrustedHosts.Add("ship.example.com");
+        options.TrustedHosts.Add("nas.lan");
+        var setup = new SetupCodeService(new BrokerTrustStore(data.Path), new FakeTimeProvider(), NullLogger<SetupCodeService>.Instance,
+            proxyTrust: new ProxyTrust(new PortalHostingOptions()), options: options);
+        var home = new DefaultHttpContext();
+        home.Connection.RemoteIpAddress = IPAddress.Parse("192.168.0.20");
+        home.Features.Set(new ImmediatePeer(IPAddress.Parse("192.168.0.20")));
+        home.Request.Host = host.Length == 0 ? default : new HostString(host);
+
+        Assert.Equal(skipped, setup.UnlockFromHomeNetwork(home) is not null);
+    }
+
+    [Fact]
+    public async Task The_sites_public_name_counts_and_another_name_needs_the_code()
+    {
+        (string, string)[] settings = [("Ship:Hosting:PublicUrl", "https://ship.example.com")];
+
+        Assert.Contains("You're on the same network as SHIP", await SetupPageAsync("192.168.1.20", null, "ship.example.com", settings), StringComparison.Ordinal);
+        Assert.Contains("Setup code", await SetupPageAsync("192.168.1.20", null, "rebound.evil.example", settings), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Ship_Setup_RequireCode_Always_asks_for_the_code_even_at_home()
     {
@@ -163,6 +200,7 @@ public class SetupHomeNetworkTests
         var home = new DefaultHttpContext();
         home.Connection.RemoteIpAddress = IPAddress.Loopback;
         home.Features.Set(new ImmediatePeer(IPAddress.Loopback));
+        home.Request.Host = new HostString("localhost");
         var unlocked = codes.UnlockFromHomeNetwork(home);
 
         var result = await setup.TestAsync(new Ship.Ldap.LdapConnectionSettings { Server = "dc1.example.test", BaseDn = "DC=example,DC=test", BindDn = "CN=svc,DC=example,DC=test" },
@@ -173,7 +211,10 @@ public class SetupHomeNetworkTests
     }
 
     /// <summary>The setup page as a browser at <paramref name="peer"/> sees it, with any forwarding header.</summary>
-    private static async Task<string> SetupPageAsync(string peer, string? forwardedFor = null, params (string Key, string Value)[] settings)
+    private static Task<string> SetupPageAsync(string peer, string? forwardedFor = null, params (string Key, string Value)[] settings) =>
+        SetupPageAsync(peer, forwardedFor, null, settings);
+
+    private static async Task<string> SetupPageAsync(string peer, string? forwardedFor, string? host, (string Key, string Value)[] settings)
     {
         using var factory = new PortalFactory(settings)
         {
@@ -184,6 +225,11 @@ public class SetupHomeNetworkTests
         if (forwardedFor is not null)
         {
             request.Headers.Add("X-Forwarded-For", forwardedFor);
+        }
+
+        if (host is not null)
+        {
+            request.Headers.Host = host;
         }
 
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);

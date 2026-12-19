@@ -153,13 +153,16 @@ internal sealed partial class SetupCodeService
     /// <summary>
     /// Unlocks setup without the code for a browser on the home network: its address is a private one SHIP can vouch for
     /// (<see cref="Hosting.ProxyTrust.PrivateClient"/>), unless <c>Ship__Setup__RequireCode</c> is <c>Always</c>. The code
-    /// keeps strangers on the internet from claiming an unconfigured portal; on the LAN it adds nothing. Like
+    /// keeps strangers on the internet from claiming an unconfigured portal; on the LAN it adds nothing. The request must name
+    /// the portal by an IP address, localhost or one of its configured host names (<see cref="SetupOptions.IsTrustedHost"/>), so
+    /// a stranger's name rebound to the portal's LAN address can't use a LAN browser to skip the code. Like
     /// <see cref="Unlock"/>, returns the code's generation (null when the code is needed); it can pair a broker (by hand or
     /// with Install it for me) but not turn on direct LDAP (<see cref="IsHomeNetworkUnlock"/>).
     /// </summary>
     public long? UnlockFromHomeNetwork(HttpContext? context)
     {
-        if (!IsSetupOpen || _options.RequireCode != SetupCodeRequirement.Auto || _proxyTrust?.PrivateClient(context) is not { } client)
+        if (!IsSetupOpen || _options.RequireCode != SetupCodeRequirement.Auto || !_options.IsTrustedHost(context?.Request.Host.Host) ||
+            _proxyTrust?.PrivateClient(context) is not { } client)
         {
             return null;
         }
