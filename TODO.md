@@ -93,6 +93,9 @@ PWM parity:
 - [~] B13 Password expiry reminder emails (M): daily and from Settings, per OU and group, once per threshold per password,
       fine-grained policies counted, preview in Settings, editable templates (account expiry reminders are a follow-up)
 - [ ] B23 Eligibility explainer: which profiles apply to a user and why (S-M)
+- [~] B21 Enrollment and usage reports (M): a Reports page with enrollment (recovery email, authenticator, questions, push
+      channel, per OU or group), usage per day from SHIP's activity log, passwords expiring in 14 days and stale accounts,
+      each with a formula-safe CSV download
 - [x] B22 Audit forwarding (M): the broker (and direct LDAP mode) sends its audit events to a syslog server as RFC 5424 over
       TLS, TCP or UDP (`AuditForwarding`: CA or key pin, minimum severity, event ID list), with event ID, actor, targets,
       outcome and client address as structured data and never a secret; a bounded queue drops the oldest (counted, 8302);
@@ -118,6 +121,10 @@ Beyond:
 - [ ] C1 Passkeys for sign-in, recovery and step-up (L)
 - [~] C6 Security notifications (new sign-in, password/recovery changes, admin actions on your account) (S-M): sent in the
       background with the IP address, a switch for each in Settings, a new browser told apart with a cookie
+- [~] C21 Stale account cleanup (M): a Stale accounts page (no sign-in for N days, never signed in after a grace period,
+      expired; the exact last sign-in from every DC where cheap) acting through the bulk actions (disable, move, add a note, delete
+      only with the AD Recycle Bin on); Settings, Stale account cleanup with exclusions and an optional schedule that only reports
+      by default (report plus an emailed link), or disables or moves within listed OUs after warning people first, never deletes
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
 - [ ] C15 Self-service groups: join/leave open groups, owners manage members (M)
 - [ ] C20 Joiner/mover/leaver wizards (M)
@@ -251,13 +258,13 @@ A51 authentication policies and silos.
 PWM parity: B3 account information page · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B11 passphrase generator · B12 password entry
 details · B14 active on all DCs check · B15 intruder dashboard · B17 SMS templates (email is done) · B18 SMS codes (push channels are done) · B20 helpdesk-only
-questions · B21 enrollment and usage reports ·
+questions ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
 
 Beyond: C4 fuzzy banned terms · C5 existing-hash audit (admin CLI only, never in the broker) · C7 step-up rules · C8
 risk signals · C9 security info page · C11 canary accounts · C13 break-glass controls · C14
 helpdesk roles UI · C16 approval workflows · C17 just-in-time elevation · C18 scheduled actions · C19 manager-approved
-recovery · C21 stale account cleanup · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
+recovery · C22 before-change snapshots · C23 inline diff and undo · C25 audit viewer and
 object timeline ([~] with A39) · C26 People search extras · C27 webhooks and push notifications · C28 Entra Connect awareness · C29
 dashboard widgets · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
 command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
@@ -268,6 +275,10 @@ schedule-based access · C49 Wi-Fi/NPS helper.
 Full descriptions, value/effort and least-privilege notes for every item: [docs/ideas.md](docs/ideas.md).
 
 ## Live tests owed on the DC
+
+- [ ] Stale accounts: lastLogon read from every DC for users (computers stay approximate with more than one DC), the
+      in-chain exclusion filter, bulk Delete with the Recycle Bin on; a scheduled Disable/Move run as LocalSystem (the exact
+      userAccountControl swap, ModifyDN into MoveTo), cleanup.json owned like policy.json, the warning and report emails
 
 - [ ] Registration create/password/enable/delete, name collisions with other UPN suffixes
 - [ ] Recovery reset with password history, unlock, notice mail; questions from pwmResponseSet; ship1 write

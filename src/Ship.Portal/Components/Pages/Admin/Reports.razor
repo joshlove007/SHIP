@@ -1,0 +1,387 @@
+@page "/admin/reports"
+@using Ship.Portal.Hygiene
+@using Ship.Portal.Queries
+@inject ReportsClient ReportCalls
+@inject HygieneClient Hygiene
+@inject QueriesClient QueryCalls
+
+<ShipPageTitle Text="Reports · Directory admin" />
+
+<ShipPageHeader Title="Reports">
+    Who has set up ways to recover a forgotten password, how SHIP was used lately, passwords about to expire and stale accounts.
+    Read only; every report counts only what you can see, and downloads as CSV.
+</ShipPageHeader>
+
+<MudTabs @bind-ActivePanelIndex="_tab" Outlined="true" Rounded="true" MinimumTabWidth="0px" TabPanelsClass="pa-4" ApplyEffectsToContainer="true">
+    <MudTabPanel Text="Enrollment">
+        <div class="ship-query-toolbar mb-3">
+            <MudText Typo="Typo.body2" role="status">
+                @(Enrollment is { } shown ? $"{shown.ScopeName}: {shown.Total.Users:N0} enabled users." : _enrollmentLoading ? "Counting…" : string.Empty)
+            </MudText>
+            <div class="ship-admin-actions">
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.FilterAlt" Disabled="_enrollmentLoading" OnClick="ChooseScopeAsync">Choose an OU or group</MudButton>
+                @if (_scope is not null)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="_enrollmentLoading" OnClick="() => SetScopeAsync(null)">Whole domain</MudButton>
+                }
+                <MudButton Href="@HygieneEndpoints.EnrollmentExportUrl(_scope?.Id)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                           Disabled="@(Enrollment is null || _enrollmentLoading)" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+            </div>
+        </div>
+        @if (_enrollmentError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">
+                @_enrollmentError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadEnrollmentAsync">Try again</MudButton>
+            </MudAlert>
+        }
+        else if (Enrollment is not { } enrollment)
+        {
+            <ListSkeleton Rows="4" Status="Counting who set up what…" />
+        }
+        else
+        {
+            @if (enrollment.Truncated)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">More users match than the report looks at (@enrollment.MaxUsers.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)), so these are the first ones. Choose an OU or group to narrow it down.</MudAlert>
+            }
+
+            @if (enrollment.NotInUse.Count > 0)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Not in use here, so never counted: @string.Join(", ", enrollment.NotInUse).</MudText>
+            }
+
+            @if (enrollment.Unreadable > 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@enrollment.Unreadable users' methods couldn't all be read; they count as not set up.</MudAlert>
+            }
+
+            <MudTable T="AdminEnrollmentRow" Items="@enrollment.ByOu.Prepend(enrollment.Total)" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table">
+                <HeaderContent>
+                    <MudTh>OU</MudTh>
+                    <MudTh>Users</MudTh>
+                    <MudTh>Any way to recover</MudTh>
+                    <MudTh>Recovery email</MudTh>
+                    <MudTh>Authenticator app</MudTh>
+                    <MudTh>Security questions</MudTh>
+                    <MudTh>Push channel</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="OU" Class="ship-card-main">@(context == enrollment.Total ? "All of them" : context.Location)</MudTd>
+                    <MudTd DataLabel="Users">@context.Users.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)</MudTd>
+                    <MudTd DataLabel="Any way to recover">@Share(context.AnyMethod, context.Users)</MudTd>
+                    <MudTd DataLabel="Recovery email">@Share(context.RecoveryEmail, context.Users)</MudTd>
+                    <MudTd DataLabel="Authenticator app">@Share(context.Authenticator, context.Users)</MudTd>
+                    <MudTd DataLabel="Security questions">@Share(context.SecurityQuestions, context.Users)</MudTd>
+                    <MudTd DataLabel="Push channel">@Share(context.PushChannel, context.Users)</MudTd>
+                </RowTemplate>
+            </MudTable>
+        }
+    </MudTabPanel>
+
+    <MudTabPanel Text="Usage">
+        <div class="ship-query-toolbar mb-3">
+            <MudSelect T="int" Value="_days" ValueChanged="SetDaysAsync" Label="Period" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Disabled="_usageLoading" Class="ship-report-period">
+                <MudSelectItem Value="7">Last 7 days</MudSelectItem>
+                <MudSelectItem Value="30">Last 30 days</MudSelectItem>
+                <MudSelectItem Value="90">Last 90 days</MudSelectItem>
+            </MudSelect>
+            <MudButton Href="@HygieneEndpoints.UsageExportUrl(_days)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                       Disabled="@(Usage is null || _usageLoading)" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+        </div>
+        @if (_usageError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">
+                @_usageError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadUsageAsync">Try again</MudButton>
+            </MudAlert>
+        }
+        else if (Usage is not { } usage)
+        {
+            <ListSkeleton Rows="4" Status="Counting SHIP's activity…" />
+        }
+        else
+        {
+            <div class="ship-report-totals mb-3" role="status">
+                <StatusBadge Text="@($"{usage.Total.SignIns:N0} sign-ins")" Tone="StatusTone.Info" />
+                <StatusBadge Text="@($"{usage.Total.FailedSignIns:N0} refused sign-ins")" Tone="StatusTone.Warning" />
+                <StatusBadge Text="@($"{usage.Total.Recoveries:N0} passwords reset")" Tone="StatusTone.Info" />
+                <StatusBadge Text="@($"{usage.Total.Registrations:N0} accounts created")" Tone="StatusTone.Info" />
+                <StatusBadge Text="@($"{usage.Total.MethodsSetUp:N0} methods set up")" Tone="StatusTone.Success" />
+            </div>
+            @if (usage.Truncated)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">There were more events than the report reads, so the oldest days are incomplete.</MudAlert>
+            }
+
+            <MudTable T="AdminUsageDay" Items="@usage.Rows" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Xs" Class="ship-admin-table ship-card-table" RowsPerPage="31">
+                <HeaderContent>
+                    <MudTh>Day (UTC)</MudTh>
+                    <MudTh>Sign-ins</MudTh>
+                    <MudTh>Refused sign-ins</MudTh>
+                    <MudTh>Passwords reset</MudTh>
+                    <MudTh>Accounts created</MudTh>
+                    <MudTh>Methods set up</MudTh>
+                </HeaderContent>
+                <RowTemplate>
+                    <MudTd DataLabel="Day" Class="ship-card-main ship-nowrap">@context.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)</MudTd>
+                    <MudTd DataLabel="Sign-ins">@context.SignIns</MudTd>
+                    <MudTd DataLabel="Refused sign-ins">@context.FailedSignIns</MudTd>
+                    <MudTd DataLabel="Passwords reset">@context.Recoveries</MudTd>
+                    <MudTd DataLabel="Accounts created">@context.Registrations</MudTd>
+                    <MudTd DataLabel="Methods set up">@context.MethodsSetUp</MudTd>
+                </RowTemplate>
+                <PagerContent>
+                    @if (usage.Rows.Count > 31)
+                    {
+                        <MudTablePager PageSizeOptions="@(new[] { 31 })" HideRowsPerPage="true" />
+                    }
+                </PagerContent>
+            </MudTable>
+        }
+    </MudTabPanel>
+
+    <MudTabPanel Text="Passwords expiring">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            People whose password expires within the next 14 days, so you can remind them in time. Settings, Notifications can email them reminders.
+        </MudText>
+        @if (_catalogError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">
+                @_catalogError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadCatalogAsync">Try again</MudButton>
+            </MudAlert>
+        }
+        else if (_catalog is not { } catalog)
+        {
+            <ListSkeleton Rows="4" />
+        }
+        else
+        {
+            <QueryResults Spec="ExpiringSpec" Catalog="catalog" Page="_expiringPage" PageChanged="page => _expiringPage = page" />
+        }
+    </MudTabPanel>
+
+    <MudTabPanel Text="Stale accounts">
+        @if (_staleError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">
+                @_staleError <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadStaleAsync">Try again</MudButton>
+            </MudAlert>
+        }
+        else if (_stale is not { } stale)
+        {
+            <ListSkeleton Rows="4" Status="Looking for stale accounts…" />
+        }
+        else
+        {
+            <div class="ship-query-toolbar mb-3">
+                <MudText Typo="Typo.body2" role="status">
+                    @(stale.Accounts.Count == 1 ? "1 stale account" : $"{stale.Accounts.Count:N0} stale accounts"): no sign-in for @stale.InactiveDays days, or never signed in after @stale.NeverSignedInDays days@(stale.IncludeExpired ? ", or expired" : null).
+                </MudText>
+                <div class="ship-admin-actions">
+                    <MudButton Href="@HygieneEndpoints.StalePath" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Review them</MudButton>
+                    <MudButton Href="@HygieneEndpoints.StaleUrl(new StaleFilter(), HygieneEndpoints.StaleExportPath)" Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary"
+                               StartIcon="@Icons.Material.Outlined.Download" UserAttributes="@(new Dictionary<string, object?> { ["download"] = string.Empty })">Export CSV</MudButton>
+                </div>
+            </div>
+            <MudSimpleTable Dense="true" Outlined="true" Elevation="0">
+                <thead><tr><th>Why</th><th>Users</th><th>Computers</th></tr></thead>
+                <tbody>
+                    @foreach (var reason in Enum.GetValues<AdminStaleReason>())
+                    {
+                        <tr>
+                            <td>@HygieneCsv.Reason(reason)</td>
+                            <td>@stale.Accounts.Count(account => account.Item.Kind == AdminObjectKind.User && account.Reasons.Contains(reason))</td>
+                            <td>@stale.Accounts.Count(account => account.Item.Kind == AdminObjectKind.Computer && account.Reasons.Contains(reason))</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    </MudTabPanel>
+</MudTabs>
+
+@code {
+    [PersistentState]
+    public AdminEnrollmentReport? Enrollment { get; set; }
+
+    [PersistentState]
+    public AdminUsageReport? Usage { get; set; }
+
+    private static readonly QuerySpec ExpiringSpec = QuerySpec.BuiltIn("password-expiring", new Dictionary<string, string> { ["days"] = "14" });
+
+    private int _tab;
+    private int _shownTab = -1;
+    private AdminObjectSummary? _scope;
+    private int _days = AdminUsageRequest.DefaultDays;
+    private int _enrollmentVersion;
+    private int _usageVersion;
+    private bool _enrollmentLoading;
+    private bool _usageLoading;
+    private string? _enrollmentError;
+    private string? _usageError;
+    private AdminQueryCatalog? _catalog;
+    private string? _catalogError;
+    private int _expiringPage;
+    private AdminStaleResult? _stale;
+    private string? _staleError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Enrollment is null)
+        {
+            await LoadEnrollmentAsync();
+        }
+
+        _shownTab = 0;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Each report loads the first time its tab opens.
+        if (_tab == _shownTab)
+        {
+            return;
+        }
+
+        _shownTab = _tab;
+        switch (_tab)
+        {
+            case 1 when Usage is null && !_usageLoading:
+                await LoadUsageAsync();
+                StateHasChanged();
+                break;
+            case 2 when _catalog is null:
+                await LoadCatalogAsync();
+                StateHasChanged();
+                break;
+            case 3 when _stale is null:
+                await LoadStaleAsync();
+                StateHasChanged();
+                break;
+        }
+    }
+
+    private async Task LoadEnrollmentAsync()
+    {
+        var version = ++_enrollmentVersion;
+        var scope = _scope?.Id;
+        _enrollmentLoading = true;
+        _enrollmentError = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await ReportCalls.EnrollmentAsync(user, scope, CancellationToken.None);
+            if (version != _enrollmentVersion)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Enrollment = value;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Enrollment = null;
+                _enrollmentError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _enrollmentVersion)
+            {
+                _enrollmentLoading = false;
+            }
+        }
+    }
+
+    private async Task ChooseScopeAsync()
+    {
+        var picked = await PickAsync("Report on an OU or group", "Choose", [AdminObjectFilter.Container, AdminObjectFilter.Group], multiple: false);
+        if (picked is [var scope])
+        {
+            await SetScopeAsync(scope);
+        }
+    }
+
+    private async Task SetScopeAsync(AdminObjectSummary? scope)
+    {
+        _scope = scope;
+        Enrollment = null;
+        await LoadEnrollmentAsync();
+    }
+
+    private async Task LoadUsageAsync()
+    {
+        var version = ++_usageVersion;
+        var days = _days;
+        _usageLoading = true;
+        _usageError = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await ReportCalls.UsageAsync(user, days, CancellationToken.None);
+            if (version != _usageVersion)
+            {
+                return;
+            }
+
+            if (result.Value is { } value)
+            {
+                Usage = value;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                Usage = null;
+                _usageError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (version == _usageVersion)
+            {
+                _usageLoading = false;
+            }
+        }
+    }
+
+    private async Task SetDaysAsync(int days)
+    {
+        _days = days;
+        Usage = null;
+        await LoadUsageAsync();
+    }
+
+    private async Task LoadCatalogAsync()
+    {
+        _catalogError = null;
+        var user = await GetUserAsync();
+        var result = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
+        if (result.Value is { } value)
+        {
+            // Reports only look: no selecting and changing from here.
+            _catalog = value with { Bulk = value.Bulk with { Enabled = false } };
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _catalogError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task LoadStaleAsync()
+    {
+        _staleError = null;
+        var user = await GetUserAsync();
+        var result = await Hygiene.StaleAsync(user, new StaleFilter(), CancellationToken.None);
+        if (result.Value is { } value)
+        {
+            _stale = value;
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _staleError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private static string Share(int count, int total) =>
+        total == 0 ? "–" : $"{count:N0} ({Math.Round(100.0 * count / total):0}%)";
+}

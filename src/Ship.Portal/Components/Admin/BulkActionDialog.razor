@@ -23,7 +23,7 @@
             <form id="ship-bulk-form" @onsubmit="PreviewAsync" @onsubmit:preventDefault="true">
                 <MudText Typo="Typo.body2" Class="mb-2">What should happen to the @Targets.Count selected @(Targets.Count == 1 ? "object" : "objects")?</MudText>
                 <MudRadioGroup T="AdminBulkAction?" @bind-Value="_action" Disabled="_busy" aria-label="Action">
-                    @foreach (var (action, label) in Actions)
+                    @foreach (var (action, label) in Offered)
                     {
                         var unavailable = action == AdminBulkAction.ExpireLapsPassword && !Options.LapsAvailable ||
                                           action == AdminBulkAction.SetAttribute && Options.Attributes.Count == 0;
@@ -46,6 +46,18 @@
                         <MudText Typo="Typo.body2">Move to: <strong>@(_container is null ? "none chosen" : $"{_container.Location}/{_container.Name}")</strong></MudText>
                         <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" Disabled="_busy" OnClick="() => PickAsync(AdminObjectFilter.Container)">Choose an OU</MudButton>
                     </MudStack>
+                }
+                else if (_action == AdminBulkAction.AddNote)
+                {
+                    <MudTextField T="string" @bind-Value="_note" Label="Note" HelperText="Added to the end of each description; what's there stays." Variant="Variant.Outlined"
+                                  Margin="Margin.Dense" MaxLength="AdminBulkPreviewRequest.MaxNoteLength" Disabled="_busy" Class="mt-3" />
+                }
+                else if (_action == AdminBulkAction.Delete)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                        Deleted accounts lose access at once. The AD Recycle Bin can restore each one, with its groups and password, from the Deleted page.
+                        Anything that holds other objects (such as BitLocker keys) is left for its own page.
+                    </MudAlert>
                 }
                 else if (_action == AdminBulkAction.SetAttribute)
                 {
@@ -163,7 +175,13 @@
         (AdminBulkAction.Move, "Move to an OU"),
         (AdminBulkAction.SetAttribute, "Set an attribute"),
         (AdminBulkAction.ExpireLapsPassword, "Expire the LAPS password"),
+        (AdminBulkAction.AddNote, "Add a note to the description"),
+        (AdminBulkAction.Delete, "Delete"),
     ];
+
+    // Adding a note and deleting are only offered where a page asks for them (the stale accounts page).
+    private IEnumerable<(AdminBulkAction Action, string Label)> Offered =>
+        Allowed is null ? Actions.Where(item => item.Action is not (AdminBulkAction.AddNote or AdminBulkAction.Delete)) : Actions.Where(item => Allowed.Contains(item.Action));
 
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
@@ -177,6 +195,14 @@
     [Parameter, EditorRequired]
     public AdminBulkOptions Options { get; set; } = default!;
 
+    /// <summary>The actions to offer, in this order; null for the usual ones.</summary>
+    [Parameter]
+    public IReadOnlyList<AdminBulkAction>? Allowed { get; set; }
+
+    /// <summary>What the note field starts with, for <see cref="AdminBulkAction.AddNote"/>.</summary>
+    [Parameter]
+    public string? Note { get; set; }
+
     private Step _step;
     // Nothing is chosen at first: a bulk change is never one click away from a default the admin didn't pick.
     private AdminBulkAction? _action;
@@ -184,6 +210,7 @@
     private AdminObjectSummary? _container;
     private string? _attribute;
     private string? _value;
+    private string? _note;
     private AdminBulkPlan? _plan;
     private AdminBulkSummary? _summary;
     private readonly Dictionary<Guid, AdminBulkOutcome> _outcomes = [];
@@ -201,6 +228,7 @@
         AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup => _group is not null,
         AdminBulkAction.Move => _container is not null,
         AdminBulkAction.SetAttribute => !string.IsNullOrEmpty(_attribute),
+        AdminBulkAction.AddNote => !string.IsNullOrWhiteSpace(_note),
         AdminBulkAction.ExpireLapsPassword => Options.LapsAvailable,
         _ => true,
     };
@@ -302,7 +330,7 @@
                 action is AdminBulkAction.AddToGroup or AdminBulkAction.RemoveFromGroup ? _group?.Id : null,
                 action == AdminBulkAction.Move ? _container?.Id : null,
                 set ? _attribute : null,
-                set ? _value?.Trim() ?? string.Empty : null,
+                set ? _value?.Trim() ?? string.Empty : action == AdminBulkAction.AddNote ? _note?.Trim() : null,
                 CancellationToken.None);
             if (result.Value is { } plan)
             {
@@ -321,9 +349,20 @@
         }
     }
 
+    protected override void OnInitialized() => _note = Note;
+
     private async Task ApplyAsync()
     {
         if (_plan?.PlanId is not { } planId || _busy)
+        {
+            return;
+        }
+
+        // Deleting is the one bulk action that isn't simply undone here: one more, explicit yes.
+        if (_plan.Action == AdminBulkAction.Delete &&
+            await Dialogs.ShowMessageBoxAsync("Delete these accounts?",
+                $"{ChangeCount} {(ChangeCount == 1 ? "account is" : "accounts are")} deleted now. You can restore them from the Deleted page while the AD Recycle Bin keeps them.",
+                yesText: $"Delete {ChangeCount}", cancelText: "Cancel") != true)
         {
             return;
         }
@@ -381,7 +420,7 @@
         {
             _busy = false;
             _step = Step.Done;
-            if (_changed && _plan?.Action == AdminBulkAction.Move)
+            if (_changed && _plan?.Action is AdminBulkAction.Move or AdminBulkAction.Delete)
             {
                 DirectoryChanges.Notify();
             }
