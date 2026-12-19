@@ -573,6 +573,22 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxUsers": 2000,
     "MaxEventsScanned": 50000
   },
+  "Family": {
+    "Enabled": true,
+    "KidOus": [ "OU=Kids,OU=Family,DC=example,DC=com" ],
+    "ParentAttribute": "Manager",
+    "ParentsCanManage": true,
+    "MaxSignInAge": "00:15:00",
+    "MaxExtension": "03:00:00",
+    "Template": "Kid",
+    "UsernameScheme": "FirstDotLast",
+    "PasswordPolicy": "Kids",
+    "Schedules": [
+      { "Name": "School nights", "Days": "Sun-Thu", "From": "07:00", "To": "21:00" },
+      { "Name": "Weekends", "Days": "Fri,Sat", "From": "08:00", "To": "22:00" }
+    ],
+    "Bedtime": false
+  },
   "PasswordPolicies": {
     "AllowChanges": true,
     "ShowOwnPolicy": true
@@ -2279,6 +2295,74 @@ the same rules. None of it is offered in direct LDAP mode.
 - If this section can't be used (it breaks its rules), the Stale accounts page and runs are refused (event 2006 / 7644);
   nothing else depends on it.
 
+### Family: kids' accounts
+
+For a household: kids' accounts in their own OUs, linked to their parents, with sign-in hours from named schedules. Admins
+get a **Family** page in the console (Manage); with `ParentsCanManage`, parents get **My family** in self-service for their
+own kids. None of it is offered in direct LDAP mode (parents' changes run as the parent, which needs S4U on a DC).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Turns family accounts on: the Family page, My family (with `ParentsCanManage`) and the scheduler |
+| `KidOus` | `[]` | The OUs (sub-OUs included) kids' accounts live in; at least one while it's on. Nothing outside them is ever treated as a kid, by parents or by bedtime. Keep parents' and admins' accounts out of them: an account inside them is never anyone's parent |
+| `ParentAttribute` | `Manager` | What links a kid to their parents: `Manager` (`manager`, one parent) or `Secretary` (`secretary`, a list, so more than one) |
+| `ParentsCanManage` | `false` | Parents see My family for the kids that name them: the last sign-in, setting a new password, pausing the account and more time |
+| `MaxSignInAge` | `00:15:00` | A parent setting a kid's password must have signed in at most this long ago (1 minute to 8 hours) |
+| `MaxExtension` | `03:00:00` | The most time a parent (or admin) may add at once (15 minutes to 12 hours) |
+| `Template` | none | A user template from `AdminTemplates` the New kid form uses (its OU, groups and values) |
+| `UsernameScheme` | `FirstDotLast` | How the New kid form suggests a username: `FirstDotLast` (emma.lovelace), `FirstLast` or `First` |
+| `PasswordPolicy` | `Kids` | The kids' fine-grained password policy, by name. With one applied to the kids (for example a minimum length of 8 and no complexity), simple passphrases work; the Family page offers to create it |
+| `Schedules` | School nights (`Sun-Thu`, `07:00` to `21:00`) and Weekends (`Fri,Sat`, `08:00` to `22:00`) | Named windows of whole hours: `Name`, `Days` (three-letter names, single days or ranges, such as `Sun-Thu` or `Fri,Sat`), `From` and `To` (`HH:00`, `To` up to `24:00`). A kid can have several; the hours add up. A window can't run past midnight: use a second one for the next day |
+| `TimeZone` | the DC's | The time zone schedules are written in, as a Windows or IANA name (`Central Standard Time`, `America/Chicago`) |
+| `Bedtime` | `false` | Lets admins turn on bedtime for a kid (see below), the one part that uses the broker's own rights |
+
+How it works:
+
+- **Who is a kid.** A user account inside `KidOus` that isn't critical, built in, protected (`adminCount`, or a member of a
+  protected group), a member of the admin group (`Admin:Group`) or of a helpdesk group (`Helpdesk:Groups`, even while the helpdesk is off). Membership is read from the
+  account's token groups with the broker's rights; when it can't be read, or one of those groups can't be found (or the
+  `Admin` or `Helpdesk` section can't be used), the account counts as protected and nothing happens to it through family
+  accounts. Kids are read with the broker's rights (only inside `KidOus`), so parents need no read rights of their own.
+- **Parents.** A parent is someone a kid names in `ParentAttribute` (matched by objectGUID, or the exact DN) who isn't inside
+  `KidOus` themselves. Every request reads the kid again and checks all of it: someone who isn't the kid's parent, a kid
+  outside `KidOus` and a kid that doesn't exist get the same answer; a protected, admin or helpdesk account is refused. A
+  parent can't act on their own account. Every change runs **as the parent** (S4U), so Active Directory decides too: on
+  each kids' OU, use **Delegate control** with the **Family** preset for the parents' group. It grants exactly what My family
+  does: Reset Password; reading and writing `logonHours` and `userAccountControl`; reading `lastLogonTimestamp` and
+  `lockoutTime`. Writing `userAccountControl` also covers other account options, which the wizard warns about; SHIP only
+  ever switches the disabled flag, swapping the exact value it read.
+- **Passwords.** A parent sets a kid's password (no "must change": kids get one they can remember), with a recent sign-in.
+  It follows SHIP's password rules strictly, and the checklist shows the kid's own rules (their fine-grained policy's, read
+  with the broker's rights and never named, or the domain's). "Suggest a passphrase" makes three short words and a number.
+- **Pausing** disables the account now and remembers who paused it; unpausing enables it again. Only an account paused here
+  can be unpaused here: one an administrator disabled stays disabled, and a pause ends when someone else enables the account.
+- **Schedules** (admins, from the Family page): named schedules, custom hours (the Account tab's grid, in the admin's time
+  zone) or any time, written to `logonHours` as the admin. Active Directory keeps `logonHours` in UTC, so a schedule's value
+  depends on the time zone's offset; SHIP works it out for the current UTC week from that week's real dates (each day with
+  its own offset, so the week daylight saving time starts or ends is right too), and the scheduler writes it again when
+  the next week's value differs. A UTC hour is only allowed when all of it is (time zones half an hour off UTC lose the
+  partial hours at each end). These background writes run as the admin who set the hours (S4U), checked again first (still
+  in the admin group); one who can't is reported on the Family page and nothing is written. Hours changed outside SHIP
+  (ADUC) are left alone (event 7667) until an admin applies them again.
+- **More time.** A parent (or admin) adds "30 more minutes" or "until 22:00 tonight", at most `MaxExtension` from now, to a
+  kid whose hours SHIP manages: the hours it needs are added to `logonHours` as them. When it ends (to the minute), the
+  scheduler writes the schedule back, as the person who granted it, after checking they're still the kid's parent (or
+  still an admin); if they aren't, it isn't taken back and the Family page says so. SHIP saves what it has to take back
+  before it changes anything, so a restart never forgets it.
+- **Bedtime** (only while `Bedtime` is on, and only for kids an admin turned it on for): for apps that don't follow
+  `logonHours` (most LDAP-based apps), the broker disables the kid's account when their hours (or more time) end, and
+  enables it again when they start. Like scheduled cleanup, nobody is signed in to act as, and the broker's own identity
+  can't be narrowed in Active Directory, so these use the broker's rights and SHIP narrows them itself to exactly this:
+  accounts inside `KidOus` that pass every check above (read again right before each change), only the disabled flag
+  (swapped on the exact value read), and enabling only an account bedtime disabled itself and that isn't paused (one someone
+  else disabled before bedtime is never touched). Turning bedtime off for a kid enables what it disabled. Turning family
+  accounts off stops the scheduler, so enable any kid still at bedtime by hand.
+- The scheduler checks every minute (and right after a change), under the same lock as every directory change from the
+  portal. What it remembers is in `family.json` in the data folder; if that can't be read, family changes and the scheduler
+  stop (event 7662) rather than forget what to take back. Fix or delete it.
+- If this section can't be used (it breaks its rules), every family request is refused (event 2006) and the scheduler
+  stops; My family's tile just doesn't show, and nothing else depends on it.
+
 ### Reports: enrollment and usage
 
 The console's **Reports** page (Investigate) is read only, for admins, over what they can read, and every report downloads
@@ -2995,6 +3079,20 @@ an object's history or activity doesn't name it as a target.
 | 7657 | Information | An admin looked at a report on the Reports page (enrollment or usage), with its scope |
 | 7658 | Warning | Something a stale accounts list or report uses couldn't be read, so it shows less: the DCs (sign-ins stay approximate), whether the AD Recycle Bin is on (deleting isn't offered), a user's methods (counted as not set up) |
 | 7659 | Warning | A report on the Reports page was refused, with the reason (reports off, the activity log off or not available, a scope the admin can't see) |
+| 7660 | Information | Family accounts: a parent (or an admin from the Family page) changed a kid: set their password, paused or unpaused them, granted or ended more time, set their sign-in hours or parents, with the details (never the password) |
+| 7661 | Warning | Family accounts: a request was refused, with the reason (family accounts or parents turned off, direct LDAP mode, not their kid, outside the kids' OUs, protected, an admin or on the helpdesk, a refused password, no recent sign-in, Active Directory denied it) |
+| 7662 | Error | `family.json` (schedules, extensions to take back, pauses and bedtime) can't be read, so family changes and the scheduler stop until it's fixed or removed |
+| 7663 | Error | `family.json` couldn't be saved, so the change wasn't made |
+| 7664 | Error | A family change failed in the directory call, so what SHIP remembers was put back |
+| 7665 | Information | The family scheduler wrote a kid's sign-in hours again (an extension ended, or the week or daylight saving time changed them), naming who it acted as |
+| 7666 | Error | Whether a kid is protected couldn't be read (group membership), so nobody may change them through family accounts |
+| 7667 | Warning | A kid's sign-in hours were changed outside SHIP, so the scheduler leaves them alone until an admin applies them again |
+| 7668 | Information | Bedtime disabled a kid's account with the broker's rights (their hours ended) |
+| 7669 | Information | Bedtime enabled a kid's account again with the broker's rights (their hours started) |
+| 7670 | Warning | Bedtime left a kid alone, with why (outside the kids' OUs, protected, an admin or on the helpdesk, membership unreadable) |
+| 7671 | Warning | The family scheduler couldn't do something for a kid (write their hours as the person who set them, or bedtime), with why; it tries again in 15 minutes |
+| 7672 | Error | The family scheduler's check failed with an error, including the exception |
+| 7673 | Information | A kid SHIP remembered doesn't exist anymore (or the objectGUID is another account now), so SHIP forgot it |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |

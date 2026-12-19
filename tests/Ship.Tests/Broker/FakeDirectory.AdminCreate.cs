@@ -75,6 +75,11 @@ internal sealed partial class FakeDirectory : IAdminCreateDirectory
     /// <summary>New users inherit a deny of changing their own password from where they're created.</summary>
     public bool NewUsersCannotChangePassword { get; set; }
 
+    private int _nextSid;
+
+    /// <summary>New users also become accounts with recovery details (group membership), as they would be in AD; for the dev harness.</summary>
+    public bool RegisterCreatedUsers { get; set; }
+
     public Task<AdminAddResult> AddAsync(DirectoryAccount admin, AdminNewEntry entry, CancellationToken cancellationToken)
     {
         CreateCalls.Add($"add {entry.DistinguishedName} by {admin.SamAccountName}");
@@ -114,7 +119,20 @@ internal sealed partial class FakeDirectory : IAdminCreateDirectory
             created.Values[name] = [.. values];
         }
 
+        // Like AD, every new security principal gets a SID.
+        if (entry.ObjectClass is "user" or "computer" or "group" && !created.Values.ContainsKey("objectSid"))
+        {
+            created.Values["objectSid"] = [$"{DomainSid}-{90_000 + Interlocked.Increment(ref _nextSid)}"];
+        }
+
         _objects.Add(created);
+        if (RegisterCreatedUsers && entry.ObjectClass == "user" && created.Text("sAMAccountName") is { } sam)
+        {
+            var sid = created.Text("objectSid")!;
+            Replace(new DirectoryAccount(sid, sam, created.Text("userPrincipalName") ?? sam, created.Text("displayName") ?? sam, entry.DistinguishedName, true, id));
+            Recovery[sid] = (null, 0, [DomainUsers]);
+        }
+
         return Task.FromResult(new AdminAddResult(AdminAddOutcome.Created, id));
     }
 

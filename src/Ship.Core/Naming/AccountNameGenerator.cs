@@ -61,7 +61,8 @@ public sealed class AccountNameGenerator
     // Lowercase ASCII letters and digits only: accents are folded (José -> jose) and spaces, apostrophes
     // and hyphens are dropped, matching the old behaviour for plain names while staying valid in
     // sAMAccountName and in an email address.
-    private static string ToLoginPart(string value)
+    /// <summary>A name as part of a login: lowercase ASCII letters and digits only.</summary>
+    public static string ToLoginPart(string value)
     {
         var builder = new StringBuilder(value.Length);
         foreach (var c in value.Normalize(NormalizationForm.FormD))

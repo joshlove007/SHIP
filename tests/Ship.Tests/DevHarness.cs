@@ -39,6 +39,8 @@ namespace Ship.Tests.Hosting;
 /// password expiry reminders (pat.expiring and sam.soon) are written to the mail file as well; Settings, Notifications previews them.
 /// Stale accounts (Manage) lists a few unused users and computers to disable, move, note or delete (Backup Agent is exempt), and has one
 /// report-only scheduled report (its email is in the mail file); Reports shows enrollment, usage since start, expiring passwords and stale accounts.
+/// Family accounts are on: Josh is the parent of Emma and Leo in OU=Kids (My family on Home), Mia's parent is Ann, and the
+/// console's Family page creates kids from the Kid template, sets schedules (bedtime is allowed) and offers to create the Kids policy.
 /// </summary>
 public class DevHarness
 {
@@ -161,6 +163,17 @@ public class DevHarness
             ["Cleanup:ScheduleEnabled"] = "true",
             ["Cleanup:ReportTo:0"] = "it@example.test",
             ["Cleanup:ExcludeGroups:0"] = "Never clean up",
+            // Family accounts: Josh's kids in OU=Kids get My family, schedules and bedtime; New kid uses the Kid template.
+            ["Family:Enabled"] = "true",
+            ["Family:KidOus:0"] = FakeDirectory.KidsOu,
+            ["Family:ParentsCanManage"] = "true",
+            ["Family:Bedtime"] = "true",
+            ["Family:Template"] = "Kid",
+            ["AdminTemplates:Templates:2:Name"] = "Kid",
+            ["AdminTemplates:Templates:2:DefaultOu"] = FakeDirectory.KidsOu,
+            ["AdminTemplates:Templates:2:UpnSuffix"] = "example.test",
+            ["AdminTemplates:Templates:2:Groups:0"] = "Kids",
+            ["AdminTemplates:Templates:2:MustChangePassword"] = "false",
         };
         using var push = new FakePush
         {
@@ -192,6 +205,7 @@ public class DevHarness
             {
                 _ = provider.GetRequiredService<Ship.Broker.Core.Notifications.NotificationWorker>().RunAsync(TestContext.Current.CancellationToken);
                 cleanup = provider.GetRequiredService<Ship.Broker.Core.Hygiene.CleanupRuns>();
+                _ = provider.GetRequiredService<Ship.Broker.Core.Family.FamilyWorker>().RunAsync(TestContext.Current.CancellationToken);
             });
         // Groups, computers and OUs come with the fake directory; one big group shows ranged membership and paging.
         portal.Directory.AddBigGroup(2500);
@@ -254,8 +268,21 @@ public class DevHarness
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
         AddStaleSamples(portal.Directory, now);
+        AddFamilySamples(portal.Directory, now);
         await cleanup!.RunAsync(Ship.Channel.AdminCleanupTrigger.Schedule, TestContext.Current.CancellationToken);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    private static void AddFamilySamples(FakeDirectory directory, DateTimeOffset now)
+    {
+        directory.RegisterCreatedUsers = true;
+        directory.AddOu(FakeDirectory.KidsOu);
+        directory.AddGroup(960, "Kids");
+        var emma = directory.AddKid(1, "Emma Lovelace", "emma.lovelace", FakeDirectory.JoshAsTarget.DistinguishedName).Id;
+        var leo = directory.AddKid(2, "Leo Lovelace", "leo.lovelace", FakeDirectory.JoshAsTarget.DistinguishedName).Id;
+        directory.AddKid(3, "Mia Example", "mia.example", FakeDirectory.Ann.DistinguishedName);
+        directory.Object(emma).Values["lastLogonTimestamp"] = [now.AddHours(-20).UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        directory.Object(leo).Values["lastLogonTimestamp"] = [now.AddDays(-3).UtcDateTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)];
     }
 
     private static void AddStaleSamples(FakeDirectory directory, DateTimeOffset now)

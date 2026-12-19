@@ -10,6 +10,7 @@ using Ship.Broker.Core.AppTiles;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.History;
 using Ship.Broker.Core.Hygiene;
@@ -118,6 +119,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddHelpdesk(policy);
         services.AddAdminLockout(policy);
         services.AddHygiene(policy);
+        services.AddFamily(policy);
         services.AddReports(policy);
         services.AddPeople(policy);
         services.AddAppTiles(policy);
