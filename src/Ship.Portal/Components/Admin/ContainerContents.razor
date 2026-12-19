@@ -7,7 +7,7 @@
                   Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
                   UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
     <MudTooltip Text="Also show objects ADUC only shows with Advanced Features">
-        <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced" />
+        <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Label="Advanced"><span class="ship-sr-only">: also show objects ADUC only shows with Advanced Features</span></MudSwitch>
     </MudTooltip>
 </div>
 
@@ -19,7 +19,7 @@
 }
 
 <MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
-          Breakpoint="Breakpoint.Sm" OnRowClick="OnRowClick" RowClass="ship-admin-row" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
+          Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-card-table" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
           MultiSelection="true" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected">
     <ToolBarContent>
         @if (_selection.Selected.Count > 0 && _selection.CanAct)
@@ -37,9 +37,9 @@
         <MudTh>Status</MudTh>
     </HeaderContent>
     <RowTemplate>
-        <MudTd DataLabel="Name"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
+        <MudTd DataLabel="Name" Class="ship-card-main"><ObjectName Item="context" Sub="@context.Detail" /></MudTd>
         <MudTd DataLabel="Type">@AdminObjectUi.Label(context.Kind)</MudTd>
-        <MudTd DataLabel="Description">@(context.Description ?? "–")</MudTd>
+        <MudTd DataLabel="Description" Class="@(context.Description is null ? "ship-card-hide" : null)">@(context.Description ?? "–")</MudTd>
         <MudTd DataLabel="Status"><ObjectStatusChips Item="context" /></MudTd>
     </RowTemplate>
     <NoRecordsContent>

@@ -12,6 +12,9 @@
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
 @inject Ship.Portal.RemoteInstall.RemoteInstaller RemoteInstall
+@inject BrokerRelease Release
+@inject Ship.Portal.Auth.ClientAddress Browser
+@inject Ship.Portal.Discovery.DomainControllerFinder Finder
 
 <ShipPageTitle Text="Setup" />
 
@@ -27,48 +30,104 @@
         @if (!SetupCode.IsSetupOpen && LdapMode.IsConfigured)
         {
             <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                SHIP connects to the directory directly over LDAP. To change that, <a href="/settings/broker">sign in as an admin and
+                SHIP connects to the directory directly over LDAP. To change that, <a href="/settings/broker" data-enhance-nav="false">sign in as an admin and
                 open Settings, Directory connection</a>.
             </MudAlert>
             @if (_connected)
             {
-                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in</MudButton>
+                <MudButton Href="@SetupWizard.BasePath" data-enhance-nav="false" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in and finish setting up</MudButton>
             }
         }
         else if (!SetupCode.IsSetupOpen)
         {
-            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                A broker is paired with this portal. To pair a different one, <a href="/settings/broker">sign in as an admin and open
-                Settings, Broker</a>, and unpair it there.
-            </MudAlert>
+            <MudPaper Class="pa-6" Outlined="true">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                    <MudText Typo="Typo.h6" HtmlTag="h2">The broker is paired</MudText>
+                </MudStack>
+                <MudText Class="mb-4">
+                    Next, sign in with your directory account to finish setting up: choose who runs SHIP, then sign-in, password recovery,
+                    registration and mail. It takes a few minutes, and you can skip anything for later.
+                </MudText>
+                <MudButton Href="@SetupWizard.BasePath" data-enhance-nav="false" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">
+                    Sign in and finish setting up
+                </MudButton>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
+                    To pair a different broker, sign in as an admin and open <a href="/settings/broker" data-enhance-nav="false">Settings, Broker</a>, and unpair it there.
+                </MudText>
+            </MudPaper>
         }
         else if (!Unlocked)
         {
             <MudPaper Class="pa-6" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-1">1. Prove you run this server</MudText>
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Prove you run this server</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
                     The setup code is printed in the container log when SHIP starts
-                    (<code>docker logs ship</code>). It changes every restart.
+                    (<code>docker logs ship</code>). It changes every restart. On the same network as SHIP you don't need it.
                 </MudText>
-                <MudStack Row="true" AlignItems="AlignItems.Start">
-                    <MudTextField @bind-Value="_setupCodeInput" Label="Setup code" Placeholder="ABCD-EFGH-JKLM" Variant="Variant.Outlined"
-                                  OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock">Continue</MudButton>
-                </MudStack>
-                @if (_throttled)
-                {
-                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">Too many wrong codes from this address. Try again in a few minutes.</MudAlert>
-                }
-                else if (_setupCodeError)
-                {
-                    <MudText Color="Color.Error" Typo="Typo.body2" Class="mt-2">That code doesn't match. Check the latest log lines.</MudText>
-                }
+                @SetupCodeForm
             </MudPaper>
         }
         else
         {
+            @if (SetupCodeService.IsHomeNetworkUnlock(_unlockedWith))
+            {
+                <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4" Icon="@Icons.Material.Outlined.Home">
+                    You're on the same network as SHIP, so setup doesn't need the code from the container log.
+                </MudAlert>
+            }
+
             <MudPaper Class="pa-6 mb-4" Outlined="true">
-                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">2. How should SHIP reach your directory?</MudText>
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Your domain controller</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    SHIP looks for domain controllers in DNS@(Browser.PrivateClient is null ? null : " and on your network"). Pick yours to fill it in below.
+                </MudText>
+                @if (_finding)
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3">
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                        <MudText Typo="Typo.body2">Looking for your domain controller…</MudText>
+                    </MudStack>
+                }
+                else if (_search is { } search)
+                {
+                    @if (search.Problem is { } findProblem)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@findProblem</MudAlert>
+                    }
+                    else if (search.Found.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-3">
+                            No domain controller found@(search.Domains is { Count: > 0 } domains ? $" in DNS for {string.Join(", ", domains)}" : null)@(search.Scanned ? " or on your network" : null).
+                            Type your domain's name below, or enter the domain controller yourself.
+                        </MudText>
+                    }
+
+                    <div class="ship-dc-list">
+                        @foreach (var dc in search.Found)
+                        {
+                            var picked = _picked is not null && string.Equals(_picked.HostName, dc.HostName, StringComparison.OrdinalIgnoreCase);
+                            <button type="button" class="ship-dc-card @(picked ? "picked" : null)" aria-pressed="@(picked ? "true" : "false")" @onclick="() => Pick(dc)">
+                                <MudIcon Icon="@(picked ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Dns)" Color="@(picked ? Color.Success : Color.Primary)" />
+                                <span class="ship-dc-text">
+                                    <b>@dc.HostName</b>
+                                    <span class="ship-admin-sub">@(dc.Domain ?? "domain unknown")@(dc.Address is { } ip ? $" · {ip}" : null) · @dc.Source</span>
+                                </span>
+                            </button>
+                        }
+                    </div>
+                }
+
+                <form @onsubmit="FindTypedAsync" class="ship-dc-find mt-3">
+                    <MudTextField @bind-Value="_domain" Label="Domain (optional)" Placeholder="example.local" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined" Color="Color.Primary" Disabled="_finding"
+                               StartIcon="@Icons.Material.Outlined.TravelExplore">Find my domain controller</MudButton>
+                </form>
+            </MudPaper>
+
+            <MudPaper Class="pa-6 mb-4" Outlined="true">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">How should SHIP reach your directory?</MudText>
                 <MudRadioGroup T="SetupMode" @bind-Value="_mode">
                     <MudRadio Value="SetupMode.Broker" Color="Color.Primary">
                         <b>A broker on a domain controller (recommended)</b>
@@ -76,8 +135,8 @@
                     <MudText Typo="Typo.body2" Class="mud-text-secondary ms-9 mb-3">
                         For Active Directory. SHIP holds no directory password; the broker checks every request and acts as the
                         signed-in person, so Active Directory's own permissions apply.
-                        @(RemoteInstall.IsAvailable
-                            ? "You paste one command on the domain controller, or SHIP installs it for you over WinRM."
+                        @(OffersRemoteInstall
+                            ? "SHIP installs it for you over WinRM, or you paste one command on the domain controller."
                             : "You paste one command on the domain controller.")
                     </MudText>
                     <MudRadio Value="SetupMode.DirectLdap" Color="Color.Primary" Disabled="@InstallRunning">
@@ -96,51 +155,100 @@
 
             @if (_mode == SetupMode.DirectLdap)
             {
-                <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" />
+                @if (SetupCodeService.IsHomeNetworkUnlock(_unlockedWith))
+                {
+                    <MudPaper Class="pa-6 mb-4" Outlined="true">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Enter the setup code</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+                            Direct LDAP sends the service account's password to the server you enter here, so it needs the setup code from
+                            the container log (<code>docker logs ship</code>), even on your home network.
+                        </MudText>
+                        @SetupCodeForm
+                    </MudPaper>
+                }
+                else
+                {
+                    <DirectLdapSetupForm Client="@Client" UnlockedWith="@_unlockedWith" OnConnected="OnLdapConnected" Picked="@_picked" />
+                }
             }
             else
             {
                 <MudPaper Class="pa-6 mb-4" Outlined="true">
-                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">3. Where can the domain controller reach SHIP?</MudText>
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
-                        Use this server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
-                        Don't route this port through your reverse proxy.
-                    </MudText>
-                    <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
-                                  HelperText="For example wss://192.168.1.10:8443/broker/channel" />
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4" OnClick="CreateEnrollment"
-                               StartIcon="@Icons.Material.Outlined.Key">Create pairing command</MudButton>
-                </MudPaper>
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Install the broker</MudText>
+                    @if (_token is not null && _install == InstallPath.Remote)
+                    {
+                        <RemoteInstallForm Token="@_token" Client="@Client" UnlockedWith="@_unlockedWith" Host="@_picked?.HostName" />
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-3" OnClick="() => _install = InstallPath.Paste"
+                                   StartIcon="@Icons.Material.Outlined.Terminal">Paste a command on the domain controller instead</MudButton>
+                    }
+                    else if (_token is not null)
+                    {
+                        <BrokerInstallSteps Token="@_token" Client="@Client" UnlockedWith="@_unlockedWith" OfferRemote="false" />
+                        @if (OffersRemoteInstall)
+                        {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" Class="mt-3" OnClick="() => _install = InstallPath.Remote"
+                                       StartIcon="@Icons.Material.Outlined.InstallDesktop">Let SHIP install it for me instead</MudButton>
+                        }
+                    }
+                    else if (RemoteInstall.Current is { IsFinished: false })
+                    {
+                        @* Back after a reload while "Install it for me" runs: show it, with the pairing command it already carries. *@
+                        <RemoteInstallForm Token="" Client="@Client" UnlockedWith="@_unlockedWith" />
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+                            A small Windows service on a domain controller. It connects out to this portal, so the domain controller needs
+                            no new firewall rule.
+                        </MudText>
+                        @if (OffersRemoteInstall)
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" FullWidth="true" OnClick="() => StartInstall(InstallPath.Remote)"
+                                       StartIcon="@Icons.Material.Outlined.InstallDesktop">Install it for me</MudButton>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
+                                You enter a domain admin account once; SHIP signs in to the domain controller with WinRM and installs it. Nothing is saved.
+                            </MudText>
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" Class="mt-4" OnClick="() => StartInstall(InstallPath.Paste)"
+                                       StartIcon="@Icons.Material.Outlined.Terminal">I'll paste a command on the domain controller</MudButton>
+                        }
+                        else
+                        {
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" FullWidth="true" OnClick="() => StartInstall(InstallPath.Paste)"
+                                       StartIcon="@Icons.Material.Outlined.Terminal">Show the install command</MudButton>
+                        }
+                    }
 
-                @if (_token is not null)
-                {
-                    <MudPaper Class="pa-6" Outlined="true">
-                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">4. Install and pair the broker</MudText>
-                        <BrokerInstallSteps Token="@_token" Client="@Client" UnlockedWith="@_unlockedWith" />
+                    <details class="ship-setup-advanced mt-4">
+                        <summary>Where the domain controller reaches SHIP</summary>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary my-3">
+                            This server's LAN address and the host port mapped to the container's channel port (@ChannelOptions.ChannelPort).
+                            Don't route this port through your reverse proxy. Changing it makes a new pairing command.
+                        </MudText>
+                        <MudTextField @bind-Value="_channelUrl" Label="Broker channel address" Variant="Variant.Outlined" Immediate="true"
+                                      HelperText="For example wss://192.168.1.10:8443/broker/channel" />
+                        @if (_token is not null)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mt-3" OnClick="() => StartInstall(_install)"
+                                       StartIcon="@Icons.Material.Outlined.Key">Make a new pairing command</MudButton>
+                        }
+                    </details>
+                    @if (_token is not null)
+                    {
                         <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
                             The broker checks it is talking to this portal by its certificate fingerprint:
                             <code>@CertificateFingerprint.Format(Identity.Fingerprint)</code>
                         </MudText>
-                    </MudPaper>
-                }
-                else if (RemoteInstall.Current is { IsFinished: false })
-                {
-                    @* Back after a reload while "Install it for me" runs: show it, with the pairing command it already carries. *@
-                    <MudPaper Class="pa-6" Outlined="true">
-                        <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">4. Install and pair the broker</MudText>
-                        <RemoteInstallForm Token="" Client="@Client" UnlockedWith="@_unlockedWith" />
-                    </MudPaper>
-                }
+                    }
+                </MudPaper>
             }
-        }
-    </MudItem>
+        }    </MudItem>
 
     @* Broker details describe the internal network, so only someone who entered the setup code sees them. *@
     @if (Unlocked && _mode == SetupMode.Broker)
     {
         <MudItem xs="12" md="5">
             <MudPaper Class="pa-6" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Broker</MudText>
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Broker</MudText>
                 @if (_status.IsConnected && _status.Hello is { } hello)
                 {
                     <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3">
@@ -186,6 +294,11 @@
     [PersistentState]
     public string? ClientAddress { get; set; }
 
+    /// <summary>The setup code's generation when the browser is on the home network (no code needed), from the first request.</summary>
+    [PersistentState]
+    public long? HomeUnlock { get; set; }
+
+
     private string Client => ClientAddress ?? "unknown";
 
     private BrokerStatus _status = BrokerStatus.Disconnected;
@@ -210,6 +323,93 @@
         DirectLdap,
     }
 
+    private enum InstallPath
+    {
+        Remote,
+        Paste,
+    }
+
+    private InstallPath _install = InstallPath.Remote;
+    private bool _finding;
+    private bool _findStarted;
+    private int _findGeneration;
+    private string? _domain;
+    private Ship.Portal.Discovery.DomainControllerSearch? _search;
+    private Ship.Portal.Discovery.DomainControllerCandidate? _picked;
+
+    private bool OffersRemoteInstall => Release.IsConfigured && RemoteInstall.IsAvailable;
+
+    private RenderFragment SetupCodeForm => @<div>
+        <MudStack Row="true" AlignItems="AlignItems.Start">
+            <MudTextField @bind-Value="_setupCodeInput" Label="Setup code" Placeholder="ABCD-EFGH-JKLM" Variant="Variant.Outlined"
+                          OnKeyDown="OnSetupCodeKeyDown" Immediate="true" AutoFocus="true" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-2" OnClick="Unlock">Continue</MudButton>
+        </MudStack>
+        @if (_throttled)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">Too many wrong codes from this address. Try again in a few minutes.</MudAlert>
+        }
+        else if (_setupCodeError)
+        {
+            <MudText Color="Color.Error" Typo="Typo.body2" Class="mt-2">That code doesn't match. Check the latest log lines.</MudText>
+        }
+    </div>;
+
+    private void StartInstall(InstallPath path)
+    {
+        _install = path;
+        CreateEnrollment();
+    }
+
+    private void Pick(Ship.Portal.Discovery.DomainControllerCandidate dc) => _picked = dc;
+
+    private Task FindTypedAsync() => FindAsync(_domain);
+
+    /// <summary>Asks the finder; an answer that lands after a newer search started is dropped.</summary>
+    private async Task FindAsync(string? domain)
+    {
+        if (!Unlocked || _finding)
+        {
+            return;
+        }
+
+        var generation = ++_findGeneration;
+        _finding = true;
+        try
+        {
+            // The network the browser is on now (a reconnect from elsewhere changes it), never the one it opened the page from.
+            var search = await Finder.FindAsync(_unlockedWith, Client, Browser.PrivateClient, domain, CancellationToken.None);
+            if (generation != _findGeneration)
+            {
+                return;
+            }
+
+            _search = search;
+            if (_picked is null && search.Found.Count == 1)
+            {
+                _picked = search.Found[0];
+            }
+        }
+        finally
+        {
+            if (generation == _findGeneration)
+            {
+                _finding = false;
+            }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Looks once the page is interactive and unlocked (after the code, or straight away on the home network).
+        if (Unlocked && !_findStarted && HttpContext is null)
+        {
+            _findStarted = true;
+            await FindAsync(null);
+            StateHasChanged();
+        }
+    }
+
     private void OnLdapConnected()
     {
         _connected = true;
@@ -221,7 +421,10 @@
         if (HttpContext is not null)
         {
             ClientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+            HomeUnlock = SetupCode.UnlockFromHomeNetwork(HttpContext);
         }
+
+        _unlockedWith ??= HomeUnlock;
 
         _status = Hub.Status;
         Hub.StatusChanged += OnStatusChanged;
@@ -246,9 +449,11 @@
     private void Unlock()
     {
         // The controls stay enabled; the service enforces the limit, so the page recovers on its own after the cooldown.
-        _unlockedWith = SetupCode.Unlock(_setupCodeInput, Client);
-        _throttled = !Unlocked && SetupCode.IsThrottled(Client);
-        _setupCodeError = !Unlocked && !_throttled;
+        // A wrong code never locks a page the home network rule opened.
+        var unlocked = SetupCode.Unlock(_setupCodeInput, Client);
+        _unlockedWith = unlocked ?? _unlockedWith;
+        _throttled = unlocked is null && SetupCode.IsThrottled(Client);
+        _setupCodeError = unlocked is null && !_throttled;
         _setupCodeInput = null;
     }
 

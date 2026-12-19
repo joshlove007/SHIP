@@ -3,6 +3,7 @@ using Ship.Broker.Core;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminLifecycle;
+using Ship.Broker.Core.AdminLockout;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
 using Ship.Broker.Core.Helpdesk;
@@ -47,10 +48,12 @@ internal static class BrokerServices
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
         services.AddSingleton<IRecycleBinDirectory>(Instance);
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
+        services.AddSingleton<ISignInActivityDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<INotificationDirectory>(Instance);
+        services.AddSingleton<Ship.Broker.Core.Setup.ISetupDirectory>(Instance);
         return services;
 
         static ActiveDirectory Instance(IServiceProvider provider) => provider.GetRequiredService<ActiveDirectory>();

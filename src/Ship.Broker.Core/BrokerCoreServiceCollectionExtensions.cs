@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ship.Broker.Core.Admin;
 using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminLifecycle;
+using Ship.Broker.Core.AdminLockout;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.ContactVerification;
 using Ship.Broker.Core.Entra;
@@ -18,6 +19,7 @@ using Ship.Broker.Core.PasswordQuality;
 using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
+using Ship.Broker.Core.ProofOfWork;
 using Ship.Broker.Core.PwmImport;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
@@ -26,6 +28,7 @@ using Ship.Broker.Core.RecycleBin;
 using Ship.Broker.Core.Registration;
 using Ship.Broker.Core.Sessions;
 using Ship.Broker.Core.Settings;
+using Ship.Broker.Core.Setup;
 using Ship.Channel;
 
 namespace Ship.Broker.Core;
@@ -90,6 +93,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddQuestions(policy);
         services.AddAuthenticator(policy);
         services.AddRecovery(policy);
+        services.AddProofOfWork(policy);
         services.AddProfile(policy);
         services.AddContactVerification();
         services.AddNotifications(policy);
@@ -101,8 +105,10 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddPasswordPolicies(policy);
         services.AddHistory(policy);
         services.AddHelpdesk(policy);
+        services.AddAdminLockout(policy);
         services.AddPeople(policy);
         services.AddSettings();
+        services.AddSetup();
         services.AddPwmImport();
         return services;
     }

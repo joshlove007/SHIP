@@ -2,8 +2,10 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using MudBlazor.Services;
 using Ship.Portal.Auth;
+using Ship.Portal.BotCheck;
 using Ship.Portal.Broker;
 using Ship.Portal.Components;
+using Ship.Portal.Components.Layout;
 using Ship.Portal.DirectLdap;
 using Ship.Portal.History;
 using Ship.Portal.Hosting;
@@ -51,6 +53,7 @@ builder.AddShipDirectLdap(hosting);
 builder.Services.AddSingleton(services => new EnrolledAuthenticators(
     hosting.GetDataPath(builder.Environment.ContentRootPath), services.GetRequiredService<ILogger<EnrolledAuthenticators>>()));
 builder.AddShipAuthentication();
+builder.AddShipBotCheck(hosting.GetDataPath(builder.Environment.ContentRootPath));
 builder.AddShipEntraSignIn(hosting);
 builder.AddShipRegistration();
 builder.Services.AddSingleton<RecoveryClient>();
@@ -66,6 +69,8 @@ builder.AddShipPeople();
 builder.AddShipQueries();
 builder.AddShipHistory();
 builder.AddShipRemoteInstall();
+builder.Services.AddSingleton<Ship.Portal.Discovery.IDomainControllerProbe, Ship.Portal.Discovery.NetworkDomainControllerProbe>();
+builder.Services.AddSingleton<Ship.Portal.Discovery.DomainControllerFinder>();
 
 var app = builder.Build();
 
@@ -92,6 +97,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapHealthChecks("/healthz");
 app.MapShipBrokerChannel();
 app.MapShipAuthentication();
+app.MapShipBotCheck();
 app.MapShipEntraSignIn();
 app.MapShipProfilePhoto();
 app.MapShipProfileEditing();
@@ -100,6 +106,7 @@ app.MapShipPwmImport();
 app.MapShipPeople();
 app.MapShipQueries();
 app.MapShipHistory();
+app.MapShipTheme();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode(options => options.ContentSecurityFrameAncestorsPolicy = null);

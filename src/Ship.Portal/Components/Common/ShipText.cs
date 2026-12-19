@@ -67,6 +67,10 @@ internal static class ShipText
 
     private static string Unit(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
 
+    /// <summary>What a search found, for screen readers: "No users found.", "1 user found.", "50 users found, and more on the next page."</summary>
+    public static string Found(int count, bool more, string unit) =>
+        count == 0 ? $"No {unit}s found." : $"{Unit(count, unit)} found{(more ? ", and more on the next page" : string.Empty)}.";
+
     /// <summary>"JL" for "Josh Lovelace".</summary>
     public static string Initials(string? displayName)
     {

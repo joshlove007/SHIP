@@ -60,7 +60,7 @@ else
         <MudItem xs="12" md="6">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <div class="ship-card-header">
-                    <MudText Typo="Typo.h6">Contact details</MudText>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Contact details</MudText>
                     @if (EditableFields.Count > 0 && !_editing && _pendingEmail is null)
                     {
                         <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Edit"
@@ -129,7 +129,7 @@ else
         <MudItem xs="12" md="6">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <div class="ship-card-header">
-                    <MudText Typo="Typo.h6">Password</MudText>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Password</MudText>
                     <MudButton Href="/password" Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Password">Change</MudButton>
                 </div>
                 <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-3" Spacing="2">
@@ -161,7 +161,7 @@ else
 
         <MudItem xs="12" md="@GroupsWidth">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
-                <MudText Typo="Typo.h6" Class="mb-3">Groups</MudText>
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-3">Groups</MudText>
                 @if (Profile.Groups.Count == 0)
                 {
                     <MudText Class="mud-text-secondary">Only the domain's default group.</MudText>

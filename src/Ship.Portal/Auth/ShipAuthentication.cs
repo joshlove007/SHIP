@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Mvc;
 using Ship.Channel;
+using Ship.Portal.BotCheck;
 using Ship.Portal.Broker;
 
 namespace Ship.Portal.Auth;
@@ -177,12 +178,16 @@ internal static class ShipAuthentication
         [FromForm] string? username,
         [FromForm] string? password,
         [FromForm] string? returnUrl,
+        [FromForm] string? botCheck,
+        [FromForm] string? botCheckSolution,
         HttpContext context,
         BrokerClient broker,
-        PasswordAttemptLimiter limiter)
+        PasswordAttemptLimiter limiter,
+        BotCheckService botChecks)
     {
         var target = SafeReturnUrl(returnUrl);
-        if (!limiter.TryAcquire(context.Connection.RemoteIpAddress?.ToString()))
+        var client = context.Connection.RemoteIpAddress?.ToString();
+        if (!limiter.TryAcquire(client))
         {
             return Results.LocalRedirect(SignInPage(BrokerErrorCodes.Throttled, target));
         }
@@ -192,10 +197,23 @@ internal static class ShipAuthentication
             return Results.LocalRedirect(SignInPage("missing", target));
         }
 
+        // After recent failures from this address or for this username, a sign-in without a solved bot check gets the same
+        // answer as a wrong password, before the broker is asked, whatever the account.
+        if (!await botChecks.AdmitsPasswordTryAsync(
+                client, username, () => Task.FromResult<BotCheckProof?>(new BotCheckProof(botCheck, botCheckSolution)), context.RequestAborted))
+        {
+            return Results.LocalRedirect(SignInPage(BrokerErrorCodes.InvalidCredentials, target) + CheckFlag);
+        }
+
         var portalSessionId = NewPortalSessionId();
         var result = await broker.SignInWithPasswordAsync(username, password, portalSessionId, context.RequestAborted);
         if (result.Value is not { } signIn)
         {
+            if (result.ErrorCode is BrokerErrorCodes.InvalidCredentials or BrokerErrorCodes.Throttled)
+            {
+                botChecks.SignInFailed(client, username);
+            }
+
             // The broker only says "must change" after the current password checked out, so offering the change page
             // with the username filled in reveals nothing new.
             var page = SignInPage(result.ErrorCode, target);
@@ -203,12 +221,20 @@ internal static class ShipAuthentication
             {
                 page += $"&user={Uri.EscapeDataString(username.Trim())}";
             }
+            else if (await botChecks.SignInNeedsCheckAsync(client, username, context.RequestAborted))
+            {
+                page += CheckFlag;
+            }
 
             return Results.LocalRedirect(page);
         }
 
+        botChecks.SignedIn(username);
         return await SecondFactorSignIn.FinishAsync(context, signIn, portalSessionId, target);
     }
+
+    /// <summary>Tells the sign-in page to run the bot check before the next try (it can't know the username in advance).</summary>
+    internal const string CheckFlag = "&check=1";
 
     /// <summary>
     /// Keeps the broker's ticket in the session cookie and starts tracking the session, however the user signed in, and lets

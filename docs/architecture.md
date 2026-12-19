@@ -137,7 +137,9 @@ gets nothing from it. It does widen what a portal that is already compromised *d
 password, while the install runs. Admins who don't want to accept that paste the command instead, and
 `Ship__RemoteInstall__Enabled=false` removes the option.
 
-Still to come: finding the domain controllers through DNS (`_ldap._tcp.dc._msdcs.<domain>`), and, as future hardening,
+The setup page finds domain controllers itself (DNS SRV records `_ldap._tcp.dc._msdcs.<domain>`, and a scan of the
+browser's /24 only when that's a private network SHIP vouches for), and skips the setup code for browsers on the home
+network ([broker.md](broker.md#who-needs-the-setup-code)). Still to come, as future hardening:
 creating a `SHIP-SelfService` gMSA with delegations on only the OUs you picked in the same step (and the KDS root key if the
 domain has none, with confirmation), so the anonymous flows no longer need the DC's own rights.
 

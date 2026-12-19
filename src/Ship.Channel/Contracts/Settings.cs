@@ -142,6 +142,10 @@ public sealed record SettingsSectionSummary(string Key, string Title, string? De
 /// to its defaults (<see cref="SettingsOperations.Reset"/>).
 /// </param>
 /// <param name="Warning">Something the admin should check, shown at the top of the section (for example a lost key).</param>
+/// <param name="Written">
+/// The settings written in policy.json for this section (even at their defaults), or null when policy.json has no such
+/// section. The setup wizard counts a section (or a setting) as set up when it's written.
+/// </param>
 public sealed record SettingsSection(
     string Key,
     string Title,
@@ -151,10 +155,17 @@ public sealed record SettingsSection(
     IReadOnlyList<SettingField> Fields,
     IReadOnlyList<SettingsActionInfo> Actions,
     string? Problem = null,
-    string? Warning = null)
+    string? Warning = null,
+    IReadOnlyList<string>? Written = null)
 {
     /// <summary>False when the section's settings can't be read (see <see cref="Problem"/>).</summary>
     public bool CanSave => Problem is null;
+
+    /// <summary>Whether policy.json has this section, even as <c>{}</c>.</summary>
+    public bool IsWritten => Written is not null;
+
+    /// <summary>Whether policy.json has this setting in this section, even at its default.</summary>
+    public bool IsSettingWritten(string key) => Written?.Contains(key, StringComparer.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>One setting: how to show and check it, its default and its current value.</summary>
@@ -226,9 +237,17 @@ public sealed record SettingsActionInfo(string Key, string Label, string? Descri
 /// <param name="Version">The <see cref="SettingsSection.Version"/> the change was made on.</param>
 /// <param name="Values">A JSON object of setting keys and their new values. Settings left out keep their current value.</param>
 /// <param name="Secrets">Write-only settings to store or clear. Left out ones stay as they are.</param>
+/// <param name="KeepWritten">
+/// Settings to write into policy.json even when they're at their default (an explicit choice, such as the setup wizard's
+/// "admins from anywhere"). Given at all, even empty, it keeps the section in policy.json (as <c>{}</c> at least), so it
+/// counts as set up. Settings already written stay written either way.
+/// </param>
 public sealed record SettingsUpdateRequest(
-    SessionRequest Session, string Section, string Version, JsonElement Values, IReadOnlyList<SettingSecretChange>? Secrets = null)
+    SessionRequest Session, string Section, string Version, JsonElement Values, IReadOnlyList<SettingSecretChange>? Secrets = null,
+    IReadOnlyList<string>? KeepWritten = null)
 {
+    public const int MaxKeepWritten = 50;
+
     public override string ToString() =>
         $"{nameof(SettingsUpdateRequest)} {{ Section = {Section}, Version = {Version}, Secrets = {Secrets?.Count ?? 0} }}";
 }

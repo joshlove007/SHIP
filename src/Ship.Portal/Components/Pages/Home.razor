@@ -6,6 +6,8 @@
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
 @inject Ship.Portal.People.PeopleClient PeopleSearch
+@inject SettingsClient SettingsApi
+@inject IJSRuntime JS
 
 <ShipPageTitle />
 
@@ -30,6 +32,46 @@
         Your organization requires an authenticator app for your account@(View.AuthenticatorRequiredFrom is { } from ? $". Set one up by {from.AddDays(-1).ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}." : ".")
         <MudLink Href="/me#authenticator" Class="ml-1">Set it up now</MudLink>
     </MudAlert>
+}
+
+@if (View?.SetupDone is { } setupDone && !_setupDismissed)
+{
+    var setup = new SetupProgress(setupDone);
+    <MudPaper Outlined="true" Class="pa-6 mb-4 ship-setup-card">
+        <MudStack Row="true" AlignItems="AlignItems.Start" Spacing="3">
+            <MudAvatar Color="Color.Info" Variant="Variant.Outlined" aria-hidden="true"><MudIcon Icon="@Icons.Material.Outlined.RocketLaunch" /></MudAvatar>
+            <div>
+                <div class="ship-wizard-summary-title">
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Finish setting up SHIP</MudText>
+                    <StatusBadge Text="@($"{setup.Remaining.Count} left")" Tone="StatusTone.Info" />
+                </div>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    A few choices are still open. Each takes a minute, and everything can be changed later in Settings.
+                </MudText>
+                <ul class="ship-setup-list">
+                    @foreach (var step in SetupWizard.Steps.Where(step => step.Tracked))
+                    {
+                        <li>
+                            @if (setup.IsDone(step))
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" Size="Size.Small" />
+                                <span>@step.Title <span class="ship-sr-only">(done)</span></span>
+                            }
+                            else
+                            {
+                                <MudIcon Icon="@Icons.Material.Outlined.RadioButtonUnchecked" Size="Size.Small" />
+                                <MudLink Href="@SetupWizard.PathOf(step)">@step.Title</MudLink>
+                            }
+                        </li>
+                    }
+                </ul>
+            </div>
+        </MudStack>
+        <div class="ship-form-actions">
+            <MudButton Variant="Variant.Text" OnClick="HideSetupAsync">Hide this</MudButton>
+            <MudButton Href="@SetupWizard.PathOf(setup.ResumeAt)" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward">Continue setup</MudButton>
+        </div>
+    </MudPaper>
 }
 
 <MudGrid Spacing="3">
@@ -66,12 +108,15 @@
     private static readonly Feature MyProfile = new("My profile", "See your account and password expiry, and keep your contact details and photo up to date.", Icons.Material.Outlined.AccountCircle, Color.Secondary, "/me");
     private static readonly Feature ChangePassword = new("Change password", "Change your password with a live checklist of the domain's rules.", Icons.Material.Outlined.Password, Color.Primary, "/password");
     private static readonly Feature People = new("People", "Find colleagues and family in the directory.", Icons.Material.Outlined.Groups, Color.Tertiary);
-    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Info, "/settings");
+    private static readonly Feature Settings = new("Settings", "Choose who may do what in SHIP, set up mail, and change how the site looks.", Icons.Material.Outlined.Settings, Color.Tertiary, "/settings");
     private static readonly Feature HelpdeskTile = new("Helpdesk", "Help someone who called: check it's them, then reset their password or unlock their account.", Icons.Material.Outlined.SupportAgent, Color.Success, "/helpdesk");
     private static readonly Feature DirectoryAdmin = new("Directory admin", "Find users, reset passwords, unlock and disable accounts, right in the browser.", Icons.Material.Outlined.AdminPanelSettings, Color.Tertiary, "/admin/users");
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
 
     // Worked out once while prerendering and handed to the interactive session, so the broker is asked once per visit.
     [PersistentState]
@@ -79,6 +124,7 @@
 
     private bool _questionsPromptDismissed;
     private bool _authenticatorPromptDismissed;
+    private bool _setupDismissed;
 
     private IEnumerable<Feature> Features
     {
@@ -117,11 +163,42 @@
         // Only reached during the set-up deadline: after it, signing in itself makes them set one up.
         var authenticator = (await Authenticators.GetMineAsync(user, CancellationToken.None)).Value;
         var authenticatorDue = authenticator is { Enabled: true, Required: true, IsSet: false };
-        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null, isHelpdesk);
+        View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null,
+            isHelpdesk, isAdmin ? await SetupDoneAsync(user) : null);
+    }
+
+    /// <summary>
+    /// For admins, while policy.json still lacks some of what the setup wizard sets (and the card wasn't hidden in this
+    /// browser): the steps that are done. Null when there's nothing to finish, or it can't be told.
+    /// </summary>
+    private async Task<IReadOnlyList<string>?> SetupDoneAsync(System.Security.Claims.ClaimsPrincipal user)
+    {
+        if (HttpContext?.Request.Cookies.ContainsKey(SetupWizard.HiddenCookie) == true)
+        {
+            return null;
+        }
+
+        var settings = (await SettingsApi.GetAsync(user, null, CancellationToken.None)).Value;
+        var progress = settings is null ? null : SetupWizard.Progress(settings.Details);
+        return progress is { IsComplete: false } ? progress.Done : null;
+    }
+
+    private async Task HideSetupAsync()
+    {
+        _setupDismissed = true;
+        try
+        {
+            await JS.InvokeVoidAsync("ship.rememberChoice", SetupWizard.HiddenCookie, 365);
+        }
+        catch (JSException)
+        {
+            // Hidden for this visit only; it comes back next time.
+        }
     }
 
     public sealed record HomeView(
-        string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null, bool IsHelpdesk = false);
+        string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null,
+        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null);
 
     private sealed record Feature(string Title, string Description, string Icon, Color Color, string? Href = null);
 }
