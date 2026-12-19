@@ -173,7 +173,7 @@ html .mud-appbar :focus-visible {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 1rem;
 }
 
@@ -2882,7 +2882,7 @@ img.ship-avatar {
 .ship-setting > .mud-input-control,
 .ship-setting > .mud-select,
 .ship-setting > .mud-autocomplete,
-.ship-setting > .ship-setting-add {
+.ship-setting .ship-setting-add {
   max-width: 560px;
 }
 

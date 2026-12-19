@@ -37,7 +37,7 @@ public static class SettingsMenu
         ["Authenticator"] = ("Sign-in & security", Icons.Material.Outlined.PhonelinkLock, "mfa 2fa two-factor second factor totp otp authenticator app"),
         ["ProofOfWork"] = ("Sign-in & security", Icons.Material.Outlined.SmartToy, "captcha bot robot spam proof of work pow"),
         ["SecureAccount"] = ("Sign-in & security", Icons.Material.Outlined.GppMaybe, "wasn't me sign out everywhere sessions secure account"),
-        ["PasswordRules"] = ("Sign-in & security", Icons.Material.Outlined.Password, "password rules strength breach pwned banned words length complexity"),
+        ["PasswordRules"] = ("Sign-in & security", Icons.Material.Outlined.Rule, "password rules strength breach pwned banned words length complexity"),
 
         ["Recovery"] = ("Password recovery", Icons.Material.Outlined.LockReset, "forgot forgotten reset recovery profiles verify"),
         ["SecurityQuestions"] = ("Password recovery", Icons.Material.Outlined.Quiz, "security questions answers"),
