@@ -133,8 +133,10 @@ the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`Ad
 `AuditScope.AddPrimaryTarget` for an object it just created (or the deleted object a restore is about). A loop over many objects wraps each one in
 `using (AuditScope.Item())` (or `AuditScope.Focus(...)`, naming that object and what it's changed with), so an object is
 only named in its own events, and a read that only looks (the History tab) wraps it in `Item()` too, so looking isn't
-recorded as something done to the object. Work that runs in the background after a request starts a scope of its own
-with `AuditScope.Begin` inside its own async method, so it never leaks into the next item.
+recorded as something done to the object. Work that runs in the background after a request (security notices, expiry
+reminders) starts a scope of its own with `AuditScope.Begin` inside its own async method, so it never leaks into the next
+item: a security notice carries the actor of the request that queued it (`AuditScope.CurrentActor`) and names the account
+it's about.
 
 | Range | Feature |
 |---|---|

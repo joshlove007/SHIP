@@ -54,7 +54,8 @@ public sealed partial class SecurityNotices(
 
         if (current.IsOn(kind) && BrokerRequestsAddress(clientAddress) is var address)
         {
-            queue.TryEnqueue(new SecurityNotice(kind, sid, samAccountName, timeProvider.GetUtcNow(), address, admin, browser));
+            var actor = Operations.AuditScope.CurrentActor is { Name: { } name, Sid: { } actorSid } ? (name, actorSid) : ((string, string)?)null;
+            queue.TryEnqueue(new SecurityNotice(kind, sid, samAccountName, timeProvider.GetUtcNow(), address, admin, browser, actor));
         }
     }
 
