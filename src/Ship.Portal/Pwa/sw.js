@@ -118,8 +118,7 @@ const fromShell = async (event) => {
 // Pages always come from the network and are never stored; only when there's no network at all does the offline page show.
 const pageOrOffline = async (event) => {
   try {
-    const preloaded = await event.preloadResponse;
-    return preloaded || await fetch(event.request);
+    return await fetch(event.request);
   } catch {
     const offline = await (await caches.open(CACHE)).match(OFFLINE_PAGE);
     return offline || Response.error();
@@ -132,11 +131,15 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    // Navigation preload sends every page load to the server even when this worker then leaves the load to the browser,
+    // which fetches it again: one-time addresses (the Microsoft sign-in callback, set-password and "Wasn't me" links)
+    // would be used twice. Earlier versions turned it on, so turn it off first, before anything that could fail.
+    if (self.registration && self.registration.navigationPreload) {
+      await self.registration.navigationPreload.disable();
+    }
+
     const names = await caches.keys();
     await Promise.all(names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE).map((name) => caches.delete(name)));
-    if (self.registration && self.registration.navigationPreload) {
-      await self.registration.navigationPreload.enable();
-    }
   })());
 });
 
