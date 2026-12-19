@@ -1,5 +1,6 @@
 @using Ship.Core.Directory
 @inject IJSRuntime Browser
+@implements IAsyncDisposable
 
 @* Logon hours as a week grid in the admin's time zone. Drag across cells (or tap them) to allow or deny hours; with the
    keyboard, arrows move, Space switches the hour, and Shift with an arrow carries the hour's setting along. Day and hour
@@ -112,6 +113,13 @@
     private bool _paint;
     private bool _focus;
 
+    // On a phone the grid is turned sideways (days across, hours down; see .ship-hours in app.css) so each hour is big
+    // enough to tap, and the arrow keys follow what's on screen, also after the phone is turned across the breakpoint.
+    private const string PhoneQuery = "(max-width: 600px)";
+    private bool _sideways;
+    private DotNetObjectReference<LogonHoursDialog>? _self;
+    private IJSObjectReference? _layoutWatch;
+
     protected override void OnInitialized() =>
         _hours = AccountRestrictions.Shift(AccountRestrictions.Hours(LogonHours), Zone.GridShift);
 
@@ -122,6 +130,9 @@
             try
             {
                 await Browser.InvokeVoidAsync("ship.gridKeys", _grid);
+                _self = DotNetObjectReference.Create(this);
+                _layoutWatch = await Browser.InvokeAsync<IJSObjectReference>("ship.watchMedia", PhoneQuery, _self, nameof(OnLayoutChanged));
+                _sideways = await Browser.InvokeAsync<bool>("ship.matchesMedia", PhoneQuery);
             }
             catch (JSException)
             {
@@ -183,10 +194,26 @@
 
     private void EndDrag() => _dragging = false;
 
-    private void KeyDown(int index, KeyboardEventArgs e)
+    /// <summary>The grid turned sideways or back (the window crossed <see cref="PhoneQuery"/>).</summary>
+    [JSInvokable]
+    public void OnLayoutChanged(bool sideways) => _sideways = sideways;
+
+    /// <summary>
+    /// The cell (day * 24 + hour) an arrow, Home or End key moves to from a cell, or -1 for other keys. In the sideways
+    /// grid hours run down and days across, so the arrows turn with it.
+    /// </summary>
+    public static int NextCell(int index, string key, bool sideways)
     {
         var (day, hour) = (index / 24, index % 24);
-        var next = e.Key switch
+        var onScreen = !sideways ? key : key switch
+        {
+            "ArrowLeft" => "ArrowUp",
+            "ArrowRight" => "ArrowDown",
+            "ArrowUp" => "ArrowLeft",
+            "ArrowDown" => "ArrowRight",
+            _ => key,
+        };
+        return onScreen switch
         {
             "ArrowLeft" => hour > 0 ? index - 1 : index,
             "ArrowRight" => hour < 23 ? index + 1 : index,
@@ -196,6 +223,11 @@
             "End" => (day * 24) + 23,
             _ => -1,
         };
+    }
+
+    private void KeyDown(int index, KeyboardEventArgs e)
+    {
+        var next = NextCell(index, e.Key, _sideways);
 
         if (e.Key is " " or "Enter")
         {
@@ -215,6 +247,24 @@
 
         _active = next;
         _focus = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_layoutWatch is not null)
+        {
+            try
+            {
+                await _layoutWatch.InvokeVoidAsync("stop");
+                await _layoutWatch.DisposeAsync();
+            }
+            catch (Exception e) when (e is JSException or JSDisconnectedException)
+            {
+                // The page is gone, and its listener with it.
+            }
+        }
+
+        _self?.Dispose();
     }
 
     private void Done() => Dialog.Close(DialogResult.Ok(new Result(AccountRestrictions.LogonHours(AccountRestrictions.Shift(_hours, -Zone.GridShift)))));
