@@ -1,8 +1,14 @@
 using System.Net;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Routing;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.Settings;
 using Ship.Channel;
 using Ship.Portal.Broker;
+using Ship.Portal.Components.Setup;
 using Ship.Portal.Settings;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
@@ -89,6 +95,58 @@ public class SetupWizardPortalTests
         Assert.Null(SetupWizard.NetworksProblem(restrict: false, []));
     }
 
+    [Fact]
+    public void Errors_on_settings_a_choice_hides_are_listed_under_the_step()
+    {
+        var registration = new SettingsSection("Registration", "Registration", null, 0, "v",
+            [
+                new SettingField { Key = "Enabled", Label = "Let people create accounts", Kind = SettingKind.Toggle },
+                new SettingField { Key = "CreateIn", Label = "Create accounts in", Kind = SettingKind.Text },
+            ],
+            []);
+        var errors = new Dictionary<string, string>(StringComparer.Ordinal) { ["CreateIn"] = "There's no such OU." };
+
+        // Registration turned off hides Create accounts in, so a save that fails only on it still says why.
+        Assert.Equal(["Create accounts in: There's no such OU."],
+            WizardSectionStep.ErrorsNotShown(errors, SetupWizard.OnScreen(SetupWizard.Registration, enabled: false, null, restricting: false), registration));
+        Assert.Empty(WizardSectionStep.ErrorsNotShown(errors, SetupWizard.OnScreen(SetupWizard.Registration, enabled: true, null, restricting: false), registration));
+
+        // The sign-in choice is radio buttons without an error of their own; the deadline only shows while a code is required.
+        Assert.Equal(["EnrollmentDeadline"], SetupWizard.OnScreen(SetupWizard.Authenticator, enabled: true, "RequiredForAdmins", restricting: false));
+        Assert.Empty(SetupWizard.OnScreen(SetupWizard.Authenticator, enabled: true, "Optional", restricting: false));
+        Assert.Empty(SetupWizard.OnScreen(SetupWizard.Networks, enabled: false, null, restricting: false));
+    }
+
+    [Fact]
+    public async Task A_section_step_shows_the_warning_Settings_shows_at_the_top_of_the_section()
+    {
+        using var factory = new PortalFactory();
+        var details = new SettingsSection("Authenticator", "Authenticator", null, 0, "v", [], [],
+            Warning: "The authenticator key is missing, so some accounts sign in with only a password.");
+
+        var html = await RenderAsync<WizardSectionStep>(factory, "/setup/wizard/signin-security", new()
+        {
+            ["User"] = new ClaimsPrincipal(new ClaimsIdentity("test")),
+            ["Details"] = details,
+            ["Shown"] = (Func<WizardDraft, IReadOnlyList<string>>)(_ => []),
+            ["Next"] = "/setup/wizard/admin-access",
+            ["ChildContent"] = (RenderFragment<WizardDraft>)(_ => _ => { }),
+        });
+
+        Assert.Contains("The authenticator key is missing, so some accounts sign in with only a password.", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_setup_page_reached_by_navigating_inside_the_app_loads_again_as_a_request()
+    {
+        using var factory = new PortalFactory();
+
+        // No HttpContext and nothing carried over from a request: as after Settings' Open setup.
+        var reload = await Assert.ThrowsAsync<NavigationException>(() => RenderAsync<Ship.Portal.Components.Pages.Setup>(factory, "/setup", []));
+
+        Assert.Equal("http://localhost/setup", reload.Location);
+    }
+
     [Theory]
     [InlineData("192.168.1.20", "192.168.1.0/24")]
     [InlineData("::ffff:10.1.2.3", "10.1.2.0/24")]
@@ -131,6 +189,18 @@ public class SetupWizardPortalTests
         Assert.Contains("Use this group", admin, StringComparison.Ordinal);
         Assert.Contains("Domain Admins", admin, StringComparison.Ordinal);
         Assert.Contains("ship-wizard-locked", admin, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_admin_group_step_suggests_the_domains_own_name_for_Domain_Admins()
+    {
+        await using var portal = await FreshInstallAsync();
+        portal.Directory.DomainAdminsName = "Domänen-Admins";
+        using var browser = await SignInAsync(portal);
+
+        var admin = WebUtility.HtmlDecode(await browser.GetStringAsync(new Uri("/setup/wizard/admin", UriKind.Relative), TestContext.Current.CancellationToken));
+
+        Assert.Contains("value=\"Domänen-Admins\"", admin, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -217,5 +287,16 @@ public class SetupWizardPortalTests
         var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("Finish setting up SHIP", home, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RenderAsync<TComponent>(PortalFactory factory, string path, Dictionary<string, object?> parameters)
+        where TComponent : IComponent
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        ((IHostEnvironmentNavigationManager)scope.ServiceProvider.GetRequiredService<NavigationManager>()).Initialize("http://localhost/", $"http://localhost{path}");
+        await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<TComponent>(ParameterView.FromDictionary(parameters))).ToHtmlString());
+        return WebUtility.HtmlDecode(html);
     }
 }

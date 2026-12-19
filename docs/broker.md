@@ -145,7 +145,8 @@ before you enter a domain admin's password for it.
 Once the broker is paired (or direct LDAP is on), the setup page offers **Sign in and finish setting up**. You sign in with
 your directory account, and `/setup/wizard` walks through:
 
-1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins. Only a domain
+1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins (found by its RID,
+   512, so a non-English domain's own name for it is suggested). Only a domain
    administrator can choose it here: the broker (`setup.claim-admin`) writes `Admin:Group` only while `policy.json` names
    no admin group at all (a missing file counts as none), for a valid session with a recent sign-in whose own token on the
    DC (S4U, as every admin check reads it) holds BUILTIN\Administrators (S-1-5-32-544) and the chosen group, nested groups
@@ -1357,15 +1358,21 @@ Besides users, the console has:
   time (`member` is read in ranges, up to 5,000 values), member of, and adding or removing members from either side (a
   group's members, or the groups a user or computer is in). Adding changes each group in one LDAP modify that ignores
   members already there. Removing is strict, so SHIP knows exactly what it removed: the members the group's member list
-  shows go in one modify that fails if one was removed meanwhile, and members it can't show (a hidden or longer list) go
-  one at a time, where one that isn't there is skipped. You can't remove yourself from the admin group here, or cut your
-  only route into it through nested groups (see "Your own account"), and after any removal (here or in a bulk action)
-  SHIP checks you're still in the admin group the way the DC works it out; if the membership you removed was how you were
-  in it (a group you're in, nested in the admin group), SHIP puts back what it removed (and nothing else) and says so.
-  Adding a user who must change their password at next sign-in (or whose `pwdLastSet` SHIP can't read) to a group (here
-  or in a bulk action) is checked afterwards: if they could change it before and might not now (the group is denied
-  "Change password" on their account, or SHIP can't tell), they're taken out of that group again, since they couldn't
-  sign in. Groups added as members aren't followed into.
+  shows go in one modify that fails if one was removed meanwhile, and members it can't show (a hidden, unreadable, empty or
+  longer list, since a list the admin can't read comes back empty) go one at a time, where one that isn't there is
+  skipped. A change that went through for some members only (others taken out or put back again, or a removal that
+  stopped part way) is reported as not done, and the group's members are read again. You can't remove yourself from the
+  admin group here, or cut your only route into it through nested groups (see "Your own account"), and after any removal
+  (here or in a bulk action) SHIP checks you're still in the admin group the way the DC works it out; if the membership
+  you removed was how you were in it (a group you're in, nested in the admin group), SHIP puts back what it removed (and
+  nothing else) and says so.
+  Adding a user who must change their password at next sign-in (or whose `pwdLastSet` SHIP can't read) to a group, or
+  removing one from it (here or in a bulk action), is checked afterwards: if they could change it before and might not now
+  (the group is denied "Change password" on their account, the group was their only allow of it, or SHIP can't tell), or
+  SHIP couldn't tell before and they now certainly can't, the change is taken back for them (taken out of the group
+  again, or put back in it), since they couldn't sign in. An add is only taken back for someone the group's full member
+  list showed wasn't in it, unless they could change it before and now certainly can't. Groups added or removed as
+  members aren't followed into.
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the
@@ -1807,8 +1814,9 @@ own permissions decide; these settings and the rules below only narrow them. Non
   pre-Windows 2000 name and sign-in name (groups: their pre-Windows 2000 name), checked for uniqueness like Copy. Each
   name changes by removing the exact value read and adding the new one in one modify, so a change made meanwhile is refused
   rather than overwritten. The dialog also sends the names it showed: a name left as shown keeps whatever is there now
-  (so a stale dialog doesn't rename the object back), and one someone else changed since the dialog opened is refused.
-  Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
+  (so a stale dialog doesn't rename the object back), and one someone else changed since the dialog opened is refused,
+  including one they cleared (unless what the dialog showed was only the stand-in for an unset name, such as the username
+  for a display name). Changing a sign-in or pre-Windows 2000 name needs a recent sign-in. Computers keep their
   pre-Windows 2000 and DNS names (renaming those in AD alone breaks the computer's trust with the domain; rename it in
   Windows), and the admin group can't be renamed in a way that would stop `Admin:Group` finding it.
 - **Move** takes one or more objects to an OU or container picked in the tree, with a modify DN each. Never into System or

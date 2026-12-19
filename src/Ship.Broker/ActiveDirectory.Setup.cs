@@ -1,3 +1,4 @@
+using System.DirectoryServices.Protocols;
 using System.Security.Principal;
 using Ship.Broker.Core;
 using Ship.Broker.Core.Setup;
@@ -26,5 +27,28 @@ internal sealed partial class ActiveDirectory : ISetupDirectory
                 : groups?.Contains(groupSid) == true ? SetupGroupMembership.Yes
                 : SetupGroupMembership.No;
             return new SetupCallerCheck(administrator, membership);
+        }, cancellationToken);
+
+    public Task<string?> DomainAdminsGroupAsync(DirectoryAccount account, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            if (new SecurityIdentifier(account.Sid).AccountDomainSid is not { } domain)
+            {
+                return null;
+            }
+
+            var sid = new SecurityIdentifier(WellKnownSidType.AccountDomainAdminsSid, domain);
+            return AsBroker(connection =>
+            {
+                try
+                {
+                    var response = (SearchResponse)connection.SendRequest(new SearchRequest($"<SID={sid.Value}>", "(objectCategory=group)", SearchScope.Base, "sAMAccountName"));
+                    return response.Entries.Count == 1 ? Text(response.Entries[0], "sAMAccountName") : null;
+                }
+                catch (DirectoryOperationException ex) when (ex.Response?.ResultCode is ResultCode.NoSuchObject)
+                {
+                    return null;
+                }
+            });
         }, cancellationToken);
 }

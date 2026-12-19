@@ -35,7 +35,7 @@
     </MudAlert>
 }
 
-@if (View?.SetupDone is { } setupDone && !_setupDismissed)
+@if (View?.SetupDone is { } setupDone && !_setupDismissed && (View.SetupHiddenChecked || _setupHiddenChecked))
 {
     var setup = new SetupProgress(setupDone);
     <MudPaper Outlined="true" Class="pa-6 mb-4 ship-setup-card">
@@ -168,6 +168,8 @@
     private bool _questionsPromptDismissed;
     private bool _authenticatorPromptDismissed;
     private bool _setupDismissed;
+    // Whether the "Hide this" cookie was read in the browser, for a view worked out without a request (in-app navigation).
+    private bool _setupHiddenChecked;
 
     private IEnumerable<Feature> Features
     {
@@ -207,12 +209,39 @@
         var authenticator = (await Authenticators.GetMineAsync(user, CancellationToken.None)).Value;
         var authenticatorDue = authenticator is { Enabled: true, Required: true, IsSet: false };
         View = new HomeView(firstName, isAdmin, promptQuestions, peopleEnabled, authenticatorDue, authenticatorDue ? authenticator!.RequiredFrom : null,
-            isHelpdesk, isAdmin ? await SetupDoneAsync(user) : null, (await AppTiles.GetMineAsync(user, CancellationToken.None)).Value?.Tiles);
+            isHelpdesk, isAdmin ? await SetupDoneAsync(user) : null, (await AppTiles.GetMineAsync(user, CancellationToken.None)).Value?.Tiles,
+            SetupHiddenChecked: HttpContext is not null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Without a request the cookie can only be read in the browser, so the card waits for that.
+        if (View is not { SetupDone: not null, SetupHiddenChecked: false } || _setupHiddenChecked)
+        {
+            return;
+        }
+
+        try
+        {
+            _setupDismissed = await JS.InvokeAsync<bool>("ship.hasChoice", SetupWizard.HiddenCookie);
+        }
+        catch (JSException)
+        {
+            // Can't tell, so the card shows; it's only a reminder.
+        }
+        catch (JSDisconnectedException)
+        {
+            return;
+        }
+
+        _setupHiddenChecked = true;
+        StateHasChanged();
     }
 
     /// <summary>
     /// For admins, while policy.json still lacks some of what the setup wizard sets (and the card wasn't hidden in this
-    /// browser): the steps that are done. Null when there's nothing to finish, or it can't be told.
+    /// browser, as far as a request shows; see <see cref="HomeView.SetupHiddenChecked"/>): the steps that are done. Null when
+    /// there's nothing to finish, or it can't be told.
     /// </summary>
     private async Task<IReadOnlyList<string>?> SetupDoneAsync(System.Security.Claims.ClaimsPrincipal user)
     {
@@ -239,9 +268,13 @@
         }
     }
 
+    /// <param name="SetupHiddenChecked">
+    /// Whether <see cref="SetupDone"/> already allows for the "Hide this" cookie (read from the request); otherwise the page
+    /// reads it in the browser before showing the card.
+    /// </param>
     public sealed record HomeView(
         string? FirstName, bool IsAdmin, bool PromptQuestions = false, bool PeopleEnabled = false, bool AuthenticatorDue = false, DateTimeOffset? AuthenticatorRequiredFrom = null,
-        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null, IReadOnlyList<AppTileView>? Apps = null);
+        bool IsHelpdesk = false, IReadOnlyList<string>? SetupDone = null, IReadOnlyList<AppTileView>? Apps = null, bool SetupHiddenChecked = false);
 
     /// <summary>
     /// Tiles by category, in the order the admin listed them; tiles without one come first when no tile has a category, and

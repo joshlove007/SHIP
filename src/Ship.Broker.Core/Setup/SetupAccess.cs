@@ -44,6 +44,25 @@ public sealed partial class SetupAccess(ISetupDirectory directory, Recovery.IRec
         }
     }
 
+    /// <summary>
+    /// The name of the Domain Admins group of <paramref name="account"/>'s domain, to suggest as the first admin group; null
+    /// when it can't be told. Only a suggestion: claiming still checks whatever group is chosen.
+    /// </summary>
+    public async Task<string?> DomainAdminsGroupAsync(DirectoryAccount account, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        try
+        {
+            return await directory.DomainAdminsGroupAsync(account, cancellationToken);
+        }
+#pragma warning disable CA1031 // Without it the page suggests the English name, and the claim checks whatever is chosen.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return null;
+        }
+    }
+
     /// <summary>The group's SID, "" when there's no such group, or null (logged) when the directory couldn't be asked.</summary>
     public async Task<string?> GroupSidAsync(DirectoryAccount account, string group, CancellationToken cancellationToken)
     {
