@@ -181,6 +181,108 @@ internal static class PolicyJson
     public static string? FindKey(JsonObject obj, string name) =>
         obj.Select(entry => entry.Key).FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// A section as one object however policy.json writes it: nested (<c>{ "Admin": { "Group": "x" } }</c>), as flattened
+    /// names (<c>{ "Admin:Group": "x" }</c>) or both, which the configuration system reads the same. Null when the document
+    /// doesn't have it. <paramref name="keys"/> are the document's names that hold it, so a save can replace them all.
+    /// </summary>
+    /// <remarks>
+    /// Flattened names that can't be folded into one object (<c>"Admin:X": 1</c> next to <c>"Admin:X:Y": 2</c>, or a nested
+    /// section that isn't an object) leave the section as just its nested part, as before flattened names were looked at;
+    /// <see cref="SectionKeys"/> still finds them all.
+    /// </remarks>
+    public static JsonNode? FindSection(JsonObject document, string name, out IReadOnlyList<string> keys)
+    {
+        var nested = FindKey(document, name);
+        var prefix = name + ConfigurationPath.KeyDelimiter;
+        var flattened = SectionKeys(document, name).Where(key => key != nested).ToList();
+        keys = nested is null ? [] : [nested];
+        if (flattened.Count == 0 || (nested is not null && document[nested] is not JsonObject))
+        {
+            return nested is null ? null : document[nested];
+        }
+
+        var section = nested is null ? [] : (JsonObject)document[nested]!.DeepClone();
+        foreach (var key in flattened)
+        {
+            var path = key[prefix.Length..].Split(ConfigurationPath.KeyDelimiter);
+            var node = document[key]?.DeepClone();
+            for (var i = path.Length - 1; i > 0; i--)
+            {
+                node = new JsonObject { [path[i]] = node };
+            }
+
+            if (path.Any(segment => segment.Length == 0) || !Fold(section, path[0], node))
+            {
+                return nested is null ? null : document[nested];
+            }
+        }
+
+        keys = nested is null ? flattened : [nested, .. flattened];
+        return AsLists(section);
+    }
+
+    /// <summary>Every name in the document that holds part of a section: its own and its flattened ones (<c>Admin:Group</c>).</summary>
+    public static List<string> SectionKeys(JsonObject document, string name) =>
+        [.. document.Select(entry => entry.Key).Where(key =>
+            string.Equals(key, name, StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith(name + ConfigurationPath.KeyDelimiter, StringComparison.OrdinalIgnoreCase))];
+
+    // Puts value at name in target, merging objects (a list merges by its item numbers, as configuration reads
+    // "AllowedOus:1" next to "AllowedOus": [...]), and refuses (false) where two values would land on one name.
+    private static bool Fold(JsonObject target, string name, JsonNode? value)
+    {
+        if (FindKey(target, name) is not { } existing)
+        {
+            target[name] = value?.DeepClone();
+            return true;
+        }
+
+        if (target[existing] is JsonArray list)
+        {
+            target[existing] = Numbered(list);
+        }
+
+        var from = value is JsonArray items ? Numbered(items) : value as JsonObject;
+        return target[existing] is JsonObject into && from is not null && from.All(entry => Fold(into, entry.Key, entry.Value));
+    }
+
+    private static JsonObject Numbered(JsonArray list) =>
+        new(list.Select((item, index) => KeyValuePair.Create(index.ToString(CultureInfo.InvariantCulture), item?.DeepClone())));
+
+    // Objects named 0, 1, 2... (every number once, in any order) are lists, as configuration reads them, so they're arrays again.
+    private static JsonNode? AsLists(JsonNode? node) => node switch
+    {
+        JsonObject obj when ListItems(obj) is { } items => new JsonArray([.. items.Select(AsLists)]),
+        JsonObject obj => new JsonObject(obj.Select(entry => KeyValuePair.Create(entry.Key, AsLists(entry.Value)))),
+        JsonArray array => new JsonArray([.. array.Select(AsLists)]),
+        _ => node?.DeepClone(),
+    };
+
+    private static JsonNode?[]? ListItems(JsonObject obj)
+    {
+        if (obj.Count == 0)
+        {
+            return null;
+        }
+
+        var items = new JsonNode?[obj.Count];
+        var seen = new bool[obj.Count];
+        foreach (var (name, value) in obj)
+        {
+            if (!int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var index) || index >= obj.Count ||
+                index.ToString(CultureInfo.InvariantCulture) != name || seen[index])
+            {
+                return null;
+            }
+
+            seen[index] = true;
+            items[index] = value;
+        }
+
+        return items;
+    }
+
     /// <summary>A short fingerprint of a section's content, so a change made meanwhile can be noticed.</summary>
     public static string Version(JsonNode? section)
     {
