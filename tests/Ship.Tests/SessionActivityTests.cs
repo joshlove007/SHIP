@@ -19,7 +19,8 @@ public class SessionActivityTests
     private SessionDetails Ann() => new(AnnSid, "ann.example", "Safari on iPhone", "192.0.2.20", SignInMethods.Microsoft, _time.GetUtcNow().AddHours(8));
 
     private static ClaimsPrincipal SignedIn(string sid, string portalSession) =>
-        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "someone"), new Claim(ClaimTypes.PrimarySid, sid), new Claim(ShipClaims.PortalSession, portalSession)], "test"));
+        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "someone"), new Claim(ClaimTypes.PrimarySid, sid), new Claim(ShipClaims.PortalSession, portalSession),
+            new Claim(ShipClaims.TicketExpires, DateTimeOffset.UtcNow.AddYears(5).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))], "test"));
 
     [Fact]
     public void Sessions_stay_active_while_used_and_end_when_idle_or_ended()
@@ -198,6 +199,32 @@ public class SessionActivityTests
         Assert.False((await phone.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated);
         Assert.True((await ann.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated);
         Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public async Task An_open_circuit_ignores_input_once_its_session_has_ended_even_from_a_client_that_stays()
+    {
+        var activity = new SessionActivity(_time);
+        activity.Start("phone", Josh());
+        activity.Start("visitor-page", Ann());
+        using var phone = Circuit(activity, SignedIn(JoshSid, "phone"));
+        using var handler = new SessionActivityCircuitHandler(phone, activity, _time);
+        await handler.OnCircuitOpenedAsync(null!, TestContext.Current.CancellationToken);
+        using var anonymous = new ShipAuthenticationStateProvider(NullLoggerFactory.Instance, activity, _time);
+        anonymous.SetAuthenticationState(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()))));
+        using var anonymousHandler = new SessionActivityCircuitHandler(anonymous, activity, _time);
+        await anonymousHandler.OnCircuitOpenedAsync(null!, TestContext.Current.CancellationToken);
+        var handled = 0;
+        var input = handler.CreateInboundActivityHandler(_ => { handled++; return Task.CompletedTask; });
+        var anonymousInput = anonymousHandler.CreateInboundActivityHandler(_ => { handled += 10; return Task.CompletedTask; });
+
+        await input(null!);
+        new SessionRevocations(activity, NullLogger<SessionRevocations>.Instance).SecureAccount(JoshSid, "josh.lovelace");
+        // Say a password reset dialog was open with the old principal: its click never reaches the page.
+        await input(null!);
+        await anonymousInput(null!);
+
+        Assert.Equal(11, handled);
     }
 
     [Theory]

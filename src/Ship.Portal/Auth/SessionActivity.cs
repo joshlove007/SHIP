@@ -466,31 +466,42 @@ internal sealed class ShipAuthenticationStateProvider : RevalidatingServerAuthen
     }
 }
 
-/// <summary>Counts clicks, typing and navigation inside an open circuit as activity for the idle timeout.</summary>
+/// <summary>
+/// Counts clicks, typing and navigation inside an open circuit as activity for the idle timeout, and ignores all further
+/// input from a circuit whose session has ended (signed out elsewhere, after a password reset, by an admin, idle or expired).
+/// Its pages still hold the user's broker ticket, so a client that ignores the redirect to sign-in must not keep using them.
+/// </summary>
 internal sealed class SessionActivityCircuitHandler(AuthenticationStateProvider authentication, SessionActivity activity, TimeProvider timeProvider) : CircuitHandler, IDisposable
 {
     private static readonly TimeSpan TouchInterval = TimeSpan.FromSeconds(30);
     private DateTimeOffset _lastTouch = DateTimeOffset.MinValue;
+    private Task<AuthenticationState>? _opened;
     private Task<AuthenticationState>? _state;
 
     public override Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
         authentication.AuthenticationStateChanged += OnAuthenticationStateChanged;
-        _state = authentication.GetAuthenticationStateAsync();
+        // Who the circuit was opened for, kept even after the state turns anonymous: once signed in, always checked.
+        _opened = _state = authentication.GetAuthenticationStateAsync();
         return Task.CompletedTask;
     }
 
     public override Func<CircuitInboundActivityContext, Task> CreateInboundActivityHandler(Func<CircuitInboundActivityContext, Task> next) =>
         async context =>
         {
-            var now = timeProvider.GetUtcNow();
-            if (_state is { } state && now - _lastTouch >= TouchInterval)
+            if (_opened is { } opened && (await opened).User is { Identity.IsAuthenticated: true } owner)
             {
-                _lastTouch = now;
-                var user = (await state).User;
-                if (ShipSession.IsActive(user, activity, timeProvider))
+                var current = _state is { } state ? (await state).User : owner;
+                if (current.Identity?.IsAuthenticated != true || !ShipSession.IsActive(owner, activity, timeProvider))
                 {
-                    activity.Touch(user.FindFirstValue(ShipClaims.PortalSession));
+                    return;
+                }
+
+                var now = timeProvider.GetUtcNow();
+                if (now - _lastTouch >= TouchInterval)
+                {
+                    _lastTouch = now;
+                    activity.Touch(owner.FindFirstValue(ShipClaims.PortalSession));
                 }
             }
 

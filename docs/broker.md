@@ -1138,7 +1138,8 @@ sessions ended the file is removed rather than left to bring them back.
 
 - **My profile** shows the user's sessions with "This device" marked, a **Sign out** button for each other one and **Sign
   out everywhere else**.
-- **Ending a session takes effect at once**, also in pages already open: their live connection sees it and goes to sign-in.
+- **Ending a session takes effect at once**, also in pages already open: their live connection sees it and goes to sign-in,
+  and from then on the portal ignores anything that connection sends, so a browser that stays on the page can't keep using it.
   When all of an account's sessions end (a password change or reset, an admin, "Wasn't me", signing out everywhere else),
   a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either, nor set
   up an authenticator app (the code never reaches the broker): the
