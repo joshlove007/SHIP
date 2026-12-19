@@ -48,28 +48,7 @@ internal sealed partial class ActiveDirectory : IAdminAccountDirectory
                 return AsUser(admin, connection => DaclWrite.Apply(
                     user,
                     () => ReadDacl(connection, user),
-                    descriptor =>
-                    {
-                        byte[]? updated;
-                        try
-                        {
-                            updated = ChangePasswordRights.Change(descriptor, cannotChange, token);
-                        }
-                        catch (Exception ex) when (ex is FormatException or InvalidOperationException)
-                        {
-                            LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, "permissions SHIP can't read", ex.Message);
-                            return DaclEdit.Stop(AdminChangeOutcome.Failed);
-                        }
-
-                        if (updated is null)
-                        {
-                            LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, "not changed",
-                                "a deny entry SHIP doesn't remove (inherited, for more rights than changing the password, or for another group) would stay");
-                            return DaclEdit.Stop(AdminChangeOutcome.Unsupported);
-                        }
-
-                        return DaclEdit.To(updated);
-                    },
+                    ChangePasswordRights.Edit(cannotChange, token, (result, reason) => LogPermissionsChangeFailed(_logger, admin.SamAccountName, user, result, reason)),
                     updated => WriteDacl(connection, user, updated),
                     AdminChangeOutcome.NotFound));
             }

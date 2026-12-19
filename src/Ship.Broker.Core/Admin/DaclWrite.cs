@@ -67,7 +67,8 @@ public static class DaclWrite
 
             if (change.Updated is not { } updated)
             {
-                return change.Outcome;
+                // The same when the edit itself answers that it failed on that copy.
+                return attempt > 1 && change.Outcome == AdminChangeOutcome.Failed ? AdminChangeOutcome.Unverified : change.Outcome;
             }
 
             if (unchanged)

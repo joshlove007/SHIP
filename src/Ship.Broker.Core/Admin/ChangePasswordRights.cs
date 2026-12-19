@@ -103,6 +103,38 @@ public static class ChangePasswordRights
     }
 
     /// <summary>
+    /// The Account tab's edit for <see cref="DaclWrite.Apply"/>: <see cref="Change"/> on the fresh copy. A copy SHIP can't
+    /// read, or a change that would make it too large, is <see cref="AdminChangeOutcome.Failed"/> (which a retry after a made
+    /// write turns into <see cref="AdminChangeOutcome.Unverified"/>); one that would leave a deny entry SHIP doesn't remove is
+    /// <see cref="AdminChangeOutcome.Unsupported"/>. <paramref name="refused"/> hears why, as a result and a reason.
+    /// </summary>
+    public static Func<byte[], DaclEdit> Edit(bool deny, IReadOnlyList<byte[]>? token, Action<string, string> refused)
+    {
+        ArgumentNullException.ThrowIfNull(refused);
+        return descriptor =>
+        {
+            byte[]? updated;
+            try
+            {
+                updated = Change(descriptor, deny, token);
+            }
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+            {
+                refused("permissions SHIP can't read", ex.Message);
+                return DaclEdit.Stop(AdminChangeOutcome.Failed);
+            }
+
+            if (updated is null)
+            {
+                refused("not changed", "a deny entry SHIP doesn't remove (inherited, for more rights than changing the password, or for another group) would stay");
+                return DaclEdit.Stop(AdminChangeOutcome.Unsupported);
+            }
+
+            return DaclEdit.To(updated);
+        };
+    }
+
+    /// <summary>
     /// The descriptor with the account's own Change Password entries for Everyone and SELF replaced by deny entries (placed
     /// first, as Windows orders them) or, with <paramref name="deny"/> false, by allow entries placed after the account's own
     /// deny entries. Entries that grant or deny more than this one right, and inherited ones, are left alone.
