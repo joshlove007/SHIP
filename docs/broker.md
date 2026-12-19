@@ -1357,7 +1357,9 @@ Besides users, the console has:
   removing one from it (here or in a bulk action), is checked afterwards: if they could change it before and might not now
   (the group is denied "Change password" on their account, the group was their only allow of it, or SHIP can't tell), or
   SHIP couldn't tell before and they now certainly can't, the change is taken back for them (taken out of the group
-  again, or put back in it), since they couldn't sign in. Groups added or removed as members aren't followed into.
+  again, or put back in it), since they couldn't sign in. An add is only taken back for someone the group's full member
+  list showed wasn't in it, unless they could change it before and now certainly can't. Groups added or removed as
+  members aren't followed into.
 - **Computers:** search, details (DNS name, operating system and version, last logon, location, `managedBy`), member of,
   enable and disable (by swapping the exact `userAccountControl` value read, so a change made meanwhile is never undone).
 - **OUs and containers:** contents, details, and whether they're protected from accidental deletion (read from the

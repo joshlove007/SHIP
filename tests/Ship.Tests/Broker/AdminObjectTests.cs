@@ -214,6 +214,25 @@ public class AdminObjectTests
     }
 
     [Fact]
+    public async Task An_add_that_may_have_changed_nothing_doesnt_take_out_a_member_whose_old_deny_couldnt_be_read_before()
+    {
+        var ann = FakeDirectory.Ann.Summary.Id;
+        _directory.Object(ann).Values["pwdLastSet"] = ["0"];
+        _directory.CannotChangePassword.Add(ann);
+        _directory.PermissionsUnreadable.Add(ann);
+        // Ann is in Staff already, but the admin can't see that.
+        _directory.AttributesUnreadable.Add("member");
+        var session = await SignInAsync();
+        _directory.BeforeNextModify = () => _directory.PermissionsUnreadable.Remove(ann);
+
+        var response = await SendAsync(AdminObjectOperations.ChangeMembership,
+            new AdminMembershipChangeRequest(session, [Id(FakeDirectory.StaffGroupId)], [Id(ann)], true));
+
+        Assert.True(Assert.Single(response.PayloadAs<AdminMembershipChangeResult>()!.Groups).Done);
+        Assert.Contains(FakeDirectory.Ann.DistinguishedName, _directory.Object(FakeDirectory.StaffGroupId).Values["member"]);
+    }
+
+    [Fact]
     public async Task A_removal_from_a_group_whose_members_the_admin_cant_read_is_still_made_one_by_one()
     {
         var carl = _directory.AddObjectUser($"CN=Carl New,OU=Staff,{FakeDirectory.DomainDn}", "carl.new");

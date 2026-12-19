@@ -184,21 +184,23 @@ public sealed class AdminMembershipChangeOperation(
         !group.Entry.IsTruncated("member") && !objects.Rules.NeverRead.Contains("member") && group.Entry.Raw("member").Count > 0;
 
     /// <summary>Of the users a removal left unable to change their password, the ones it removed, to put back.</summary>
-    private static List<AdminObjectState> PutBack(IReadOnlyList<AdminObjectState> removed, IReadOnlyList<(AdminObjectState User, bool Denied)> stranded) =>
+    private static List<AdminObjectState> PutBack(IReadOnlyList<AdminObjectState> removed, IReadOnlyList<(AdminObjectState User, bool Denied, bool WasAllowed)> stranded) =>
         [.. removed.Where(member => stranded.Any(item => item.User.Id == member.Id))];
 
     /// <summary>
     /// Of the users an add left unable to change their password, the ones to take out of the group again: never one the
-    /// group's member list showed before the add (the add didn't make them a member), and when SHIP only can't tell whether
-    /// they may change it, only one the full list showed wasn't there.
+    /// group's member list showed before the add (the add didn't make them a member), and unless they were allowed to before
+    /// and now certainly aren't (so the add did make them a member), only one the full list showed wasn't there: when SHIP
+    /// can't tell whether they may change it now, or couldn't before (the deny may be old, and the add may have changed
+    /// nothing).
     /// </summary>
-    private List<AdminObjectState> TakeOut(AdminObjectState group, IReadOnlyList<(AdminObjectState User, bool Denied)> stranded)
+    private List<AdminObjectState> TakeOut(AdminObjectState group, IReadOnlyList<(AdminObjectState User, bool Denied, bool WasAllowed)> stranded)
     {
         var complete = ListsEveryMember(group);
         var listed = group.Entry.Texts("member").Select(AdminObjectText.ParseLink).ToList();
         return [.. stranded
             .Where(item => !listed.Any(link => link.Id == item.User.Id || AdminDirectoryText.SameDn(link.DistinguishedName, item.User.Entry.DistinguishedName)) &&
-                           (item.Denied || complete))
+                           ((item.Denied && item.WasAllowed) || complete))
             .Select(item => item.User)];
     }
 

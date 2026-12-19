@@ -42,18 +42,19 @@ public sealed class MustChangeMembers(IAdminAccountDirectory accounts, AdminObje
     {
         /// <summary>
         /// The watched users who may no longer change their password, with whether that's certain (Denied) or SHIP can't tell
-        /// (only for those known to be allowed before). They stop being watched, so a later change doesn't blame its group for
-        /// what this one did. Finishes even if the portal goes away.
+        /// (only for those known to be allowed before), and whether they were known to be allowed before (WasAllowed: when
+        /// not, the deny may have been there all along). They stop being watched, so a later change doesn't blame its group
+        /// for what this one did. Finishes even if the portal goes away.
         /// </summary>
-        public async Task<IReadOnlyList<(AdminObjectState User, bool Denied)>> StrandedAsync()
+        public async Task<IReadOnlyList<(AdminObjectState User, bool Denied, bool WasAllowed)>> StrandedAsync()
         {
-            var stranded = new List<(AdminObjectState, bool)>();
+            var stranded = new List<(AdminObjectState, bool, bool)>();
             foreach (var item in watched.ToList())
             {
                 var may = await PasswordChangeAllowed.MayChangeAsync(accounts, admin, item.User.Id, CancellationToken.None);
                 if (item.Allowed ? may != true : may == false)
                 {
-                    stranded.Add((item.User, may == false));
+                    stranded.Add((item.User, may == false, item.Allowed));
                     watched.Remove(item);
                 }
             }

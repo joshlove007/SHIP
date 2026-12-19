@@ -339,13 +339,28 @@ public class AdminLifecycleTests
         AnnObject.Values.Remove("displayName");
 
         var surname = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Example", Surname: "Smyth", Seen: seen));
+        // A display name that was set to the full name is no stand-in.
+        var shownName = await SendAsync(AdminLifecycleOperations.Rename,
+            new AdminRenameRequest(session, Id(Ann), "Ann Example", DisplayName: "Annie", Seen: new Dictionary<string, string?>(seen) { ["displayName"] = "Ann Example" }));
         // The display name was unset, and shown as the username stand-in.
         var display = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Example", DisplayName: "Annie", Seen: seen));
 
         Assert.Equal(AdminErrorCodes.ChangedMeanwhile, surname.ErrorCode);
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, shownName.ErrorCode);
         Assert.Null(AnnObject.Text("sn"));
         Assert.True(display.Success, display.ErrorMessage);
         Assert.Equal("Annie", AnnObject.Text("displayName"));
+
+        // A sign-in name's stand-in is the username at the domain's own DNS name, not at any suffix.
+        AnnObject.Values.Remove("userPrincipalName");
+        var otherSuffix = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Example",
+            UserPrincipalName: "ann.new@corp.example.test", Seen: new Dictionary<string, string?> { ["userPrincipalName"] = $"{sam}@corp.example.test" }));
+        var standIn = await SendAsync(AdminLifecycleOperations.Rename, new AdminRenameRequest(session, Id(Ann), "Ann Example",
+            UserPrincipalName: "ann.new@corp.example.test", Seen: new Dictionary<string, string?> { ["userPrincipalName"] = $"{sam}@example.test" }));
+
+        Assert.Equal(AdminErrorCodes.ChangedMeanwhile, otherSuffix.ErrorCode);
+        Assert.True(standIn.Success, standIn.ErrorMessage);
+        Assert.Equal("ann.new@corp.example.test", AnnObject.Text("userPrincipalName"));
     }
 
     [Fact]

@@ -245,9 +245,9 @@ internal sealed partial class BulkActions(
                 }
 
                 // Taken out again only when this add made them a member: the preview found them outside the group, or their
-                // permissions now certainly deny the change they could make before.
+                // permissions now certainly deny the change they could make before (a deny SHIP couldn't see before may be old).
                 if (outcome == AdminChangeOutcome.Done && watch is not null && target.Request.Action == AdminBulkAction.AddToGroup &&
-                    (await watch.StrandedAsync()).Any(item => item.Denied || evaluation.MemberConfirmed))
+                    (await watch.StrandedAsync()).Any(item => (item.Denied && item.WasAllowed) || evaluation.MemberConfirmed))
                 {
                     var undo = await objects.Directory.ModifyAsync(admin.Account, target.Group!.Id,
                         [new AdminModification("member", [Encoding.UTF8.GetBytes(evaluation.Entry!.DistinguishedName)], [])], permissive: false, CancellationToken.None);
