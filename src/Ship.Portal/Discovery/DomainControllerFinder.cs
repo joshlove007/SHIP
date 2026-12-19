@@ -30,7 +30,7 @@ internal sealed partial class DomainControllerFinder(
     private const int MaxRunning = 2;
     private const int MaxRemembered = 1000;
 
-    private readonly ConcurrentDictionary<string, (DateTimeOffset At, string? Domain, DomainControllerSearch Result)> _recent = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Attempt> _recent = new(StringComparer.Ordinal);
     private int _running;
 
     /// <param name="unlockedWith">Which setup code (or home network rule) unlocked the page; nothing is looked for otherwise.</param>
@@ -52,61 +52,98 @@ internal sealed partial class DomainControllerFinder(
         }
 
         var now = timeProvider.GetUtcNow();
-        if (_recent.TryGetValue(client, out var last) && now - last.At < MinInterval)
+        while (true)
         {
-            return string.Equals(last.Domain, typed, StringComparison.Ordinal)
-                ? last.Result
-                : Refuse(client, "SHIP looked a moment ago. Wait a few seconds, then try again.");
-        }
-
-        if (Interlocked.Increment(ref _running) > MaxRunning)
-        {
-            Interlocked.Decrement(ref _running);
-            return Refuse(client, "SHIP is already looking for domain controllers. Try again in a few seconds.");
-        }
-
-        try
-        {
-            if (_recent.Count >= MaxRemembered)
+            if (_recent.TryGetValue(client, out var last) && now - last.At < MinInterval)
             {
-                foreach (var stale in _recent.Where(entry => now - entry.Value.At >= MinInterval).Select(entry => entry.Key).ToList())
-                {
-                    _recent.TryRemove(stale, out _);
-                }
+                // A search for the same thing that's still running is shared, not answered with "none found" before it ends.
+                return string.Equals(last.Domain, typed, StringComparison.Ordinal)
+                    ? await last.Result.Task.WaitAsync(cancellationToken)
+                    : Refuse(client, "SHIP looked a moment ago. Wait a few seconds, then try again.");
             }
 
-            _recent[client] = (now, typed, new DomainControllerSearch([]));
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            budget.CancelAfter(Budget);
-            var domains = CandidateDomains(probe.LocalDomains(), configuration["Ship:Hosting:PublicUrl"], typed);
-            var scanFrom = ScanNetwork(privateClient);
-            var found = new ConcurrentBag<DomainControllerCandidate>();
-            var work = new List<Task>(domains.Select(domain => FromDnsAsync(domain, scanFrom, found, budget.Token)));
-            if (scanFrom is not null)
+            // The browser's slot first, then a global one, so a request arriving at this very moment shares this attempt
+            // (whatever its outcome) instead of racing it for the last global slot.
+            var mine = new Attempt(now, typed, new TaskCompletionSource<DomainControllerSearch>(TaskCreationOptions.RunContinuationsAsynchronously));
+            if (last is null ? !_recent.TryAdd(client, mine) : !_recent.TryUpdate(client, mine, last))
             {
-                work.Add(ScanAsync(scanFrom.Value, found, budget.Token));
+                continue;
+            }
+
+            if (Interlocked.Increment(ref _running) > MaxRunning)
+            {
+                Interlocked.Decrement(ref _running);
+                _recent.TryRemove(KeyValuePair.Create(client, mine));
+                var busy = Refuse(client, "SHIP is already looking for domain controllers. Try again in a few seconds.");
+                mine.Result.TrySetResult(busy);
+                return busy;
             }
 
             try
             {
-                await Task.WhenAll(work);
+                var result = await SearchAsync(client, privateClient, typed, now, cancellationToken);
+                mine.Result.TrySetResult(result);
+                return result;
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch
             {
-                // Out of time: show what was found so far.
+                // Whoever waits on this search isn't left hanging; the rate limit still counts it.
+                mine.Result.TrySetResult(new DomainControllerSearch([], "SHIP couldn't finish looking. Try again in a few seconds."));
+                throw;
             }
+            finally
+            {
+                Interlocked.Decrement(ref _running);
+            }
+        }
+    }
 
-            var result = new DomainControllerSearch(Merge(found), null, scanFrom is not null, domains);
-            _recent[client] = (now, typed, result);
-            var asked = string.Join(", ", domains);
-            var scanned = scanFrom?.ToString() ?? "no network scan";
-            LogFound(logger, result.Found.Count, client, asked, scanned);
-            return result;
-        }
-        finally
+    private async Task<DomainControllerSearch> SearchAsync(string client, string? privateClient, string? typed, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (_recent.Count >= MaxRemembered)
         {
-            Interlocked.Decrement(ref _running);
+            foreach (var stale in _recent.Where(entry => now - entry.Value.At >= MinInterval).Select(entry => entry.Key).ToList())
+            {
+                _recent.TryRemove(stale, out _);
+            }
         }
+
+        using var timeout = new CancellationTokenSource(Budget, timeProvider);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        var scanFrom = ScanNetwork(privateClient);
+        var found = new ConcurrentBag<DomainControllerCandidate>();
+        var work = new List<Task>();
+        if (scanFrom is not null)
+        {
+            work.Add(ScanAsync(scanFrom.Value, found, budget.Token));
+        }
+
+        // The container's own domains take a DNS lookup too, so they come out of the same budget (the scan is already going).
+        IReadOnlyList<string> local = [];
+        try
+        {
+            local = await probe.LocalDomainsAsync(budget.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+
+        var domains = CandidateDomains(local, configuration["Ship:Hosting:PublicUrl"], typed);
+        work.AddRange(domains.Select(domain => FromDnsAsync(domain, scanFrom, found, budget.Token)));
+        try
+        {
+            await Task.WhenAll(work);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Out of time: show what was found so far.
+        }
+
+        var result = new DomainControllerSearch(Merge(found), null, scanFrom is not null, domains);
+        var asked = string.Join(", ", domains);
+        var scanned = scanFrom?.ToString() ?? "no network scan";
+        LogFound(logger, result.Found.Count, client, asked, scanned);
+        return result;
     }
 
     /// <summary>
@@ -228,6 +265,9 @@ internal sealed partial class DomainControllerFinder(
         LogRefused(logger, client, problem);
         return new DomainControllerSearch([], problem);
     }
+
+    // One browser's latest search: when it started, for which typed domain, and its result once it's done.
+    private sealed record Attempt(DateTimeOffset At, string? Domain, TaskCompletionSource<DomainControllerSearch> Result);
 
     [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", RegexOptions.CultureInvariant)]
     private static partial Regex DomainPattern();
