@@ -79,6 +79,7 @@
     private const string OpenerId = "ship-admin-menu-open";
 
     private bool _open;
+    private string? _path;
     private bool _modal;
     private bool _returnFocus;
     private ElementReference _pane;
@@ -92,6 +93,7 @@
 
     protected override void OnInitialized()
     {
+        _path = PathOf(Navigation.Uri);
         Shell.Changed += OnShellChanged;
         Navigation.LocationChanged += OnLocationChanged;
     }
@@ -117,10 +119,14 @@
         }
     });
 
-    // Following a link in the drawer closes it, so the page it opened is visible (the new page's heading gets focus).
+    // Following a link in the drawer closes it, so the page it opened is visible (the new page's heading gets focus). A list
+    // only putting what it shows in the address (the Advanced switch in the drawer's tree) leaves it open.
     private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => _ = InvokeAsync(() =>
     {
-        if (_open)
+        var path = PathOf(e.Location);
+        var samePage = !e.IsNavigationIntercepted && string.Equals(path, _path, StringComparison.OrdinalIgnoreCase);
+        _path = path;
+        if (_open && !samePage)
         {
             _open = false;
             _returnFocus = false;
@@ -128,6 +134,8 @@
 
         StateHasChanged();
     });
+
+    private string PathOf(string uri) => Navigation.ToBaseRelativePath(Navigation.ToAbsoluteUri(uri).ToString()).Split('?', '#')[0];
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

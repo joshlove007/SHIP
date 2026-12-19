@@ -21,7 +21,7 @@
     </MudAlert>
 }
 
-<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading"
+<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && _list is { Items.Count: > 0 })"
           Breakpoint="Breakpoint.Xs" Class="ship-card-table" MultiSelection="CanChange" @bind-SelectedItems="_selected" SelectOnRowClick="false" RowsPerPage="AdminMembersRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         <MudTh>Name</MudTh>
@@ -99,7 +99,7 @@
     private HashSet<AdminObjectSummary> _selected = [];
     private string? _query;
     private string? _error;
-    private bool _loading;
+    private bool _loading = true;
     private bool _busy;
     private Guid _loaded;
     private int _version;

@@ -153,12 +153,12 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         return Page(parentSummary, sorted, page, pageSize, found.More);
     }
 
-    /// <summary>One page of a search of the whole domain, by name.</summary>
-    public async Task<AdminObjectList> SearchAsync(DirectoryAccount admin, AdminObjectFilter kind, string text, int page, int pageSize, CancellationToken cancellationToken)
+    /// <summary>One page of a search of the whole domain, by name; with <paramref name="advanced"/> off, without what ADUC only shows with Advanced Features.</summary>
+    public async Task<AdminObjectList> SearchAsync(DirectoryAccount admin, AdminObjectFilter kind, string text, int page, int pageSize, bool advanced, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(admin);
-        var search = new AdminEntrySearch(null, true, kind, text, false, true, null,
-            AdminObjectText.Filter(kind, text, containersOnly: false, advanced: true, rules.NeverRead), Summary, MaxScanned);
+        var search = new AdminEntrySearch(null, true, kind, text, false, advanced, null,
+            AdminObjectText.Filter(kind, text, containersOnly: false, advanced, rules.NeverRead), Summary, MaxScanned);
         var found = await SearchInDomainAsync(admin, search, cancellationToken);
         var sorted = found.Entries.Select(ToSummary).OfType<AdminObjectSummary>()
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)

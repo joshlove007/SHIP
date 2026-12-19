@@ -192,6 +192,50 @@ public class AdminPortalTests
         Assert.Same(after, Assert.Single(selection.Selected));
     }
 
+    [Theory]
+    // An address with adv=1 the list didn't ask for (Back or Forward to a list shown with Advanced, a pasted link): the switch turns on.
+    [InlineData(true, false, null, true, null, false)]
+    // The switch is on and the address doesn't say so (the menu, an OU opened from the tree): it stays on, and the address says it.
+    [InlineData(false, true, null, true, null, true)]
+    // The list's own adv=1 arrived after the switch was turned off again: the address follows the switch.
+    [InlineData(true, false, true, false, null, true)]
+    // The list's own update arrived and matches.
+    [InlineData(false, false, false, false, null, false)]
+    [InlineData(true, true, true, true, null, false)]
+    // Still on its way: the rows follow the switch meanwhile.
+    [InlineData(false, false, true, false, true, false)]
+    public void A_container_lists_Advanced_switch_comes_back_from_the_address_and_then_the_address_follows_it(
+        bool inAddress, bool switchedOn, bool? asked, bool advanced, bool? stillAsked, bool updateAddress) =>
+        Assert.Equal((advanced, stillAsked, updateAddress), Ship.Portal.Components.Admin.ContainerContents.AdvancedFor(inAddress, switchedOn, asked));
+
+    [Fact]
+    public void A_users_row_action_runs_only_while_its_row_is_still_in_the_results_shown()
+    {
+        var bob = FakeDirectory.LockedBob.Summary;
+        var results = new AdminUserSearchResult([bob], 0, 25, false);
+
+        Assert.True(Ship.Portal.Components.Pages.Admin.Users.StillShown("bob\n0", "bob\n0", results, bob.Id));
+        // Back or Forward moved the list on while the confirmation was open, or its rows aren't loaded yet.
+        Assert.False(Ship.Portal.Components.Pages.Admin.Users.StillShown("bob\n0", "bob\n1", results, bob.Id));
+        Assert.False(Ship.Portal.Components.Pages.Admin.Users.StillShown("bob\n0", "bob\n0", null, bob.Id));
+        Assert.False(Ship.Portal.Components.Pages.Admin.Users.StillShown("bob\n0", "bob\n0", results with { Users = [] }, bob.Id));
+    }
+
+    [Fact]
+    public void A_users_lock_state_read_again_is_dropped_when_something_newer_was_shown_meanwhile()
+    {
+        var bob = FakeDirectory.LockedBob;
+        var unlocked = bob with { Summary = bob.Summary with { LockedOut = false } };
+
+        Assert.True(Ship.Portal.Components.Pages.Admin.UserDetail.KeepsRefresh(bob, bob, busy: false, bob.Summary.Id, bob.Summary.Id));
+        // An Unlock finished (an equal record isn't enough: it has to be the very snapshot the read started from), one is
+        // still running, or the page moved to another user.
+        Assert.False(Ship.Portal.Components.Pages.Admin.UserDetail.KeepsRefresh(bob, unlocked, busy: false, bob.Summary.Id, bob.Summary.Id));
+        Assert.False(Ship.Portal.Components.Pages.Admin.UserDetail.KeepsRefresh(bob, bob with { }, busy: false, bob.Summary.Id, bob.Summary.Id));
+        Assert.False(Ship.Portal.Components.Pages.Admin.UserDetail.KeepsRefresh(bob, bob, busy: true, bob.Summary.Id, bob.Summary.Id));
+        Assert.False(Ship.Portal.Components.Pages.Admin.UserDetail.KeepsRefresh(bob, bob, busy: false, bob.Summary.Id, Guid.NewGuid()));
+    }
+
     private const string AdminSession = "portal-session-0123456789";
 
     private static readonly Dictionary<string, string?> AdminPolicy = new() { ["Admin:Group"] = FakeDirectory.AdminGroup };
@@ -215,7 +259,11 @@ public class AdminPortalTests
         var browse = await GetAsync("/admin/browse");
         var contents = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}");
         var overview = await GetAsync($"/admin/objects/{FakeDirectory.StaffOuId:D}?tab=overview");
+        var filtered = await GetAsync("/admin/browse?q=Sta&page=1&adv=1");
 
+        // The filter comes back from the address (as after Back from an object opened from the list).
+        Assert.Contains("value=\"Sta\"", filtered, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"Sta\"", browse, StringComparison.Ordinal);
         // Beside a list with the switch, the tree's own is only for its drawer on narrow screens.
         Assert.Equal(2, Switches(browse));
         Assert.Contains("here and in the tree", browse, StringComparison.Ordinal);

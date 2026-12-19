@@ -249,7 +249,7 @@ internal sealed partial class BulkActions(
                     LogFailed(logger, account, target.Description, label, planId, kept == AdminConsoleAccess.Kept.PutBack
                         ? "it would have removed the admin from the admin group, so it was put back"
                         : "it removed the admin from the admin group and couldn't be put back");
-                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.SelfAction);
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.SelfAction, PartlyDone: kept != AdminConsoleAccess.Kept.PutBack);
                 }
 
                 // Taken out again only when this add made them a member: the preview found them outside the group, or their
@@ -265,7 +265,7 @@ internal sealed partial class BulkActions(
                     LogFailed(logger, account, target.Description, label, planId, undo == AdminChangeOutcome.Done
                         ? "the user must change their password and might not be allowed to in the group, so they were taken out again"
                         : "the user must change their password and might not be allowed to in the group, and couldn't be taken out again");
-                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible);
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible, PartlyDone: undo != AdminChangeOutcome.Done);
                 }
 
                 // The strict removal succeeded, so this removed them: putting them back adds nothing that wasn't there.
@@ -280,7 +280,7 @@ internal sealed partial class BulkActions(
                     LogFailed(logger, account, target.Description, label, planId, back == AdminChangeOutcome.Done
                         ? "the user must change their password and might not be allowed to outside the group, so they were put back"
                         : "the user must change their password and might not be allowed to outside the group, and couldn't be put back");
-                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible);
+                    return new AdminBulkOutcome(id, evaluation.Name, AdminBulkOutcomeState.Failed, why, AdminErrorCodes.MustChangeNotPossible, PartlyDone: back != AdminChangeOutcome.Done);
                 }
 
                 if (outcome == AdminChangeOutcome.Done)

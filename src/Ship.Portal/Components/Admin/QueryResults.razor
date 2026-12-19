@@ -65,7 +65,7 @@
     </MudAlert>
 }
 
-<MudTable T="AdminQueryRow" Items="@(Results?.Rows ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="_loading" Breakpoint="Breakpoint.Sm"
+<MudTable T="AdminQueryRow" Items="@(Results?.Rows ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is { Rows.Count: > 0 })" Breakpoint="Breakpoint.Sm"
           Class="ship-admin-table" RowsPerPage="AdminQueryRunRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
     <HeaderContent>
         @if (Catalog.Bulk.Enabled)
@@ -103,11 +103,11 @@
         }
     </RowTemplate>
     <NoRecordsContent>
-        @if (_loading && Results is null)
+        @if (_loading)
         {
             <ListSkeleton Rows="4" />
         }
-        else if (!_loading && _error is null)
+        else if (_error is null)
         {
             <EmptyState Icon="@Icons.Material.Outlined.TaskAlt" Title="Nothing found">Nothing you can see matches this query.</EmptyState>
         }
