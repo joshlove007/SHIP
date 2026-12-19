@@ -1,0 +1,11 @@
+Address review: snackbars, theme marker, pale accents, focus ring specificity
+
+- Drop LiveAnnouncer: MudBlazor's snackbar provider is already a status region, so snackbars were announced twice. The
+  result counts keep their own status lines.
+- When the device's theme differs from what the server rendered, the page's data-theme follows too, without saving a
+  choice.
+- A pale accent pairs with teal #0d9488 (3.7:1 on white, navy text 4.8:1) instead of #5eead4, so the logon-hours focus
+  ring stays visible.
+- The global focus ring's selector list adds no specificity (:where), so the app bar, tab and hours-toggle tweaks win.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>

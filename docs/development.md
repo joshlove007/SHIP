@@ -179,8 +179,8 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
   don't hard-code hex colors in pages.
 - **Accessibility:** headings follow the page (`HtmlTag="h2"` for card and dialog titles under the page's h1, h3 below
   that); anything a tooltip says is also in the text or the accessible name (a `ship-sr-only` span or `aria-label`); a
-  search or action whose result only shows visually gets a `role="status"` line (snackbars are read out by `LiveAnnouncer`
-  in the layout). Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
+  search or action whose result only shows visually gets a `role="status"` line (MudBlazor's snackbars already are one).
+  Keep the global focus ring and reduced-motion rules in `app.css`; don't add `outline: none` without a
   visible replacement.
 - **Theme:** light or dark is remembered in the `ship-theme` cookie (or follows the device via `ship-theme-system`) and
   rendered by the server, so pages, the static sign-in pages included, never flash the other theme (`ThemePreference`).

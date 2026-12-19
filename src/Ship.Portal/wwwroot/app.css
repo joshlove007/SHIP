@@ -38,8 +38,9 @@ main:focus {
 }
 
 /* A visible focus ring on everything the keyboard reaches, including gradient buttons that paint over MudBlazor's own
-   (a faint background tint). The html prefix outranks MudBlazor's outline resets. */
-html :is(a[href], button, summary, select, [role="button"], [role="tab"], [role="link"], [role="switch"], [role="menuitem"], [role="option"], [tabindex]:not([tabindex="-1"])):focus-visible {
+   (a faint background tint). `html body` just outranks MudBlazor's outline resets; the list itself adds nothing (:where),
+   so the app bar, tab and other focus tweaks below still win. */
+html body :where(a[href], button, summary, select, [role="button"], [role="tab"], [role="link"], [role="switch"], [role="menuitem"], [role="option"], [tabindex]:not([tabindex="-1"])):focus-visible {
   outline: 2px solid var(--mud-palette-primary);
   outline-offset: 2px;
 }

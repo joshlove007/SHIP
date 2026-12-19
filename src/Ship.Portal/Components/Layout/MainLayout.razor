@@ -8,7 +8,6 @@
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
-<LiveAnnouncer />
 
 @* The page's own address with #main: a bare #main would resolve against <base href="/"> and leave the page. *@
 <a href="@MainHref" class="ship-skip">Skip to main content</a>
@@ -123,6 +122,8 @@
             {
                 _isDarkMode = system;
                 StateHasChanged();
+                // Only the page's marker follows; no choice is saved, so the device keeps deciding.
+                await ShowThemeAsync();
             }
         }
     }
@@ -131,13 +132,20 @@
     {
         _isDarkMode = !_isDarkMode;
         _themeChosen = true;
+        await CallThemeScriptAsync("ship.setTheme");
+    }
+
+    private Task ShowThemeAsync() => CallThemeScriptAsync("ship.showTheme");
+
+    private async Task CallThemeScriptAsync(string function)
+    {
         try
         {
-            await JS.InvokeVoidAsync("ship.setTheme", _isDarkMode ? ThemePreference.Dark : ThemePreference.Light);
+            await JS.InvokeVoidAsync(function, _isDarkMode ? ThemePreference.Dark : ThemePreference.Light);
         }
         catch (JSException)
         {
-            // The theme still changes on this page; it just isn't remembered.
+            // The theme still changes on this page; it just isn't remembered or marked.
         }
         catch (JSDisconnectedException)
         {

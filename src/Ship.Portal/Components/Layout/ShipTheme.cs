@@ -39,7 +39,7 @@ internal static class ShipTheme
                 Primary = lightPrimary,
                 PrimaryContrastText = lightText,
                 // The primary gradient ends in teal: a shade the primary's text color is readable on too.
-                Secondary = lightText == White ? "#0f766e" : "#5eead4",
+                Secondary = lightText == White ? "#0f766e" : "#0d9488",
                 SecondaryContrastText = lightText,
                 Tertiary = "#7c3aed",
                 Success = "#15803d",

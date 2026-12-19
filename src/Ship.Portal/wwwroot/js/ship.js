@@ -14,7 +14,14 @@ window.ship = {
     }
 
     themeCookie('ship-theme', mode);
-    document.documentElement.dataset.theme = mode;
+    window.ship.showTheme(mode);
+  },
+
+  // Marks the page as light or dark (its background before MudBlazor's palette applies) without remembering a choice.
+  showTheme: (mode) => {
+    if (mode === 'dark' || mode === 'light') {
+      document.documentElement.dataset.theme = mode;
+    }
   },
 
   // Posts the file chosen in a file input as a form upload, so images never travel over the Blazor connection.
