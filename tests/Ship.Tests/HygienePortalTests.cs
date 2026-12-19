@@ -88,6 +88,26 @@ public class HygienePortalTests
     }
 
     [Fact]
+    public async Task A_partial_stale_address_fills_the_rest_of_the_form_from_the_settings_the_list_used()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: new Dictionary<string, string?>(AdminPolicy)
+        {
+            ["Cleanup:NeverSignedInDays"] = "45",
+            ["Cleanup:IncludeExpired"] = "false",
+        });
+        using var browser = portal.CreateBrowser();
+        (await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password)).Dispose();
+
+        var page = await browser.GetStringAsync(new Uri("/admin/stale?inactive=120", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        // The address gave the inactive days; the list took the rest from the settings, and so does the form.
+        var values = System.Text.RegularExpressions.Regex.Matches(page, "<input[^>]*type=\"number\"[^>]*>|<input[^>]*inputmode=\"numeric\"[^>]*>")
+            .Select(match => System.Text.RegularExpressions.Regex.Match(match.Value, "value=\"([^\"]*)\"").Groups[1].Value)
+            .ToList();
+        Assert.Equal(["120", "45"], values);
+    }
+
+    [Fact]
     public async Task The_reports_page_shows_enrollment_and_its_downloads_are_csv()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

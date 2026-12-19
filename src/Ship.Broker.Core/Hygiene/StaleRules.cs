@@ -150,9 +150,9 @@ public sealed record StaleRules(
                 reasons.Add(AdminStaleReason.Inactive);
             }
         }
-        else if (created is { } made && made <= CreatedCutoff && !entry.Has("lastLogonTimestamp"))
+        else if (created is { } made && made <= CreatedCutoff && (!entry.Has("lastLogonTimestamp") || entry.Number("lastLogonTimestamp") == 0))
         {
-            // A lastLogonTimestamp that's there but can't be read isn't "never".
+            // 0 means "never" as much as no value does; a lastLogonTimestamp that's there but can't be read (or is negative) isn't "never".
             reasons.Add(AdminStaleReason.NeverSignedIn);
         }
 

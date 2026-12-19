@@ -98,7 +98,7 @@ public sealed record AdminStaleAccount(
 public sealed record AdminStaleActions(AdminBulkOptions Bulk, bool CanAddNote, bool CanDelete, string? DeleteUnavailable);
 
 /// <param name="Excluded">Stale accounts left out because the cleanup policy excludes them (its groups and OUs).</param>
-/// <param name="SignedInSince">Accounts lastLogonTimestamp called stale that, asked every domain controller, signed in since.</param>
+/// <param name="SignedInSince">Accounts lastLogonTimestamp called stale that, asked the other domain controllers, signed in since (on any that answered).</param>
 /// <param name="Truncated">More objects matched than the broker looks at; the list stops there.</param>
 /// <param name="Unreadable">Matches left out because their objectGUID couldn't be read.</param>
 /// <param name="ExactNote">Why some (or all) sign-ins are approximate, when they are.</param>

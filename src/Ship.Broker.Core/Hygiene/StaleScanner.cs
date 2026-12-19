@@ -7,7 +7,7 @@ namespace Ship.Broker.Core.Hygiene;
 /// <summary>What one look for stale accounts found.</summary>
 /// <param name="Stale">The stale accounts, the longest unused first.</param>
 /// <param name="Excluded">Stale accounts the exclusions kept out.</param>
-/// <param name="SignedInSince">Accounts the replicated sign-in time called stale that, asked every DC, signed in since.</param>
+/// <param name="SignedInSince">Accounts the replicated sign-in time called stale that, asked the other DCs, signed in since (on any that answered).</param>
 /// <param name="Truncated">More objects matched than were looked at.</param>
 /// <param name="Unreadable">Matches without a readable objectGUID, left out.</param>
 public sealed record StaleScan(IReadOnlyList<StaleCandidate> Stale, int Excluded, int SignedInSince, bool Truncated, int Unreadable, string? ExactNote);
@@ -112,27 +112,51 @@ public static class StaleScanner
         var ask = exactFor is null ? signInBased : exactFor(Ordered(signInBased));
         var exactResult = await exact.ReadAsync(ask, lastLogonRead, exactBudget, cancellationToken);
         var signedInSince = 0;
+        var ruledOutByPartial = 0;
         var result = new List<StaleCandidate>();
         foreach (var candidate in stale)
         {
-            if (!exactResult.LastSignIns.TryGetValue(candidate.Item.Id, out var newest))
+            if (exactResult.LastSignIns.TryGetValue(candidate.Item.Id, out var newest))
             {
-                result.Add(candidate);
-                continue;
+                var (verdict, refined) = rules.Classify(candidate.Entry, newest, exactKnown: true);
+                if (verdict == StaleVerdict.Stale)
+                {
+                    result.Add(refined!);
+                }
+                else
+                {
+                    signedInSince++;
+                }
             }
-
-            var (verdict, refined) = rules.Classify(candidate.Entry, newest, exactKnown: true);
-            if (verdict == StaleVerdict.Stale)
+            else if (exactResult.Partial.TryGetValue(candidate.Item.Id, out var partial))
             {
-                result.Add(refined!);
+                // Some DC didn't answer: a recent sign-in on one that did still rules the account out, but what's left stays
+                // approximate, since the one that didn't answer may know a later sign-in.
+                var (verdict, refined) = rules.Classify(candidate.Entry, partial, exactKnown: true);
+                if (verdict == StaleVerdict.Stale)
+                {
+                    result.Add(refined! with { Exact = false });
+                }
+                else
+                {
+                    signedInSince++;
+                    ruledOutByPartial++;
+                }
             }
             else
             {
-                signedInSince++;
+                result.Add(candidate);
             }
         }
 
-        return new StaleScan(Ordered(result), excluded, signedInSince, found.More, unreadable, exactResult.Note);
+        var note = exactResult.Note;
+        if (ruledOutByPartial > 0 && exactResult.Unanswered > 0)
+        {
+            var left = exactResult.Unanswered - ruledOutByPartial;
+            note = left > 0 ? ExactSignIns.UnansweredNote(left) : null;
+        }
+
+        return new StaleScan(Ordered(result), excluded, signedInSince, found.More, unreadable, note);
     }
 
     /// <summary>Never signed in first, then the longest unused, then by name.</summary>
