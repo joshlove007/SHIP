@@ -33,6 +33,9 @@ internal sealed class BrokerCountersCache(BrokerHub hub, TimeProvider time) : ID
                 return _value;
             }
 
+            // The attempt starts the wait, whatever comes of it: a scrape cancelled while the broker works on it can't make the
+            // next one ask again at once. Until a new answer arrives, the last one stays.
+            _at = time.GetUtcNow();
             BrokerCounters? value = null;
             try
             {
@@ -44,7 +47,7 @@ internal sealed class BrokerCountersCache(BrokerHub hub, TimeProvider time) : ID
                 value = null;
             }
 
-            (_value, _at) = (value, time.GetUtcNow());
+            _value = value;
             return value;
         }
         finally

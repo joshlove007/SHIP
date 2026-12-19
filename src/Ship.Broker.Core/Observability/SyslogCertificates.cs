@@ -7,6 +7,8 @@ namespace Ship.Broker.Core.Observability;
 /// <summary>Checking a TLS syslog server: against a CA an admin pasted, a public key pin, or the machine's trusted roots.</summary>
 public static class SyslogCertificates
 {
+    private static readonly Oid ServerAuthentication = new("1.3.6.1.5.5.7.3.1");
+
     /// <summary>The certificates in a PEM text, or null when it holds none or anything else that isn't one.</summary>
     public static X509Certificate2Collection? ParseAuthorities(string? pem)
     {
@@ -61,7 +63,7 @@ public static class SyslogCertificates
 
     /// <summary>
     /// Whether the server's certificate is acceptable: with a pin, only a key that matches (whoever issued it); with a CA, a
-    /// chain to that CA and the right name; otherwise the machine's own checks with no errors at all.
+    /// chain to that CA for server authentication and the right name; otherwise the machine's own checks with no errors at all.
     /// </summary>
     public static bool Accepts(SyslogTarget target, X509Certificate? presented, X509Chain? chain, SslPolicyErrors errors)
     {
@@ -89,6 +91,7 @@ public static class SyslogCertificates
                 using var custom = new X509Chain();
                 custom.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
                 custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                custom.ChainPolicy.ApplicationPolicy.Add(ServerAuthentication);
                 custom.ChainPolicy.CustomTrustStore.AddRange(authorities);
                 if (chain is not null)
                 {

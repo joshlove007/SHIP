@@ -18,7 +18,8 @@ internal sealed class PortalMetrics
 
     /// <summary>
     /// success: done; next_step: right so far, another step follows (a second sign-in step, another recovery proof); refused:
-    /// the broker said no (wrong password, wrong code, not allowed); throttled: too many tries; error: no answer or a broker error.
+    /// the broker said no (wrong password, wrong code, not allowed); throttled: too many tries; error: no answer, a broker error, or
+    /// the broker couldn't check or finish it (Microsoft's signing keys, a stored authenticator, the password rules, mail).
     /// </summary>
     public static readonly string[] Outcomes = ["success", "next_step", "refused", "throttled", "error"];
 
@@ -64,8 +65,12 @@ internal sealed class PortalMetrics
                 case EntraOperations.SignIn:
                     _signIns[1, Outcome(response, SignInIncomplete)]++;
                     break;
-                case AuthenticatorOperations.SignInVerify or AuthenticatorOperations.SignInSetup:
+                case AuthenticatorOperations.SignInVerify:
                     _signIns[2, Outcome(response, SignInIncomplete)]++;
+                    break;
+                case AuthenticatorOperations.SignInSetup:
+                    // The setup to scan, never a ticket: the sign-in finishes with SignInVerify.
+                    _signIns[2, response is { Success: true } ? 1 : Outcome(response, null)]++;
                     break;
                 case RecoveryOperations.Verify:
                     _recoveries[payload is RecoveryVerifyRequest { Via: RecoveryCodeVia.Push } ? 1 : 0, Outcome(response, NoResetTokenYet)]++;
@@ -206,6 +211,9 @@ internal sealed class PortalMetrics
             BrokerErrorCodes.Throttled or RegistrationErrorCodes.RateLimited => 3,
             null or BrokerErrorCodes.Unavailable or BrokerErrorCodes.BrokerError or BrokerErrorCodes.Busy or BrokerErrorCodes.UnknownOperation
                 or BrokerErrorCodes.InvalidRequest or BrokerErrorCodes.Rejected => 4,
+            // The broker couldn't check or finish it, whoever asked: a system failure, not a refusal.
+            EntraErrorCodes.KeysUnavailable or AuthenticatorErrorCodes.NotSaved or AuthenticatorErrorCodes.Unavailable
+                or PasswordQualityErrorCodes.RulesUnavailable or RecoveryErrorCodes.Unavailable or ContactVerificationErrorCodes.Unavailable => 4,
             _ => 2,
         };
     }

@@ -97,8 +97,9 @@ turning it on isn't enough: `/metrics` only exists once it's protected by a bear
   the token, alone or with the networks.
 
 The metrics count what the portal sees: sign-ins (`ship_sign_ins_total` by `method` password, entra or authenticator, and
-`outcome` success, next_step, refused, throttled or error), forgotten password proofs (`ship_recoveries_total` by `method`
-email_code, push_code, questions or authenticator) and resets (`ship_recovery_resets_total`), self-registrations
+`outcome` success, next_step, refused, throttled or error, where error is no answer or a check the broker couldn't make,
+such as Microsoft's signing keys or the password rules being unavailable), forgotten password proofs
+(`ship_recoveries_total` by `method` email_code, push_code, questions or authenticator) and resets (`ship_recovery_resets_total`), self-registrations
 (`ship_registrations_total`), bot check proofs (`ship_bot_checks_total` by `form` and `result` solved or refused), whether
 the broker is connected (`ship_broker_connected`), how long it takes to answer (`ship_broker_request_duration_seconds`,
 a histogram) and how often it doesn't (`ship_broker_requests_unanswered_total`), and live sessions
