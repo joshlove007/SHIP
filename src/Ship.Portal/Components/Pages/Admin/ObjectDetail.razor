@@ -93,6 +93,9 @@ else
                     case "attributes":
                         <AttributeEditor TargetId="summary.Id" OnSaved="ReloadAsync" />
                         break;
+                    case "history":
+                        <HistoryPanel TargetId="summary.Id" />
+                        break;
                 }
             </MudTabPanel>
         }
@@ -146,6 +149,7 @@ else
             }
 
             tabs.Add(("attributes", "All attributes"));
+            tabs.Add(("history", "History"));
             return tabs;
         }
     }

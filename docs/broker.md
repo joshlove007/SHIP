@@ -382,6 +382,12 @@ Here is a complete example with every section. Copy the parts you need:
     "MaxBulkObjects": 500,
     "BulkAttributes": [ "description", "title", "department", "company", "physicalDeliveryOfficeName" ]
   },
+  "History": {
+    "AttributeHistory": true,
+    "Activity": true,
+    "MaxEventsScanned": 5000,
+    "ActivityDays": 90
+  },
   "AdminLifecycle": {
     "AllowDelete": true,
     "AllowSubtreeDelete": false,
@@ -392,6 +398,10 @@ Here is a complete example with every section. Copy the parts you need:
   "RecycleBin": {
     "AllowRestore": true,
     "MaxScanned": 2000
+  },
+  "PasswordPolicies": {
+    "AllowChanges": true,
+    "ShowOwnPolicy": true
   },
   "People": {
     "Enabled": true,
@@ -1069,8 +1079,8 @@ account already needs confirming (see AdminLifecycle); the admin group is a grou
 **One change at a time.** The broker makes the changes that SHIP makes to the directory one at a time, whoever asks for
 them: every change in the admin console (the Account, Organization and All attributes tabs, members, enable and disable,
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
-deleting and clearing protection, restoring from the Recycle Bin), bulk actions, registration, and saving or resetting
-any Settings section. Each one
+deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
+password policies), bulk actions, registration, and saving or resetting any Settings section. Each one
 waits for the one before it, then reads what it checks (the object, the destination, what's inside, the admin's routes
 into the admin group, names already taken, the policy) and writes, so two changes can't each pass checks made before the
 other. A change that would wait longer than 30 seconds (or half the time the portal gives the request, so it never
@@ -1273,6 +1283,58 @@ more than SHIP reads), and leaves any whose value changed after the preview, so 
 If the `Queries` section can't be used, every query and bulk request is refused (event 2006); the rest of the console keeps
 working.
 
+### History: attribute history and SHIP's activity
+
+Every object page in the admin console has a **History** tab, and the console has an **Activity** page. Both are for
+members of the admin group only, and neither needs a recent sign-in: they only show what happened.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AttributeHistory` | `true` | Shows the History tab's attribute history. When `false`, those requests are refused |
+| `Activity` | `true` | Shows the Activity page and each object's SHIP activity. When `false`, those requests are refused |
+| `MaxEventsScanned` | `5000` | The most events one search reads from the event log, newest first (500 to 20,000), before filtering by who, object and words. When more match the time range, part of SHIP and outcome, the results say so |
+| `ActivityDays` | `90` | How many days back the Activity page may search (1 to 3,650). Windows keeps only as much of the Application log as its size allows, so older events may be gone anyway |
+
+**Attribute history** comes from Active Directory's replication metadata (`msDS-ReplAttributeMetaData`, and
+`msDS-ReplValueMetaData` for linked attributes such as `member` and `manager`, read in ranges up to 5,000 values), read as the
+signed-in admin (S4U), so Active Directory decides what each admin sees. For each attribute it shows when it last changed,
+on which domain controller (from the originating DSA's NTDS Settings DN, or its invocation ID when that DC is gone) and how
+many times it was written; for each linked value, when it was added and, for removed ones, when they were removed (Active
+Directory keeps those for the tombstone lifetime; values added before the forest kept link metadata aren't listed).
+Replication metadata never holds old values, and SHIP never reads the attributes themselves here:
+
+- Attributes `Admin:HiddenAttributes` names are left out completely.
+- Secrets (the ones the console never reads: LAPS passwords, BitLocker keys, security answers, authenticator secrets and
+  the attributes the policy names for them) only say when they changed, never a value, and their linked values are not named.
+- `unicodePwd` and the attributes Active Directory keeps with it (`ntPwdHistory`, `lmPwdHistory`, `dBCSPwd`,
+  `supplementalCredentials`) show as one "password changed" row.
+- Each metadata value is an XML document; one with a DTD, more than one root, repeated or nested fields, or a missing name,
+  number or time isn't guessed at: it's left out and counted (event 7505).
+
+Any object the admin can read in the domain's own partition has a history, critical ones included. Each look is recorded
+(event 7502). In direct LDAP mode there's no History tab: replication metadata is Active Directory's and SHIP reads it as the
+admin through the broker.
+
+**The Activity page** lists SHIP's own events: the broker's entries in the DC's Application log (source *SHIP Broker*, IDs
+1000 to 9999), which the broker reads itself when an admin asks; the portal never reads the log. Admins filter by time
+(days in the portal's time zone; a week unless they choose), part of SHIP (the ranges in [Event IDs](#7-event-ids)), outcome
+(information, warning or error), who (part of a username or a SID), an object, and words in the message, and can download
+the result as CSV (at most 5,000 events, quoted and formula-safe like query results). Each object's History tab lists the
+newest 20 events about that object or done by it, as far back as `ActivityDays`.
+
+- The broker builds the event log query from typed values only (times, event ID ranges, levels); who, object and words are
+  matched afterwards, and counts are made after that. An object is matched by the `Targets` and `ActorSid` lines every
+  request's events carry (see [Event IDs](#7-event-ids)), never by message text, and the object is read as the admin first,
+  so it must exist and be visible to them. Events written before this version don't carry those lines; find them by words.
+- Messages are passed on without the error details the event log keeps (stack traces stay on the DC), and cut at 1,000
+  characters.
+- At most two searches read the log at once; others wait a few seconds and are then told to try again.
+- Each search and download is recorded (events 7500 and 7501), with the filters, so the log shows who looked at it.
+- In direct LDAP mode there's no broker and the portal keeps no log of its own to browse (its events go to the container's
+  log), so the Activity page says so and searches are refused.
+
+If the `History` section can't be used, its requests are refused (event 2006); nothing else depends on it.
+
 ### AdminLifecycle: copy, rename, move and delete
 
 The console's **More** menu on a user, group, computer, contact or OU page offers Copy (users only), Rename, Move and
@@ -1377,6 +1439,56 @@ right on the domain plus permission to create the object where it goes. None of 
 - Events 7450 to 7453 record every restore and refusal with the object's name, objectGUID and DN, never attribute values.
   If this section can't be used (it breaks its rules), the Deleted page refuses (event 2006); the rest of the console
   doesn't depend on it.
+
+### PasswordPolicies: fine-grained password policies
+
+The console's **Password policies** page shows the domain's own password and lockout settings (read-only, from the domain
+object, where the Default Domain Policy writes them: `minPwdLength`, `pwdProperties` for complexity and reversible
+encryption, `pwdHistoryLength`, `minPwdAge`, `maxPwdAge`, `lockoutThreshold`, `lockoutDuration`,
+`lockOutObservationWindow`) and every fine-grained password policy (Password Settings Object, PSO) in
+`CN=Password Settings Container,CN=System,<domain>`, lowest precedence first, with every setting decoded (ages and
+durations from Active Directory's negative 100 ns intervals, "never" from its most negative value or 0) and who it applies
+to (`msDS-PSOAppliesTo`, users and groups as links). Everything is read and changed as the signed-in admin (S4U); by
+default Active Directory only lets Domain Admins read or change PSOs, so a delegated admin sees the domain's settings and a
+note, and a change Active Directory refuses says so.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AllowChanges` | `true` | Lets admins create, change and delete PSOs and choose who they apply to. When `false`, the page only shows them |
+| `ShowOwnPolicy` | `true` | When someone signed in changes their password, the checklist shows the rules of the PSO that applies to them (`msDS-ResultantPSO`), read with the broker's rights since people can't read PSOs themselves, and without the policy's name. When `false`, everyone sees the domain's rules. The domain controller checks the real ones either way |
+
+- **Create and edit** check Active Directory's own rules first, so the message names the setting: precedence 1 or more,
+  minimum length 0 to 255, history 0 to 1024, lockout threshold 0 to 65535, a minimum age shorter than the maximum age
+  (unless passwords never expire), a lockout reset time of at least a second, and a lockout duration at least as long as
+  the reset time (or until an admin unlocks the account); ages and durations up to 100 years. A new PSO is created with all
+  its settings in one LDAP add (event 7480) and applies to nobody until users or groups are added. An edit is reviewed old
+  against new, then only what the admin changed is written, each value by deleting the exact value read and adding the new
+  one in one modify, which Active Directory refuses if it changed meanwhile; SHIP then reads the policy again, runs every
+  check again and retries (up to three times). A setting someone else changed that the admin didn't touch is kept, and one
+  they both changed is refused with "reload". The name is chosen at creation (rename it with ADAC). Event 7481 names the
+  settings that changed, and 7485 warns when one made passwords easier to attack (reversible encryption on, complexity off,
+  a shorter minimum length or history, lockout off or later, passwords expiring later or never).
+- **Apply and unapply** adds or removes users and global security groups (the only objects Active Directory applies a PSO
+  to; computers, contacts, other group scopes and distribution groups are refused) in one modify of `msDS-PSOAppliesTo`,
+  with the DNs SHIP read itself by objectGUID (event 7483). Critical objects such as `krbtgt` are refused.
+- **Delete** needs the policy's name typed (event 7482). A PSO protected from accidental deletion (ADAC protects new ones
+  by default) isn't deleted; clear that in ADAC first.
+- Every change needs a recent sign-in (`Admin:ProtectedActionMaxSignInAge`). A PSO that applies to a protected account or
+  group (`adminCount=1`, such as Domain Admins), or to anything SHIP can't check (more values than it reads, objects the
+  admin can't see, or `msDS-PSOAppliesTo` hidden by `Admin:HiddenAttributes`), and adding or removing protected accounts
+  or groups, follow `Admin:AllowProtectedAccounts`. SHIP looks at the users and groups a PSO is applied to directly
+  (`adminCount`), not at the members of those groups. Settings `Admin:HiddenAttributes` or `Admin:ReadOnlyAttributes`
+  name aren't changed.
+- A user's page shows the policy that applies to them (`msDS-ResultantPSO`, read as the admin) with a link, or the domain's
+  rules; the reset dialog uses the same rules, as before.
+- Only PSOs in the domain's own Password Settings Container count; an objectGUID that names anything else reads as not
+  found.
+- **Direct LDAP mode** doesn't offer the page (it can't act as the admin, and by default a service account can't read
+  PSOs). On Active Directory and Samba the change-password checklist still reads a user's own resultant PSO with the
+  service account when it can; otherwise it shows the domain's rules.
+- Events 7480 to 7486 record every change and refusal, naming settings but never values. If this section can't be used,
+  the page shows policies without offering changes, every change is refused (event 2006), and the change-password
+  checklist shows the domain's rules; changing a password itself never depends on it.
 
 
 ### People: finding colleagues
@@ -1566,6 +1678,16 @@ sends a test message with the current `Mail` settings and prints the server's er
 
 The broker writes to the Windows **Application** event log, source *SHIP Broker*. Each feature has its own range. Messages
 name accounts, attributes and outcomes; they never contain passwords, codes, tokens or attribute values.
+
+Every event written while the broker handles a request from the portal also carries, before its message, the request's
+operation and who and what it was about, one per line: `Operation: admin.users.unlock`, `Actor: ann` and `ActorSid: S-1-5-21-...`
+(the signed-in account, or the account whose password was just checked), and `Targets:` with the objectGUIDs and SIDs of
+the objects the request read to act on (the account a sign-in, password change or recovery is for; the user, group,
+computer or OU an admin action is about, and a new object first; when one request changes several objects, such as a
+bulk action, a move or a membership change, each one's events name that object and what it's changed with, at most 250
+identifiers). The Activity page and each
+object's SHIP activity find events by these lines, never by the message text, which can hold what someone typed. Looking at
+an object's history or activity doesn't name it as a target.
 
 | ID | Level | Meaning |
 |---|---|---|
@@ -1792,6 +1914,21 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7451 | Warning | Listing deleted objects or restoring one was refused, with the reason (the Recycle Bin off or unknown, restoring turned off, Deleted Objects hidden from the admin, recycled, a critical object, a protected one with the policy off or an old sign-in, a username or sign-in name in use, where it was gone or deleted too, a destination SHIP doesn't use, or Active Directory said no) |
 | 7452 | Warning | Active Directory refused restoring an object, with its result code and message |
 | 7453 | Warning | A restore only partly applied: OUs it was in were restored, then a later one (or the object itself) wasn't |
+| **7480s** | | **Fine-grained password policies (7480 to 7499)** |
+| 7480 | Information | An admin created a fine-grained password policy (PSO), with its precedence |
+| 7481 | Information | An admin changed a PSO, naming the settings that changed (never values) |
+| 7482 | Information | An admin deleted a PSO |
+| 7483 | Information | An admin applied a PSO to users or groups, or stopped applying it, naming them |
+| 7484 | Warning | A PSO change was refused, with the reason (changes turned off, no recent sign-in, settings that break Active Directory's rules, a name in use, not a user or global security group, a protected account while they're turned off, protected from accidental deletion, Active Directory denied access, changed meanwhile) |
+| 7485 | Warning | A PSO change made passwords easier to attack: reversible encryption on, complexity off, a shorter minimum length or history, lockout off or later, passwords expiring later or never. The change itself is in 7480 or 7481 |
+| 7486 | Warning | The fine-grained password policy of someone changing their password couldn't be read, so the checklist showed the domain's rules (with the exception, if any) |
+| **7500 to 7529** | | **History tab and Activity page** |
+| 7500 | Information | An admin looked at SHIP activity: the filters (time range, part of SHIP, outcome, who, words, the object) and how many events were shown |
+| 7501 | Information | An admin downloaded SHIP activity as CSV: the filters and how many events |
+| 7502 | Information | An admin looked at an object's attribute history (the object's name and objectGUID) |
+| 7503 | Warning | Looking at attribute history or SHIP activity was refused, with the reason (turned off, direct LDAP mode, filters that can't be used, no such object, the log busy with other searches) |
+| 7504 | Error | The broker couldn't read its own event log for the Activity page, including the exception |
+| 7505 | Warning | Replication metadata values of an object weren't in the format Active Directory writes, so they were left out of its history, with how many |
 | **7600 to 7619** | | **Where admins may work from, and changes to their own account** |
 | 7600 | Warning | An admin's request to the console or Settings was refused under `Admin:AllowedNetworks`, with the account, the address, the operation and why (outside the ranges, an address the portal couldn't vouch for, or a portal with no explicit `TrustedProxyNetworks`) |
 | 7601 | Warning | Settings refused an `Admin:AllowedNetworks` list, with why: it leaves out the address of the admin saving it, the portal couldn't vouch for that address, or the portal has no explicit `TrustedProxyNetworks` |

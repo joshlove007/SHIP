@@ -45,6 +45,8 @@ Ship.Broker.Core/
   Queries/         saved queries, the built-in query pack and bulk actions in the admin console
   AdminLifecycle/  the console's Copy (users), Rename, Move and Delete, with their own policy section
   RecycleBin/      the console's Deleted page: the AD Recycle Bin's deleted objects and restoring them
+  PasswordPolicies/ fine-grained password policies (PSOs) in the console, and people's own rules when they change a password
+  History/         the History tab (attribute history from replication metadata) and the Activity page (SHIP's own events)
   Mail/            the mail settings (the host supplies the mailer and stores the password)
   Settings/        the Settings area: schema from policy classes, settings.* operations, live policy reload
   PwmImport/       reading a PWM configuration (PwmConfiguration.xml) and mapping it to Settings changes
@@ -112,6 +114,20 @@ in the table in [broker.md](broker.md#7-event-ids); add new ones there. Phrase r
 whenever there is one) and Active Directory refusals as "Active Directory refused <what> for {Account}: {Result} ({Reason}).".
 Never log passwords, codes, tokens or attribute values.
 
+**Who and what.** The router runs every request inside an `AuditScope` (`Ship.Broker.Core.Operations`), which the event log
+writes as lines of their own before each event's message (`Actor:`, `ActorSid:`, `Targets:`); the Activity page and each
+object's SHIP activity find events by those lines, never by message text. So a feature doesn't put identifiers in its
+messages for that, but it does tell the scope who and what a request is about, once it knows for sure: `SessionResolver`
+and the sign-in paths call `AuditScope.SetActor` when a session or a proof names the account, and the code that resolves
+the object an action is about calls `AuditScope.AddTarget(objectGuid, sid)` (`AdminObjects.ReadAsync`,
+`AdminActions.ReadUserAsync`, `AdminAttributeSheets.ReadAsync`, `CredentialGate`, the recovery lookups,
+`RecycleBinActions.ReadDeletedAsync` and `PasswordSettingsObjects.ReadAsync` already do), and
+`AuditScope.AddPrimaryTarget` for an object it just created (or the deleted object a restore is about). A loop over many objects wraps each one in
+`using (AuditScope.Item())` (or `AuditScope.Focus(...)`, naming that object and what it's changed with), so an object is
+only named in its own events, and a read that only looks (the History tab) wraps it in `Item()` too, so looking isn't
+recorded as something done to the object. Work that runs in the background after a request starts a scope of its own
+with `AuditScope.Begin` inside its own async method, so it never leaks into the next item.
+
 | Range | Feature |
 |---|---|
 | 1000s | Sign-in and passwords |
@@ -120,7 +136,7 @@ Never log passwords, codes, tokens or attribute values.
 | 4000s | Self-registration |
 | 5000s | Profile editing (5100s: confirming a new recovery email) |
 | 6000s | Forgotten passwords (6100s: security questions and recovery profiles) |
-| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
+| 7000s | Directory admin console (7100s: groups, computers, OUs and the attribute editor; 7200 to 7249: copying users, renaming, moving and deleting; 7250 to 7299: creating objects; 7300s: LAPS and BitLocker; 7350 to 7399: saved queries and bulk actions; 7400 to 7449: a user's Account and Organization tabs and the reset dialog; 7450 to 7479: the AD Recycle Bin; 7480 to 7499: fine-grained password policies; 7500 to 7529: the History tab and the Activity page; 7600 to 7619: who may use the console from where, and admins' changes to their own account) |
 | 8000s | Settings (policy changes) |
 | 9000s | People search |
 
