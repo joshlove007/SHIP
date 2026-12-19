@@ -1941,9 +1941,11 @@ narrow that. None of it is offered in direct LDAP mode.
   control, read and write all properties, delete, read and change permissions and owner, creating child objects, reset
   and change password, pwdLastSet, lockoutTime, userAccountControl, group membership, LAPS passwords, replicating
   directory changes), each with the entry that decided it. It uses the principal's SID, its groups (tokenGroups, read as
-  the admin, so nested and primary groups count), Everyone, Authenticated Users and SELF on their own object; deny
-  entries before allow ones in the order Windows evaluates them; and the owner's implicit right to read and change the
-  permissions (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
+  the admin, so nested and primary groups count), Everyone, Authenticated Users and SELF on their own object or a group
+  they're in (AD puts the object's SID in place of SELF); deny entries before allow ones in the order Windows evaluates
+  them, where a right on everything (such as write all properties or full control) counts as denied when it's denied
+  for one attribute, class or extended right first; and the owner's implicit right to read and change the permissions
+  (unless an OWNER RIGHTS entry says otherwise). It's an estimate: privileges, claims, how they sign in and
   conditional entries aren't considered. Each estimate is recorded (event 7535).
 - **Delegate control** (an OU's Permissions tab): pick users, groups or computers (or Everyone or Authenticated Users),
   then the **Helpdesk** preset (exactly what SHIP's helpdesk does as the helpdesk user, following the `Helpdesk` section as it
@@ -1982,7 +1984,7 @@ narrow that. None of it is offered in direct LDAP mode.
   token).
 - **Taking it back.** The Permissions tab lists what was delegated on the OU: its own allow entries that what's below
   inherits, for accounts that aren't admins, the system or part of how Windows works (CREATOR OWNER, SELF, ENTERPRISE
-  DOMAIN CONTROLLERS and the like), grouped by account and named after the common task when every entry of one is there.
+  DOMAIN CONTROLLERS, the read-only and cloneable domain controllers' groups and the like), grouped by account and named after the common task when every entry of one is there.
   Removing them needs a recent sign-in and is refused if the permissions changed since the admin opened them; each entry
   must still match exactly. Deny entries, inherited entries and anything else are never removed here, and neither are
   entries for the admin themselves, the admin group (`Admin:Group`) or a security group in it, directly or through other

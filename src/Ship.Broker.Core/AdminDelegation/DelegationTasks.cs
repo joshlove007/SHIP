@@ -141,7 +141,7 @@ public static class DelegationTasks
         }
 
         // Reading what the card shows; left out quietly where the schema doesn't have one, which only ever grants less.
-        List<string> read = ["userAccountControl", .. helpdesk.ProfileFields.Where(HelpdeskPolicy.FieldLabels.ContainsKey).Select(field => field.Trim())];
+        List<string> read = ["userAccountControl", .. helpdesk.ProfileFields.OfType<string>().Select(field => field.Trim()).Where(HelpdeskPolicy.FieldLabels.ContainsKey)];
         read = [.. read.Distinct(StringComparer.OrdinalIgnoreCase)];
         entries.AddRange(read.Select(name => new TaskEntry(AccessRights.ReadProperty, $"attribute:{name}", "user", Optional: true)));
         parts.Add("read " + string.Join(", ", read));

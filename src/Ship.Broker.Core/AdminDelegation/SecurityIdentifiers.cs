@@ -89,9 +89,9 @@ public static class SecurityIdentifiers
 
     /// <summary>
     /// Entries for these are part of how Windows and Active Directory work (CREATOR OWNER, SELF, OWNER RIGHTS, ENTERPRISE
-    /// DOMAIN CONTROLLERS, Pre-Windows 2000 Compatible Access, Windows Authorization Access Group, Terminal Server License
-    /// Servers, Key Admins, Enterprise Key Admins, Cert Publishers, RAS and IAS Servers), on top of <see cref="IsPrivileged"/>
-    /// accounts. SHIP never removes them.
+    /// DOMAIN CONTROLLERS, the read-only, enterprise read-only and cloneable domain controllers' groups, Pre-Windows 2000
+    /// Compatible Access, Windows Authorization Access Group, Terminal Server License Servers, Key Admins, Enterprise Key
+    /// Admins, Cert Publishers, RAS and IAS Servers), on top of <see cref="IsPrivileged"/> accounts. SHIP never removes them.
     /// </summary>
     public static bool IsSystemTrustee(string sid)
     {
@@ -99,7 +99,7 @@ public static class SecurityIdentifiers
         return IsPrivileged(sid) || sid.ToUpperInvariant() switch
         {
             CreatorOwner or "S-1-3-1" or OwnerRights or PrincipalSelf or "S-1-5-32-554" or "S-1-5-32-560" or "S-1-5-32-561" => true,
-            var text when text.StartsWith("S-1-5-21-", StringComparison.Ordinal) => Rid(text) is 517 or 526 or 527 or 553,
+            var text when text.StartsWith("S-1-5-21-", StringComparison.Ordinal) => Rid(text) is 498 or 517 or 521 or 522 or 526 or 527 or 553,
             _ => false,
         };
     }
