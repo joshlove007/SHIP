@@ -185,6 +185,13 @@ else
                         </dl>
                     </MudPaper>
                 </MudItem>
+
+                @if (ObjectsOffered)
+                {
+                    <MudItem xs="12">
+                        <SignInActivityCard TargetId="user.Summary.Id" LockedOut="user.Summary.LockedOut" />
+                    </MudItem>
+                }
             </MudGrid>
         </MudTabPanel>
         @if (ObjectsOffered)

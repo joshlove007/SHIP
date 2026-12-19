@@ -1,0 +1,388 @@
+@inherits AdminPageBase
+
+@* A user's sign-ins on every domain controller (lastLogon isn't replicated, so the newest of them is the real last sign-in),
+   with bad passwords and lockout times per DC, and the lockout source finder, which reads the Security log. A result only
+   shows while the page is still on the user it was asked for. *@
+
+<MudPaper Class="pa-6 ship-card" Outlined="true" id="sign-ins">
+    <div class="ship-signins-head">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Sign-ins and lockouts</MudText>
+        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="@_loading" OnClick="LoadAsync">Ask again</MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="mt-2" role="status">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+            <MudText>Asking the domain controllers…</MudText>
+        </MudStack>
+    }
+    else if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mt-2">@_error</MudAlert>
+    }
+    else if (_activity is { } activity)
+    {
+        <dl class="ship-details mt-3">
+            <dt>Last sign-in</dt>
+            <dd>
+                @if (activity.LastSignIn is { } last)
+                {
+                    <span>@ShipText.Relative(last, Now) <span class="ship-admin-sub">(@ShipText.DateTime(last))</span>, on <strong>@ShortName(activity.LastSignInDomainController)</strong></span>
+                }
+                else
+                {
+                    <span>@(Unanswered > 0 ? "None on the domain controllers that answered" : "Never, on any domain controller")</span>
+                }
+            </dd>
+            <dt>Replicated value</dt>
+            <dd>
+                @if (activity.LastLogonTimestamp is { } stamp)
+                {
+                    <span>@ShipText.Relative(stamp, Now) <span class="ship-admin-sub">(@ShipText.DateTime(stamp))</span></span>
+                }
+                else
+                {
+                    <span>@(activity.Hidden.Contains("lastLogonTimestamp") ? "Hidden by the broker policy" : "Never")</span>
+                }
+            </dd>
+        </dl>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+            Each domain controller keeps its own last sign-in and doesn't share it, so SHIP asks them all and shows the newest.
+            The replicated value (lastLogonTimestamp) is only updated every 9 to 14 days, so it can be that far behind.
+        </MudText>
+
+        @if (Unanswered > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                @(Unanswered == 1 ? "One domain controller" : $"{Unanswered} domain controllers") of @activity.DomainControllers.Count didn't answer, so the last sign-in may be newer than shown.
+            </MudAlert>
+        }
+
+        @if (activity.MoreDomainControllers)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">This domain has more domain controllers than SHIP asks (50), so the last sign-in may be on one it didn't.</MudAlert>
+        }
+
+        <MudTable T="AdminDomainControllerSignIn" Items="activity.DomainControllers" Dense="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm" Class="mt-3">
+            <HeaderContent>
+                <MudTh>Domain controller</MudTh>
+                <MudTh>Last sign-in</MudTh>
+                <MudTh>Wrong passwords</MudTh>
+                <MudTh>Last wrong password</MudTh>
+                <MudTh>Locked out</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Domain controller">
+                    <span title="@context.Name">@ShortName(context.Name)</span>
+                    @if (context.IsPdc)
+                    {
+                        <StatusBadge Text="PDC emulator" Tone="StatusTone.Info" Hint="Every wrong password and lockout in the domain is checked with this one." />
+                    }
+                </MudTd>
+                @if (context.Problem is { } problem)
+                {
+                    <MudTd DataLabel="Last sign-in" colspan="4">
+                        <StatusBadge Text="No answer" Tone="StatusTone.Warning" Icon="@Icons.Material.Outlined.CloudOff" Hint="@problem" />
+                    </MudTd>
+                }
+                else
+                {
+                    <MudTd DataLabel="Last sign-in">@When(context.LastLogon, "Never")</MudTd>
+                    <MudTd DataLabel="Wrong passwords">@(context.BadPasswordCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "Not shown")</MudTd>
+                    <MudTd DataLabel="Last wrong password">@When(context.BadPasswordTime, "Never")</MudTd>
+                    <MudTd DataLabel="Locked out">
+                        @if (context.LockoutTime is { } lockout)
+                        {
+                            <StatusBadge Text="@ShipText.Relative(lockout, Now)" Tone="StatusTone.Error" Icon="@Icons.Material.Outlined.Lock" Hint="@($"Locked out {ShipText.DateTime(lockout)}")" />
+                        }
+                        else
+                        {
+                            <span>No</span>
+                        }
+                    </MudTd>
+                }
+            </RowTemplate>
+        </MudTable>
+        @if (activity.Hidden.Count > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">The broker policy hides @string.Join(", ", activity.Hidden), so it isn't shown.</MudText>
+        }
+
+        <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-6">Where lockouts come from</MudText>
+        @if (RecentTrouble)
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">
+                The Security log of the PDC emulator records each lockout with the computer it came from, and failed sign-ins with
+                the computer or address. Reading it needs membership of Event Log Readers.
+            </MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">No domain controller has a recent lockout or wrong password for this account. You can still search the Security log.</MudText>
+        }
+
+        <div class="ship-lockout-search mt-3">
+            <div class="ship-lockout-hours">
+                <MudSelect T="int" @bind-Value="_hours" Label="Look back" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Disabled="@_searching">
+                    @foreach (var hours in HourChoices(activity.LookbackHours))
+                    {
+                        <MudSelectItem T="int" Value="hours">@HoursText(hours)</MudSelectItem>
+                    }
+                </MudSelect>
+            </div>
+            <MudButton Variant="@(RecentTrouble ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.TravelExplore"
+                       Disabled="@_searching" OnClick="SearchAsync">Find where the lockouts come from</MudButton>
+        </div>
+
+        @if (_searching)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="mt-3" role="status">
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                <MudText>Reading the Security log. This can take up to half a minute…</MudText>
+            </MudStack>
+        }
+        else if (_searchError is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mt-3">@_searchError</MudAlert>
+        }
+        else if (_report is { } report)
+        {
+            <div class="mt-3" role="status">
+                <MudText Typo="Typo.body2">
+                    @ReportSummary(report)
+                </MudText>
+            </div>
+            @if (report.Truncated)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                    SHIP stopped at the most events it reads (@report.MaxEvents) or its time limit, so older events may be missing. Look back fewer hours to see them all.
+                </MudAlert>
+            }
+
+            @foreach (var log in report.Logs.Where(log => log.Problem is not null))
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@ShortName(log.Name): @log.Problem</MudAlert>
+            }
+
+            @if (report.Sources.Count == 0)
+            {
+                <MudText Class="mt-3">No lockouts or failed sign-ins for this account in the last @HoursText(report.Hours).</MudText>
+            }
+            else
+            {
+                <ul class="ship-lockout-sources mt-3">
+                    @foreach (var source in report.Sources)
+                    {
+                        <li class="ship-lockout-source">
+                            <div class="ship-lockout-source-head">
+                                <MudIcon Icon="@SourceIcon(source.Kind)" Size="Size.Small" aria-hidden="true" />
+                                <strong>@source.Source</strong>
+                                <span class="ship-chips">
+                                    @if (source.Lockouts > 0)
+                                    {
+                                        <StatusBadge Text="@Count(source.Lockouts, "lockout")" Tone="StatusTone.Error" />
+                                    }
+                                    @if (source.WrongPasswords > 0)
+                                    {
+                                        <StatusBadge Text="@Count(source.WrongPasswords, "wrong password")" Tone="StatusTone.Warning" />
+                                    }
+                                    @if (source.WhileLocked > 0)
+                                    {
+                                        <StatusBadge Text="@($"{source.WhileLocked} while locked")" Tone="StatusTone.Neutral" />
+                                    }
+                                    @if (source.OtherFailures > 0)
+                                    {
+                                        <StatusBadge Text="@Count(source.OtherFailures, "other failure")" Tone="StatusTone.Neutral" />
+                                    }
+                                </span>
+                            </div>
+                            <MudText Typo="Typo.body2" Class="mt-1">@source.Hint</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                                Last seen @ShipText.Relative(source.LastSeen, Now) (@ShipText.DateTime(source.LastSeen))@(source.FirstSeen != source.LastSeen ? $", first {ShipText.DateTime(source.FirstSeen)}" : string.Empty), on @string.Join(", ", source.DomainControllers.Select(ShortName))
+                            </MudText>
+                            <details class="ship-lockout-events mt-1">
+                                <summary>@(source.Recent.Count == 1 ? "Show the event" : $"Show the {source.Recent.Count} newest events")</summary>
+                                <ul>
+                                    @foreach (var item in source.Recent)
+                                    {
+                                        <li><span class="ship-admin-sub">@ShipText.DateTime(item.Time)</span> @item.Detail <span class="ship-admin-sub">(@ShortName(item.DomainController))</span></li>
+                                    }
+                                </ul>
+                            </details>
+                        </li>
+                    }
+                </ul>
+                @if (report.MoreSources > 0)
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">And @Count(report.MoreSources, "more source") with fewer failures.</MudText>
+                }
+            }
+        }
+    }
+</MudPaper>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TargetId { get; set; }
+
+    /// <summary>Whether the account is locked out now, which offers the search even when no DC says why.</summary>
+    [Parameter]
+    public bool LockedOut { get; set; }
+
+    private AdminSignInActivity? _activity;
+    private AdminLockoutReport? _report;
+    private string? _error;
+    private string? _searchError;
+    private bool _loading = true;
+    private bool _searching;
+    private int _hours;
+    private Guid? _shownFor;
+    private bool _shownLockedOut;
+
+    // Every load and search gets a number; an answer whose number isn't the newest (or whose user isn't shown anymore) is dropped.
+    private int _generation;
+    private int _searchGeneration;
+
+    private DateTimeOffset Now => Time.GetUtcNow();
+
+    private int Unanswered => _activity?.DomainControllers.Count(dc => dc.Problem is not null) ?? 0;
+
+    /// <summary>Locked out, or a DC remembers a lockout or wrong password within the search's hours.</summary>
+    private bool RecentTrouble
+    {
+        get
+        {
+            if (LockedOut)
+            {
+                return true;
+            }
+
+            if (_activity is not { } activity)
+            {
+                return false;
+            }
+
+            var since = Now.AddHours(-activity.LookbackHours);
+            return activity.DomainControllers.Any(dc => dc.BadPasswordCount > 0 || dc.LockoutTime >= since || dc.BadPasswordTime >= since);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // A new user, or the same one locked or unlocked since (the DCs' lockout times changed with it).
+        if (_shownFor != TargetId || _shownLockedOut != LockedOut)
+        {
+            _shownFor = TargetId;
+            _shownLockedOut = LockedOut;
+            _report = null;
+            _searchError = null;
+            _searching = false;
+            _searchGeneration++;
+            _activity = null;
+            _loading = true;
+            StateHasChanged();
+            await LoadAsync();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var target = TargetId;
+        var generation = ++_generation;
+        _loading = true;
+        _error = null;
+        var user = await GetUserAsync();
+        var result = await Admin.GetSignInActivityAsync(user, target, CancellationToken.None);
+        if (generation != _generation || target != TargetId)
+        {
+            return;
+        }
+
+        _loading = false;
+        if (result.Value is { } value && value.UserId == target)
+        {
+            _activity = value;
+            _hours = Math.Min(value.LookbackHours, 24);
+        }
+        else if (!TryHandleSessionError(user, result.ErrorCode))
+        {
+            _activity = null;
+            _error = result.ErrorCode == AdminLockoutErrorCodes.Disabled
+                ? "Sign-ins and lockouts across domain controllers are turned off on this broker."
+                : ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (_searching || _activity is null)
+        {
+            return;
+        }
+
+        var target = TargetId;
+        var generation = ++_searchGeneration;
+        _searching = true;
+        _searchError = null;
+        _report = null;
+        try
+        {
+            var user = await GetUserAsync();
+            var result = await Admin.FindLockoutSourcesAsync(user, target, _hours, CancellationToken.None);
+            if (generation != _searchGeneration || target != TargetId)
+            {
+                return;
+            }
+
+            if (result.Value is { } report && report.UserId == target)
+            {
+                _report = report;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _searchError = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
+        }
+        finally
+        {
+            if (generation == _searchGeneration)
+            {
+                _searching = false;
+            }
+        }
+    }
+
+    private static IEnumerable<int> HourChoices(int most) => new[] { 1, 4, 12, 24, 72, 168 }.Where(hours => hours < most).Append(most);
+
+    private static string HoursText(int hours) => hours switch
+    {
+        1 => "1 hour",
+        _ when hours % 24 == 0 && hours >= 48 => $"{hours / 24} days",
+        _ => $"{hours} hours",
+    };
+
+    private static string Count(int count, string unit) => $"{count} {unit}{(count == 1 ? string.Empty : "s")}";
+
+    private string When(DateTimeOffset? time, string none) => time is { } value ? $"{ShipText.Relative(value, Now)} ({ShipText.DateTime(value)})" : none;
+
+    /// <summary>A DC's name without the domain, which is the same for all of them.</summary>
+    private static string ShortName(string? name) => string.IsNullOrEmpty(name) ? "an unknown domain controller" : name.Split('.')[0].ToUpperInvariant();
+
+    private static string SourceIcon(AdminLockoutSourceKind kind) => kind switch
+    {
+        AdminLockoutSourceKind.Computer => Icons.Material.Outlined.Computer,
+        AdminLockoutSourceKind.Address => Icons.Material.Outlined.Lan,
+        _ => Icons.Material.Outlined.HelpOutline,
+    };
+
+    private static string ReportSummary(AdminLockoutReport report)
+    {
+        var read = report.Logs.Where(log => log.Problem is null).Select(log => ShortName(log.Name)).ToList();
+        var where = read.Count == 0 ? "no domain controller" : string.Join(", ", read);
+        var found = report.Sources.Count + report.MoreSources;
+        return $"{Count(report.Logs.Sum(log => log.Events), "event")} about this account on {where} in the last {HoursText(report.Hours)}" +
+            (found == 0 ? "." : $": failures from {Count(found, "place")}, those with lockouts first.");
+    }
+}
