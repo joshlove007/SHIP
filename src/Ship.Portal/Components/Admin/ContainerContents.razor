@@ -100,6 +100,7 @@
     public string? AdvancedQuery { get; set; }
 
     private AdminObjectList? _list;
+    private bool? _listAdvanced;
     private readonly ContainerSelection _selection = new();
     private bool _moving;
     private string? _query;
@@ -232,6 +233,12 @@
         _loading = true;
         _error = null;
         _selection.Loading(key);
+        if (_listAdvanced != advanced)
+        {
+            // Rows of the other Advanced setting (the switch came back on from the address) never show as this one's.
+            _list = null;
+        }
+
         // Started after a render (a new address), so nothing else shows the loading state until the answer comes.
         StateHasChanged();
         var user = await GetUserAsync();
@@ -245,6 +252,7 @@
         if (result.Value is { } value)
         {
             _list = value;
+            _listAdvanced = advanced;
             _selection.Loaded(key, value.Items);
             if (!_parentSent && value.Parent is { } parentSummary)
             {
