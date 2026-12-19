@@ -30,12 +30,12 @@
         @if (!SetupCode.IsSetupOpen && LdapMode.IsConfigured)
         {
             <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                SHIP connects to the directory directly over LDAP. To change that, <a href="/settings/broker">sign in as an admin and
+                SHIP connects to the directory directly over LDAP. To change that, <a href="/settings/broker" data-enhance-nav="false">sign in as an admin and
                 open Settings, Directory connection</a>.
             </MudAlert>
             @if (_connected)
             {
-                <MudButton Href="@SetupWizard.BasePath" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in and finish setting up</MudButton>
+                <MudButton Href="@SetupWizard.BasePath" data-enhance-nav="false" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">Sign in and finish setting up</MudButton>
             }
         }
         else if (!SetupCode.IsSetupOpen)
@@ -49,11 +49,11 @@
                     Next, sign in with your directory account to finish setting up: choose who runs SHIP, then sign-in, password recovery,
                     registration and mail. It takes a few minutes, and you can skip anything for later.
                 </MudText>
-                <MudButton Href="@SetupWizard.BasePath" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">
+                <MudButton Href="@SetupWizard.BasePath" data-enhance-nav="false" Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Outlined.ArrowForward" FullWidth="true">
                     Sign in and finish setting up
                 </MudButton>
                 <MudText Typo="Typo.caption" Class="mud-text-secondary mt-3 d-block">
-                    To pair a different broker, sign in as an admin and open <a href="/settings/broker">Settings, Broker</a>, and unpair it there.
+                    To pair a different broker, sign in as an admin and open <a href="/settings/broker" data-enhance-nav="false">Settings, Broker</a>, and unpair it there.
                 </MudText>
             </MudPaper>
         }

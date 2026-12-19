@@ -84,7 +84,7 @@ else
             {
                 <MudText Typo="Typo.body2">
                     Download <code>ship-broker.exe</code> from the
-                    <MudLink Href="@Release.ReleasePage.AbsoluteUri" Target="_blank" Typo="Typo.body2">SHIP @Release.Version release</MudLink>
+                    <MudLink Href="@Release.ReleasePage.AbsoluteUri" Target="_blank" rel="noopener" data-enhance-nav="false" Typo="Typo.body2">SHIP @Release.Version release</MudLink>
                     and check that <code>Get-FileHash .\ship-broker.exe</code> shows <code class="ship-hash">@Release.Sha256.ToUpperInvariant()</code>.
                 </MudText>
             }
@@ -92,7 +92,7 @@ else
             {
                 <MudText Typo="Typo.body2">
                     Download the <code>ship-broker-win-x64</code> artifact from the latest successful
-                    <MudLink Href="@CiRunsUrl" Target="_blank" Typo="Typo.body2">CI run for main</MudLink>.
+                    <MudLink Href="@CiRunsUrl" Target="_blank" rel="noopener" data-enhance-nav="false" Typo="Typo.body2">CI run for main</MudLink>.
                     Never install a broker built from a pull request or a fork: it runs as LocalSystem on your domain controller.
                 </MudText>
             }
