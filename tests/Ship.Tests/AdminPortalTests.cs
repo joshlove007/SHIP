@@ -177,6 +177,23 @@ public class AdminPortalTests
     }
 
     [Fact]
+    public async Task Without_a_live_connection_the_phone_account_menu_still_signs_out_and_switches_dark_mode()
+    {
+        // Every page is plain HTML until its connection starts, and some (the recovery codes) stay that way.
+        await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);
+        using var browser = await SignInAsync(portal);
+        var home = await browser.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        var start = home.IndexOf("<details class=\"ship-account-static\"", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        var menu = home[start..home.IndexOf("</details>", start, StringComparison.Ordinal)];
+        Assert.Contains("href=\"/me\"", menu, StringComparison.Ordinal);
+        Assert.Contains("action=\"/theme\"", menu, StringComparison.Ordinal);
+        Assert.Contains("action=\"/auth/signout\"", menu, StringComparison.Ordinal);
+        Assert.Equal(2, menu.Split("__RequestVerificationToken").Length - 1);
+    }
+
+    [Fact]
     public async Task Admins_get_the_console_link_the_user_list_and_user_details()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: AdminPolicy);

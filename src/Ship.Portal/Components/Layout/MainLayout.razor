@@ -41,7 +41,7 @@
                     </MudTooltip>
                 </form>
                 <span class="ship-appbar-wide">@ThemeToggle</span>
-                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync" />
+                <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync" ReturnUrl="@CurrentPath" />
             </Authorized>
             <NotAuthorized>
                 <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>

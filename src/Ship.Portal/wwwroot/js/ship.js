@@ -105,10 +105,11 @@ window.ship = {
     }
   },
 
-  // A pane shown as a modal dialog (the directory tree on a phone): everything else in the layout, and anything marked
-  // data-ship-modal-outside (the skip link), is inert, so Tab and screen readers stay in the pane; Escape asks the owner
-  // (a .NET object with CloseFromScript) to close it, and so does the window becoming wide enough to show the pane beside
-  // the page. close() gives focus back to what opened it.
+  // A pane shown as a modal dialog (the directory tree on a phone): everything else in the layout, MudBlazor's popovers
+  // and snackbars, and anything marked data-ship-modal-outside (the skip link) are inert, and Tab goes round inside the
+  // pane, so the keyboard and screen readers stay there. Escape asks the owner (a .NET object with CloseFromScript) to
+  // close it, and so does the window becoming wide enough to show the pane beside the page. close() gives focus back to
+  // the button that opened it.
   modal: {
     current: null,
 
@@ -125,8 +126,8 @@ window.ship = {
         }
       }
 
-      // Outside the layout too: things marked for it, such as the skip link.
-      document.querySelectorAll('[data-ship-modal-outside]').forEach((element) => {
+      // Outside the layout too: things marked for it (the skip link), and MudBlazor's popovers and snackbars.
+      document.querySelectorAll('[data-ship-modal-outside], .mud-popover-provider, #mud-snackbar-container').forEach((element) => {
         if (!element.inert) {
           element.inert = true;
           state.inert.push(element);
@@ -134,10 +135,28 @@ window.ship = {
       });
 
       const askToClose = () => owner.invokeMethodAsync('CloseFromScript');
+      // Tab from the last control goes round to the first, and Shift+Tab from the first to the last.
+      const focusable = () => [...pane.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => !element.closest('[inert]') && element.getClientRects().length > 0);
       state.onKey = (event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
           askToClose();
+        } else if (event.key === 'Tab') {
+          const items = focusable();
+          if (items.length === 0) {
+            return;
+          }
+
+          const [first, last] = [items[0], items[items.length - 1]];
+          const outside = !pane.contains(document.activeElement);
+          if (event.shiftKey && (outside || document.activeElement === first)) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (outside || document.activeElement === last)) {
+            event.preventDefault();
+            first.focus();
+          }
         }
       };
       document.addEventListener('keydown', state.onKey, true);
@@ -169,10 +188,13 @@ window.ship = {
         state.wide.removeEventListener('change', state.onWide);
       }
 
+      // The button that opens it, when it's still there; otherwise whatever had focus before (a tap doesn't always focus
+      // a button, so that could be the search box, and focusing it would bring up a phone's keyboard).
       if (returnFocus) {
-        const opener = state.opener && state.opener.isConnected && state.opener !== document.body
-          ? state.opener
-          : document.getElementById(state.openerId);
+        const button = state.openerId && document.getElementById(state.openerId);
+        const opener = button && button.isConnected
+          ? button
+          : (state.opener && state.opener.isConnected && state.opener !== document.body ? state.opener : null);
         if (opener) {
           opener.focus();
         }

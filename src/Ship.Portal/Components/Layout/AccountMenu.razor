@@ -10,12 +10,37 @@
 <form method="post" action="/auth/signout" class="ship-account-signout" @ref="_signOut">
     <AntiforgeryToken />
 </form>
-@* Until the page is interactive (and on pages that never are) the button is a plain link to My profile. *@
+@* Until the page is interactive (and on pages that never are, such as the recovery codes) it's a plain-HTML disclosure:
+   My profile, dark mode and Sign out as a link and two form posts, which work without a live connection. *@
 @if (!RendererInfo.IsInteractive)
 {
-    <a href="/me" class="@($"ship-account-button {Class}")" aria-label="@($"My profile ({Name})")">
-        <span class="ship-account-initials" aria-hidden="true">@ShipText.Initials(Name)</span>
-    </a>
+    <span class="@Class"><details class="ship-account-static">
+        <summary class="ship-account-button" aria-label="@($"Account menu for {Name}")">
+            <span class="ship-account-initials" aria-hidden="true">@ShipText.Initials(Name)</span>
+        </summary>
+        <div class="ship-account-static-list">
+            <a href="/me" class="ship-account-static-item">
+                <span class="ship-account-head-text">
+                    <span class="ship-account-name">@Name</span>
+                    <span class="ship-account-sub">My profile</span>
+                </span>
+            </a>
+            <form method="post" action="@ThemePreference.PostPath">
+                <AntiforgeryToken />
+                <input type="hidden" name="mode" value="@(IsDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
+                <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                <button type="submit" class="ship-account-static-item" aria-pressed="@(IsDarkMode ? "true" : "false")">
+                    <MudIcon Icon="@Icons.Material.Outlined.DarkMode" Size="Size.Small" /> Dark mode
+                </button>
+            </form>
+            <form method="post" action="/auth/signout">
+                <AntiforgeryToken />
+                <button type="submit" class="ship-account-static-item">
+                    <MudIcon Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" /> Sign out
+                </button>
+            </form>
+        </div>
+    </details></span>
 }
 else
 {
@@ -72,6 +97,10 @@ else
 
     [Parameter]
     public EventCallback OnToggleDarkMode { get; set; }
+
+    /// <summary>Where the plain-HTML dark mode post comes back to: this page.</summary>
+    [Parameter]
+    public string ReturnUrl { get; set; } = "/";
 
     [Parameter]
     public string? Class { get; set; }

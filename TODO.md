@@ -108,8 +108,6 @@ Beyond:
 The ones found in the PR #21 reviews are tracked as GitHub issues (label known-issue). Below are beta-prep's own,
 non-blockers under the beta triage rule, not filed yet:
 
-- On phones, pages that are only plain HTML for a signed-in user (for example the recovery codes after setting up an
-  authenticator app) show the account button as a link to My profile, with no direct Sign out or dark mode there.
 - Changes users make to their own account (password change, recovery reset, My profile, security questions,
   authenticator) don't take the directory write lock, so one can interleave with an admin's change to that account.
 - Changes made outside SHIP (ADUC, scripts, another broker) aren't ordered with SHIP's; checks see them only if they land

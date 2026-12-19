@@ -116,7 +116,7 @@ public class ShipScriptTests
         RunInNode(Page + """
             const node = (name, parent, attrs = {}) => {
               const element = { name, inert: false, children: [], parentElement: parent || null, attrs, isConnected: true,
-                hasAttribute: (attr) => attr in element.attrs, closest: () => null, querySelector: () => null,
+                hasAttribute: (attr) => attr in element.attrs, closest: () => null, querySelector: () => null, getClientRects: () => [{}],
                 focus: () => { document.activeElement = element; } };
               if (parent) {
                 parent.children.push(element);
@@ -132,13 +132,18 @@ public class ShipScriptTests
             const backdrop = node('backdrop', shell, { 'data-ship-modal-keep': '' });
             const pane = node('pane', shell);
             const close = node('close', pane);
+            const lastLink = node('last', pane);
             const page = node('page', shell);
+            const search = node('search', page);
+            const popovers = node('popovers');
             const alreadyInert = node('dialog', shell);
             alreadyInert.inert = true;
             const skip = node('skip');
-            document.querySelectorAll = (selector) => selector === '[data-ship-modal-outside]' ? [skip] : [];
+            document.querySelectorAll = (selector) => selector.includes('[data-ship-modal-outside]') && selector.includes('.mud-popover-provider') ? [skip, popovers] : [];
             pane.closest = (selector) => selector === '.mud-layout' ? layout : null;
             pane.querySelector = () => close;
+            pane.querySelectorAll = () => [close, lastLink];
+            pane.contains = (element) => element === pane || element === close || element === lastLink;
             document.removeEventListener = (type, handler) => { if (documentHandlers[type] === handler) delete documentHandlers[type]; };
             document.getElementById = (id) => id === 'opener' ? opener : null;
             let wide;
@@ -148,11 +153,22 @@ public class ShipScriptTests
 
             document.activeElement = opener;
             context.window.ship.modal.open(pane, owner, 'opener', '(min-width: 961px)');
-            assert.deepStrictEqual([appBar, header, page, skip, backdrop, pane, main].map((element) => element.inert), [true, true, true, true, false, false, false]);
+            assert.deepStrictEqual([appBar, header, page, skip, popovers, backdrop, pane, main].map((element) => element.inert), [true, true, true, true, true, false, false, false]);
             assert.strictEqual(document.activeElement, close);
 
+            // Tab goes round inside the pane, both ways.
             let prevented = false;
-            documentHandlers.keydown({ key: 'Tab', preventDefault: () => { prevented = true; } });
+            const press = (key, shiftKey) => documentHandlers.keydown({ key, shiftKey, preventDefault: () => { prevented = true; } });
+            press('Tab', true);
+            assert.ok(prevented);
+            assert.strictEqual(document.activeElement, lastLink);
+            prevented = false;
+            press('Tab', false);
+            assert.ok(prevented);
+            assert.strictEqual(document.activeElement, close);
+            prevented = false;
+            press('Tab', false);
+            assert.ok(!prevented, 'Tab between controls in the pane is left to the browser');
             assert.deepStrictEqual(asked, []);
             documentHandlers.keydown({ key: 'Escape', preventDefault: () => { prevented = true; } });
             assert.ok(prevented);
@@ -160,11 +176,17 @@ public class ShipScriptTests
             assert.deepStrictEqual(asked, ['CloseFromScript', 'CloseFromScript']);
 
             context.window.ship.modal.close(true);
-            assert.deepStrictEqual([appBar, header, page, skip].map((element) => element.inert), [false, false, false, false]);
+            assert.deepStrictEqual([appBar, header, page, skip, popovers].map((element) => element.inert), [false, false, false, false, false]);
             assert.ok(alreadyInert.inert, 'something inert before stays inert');
             assert.strictEqual(document.activeElement, opener);
             assert.strictEqual(documentHandlers.keydown, undefined);
             assert.strictEqual(wide, null);
+
+            // A tap that didn't focus the button: focus still goes back to the button, not the search box that had it.
+            document.activeElement = search;
+            context.window.ship.modal.open(pane, owner, 'opener', null);
+            context.window.ship.modal.close(true);
+            assert.strictEqual(document.activeElement, opener);
 
             // Closed after following a link: focus stays where the new page put it.
             context.window.ship.modal.open(pane, owner, 'opener', null);
