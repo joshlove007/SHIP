@@ -828,7 +828,7 @@
         await RunAsync(async () =>
         {
             var attempted = _new!;
-            var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken!, _portalSessionId, attempted, CancellationToken.None);
+            var result = await Recovery.ResetAsync(Client.Value, _verified!.ResetToken!, _portalSessionId, attempted, CancellationToken.None, _verified.SamAccountName);
             if (result.Value is { } reset)
             {
                 _new = _confirm = null;

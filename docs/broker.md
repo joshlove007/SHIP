@@ -1330,8 +1330,10 @@ only by the app, replaced in one step): the browser and system (simplified from 
 app), when, and when last active. Sessions are named by a SHA-256 hash of the session id; the id itself is only in the
 browser's encrypted cookie. The list survives a container restart, a session that's idle for 30 minutes or whose broker
 ticket expired is dropped, each account keeps at most 20 (signing in again signs out its least recently used one) and the
-portal at most 2,000. A list that can't be read starts empty, so everyone signs in again, and if saving fails after
-sessions ended the file is removed rather than left to bring them back.
+portal at most 2,000. A list that can't be read starts empty, so everyone signs in again. A save that something else
+blocks for a moment is tried again; if saving still fails after sessions ended, a marker of its own
+(`sessions.json.ended`) tells the next start to ignore the file (as if it couldn't be read), or else the file is removed,
+so a restart can't bring those sessions back (event 5221 if even that fails). The next save that works clears it.
 
 - **My profile** shows the user's sessions with "This device" marked, a **Sign out** button for each other one and **Sign
   out everywhere else**.
@@ -1341,14 +1343,17 @@ sessions ended the file is removed rather than left to bring them back.
   a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either, nor set
   up an authenticator app (the code never reaches the broker): the
   portal remembers that moment for an hour, in the same file, and refuses sign-ins that started before it. A session list
-  that can't be read refuses every sign-in that started before the portal did.
+  that can't be read refuses every sign-in that started before the portal did (also after a later restart, for that hour).
 - **A password change** (My profile, or the change password page before signing in) ends every other session of the
   account; **a reset with Forgot password**, **by an admin** or **by the helpdesk** (a password it sets, or one set with
-  its set-password link) ends all of them (an admin resetting their own in the console keeps the one they're using). This
-  covers changes made through SHIP: one made in ADUC isn't seen until the broker refuses the session's ticket.
+  its set-password link) ends all of them (an admin resetting their own in the console keeps the one they're using). So
+  does a reset with Forgot password or by an admin whose answer never came back from the broker, or that only partly
+  applied, since the password may be set (event 5220 for Forgot password). This covers changes made through SHIP: one made
+  in ADUC isn't seen until the broker refuses the session's ticket.
 - **The admin console** shows a user's SHIP sessions on their page, with **Sign out all sessions**. The broker checks it like
   any change to the user (the admin group, `Admin:AllowedNetworks`, protected accounts and a recent sign-in for them,
-  never krbtgt) and records it (event 5200, and 7001); the portal then ends the sessions of the account the broker named.
+  never krbtgt) and records it (event 5200, and 7001); the portal then ends the sessions of the account the broker named,
+  all of them: an admin doing it for their own account is signed out here too.
 
 **"Wasn't me" links.** With [`Notifications:PortalAddress`](#notifications-security-notices-and-password-expiry-reminders)
 set, security emails end with "Wasn't you? Secure your account" and a link to `/secure-account`: every security notice
@@ -1360,8 +1365,10 @@ The (obsolete) `MailTemplates:PortalAddress` still counts while `Notifications:P
 `secure-link-key.bin` in the broker's data folder (DPAPI, SYSTEM and Administrators only; in direct LDAP mode, the portal's
 key folder), naming the account and the issue and expiry times. Nobody can read who it's for, and it works once: used links
 are listed in `secure-links-used.json` until they expire (a list that can't be read refuses every link sent before that
-moment). Opening the link only shows a page, since mail scanners open links too. **Secure my account** signs the account
-out of SHIP everywhere, logs event 5201 (Critical) and tells the person to change their password now, with links to
+moment). In case the first answer never reached the browser, for 5 minutes after its use the same link repeats it
+(event 5207; remembered in memory only, so not after a broker restart). Opening the link only shows a page, since mail
+scanners open links too. **Secure my account** signs the account out of SHIP everywhere, logs event 5201 (Critical, with
+the account as its target, so it shows in its activity) and tells the person to change their password now, with links to
 change it and to Forgot password. A link that is damaged, expired, already used or switched off always gets the same
 answer, "This link can't be used", which names nobody. The page shares the sign-in form's per-address limit.
 
@@ -2740,7 +2747,7 @@ an object's history or activity doesn't name it as a target.
 | 5114 | Information | A registrant confirmed their recovery email |
 | 5115 | Warning | A registrant's code was refused (wrong, expired, used up, or for another address or browser session) |
 | 5116 | Warning | A registrant asked for or entered a code while registration, `Registration:VerifyRecoveryEmail` or mail is off |
-| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5219 are written by the portal to its own log, `docker logs ship`) |
+| **5200s** | | **Signed-in sessions and "Wasn't me" links** (5210 to 5221 are written by the portal to its own log, `docker logs ship`) |
 | 5200 | Warning | An admin signed a user out of SHIP everywhere (the portal ends the sessions) |
 | 5201 | Critical | Someone used a "Wasn't me" link: the account's owner says they didn't make a change. SHIP signs it out everywhere; check the account |
 | 5202 | Warning | A "Wasn't me" link was refused, with the reason (damaged or not from this broker, expired, already used, links off). Never the link itself |
@@ -2748,6 +2755,7 @@ an object's history or activity doesn't name it as a target.
 | 5204 | Warning | The list of used links couldn't be read, so every link sent until then is refused |
 | 5205 | Warning | A link was refused because 10,000 used links are remembered already |
 | 5206 | Warning | A security email went out without its link because the link couldn't be made (for example `secure-link-key.bin` can't be read), with the exception |
+| 5207 | Warning | A "Wasn't me" link was used again within 5 minutes of its first use (its answer may not have reached the browser), so the account is signed out everywhere again |
 | 5210 | Information | A user signed out one of their other sessions (portal) |
 | 5211 | Information | A user signed out everywhere else, with how many sessions ended (portal) |
 | 5212 | Information | A password change ended the account's other sessions (portal) |
@@ -2755,9 +2763,11 @@ an object's history or activity doesn't name it as a target.
 | 5214 | Information | A password reset by an admin or the helpdesk ended the user's sessions (portal) |
 | 5215 | Warning | An admin signed a user out everywhere, with how many sessions ended (portal) |
 | 5216 | Warning | A "Wasn't me" link ended the account's sessions (portal) |
-| 5217 | Warning | The portal's session list couldn't be read, so everyone signs in again (portal) |
+| 5217 | Warning | The portal's session list couldn't be read (or was marked out of date), so everyone signs in again (portal) |
 | 5218 | Error | The portal's session list couldn't be saved (portal) |
 | 5219 | Information | An older session was signed out because the account has 20 already (portal) |
+| 5220 | Warning | A reset with Forgot password got no answer from the broker, so the password may be set: the account's sessions ended to be safe (portal) |
+| 5221 | Critical | After sessions ended, the session list could be neither saved, marked out of date nor removed: if the portal restarts before a save works, those sessions could come back. Fix the data folder (portal) |
 | **6000s** | | **Forgotten passwords** |
 | 6001 | Information | Recovery code sent |
 | 6002 | Warning | No code sent, with the reason (for example "protected (administrative) account", or a profile without email codes) |

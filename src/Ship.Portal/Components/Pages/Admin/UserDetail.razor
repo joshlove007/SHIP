@@ -349,6 +349,7 @@ else
     private string? _error;
     private bool _busy;
     private string? _ownSessionId;
+    private string? _ownSid;
 
     // Read from the portal's own session list each time the page draws, so it's never older than the page.
     private IReadOnlyList<SessionRecord> UserSessions => User is { } user ? Activity.ListFor(user.Summary.Sid) : [];
@@ -356,7 +357,9 @@ else
     protected override async Task OnInitializedAsync()
     {
         Activity.Ended += OnSessionsEnded;
-        _ownSessionId = (await GetUserAsync()).FindFirst(ShipClaims.PortalSession)?.Value is { Length: > 0 } own ? SessionActivity.IdOf(own) : null;
+        var principal = await GetUserAsync();
+        _ownSessionId = principal.FindFirst(ShipClaims.PortalSession)?.Value is { Length: > 0 } own ? SessionActivity.IdOf(own) : null;
+        _ownSid = principal.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
     }
 
     public void Dispose() => Activity.Ended -= OnSessionsEnded;
@@ -368,7 +371,9 @@ else
         if (User is not { } user || !await EnsureRecentSignInAsync(required: user.Summary.IsProtected) ||
             await Dialogs.ShowMessageBoxAsync(
                 "Sign out all sessions?",
-                $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
+                string.Equals(user.Summary.Sid, _ownSid, StringComparison.OrdinalIgnoreCase)
+                    ? "You'll be signed out of SHIP on every device, this one too, and will need to sign in again. Your password doesn't change."
+                    : $"{user.Summary.DisplayName} will be signed out of SHIP on every device and will need to sign in again. Their password doesn't change.",
                 yesText: "Sign out all sessions", cancelText: "Cancel") != true)
         {
             return;
