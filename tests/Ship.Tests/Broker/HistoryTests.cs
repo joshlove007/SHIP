@@ -462,6 +462,25 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task An_exception_object_thrown_again_in_another_request_doesnt_bring_the_first_ones_objects()
+    {
+        var same = new ThrowsSame { InItem = true };
+        var broker = TestBroker.Create(_directory, _time, policy: _policy, services: collection =>
+        {
+            _log.Register(collection);
+            collection.AddSingleton<IBrokerOperation>(same);
+        });
+        var session = await broker.SignInAsync(_time);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, ThrowsSame.Operation, null));
+        same.InItem = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => broker.SendAsync(_time, ThrowsSame.Operation, null));
+        var ann = await broker.SendAsync(_time, AdminHistoryOperations.Activity, new AdminActivityRequest(session, Target: AnnId.ToString("D"), Outcome: AdminActivityOutcome.Failed));
+
+        Assert.Single(ann.PayloadAs<AdminActivityPage>()!.Events);
+    }
+
+    [Fact]
     public async Task Each_group_changed_names_its_members_but_not_the_other_groups()
     {
         _directory.AddBigGroup(30);
@@ -525,6 +544,34 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(BobId.ToString("D"), focused);
 
         static Dictionary<string, string> Lines() => AuditScope.Current!.ToDictionary(pair => pair.Key, pair => pair.Value.ToString() ?? string.Empty);
+    }
+
+    /// <summary>Throws the same exception object every time, inside an item naming Ann or outside it naming Bob.</summary>
+    private sealed class ThrowsSame : IBrokerOperation
+    {
+        public const string Operation = "test.throws-same";
+
+        private readonly InvalidOperationException _same = new("The same exception object each time.");
+
+        public bool InItem { get; set; }
+
+        public string Name => Operation;
+
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            AuditScope.SetActor(FakeDirectory.Josh);
+            if (InItem)
+            {
+                using (AuditScope.Item())
+                {
+                    AuditScope.AddTarget(AnnId, null);
+                    throw _same;
+                }
+            }
+
+            AuditScope.AddTarget(BobId, null);
+            throw _same;
+        }
     }
 
     private sealed class Throws : IBrokerOperation

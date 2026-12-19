@@ -119,10 +119,11 @@ public sealed partial class AdminObjectCreation(
     }
 
     /// <summary>
-    /// The steps after the add: a user's password and final flags, or an OU's protection. Null when they all worked;
-    /// otherwise the object is deleted again and the response says why. These don't stop when the portal gives up.
+    /// The steps after the add: a user's password and final flags, or an OU's protection. No failure when they all worked;
+    /// otherwise the object is deleted again and the response says why. Protection that was written but couldn't be read back
+    /// to check it keeps the object, flagged so the admin is told. These don't stop when the portal gives up.
     /// </summary>
-    public async Task<BrokerResponse?> FinishAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string what, UserStart? user, bool protect)
+    public async Task<(BrokerResponse? Failed, bool ProtectionUnverified)> FinishAsync(BrokerRequest request, AdminSession admin, Guid id, string dn, string what, UserStart? user, bool protect)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(admin);
@@ -140,8 +141,8 @@ public sealed partial class AdminObjectCreation(
                 if (outcome == AdminChangeOutcome.PasswordRejected)
                 {
                     LogPasswordRejected(logger, name, what);
-                    return await UndoAsync(request, admin, id, dn, AdminErrorCodes.PasswordRejected,
-                        "The domain didn't accept that password, so the user wasn't created. Make it longer or more complex, or generate one.");
+                    return (await UndoAsync(request, admin, id, dn, AdminErrorCodes.PasswordRejected,
+                        "The domain didn't accept that password, so the user wasn't created. Make it longer or more complex, or generate one."), false);
                 }
 
                 // Permissions it inherits where it was created may deny changing the password: then it couldn't sign in.
@@ -149,8 +150,8 @@ public sealed partial class AdminObjectCreation(
                     await PasswordChangeAllowed.MayChangeAsync(accounts, admin.Account, id, CancellationToken.None) != true)
                 {
                     LogFinishFailed(logger, null, name, what, "the new user may not be allowed to change their password, so must change can't apply");
-                    return await UndoAsync(request, admin, id, dn, AdminErrorCodes.MustChangeNotPossible,
-                        "The new user might not be allowed to change their password (the permissions it gets where it was created deny it, or SHIP couldn't read them), so they couldn't sign in having to change it. It was removed again; create it without \"must change password\", or check that OU's permissions.");
+                    return (await UndoAsync(request, admin, id, dn, AdminErrorCodes.MustChangeNotPossible,
+                        "The new user might not be allowed to change their password (the permissions it gets where it was created deny it, or SHIP couldn't read them), so they couldn't sign in having to change it. It was removed again; create it without \"must change password\", or check that OU's permissions."), false);
                 }
 
                 if (outcome == AdminChangeOutcome.Done)
@@ -166,25 +167,25 @@ public sealed partial class AdminObjectCreation(
             }
             else
             {
-                return null;
+                return (null, false);
             }
 
             // Protection that was written but couldn't be read back is still there: the object isn't removed again for it.
             if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
             {
-                return null;
+                return (null, outcome == AdminChangeOutcome.Unverified);
             }
 
             LogFinishFailed(logger, null, name, what, $"{step} failed ({outcome})");
-            return await UndoAsync(request, admin, id, dn, outcome == AdminChangeOutcome.AccessDenied ? AdminErrorCodes.AccessDenied : BrokerErrorCodes.BrokerError,
+            return (await UndoAsync(request, admin, id, dn, outcome == AdminChangeOutcome.AccessDenied ? AdminErrorCodes.AccessDenied : BrokerErrorCodes.BrokerError,
                 outcome == AdminChangeOutcome.AccessDenied
                     ? $"Active Directory didn't let you finish it ({step}), so it was removed again."
-                    : $"Something went wrong while {step}, so it was removed again. The broker's event log has the details.");
+                    : $"Something went wrong while {step}, so it was removed again. The broker's event log has the details."), false);
         }
         catch (Exception ex)
         {
             LogFinishFailed(logger, ex, name, what, "a step after creating it failed");
-            return await UndoAsync(request, admin, id, dn, BrokerErrorCodes.BrokerError, "Something went wrong after it was created, so it was removed again. The broker's event log has the details.");
+            return (await UndoAsync(request, admin, id, dn, BrokerErrorCodes.BrokerError, "Something went wrong after it was created, so it was removed again. The broker's event log has the details."), false);
         }
     }
 

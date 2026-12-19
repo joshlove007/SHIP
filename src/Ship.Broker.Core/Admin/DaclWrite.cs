@@ -99,8 +99,24 @@ public static class DaclWrite
                 return AdminChangeOutcome.Conflict;
             }
 
-            // Someone wrote over it at the same moment: the edit is made again on what's there now.
-            current = readBack;
+            // Someone wrote over it at the same moment: the edit is made again on a fresh read, so whatever else they changed
+            // by then is kept. This write was made, so that read failing is still "written but not verified".
+            byte[]? fresh;
+            try
+            {
+                fresh = read();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                fresh = null;
+            }
+
+            if (fresh is null)
+            {
+                return AdminChangeOutcome.Unverified;
+            }
+
+            current = fresh;
         }
     }
 

@@ -32,9 +32,6 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
 
     private static readonly AsyncLocal<AuditScope?> CurrentScope = new();
 
-    // The targets named when an exception was first thrown inside an item or focus: those are dropped again while it unwinds,
-    // before the router logs the failure (event 2006). Weak, so an exception nobody holds anymore takes its entry with it.
-    private static readonly ConditionalWeakTable<Exception, string[]> ThrownWith = [];
 
     [ThreadStatic]
     private static bool t_noting;
@@ -42,6 +39,11 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
     private readonly Lock _lock = new();
     private List<string> _targets = [];
     private int _openItems;
+
+    // The targets named when an exception was first thrown in this request inside an item or focus: those are dropped again
+    // while it unwinds, before the router logs the failure (event 2006). Per request, so an exception object thrown again in
+    // another request never brings this one's objects along; weak, so an exception nobody holds takes its entry with it.
+    private ConditionalWeakTable<Exception, string[]>? _thrownWith;
     private string? _actor;
     private string? _actorSid;
     private string? _clientAddress;
@@ -211,16 +213,15 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
             return;
         }
 
-        for (var thrown = exception; thrown is not null; thrown = thrown.InnerException)
+        lock (scope._lock)
         {
-            if (ThrownWith.TryGetValue(thrown, out var targets))
+            for (var thrown = exception; thrown is not null && scope._thrownWith is { } noted; thrown = thrown.InnerException)
             {
-                lock (scope._lock)
+                if (noted.TryGetValue(thrown, out var targets))
                 {
                     scope._targets = [.. targets.Concat(scope._targets).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTargets)];
+                    return;
                 }
-
-                return;
             }
         }
     }
@@ -237,18 +238,13 @@ public sealed class AuditScope : IEnumerable<KeyValuePair<string, object>>
         t_noting = true;
         try
         {
-            string[] targets;
             lock (scope._lock)
             {
-                if (scope._openItems == 0)
+                if (scope._openItems > 0)
                 {
-                    return;
+                    (scope._thrownWith ??= []).TryAdd(e.Exception, [.. scope._targets]);
                 }
-
-                targets = [.. scope._targets];
             }
-
-            ThrownWith.TryAdd(e.Exception, targets);
         }
 #pragma warning disable CA1031 // An exception here would be raised again into this handler; losing the note only loses a target.
         catch (Exception)

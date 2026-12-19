@@ -183,6 +183,32 @@ public class AdminAccountTests
     }
 
     [Fact]
+    public void A_permissions_retry_starts_from_a_fresh_read_and_keeps_what_others_added_meanwhile()
+    {
+        var owner = Sid(1, 5, 32, 544);
+        var mine = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 1111));
+        var theirs = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 2222));
+        var later = Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 3333));
+        byte[] With(byte[] descriptor, byte[] entry)
+        {
+            var (control, ownerSid, group, sacl, dacl) = ChangePasswordRights.Read(descriptor);
+            return ChangePasswordRights.Write(control, ownerSid, group, sacl, [.. dacl, ChangePasswordRights.Read(Descriptor(owner, entry)).Dacl[0]]);
+        }
+
+        var store = Descriptor(owner);
+        var reads = 0;
+        var writes = 0;
+        // The first write is overwritten by someone else's; after SHIP reads that back, they add another entry.
+        byte[] Read() => ++reads == 3 ? store = Descriptor(owner, theirs, later) : store;
+
+        var outcome = DaclWrite.Apply(Guid.NewGuid(), Read, descriptor => DaclEdit.To(With(descriptor, mine)),
+            updated => store = ++writes == 1 ? Descriptor(owner, theirs) : updated, AdminChangeOutcome.NotFound);
+
+        Assert.Equal(AdminChangeOutcome.Done, outcome);
+        Assert.Equal(3, ChangePasswordRights.Read(store).Dacl.Count);
+    }
+
+    [Fact]
     public void A_permissions_write_that_cannot_be_read_back_is_unverified_never_failed()
     {
         var owner = Sid(1, 5, 32, 544);

@@ -173,12 +173,17 @@ public sealed partial class AdminCreateOperation(
 
         // The object exists from here on, so these steps don't stop when the portal gives up.
         var start = input.User is { } newUser ? new AdminObjectCreation.UserStart(newUser.Password, AdminNewObjects.FinalUserFlags(newUser), newUser.MustChangePassword) : null;
-        if (await creation.FinishAsync(request, admin, created, dn, what, start, protect: input.Ou is { ProtectFromAccidentalDeletion: true }) is { } failed)
+        var (failed, protectionUnverified) = await creation.FinishAsync(request, admin, created, dn, what, start, protect: input.Ou is { ProtectFromAccidentalDeletion: true });
+        if (failed is not null)
         {
             return failed;
         }
 
         var notes = Notes(input);
+        if (protectionUnverified)
+        {
+            notes.Add("SHIP protected the OU from accidental deletion, but couldn't read its permissions back to check it. Check its Security tab in ADUC (Everyone denied Delete and Delete subtree).");
+        }
         string? parentProtection = null;
         if (input.Ou is { ProtectFromAccidentalDeletion: true })
         {
@@ -202,7 +207,7 @@ public sealed partial class AdminCreateOperation(
 
         if (input.Ou is { ProtectFromAccidentalDeletion: true })
         {
-            details.Add($"protected from accidental deletion{parentProtection}");
+            details.Add($"protected from accidental deletion{(protectionUnverified ? " (written, not checked)" : string.Empty)}{parentProtection}");
         }
 
         var detailText = details.Count == 0 ? string.Empty : $" ({string.Join(", ", details)})";
@@ -246,10 +251,16 @@ public sealed partial class AdminCreateOperation(
             outcome = AdminChangeOutcome.Failed;
         }
 
-        // Written but not read back counts as made: it's never reported as not done.
-        if (outcome is AdminChangeOutcome.Done or AdminChangeOutcome.Unverified)
+        if (outcome == AdminChangeOutcome.Done)
         {
             return (" (and through its parent)", null);
+        }
+
+        // Written but not read back is made, never reported as not done, but not confirmed either.
+        if (outcome == AdminChangeOutcome.Unverified)
+        {
+            return (" (and through its parent, written but not checked)",
+                $"SHIP also denied deleting children in {summary.Name}, as ADUC does, but couldn't read its permissions back to check it. Check its Security tab in ADUC (Everyone denied Delete all child objects).");
         }
 
         LogParentNotProtected(logger, null, admin.Account.SamAccountName, what, summary.Name, outcome.ToString());
