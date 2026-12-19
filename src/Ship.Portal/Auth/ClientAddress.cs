@@ -13,6 +13,7 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust tr
 {
     private string? _captured;
     private string? _verified;
+    private string? _privateClient;
     private bool _verifiedCaptured;
     private int _connections;
 
@@ -25,6 +26,13 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust tr
     /// </summary>
     public string? Verified => _verifiedCaptured ? _verified : trust.Verify(accessor.HttpContext);
 
+    /// <summary>
+    /// The address when it's a private (home network) one SHIP can vouch for (<see cref="ProxyTrust.PrivateClient"/>), as of
+    /// this request or the circuit's latest connection (a reconnect from elsewhere changes it); null otherwise. Setup scans
+    /// only this address's network for domain controllers.
+    /// </summary>
+    public string? PrivateClient => _verifiedCaptured ? _privateClient : trust.PrivateClient(accessor.HttpContext)?.ToString();
+
     /// <summary>Whether TrustedProxyNetworks was set explicitly; without it <see cref="Verified"/> is always null.</summary>
     public bool ProxiesConfigured => trust.IsExplicit;
 
@@ -33,6 +41,7 @@ internal sealed class ClientAddress(IHttpContextAccessor accessor, ProxyTrust tr
         _captured = Current() ?? _captured;
         // Every connection decides afresh: one without a request to read can't vouch for the address the last one had.
         _verified = trust.Verify(accessor.HttpContext);
+        _privateClient = trust.PrivateClient(accessor.HttpContext)?.ToString();
         _verifiedCaptured = true;
 
         if (++_connections > 1)

@@ -13,7 +13,7 @@
 @inject ISnackbar Snackbar
 @inject Ship.Portal.RemoteInstall.RemoteInstaller RemoteInstall
 @inject BrokerRelease Release
-@inject Ship.Portal.Hosting.ProxyTrust ProxyTrust
+@inject Ship.Portal.Auth.ClientAddress Browser
 @inject Ship.Portal.Discovery.DomainControllerFinder Finder
 
 <ShipPageTitle Text="Setup" />
@@ -80,7 +80,7 @@
             <MudPaper Class="pa-6 mb-4" Outlined="true">
                 <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Your domain controller</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
-                    SHIP looks for domain controllers in DNS@(HomeAddress is null ? null : " and on your network"). Pick yours to fill it in below.
+                    SHIP looks for domain controllers in DNS@(Browser.PrivateClient is null ? null : " and on your network"). Pick yours to fill it in below.
                 </MudText>
                 @if (_finding)
                 {
@@ -298,9 +298,6 @@
     [PersistentState]
     public long? HomeUnlock { get; set; }
 
-    /// <summary>The browser's address when it's a private one SHIP vouches for, so its network may be scanned for a DC.</summary>
-    [PersistentState]
-    public string? HomeAddress { get; set; }
 
     private string Client => ClientAddress ?? "unknown";
 
@@ -380,7 +377,8 @@
         _finding = true;
         try
         {
-            var search = await Finder.FindAsync(_unlockedWith, Client, HomeAddress, domain, CancellationToken.None);
+            // The network the browser is on now (a reconnect from elsewhere changes it), never the one it opened the page from.
+            var search = await Finder.FindAsync(_unlockedWith, Client, Browser.PrivateClient, domain, CancellationToken.None);
             if (generation != _findGeneration)
             {
                 return;
@@ -423,7 +421,6 @@
         if (HttpContext is not null)
         {
             ClientAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
-            HomeAddress = ProxyTrust.PrivateClient(HttpContext)?.ToString();
             HomeUnlock = SetupCode.UnlockFromHomeNetwork(HttpContext);
         }
 
