@@ -116,6 +116,9 @@ public sealed class PushChannelSecurityTests : IDisposable
         Assert.Empty(_push.Calls);
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6424 && record.Message.Contains("CryptographicException", StringComparison.Ordinal));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6402);
+        // Refused before any attempt, but still a send that didn't go out.
+        var counters = (await Broker.SendAsync(_time, ObservabilityOperations.Counters, null)).PayloadAs<BrokerCounters>()!;
+        Assert.Equal((0, 2), (counters.PushSent, counters.PushFailed));
     }
 
     [Fact]

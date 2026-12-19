@@ -1,4 +1,9 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -185,6 +190,144 @@ public partial class AuditForwardingTests
         Assert.EndsWith("event 149", _syslog.Sent.Last().Message, StringComparison.Ordinal);
         Assert.Equal(100, Forwarder.Forwarded);
         Assert.Equal(0, Forwarder.Queued);
+    }
+
+    [Fact]
+    public async Task The_event_being_retried_counts_toward_the_queue_size_and_can_be_dropped()
+    {
+        _syslog.Refuse = "couldn't connect (ConnectionRefused)";
+        for (var i = 0; i < 100; i++)
+        {
+            Forwarder.Enqueue(Event(1001, $"event {i:000}"));
+        }
+
+        using var stop = new CancellationTokenSource();
+        var running = Forwarder.RunAsync(stop.Token);
+        await WaitForAsync(() => _logs.GetSnapshot().Any(log => log.Id.Id == 8301));
+        Forwarder.Enqueue(Event(1001, "event 100"));
+
+        Assert.Equal(100, Forwarder.Queued);
+        Assert.Equal(1, Forwarder.Dropped);
+
+        _syslog.Refuse = null;
+        await WaitForAsync(() => _syslog.Sent.Count == 100, advance: true);
+        await stop.CancelAsync();
+        await running;
+
+        Assert.EndsWith("event 001", _syslog.Sent.First().Message, StringComparison.Ordinal);
+        Assert.EndsWith("event 100", _syslog.Sent.Last().Message, StringComparison.Ordinal);
+        Assert.Equal(0, Forwarder.Queued);
+    }
+
+    [Fact]
+    public async Task An_event_pushed_out_while_connecting_is_never_sent()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            Forwarder.Enqueue(Event(1001, $"event {i:000}"));
+        }
+
+        _syslog.HoldConnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource();
+        var running = Forwarder.RunAsync(stop.Token);
+        await WaitForAsync(() => _syslog.Waiting == 1);
+        Forwarder.Enqueue(Event(1001, "event 100"));
+        _syslog.HoldConnect.SetResult();
+        await WaitForAsync(() => _syslog.Sent.Count == 100);
+        await stop.CancelAsync();
+        await running;
+
+        Assert.EndsWith("event 001", _syslog.Sent.First().Message, StringComparison.Ordinal);
+        Assert.EndsWith("event 100", _syslog.Sent.Last().Message, StringComparison.Ordinal);
+        Assert.Equal((100, 1, 0), (Forwarder.Forwarded, Forwarder.Dropped, Forwarder.Queued));
+    }
+
+    [Fact]
+    public async Task An_event_pushed_out_while_it_is_sent_counts_as_sent_or_dropped_never_both()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            Forwarder.Enqueue(Event(1001, $"event {i:000}"));
+        }
+
+        _syslog.HoldSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = new CancellationTokenSource();
+        var running = Forwarder.RunAsync(stop.Token);
+        await WaitForAsync(() => _syslog.Waiting == 1);
+        Forwarder.Enqueue(Event(1001, "event 100"));
+        Assert.Equal((100, 0), (Forwarder.Queued, Forwarder.Dropped));
+        // It still goes out: sent, not dropped.
+        var hold = _syslog.HoldSend;
+        _syslog.HoldSend = null;
+        hold!.SetResult();
+        await WaitForAsync(() => _syslog.Sent.Count == 101);
+
+        // This time the send fails, so the event pushed out meanwhile is dropped and the next one is sent.
+        hold = _syslog.HoldSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Forwarder.Enqueue(Event(1001, "event 101"));
+        await WaitForAsync(() => _syslog.Waiting == 2);
+        _syslog.Refuse = "the connection was lost";
+        for (var i = 102; i < 102 + 100; i++)
+        {
+            Forwarder.Enqueue(Event(1001, $"event {i:000}"));
+        }
+
+        _syslog.HoldSend = null;
+        hold.SetResult();
+        await WaitForAsync(() => _logs.GetSnapshot().Any(log => log.Id.Id == 8301));
+        _syslog.Refuse = null;
+        await WaitForAsync(() => _syslog.Sent.Count == 201, advance: true);
+        await stop.CancelAsync();
+        await running;
+
+        Assert.EndsWith("event 000", _syslog.Sent.First().Message, StringComparison.Ordinal);
+        Assert.EndsWith("event 102", _syslog.Sent.ElementAt(101).Message, StringComparison.Ordinal);
+        Assert.Equal((201, 1, 0), (Forwarder.Forwarded, Forwarder.Dropped, Forwarder.Queued));
+    }
+
+    [Fact]
+    public async Task Udp_tries_the_next_address_when_one_has_no_route()
+    {
+        IPAddress[] addresses = [IPAddress.Parse("2001:db8::1"), IPAddress.Parse("192.0.2.1"), IPAddress.Parse("192.0.2.2")];
+        var tried = new List<IPAddress>();
+
+        var connected = await SyslogTransportFactory.FirstThatConnectsAsync(addresses, address =>
+        {
+            tried.Add(address);
+            return address.AddressFamily == AddressFamily.InterNetworkV6
+                ? Task.FromException<IPAddress>(new SocketException((int)SocketError.NetworkUnreachable))
+                : Task.FromResult(address);
+        });
+        var none = await Assert.ThrowsAsync<SocketException>(() => SyslogTransportFactory.FirstThatConnectsAsync(addresses,
+            address => Task.FromException<IPAddress>(new SocketException((int)(address.AddressFamily == AddressFamily.InterNetworkV6 ? SocketError.NetworkUnreachable : SocketError.HostUnreachable)))));
+
+        Assert.Equal(addresses[1], connected);
+        Assert.Equal(addresses[..2], tried);
+        Assert.Equal(SocketError.HostUnreachable, none.SocketErrorCode);
+    }
+
+    [Fact]
+    public void A_ca_pinned_server_certificate_must_be_issued_for_server_authentication()
+    {
+        using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var caRequest = new CertificateRequest("CN=Home CA", caKey, HashAlgorithmName.SHA256);
+        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        using var ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(30));
+        var target = new SyslogTarget("siem.example.test", 6514, SyslogProtocol.Tls, ca.ExportCertificatePem(), null);
+
+        bool Accepts(string usage)
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest("CN=siem.example.test", key, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], false));
+            using var leaf = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), [1, 2, 3, 4]);
+            return SyslogCertificates.Accepts(target, leaf, null, SslPolicyErrors.RemoteCertificateChainErrors);
+        }
+
+        Assert.True(Accepts("1.3.6.1.5.5.7.3.1"));
+        Assert.False(Accepts("1.3.6.1.5.5.7.3.2"));
+        Assert.False(Accepts("1.3.6.1.5.5.7.3.3"));
     }
 
     [Fact]
@@ -442,10 +585,30 @@ public partial class AuditForwardingTests
         /// <summary>When set, connecting and sending fail with this reason.</summary>
         public string? Refuse { get; set; }
 
-        public Task<ISyslogTransport> ConnectAsync(SyslogTarget target, CancellationToken cancellationToken)
+        /// <summary>When set, connecting (or sending) waits until it completes.</summary>
+        public TaskCompletionSource? HoldConnect { get; set; }
+
+        public TaskCompletionSource? HoldSend { get; set; }
+
+        /// <summary>How many connections or sends have started waiting on a hold.</summary>
+        public int Waiting => Volatile.Read(ref _waiting);
+
+        private int _waiting;
+
+        public async Task<ISyslogTransport> ConnectAsync(SyslogTarget target, CancellationToken cancellationToken)
         {
             Targets.Enqueue(target);
-            return Refuse is { } reason ? Task.FromException<ISyslogTransport>(new SyslogSendException(reason)) : Task.FromResult<ISyslogTransport>(new Transport(this, target));
+            await WaitAsync(HoldConnect, cancellationToken);
+            return Refuse is { } reason ? throw new SyslogSendException(reason) : new Transport(this, target);
+        }
+
+        private async Task WaitAsync(TaskCompletionSource? hold, CancellationToken cancellationToken)
+        {
+            if (hold is not null)
+            {
+                Interlocked.Increment(ref _waiting);
+                await hold.Task.WaitAsync(cancellationToken);
+            }
         }
 
         public async Task<string> NextAsync()
@@ -457,17 +620,17 @@ public partial class AuditForwardingTests
 
         private sealed class Transport(FakeSyslog server, SyslogTarget target) : ISyslogTransport
         {
-            public Task SendAsync(byte[] message, CancellationToken cancellationToken)
+            public async Task SendAsync(byte[] message, CancellationToken cancellationToken)
             {
+                await server.WaitAsync(server.HoldSend, cancellationToken);
                 if (server.Refuse is { } reason)
                 {
-                    return Task.FromException(new SyslogSendException(reason));
+                    throw new SyslogSendException(reason);
                 }
 
                 var text = Encoding.UTF8.GetString(message);
                 server.Sent.Enqueue((target, text));
                 server._arrived.Writer.TryWrite(text);
-                return Task.CompletedTask;
             }
 
             public void Dispose()

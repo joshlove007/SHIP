@@ -105,6 +105,22 @@ public sealed partial class PushSender(
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(message);
+        // Every send that didn't go out counts once, including those refused before the first attempt; a cancelled one doesn't.
+        try
+        {
+            await DeliverAsync(destination, message, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            counters.Push(sent: false);
+            throw;
+        }
+
+        counters.Push(sent: true);
+    }
+
+    private async Task DeliverAsync(PushDestination destination, PushMessage message, CancellationToken cancellationToken)
+    {
         var current = Policy ?? throw new PushSendException("the Push channels section of the policy can't be used") { Permanent = true };
         if (!current.IsOn(destination.Kind))
         {
@@ -138,7 +154,6 @@ public sealed partial class PushSender(
                 using var response = await http.SendAsync(request, timeout.Token);
                 if (response.IsSuccessStatusCode)
                 {
-                    counters.Push(sent: true);
                     return;
                 }
 
@@ -168,7 +183,6 @@ public sealed partial class PushSender(
             }
         }
 
-        counters.Push(sent: false);
         LogNotDelivered(logger, destination.Kind, last!.Message);
         throw last;
     }
