@@ -1,0 +1,383 @@
+@page "/family"
+@attribute [Authorize]
+@inject FamilyClient Family
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@inject TimeProvider Time
+
+@* My family: a parent's kids (those whose account names them as a parent). Each change runs as the parent, and the broker
+   checks again that it's their kid. One kid's form is open at a time, and nothing can be pressed while a change is going. *@
+
+<ShipPageTitle Text="My family" />
+
+<div class="ship-narrow">
+    <PageHeader Icon="@Icons.Material.Outlined.FamilyRestroom" Title="My family">
+        See when your kids last signed in, set a new password, pause their account or give them more time.
+    </PageHeader>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-4">
+            @_error
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
+        </MudAlert>
+    }
+    else if (View is not { } view)
+    {
+        <ListSkeleton Rows="3" />
+    }
+    else if (view.Kids.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.FamilyRestroom" Title="No kids to show">
+            Kids whose account lists you as their parent show up here. Ask an administrator to link them to you.
+        </EmptyState>
+    }
+    else
+    {
+        @if (view.Truncated)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">Only the first @FamilyMaxShown kids are shown.</MudAlert>
+        }
+
+        <p class="ship-sr-only" role="status">@_status</p>
+        @foreach (var kid in view.Kids)
+        {
+            var open = _open?.Kid == kid.Id ? _open.Value.Panel : Panel.None;
+            <MudPaper Class="pa-6 mb-4" Outlined="true" data-ship-kid="@kid.Id">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
+                    <MudAvatar Color="Color.Primary" Variant="Variant.Outlined" aria-hidden="true">@ShipText.Initials(kid.DisplayName)</MudAvatar>
+                    <div class="flex-grow-1">
+                        <MudText Typo="Typo.h6" HtmlTag="h2">@kid.DisplayName</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Username: @kid.SamAccountName</MudText>
+                    </div>
+                    <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                        @if (kid.Paused)
+                        {
+                            <StatusBadge Text="Paused" Tone="StatusTone.Warning" Icon="@Icons.Material.Outlined.PauseCircle" />
+                        }
+                        else if (kid.AtBedtime)
+                        {
+                            <StatusBadge Text="Bedtime" Tone="StatusTone.Info" Icon="@Icons.Material.Outlined.Bedtime" Hint="Off until their hours start" />
+                        }
+                        else if (!kid.Enabled)
+                        {
+                            <StatusBadge Text="Disabled" Tone="StatusTone.Error" Hint="Turned off by an administrator" />
+                        }
+
+                        @if (kid.LockedOut)
+                        {
+                            <StatusBadge Text="Locked out" Tone="StatusTone.Error" />
+                        }
+                    </MudStack>
+                </MudStack>
+
+                <dl class="ship-details mt-3">
+                    <dt>Last sign-in</dt>
+                    <dd>@(kid.LastSignIn is { } last ? ShipText.Relative(last, Time.GetUtcNow()) : "Never")<span class="mud-text-secondary">@(kid.LastSignIn is null ? null : " (can be up to two weeks behind)")</span></dd>
+                    <dt>Sign-in hours</dt>
+                    <dd>@HoursText(kid, view)</dd>
+                    @if (kid.ExtensionUntilText is { } extra)
+                    {
+                        <dt>More time</dt>
+                        <dd>Until @extra</dd>
+                    }
+                </dl>
+
+                <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" Class="mt-4">
+                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Key" Disabled="_busy" OnClick="() => Open(kid, Panel.Password)">Set a new password</MudButton>
+                    @if (kid.Mode != FamilyHoursMode.NotManaged)
+                    {
+                        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.MoreTime" Disabled="_busy" OnClick="() => Open(kid, Panel.Time)">More time</MudButton>
+                    }
+                    @if (kid.ExtensionUntil is not null)
+                    {
+                        <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="() => EndExtensionAsync(kid)">End the extra time</MudButton>
+                    }
+                    @if (kid.Paused)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PlayCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, false)">
+                            @(_busyKid == kid.Id ? "Unpausing…" : "Unpause")
+                        </MudButton>
+                    }
+                    else if (kid.Enabled || kid.AtBedtime)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Outlined.PauseCircle" Disabled="_busy" OnClick="() => PauseAsync(kid, true)">
+                            @(_busyKid == kid.Id ? "Pausing…" : "Pause")
+                        </MudButton>
+                    }
+                </MudStack>
+
+                @if (open == Panel.Password)
+                {
+                    <MudDivider Class="my-4" />
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-2">New password for @kid.DisplayName</MudText>
+                    @if (view.RecentSignInUntil is not { } until || until <= Time.GetUtcNow())
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                            Setting a password needs a recent sign-in.
+                            <MudLink Href="@AdminText.SignInAgainUrl(Navigation)">Sign in again</MudLink> and come back here.
+                        </MudAlert>
+                    }
+                    else
+                    {
+                        <form @onsubmit="() => SetPasswordAsync(kid)" @onsubmit:preventDefault="true">
+                            <MudStack Spacing="2">
+                                <MudTextField T="string" @bind-Value="_password" @bind-Value:after="PasswordChanged" Label="New password" Variant="Variant.Outlined"
+                                              InputType="@(_showPassword ? InputType.Text : InputType.Password)" Immediate="true" Disabled="_busy"
+                                              UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password", ["spellcheck"] = "false" })" Adornment="Adornment.End"
+                                              AdornmentIcon="@(_showPassword ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                              AdornmentAriaLabel="@(_showPassword ? "Hide the password" : "Show the password")" OnAdornmentClick="() => _showPassword = !_showPassword" />
+                                <div>
+                                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.AutoAwesome" Disabled="_busy" OnClick="Suggest">Suggest a passphrase</MudButton>
+                                    @if (view.PasswordPolicyFound)
+                                    {
+                                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Kids have their own password rules here, so an easy-to-type passphrase works.</MudText>
+                                    }
+                                </div>
+                                <PasswordChecklist Check="CheckFor(kid)" />
+                                @if (_formError is not null)
+                                {
+                                    <MudAlert Severity="Severity.Error" Dense="true">@_formError</MudAlert>
+                                }
+                                <MudStack Row="true" Spacing="2">
+                                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Set password")</MudButton>
+                                    <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Close">Cancel</MudButton>
+                                </MudStack>
+                            </MudStack>
+                        </form>
+                    }
+                }
+                else if (open == Panel.Time)
+                {
+                    <MudDivider Class="my-4" />
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-2">More time for @kid.DisplayName</MudText>
+                    <form @onsubmit="() => ExtendAsync(kid)" @onsubmit:preventDefault="true">
+                        <MudRadioGroup T="string" @bind-Value="_choice" Disabled="_busy">
+                            @foreach (var (key, label) in TimeChoices(view))
+                            {
+                                <MudRadio T="string" Value="@key" Color="Color.Primary">@label</MudRadio>
+                            }
+                        </MudRadioGroup>
+                        @if (_choice == UntilChoice)
+                        {
+                            <MudTextField T="string" @bind-Value="_until" Label="Until (24-hour clock)" Placeholder="22:00" Variant="Variant.Outlined" Class="mt-2" Style="max-width: 12rem"
+                                          HelperText="@($"Today, {view.TimeZone}")" Disabled="_busy" />
+                        }
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">It's taken back automatically when it ends. At most @ShipText.Duration(view.MaxExtension) at a time.</MudText>
+                        @if (_formError is not null)
+                        {
+                            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_formError</MudAlert>
+                        }
+                        <MudStack Row="true" Spacing="2" Class="mt-3">
+                            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy">@(_busy ? "Saving…" : "Give more time")</MudButton>
+                            <MudButton Variant="Variant.Text" Disabled="_busy" OnClick="Close">Cancel</MudButton>
+                        </MudStack>
+                    </form>
+                }
+            </MudPaper>
+        }
+    }
+</div>
+
+@code {
+    private enum Panel
+    {
+        None,
+        Password,
+        Time,
+    }
+
+    private const string UntilChoice = "until";
+    private const int FamilyMaxShown = 20;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    [PersistentState]
+    public FamilyView? View { get; set; }
+
+    private string? _error;
+    private string? _formError;
+    private string? _status;
+    private (Guid Kid, Panel Panel)? _open;
+    private bool _busy;
+    private Guid? _busyKid;
+    private int _generation;
+    private string? _password;
+    private bool _showPassword;
+    private PasswordRefusal? _refusal;
+    private string _choice = "30";
+    private string? _until;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (View is null)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var generation = ++_generation;
+        _error = null;
+        var user = (await AuthenticationState).User;
+        var result = await Family.GetMineAsync(user, CancellationToken.None);
+        if (generation != _generation)
+        {
+            return;
+        }
+
+        if (result.Value is { } value)
+        {
+            View = value;
+        }
+        else if (result.ErrorCode == BrokerErrorCodes.InvalidSession)
+        {
+            Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+        }
+        else
+        {
+            _error = ShipText.DescribeForEveryone(result.ErrorCode, result.ErrorMessage);
+        }
+    }
+
+    private static string HoursText(FamilyKid kid, FamilyView view) => (kid.Mode, kid.AllowedNow, kid.NextChangeText) switch
+    {
+        (FamilyHoursMode.NotManaged, _, _) => "Any time",
+        (_, true, { } next) => $"Can sign in now, until {next}",
+        (_, true, null) => "Can sign in now",
+        (_, false, { } next) => $"Can't sign in now; from {next}",
+        _ => "Can't sign in now",
+    } + (kid.Schedules.Count > 0 ? $" ({string.Join(", ", kid.Schedules)}, {view.TimeZone})" : string.Empty);
+
+    private static IEnumerable<(string Key, string Label)> TimeChoices(FamilyView view)
+    {
+        foreach (var minutes in new[] { 15, 30, 60, 120 }.Where(minutes => TimeSpan.FromMinutes(minutes) <= view.MaxExtension))
+        {
+            yield return (minutes.ToString(System.Globalization.CultureInfo.InvariantCulture), minutes < 60 ? $"{minutes} more minutes" : minutes == 60 ? "1 more hour" : $"{minutes / 60} more hours");
+        }
+
+        yield return (UntilChoice, "Until a time tonight");
+    }
+
+    private PasswordCheck CheckFor(FamilyKid kid) => new(kid.PasswordRules, _password, kid.SamAccountName, kid.DisplayName, ForSomeoneElse: true)
+    {
+        AsksTwice = false,
+        Refusal = _refusal,
+    };
+
+    private void Open(FamilyKid kid, Panel panel)
+    {
+        _open = (kid.Id, panel);
+        (_password, _refusal, _formError, _showPassword, _choice, _until) = (null, null, null, false, "30", null);
+    }
+
+    private void Close() => _open = null;
+
+    private void Suggest()
+    {
+        _password = Passphrase.Generate();
+        _showPassword = true;
+        PasswordChanged();
+    }
+
+    private void PasswordChanged() => _formError = null;
+
+    private async Task SetPasswordAsync(FamilyKid kid)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_password))
+        {
+            _formError = "Type a password, or suggest a passphrase.";
+            return;
+        }
+
+        var typed = _password;
+        await RunAsync(kid, (user, ct) => Family.ResetPasswordAsync(user, kid.Id, typed, asAdmin: false, ct), $"{kid.DisplayName}'s password is set. Tell them in person.", result =>
+        {
+            if (result.ErrorCode is PasswordQualityErrorCodes.NotAllowed or PasswordQualityErrorCodes.Warning && result.PasswordProblems is { Count: > 0 } problems)
+            {
+                _refusal = new PasswordRefusal(typed, problems);
+                return ShipText.PasswordRefusedMessage(problems);
+            }
+
+            return null;
+        });
+    }
+
+    private async Task ExtendAsync(FamilyKid kid)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        int? minutes = int.TryParse(_choice, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null;
+        var until = _choice == UntilChoice ? _until?.Trim() : null;
+        if (minutes is null && (until is null || !TimeOnly.TryParseExact(until, "HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)))
+        {
+            _formError = "Write the time as hours and minutes, such as 22:00.";
+            return;
+        }
+
+        await RunAsync(kid, (user, ct) => Family.ExtendAsync(user, kid.Id, minutes, until, asAdmin: false, ct), $"{kid.DisplayName} has more time.");
+    }
+
+    private Task EndExtensionAsync(FamilyKid kid) =>
+        RunAsync(kid, (user, ct) => Family.EndExtensionAsync(user, kid.Id, asAdmin: false, ct), $"{kid.DisplayName}'s extra time ended.");
+
+    private Task PauseAsync(FamilyKid kid, bool paused) =>
+        RunAsync(kid, (user, ct) => Family.PauseAsync(user, kid.Id, paused, asAdmin: false, ct), paused ? $"{kid.DisplayName}'s account is paused." : $"{kid.DisplayName}'s account is unpaused.");
+
+    /// <summary>
+    /// Runs one change with the page locked, then shows the kid as the broker returned them. A result for a list that was
+    /// loaded again meanwhile is dropped (the new list already shows the kid as they are).
+    /// </summary>
+    private async Task RunAsync(FamilyKid kid, Func<System.Security.Claims.ClaimsPrincipal, CancellationToken, Task<BrokerResult<FamilyKid>>> change, string success,
+        Func<BrokerResult<FamilyKid>, string?>? refused = null)
+    {
+        _busy = true;
+        _busyKid = kid.Id;
+        _formError = null;
+        var generation = _generation;
+        try
+        {
+            var user = (await AuthenticationState).User;
+            var result = await change(user, CancellationToken.None);
+            if (generation != _generation || View is not { } view)
+            {
+                return;
+            }
+
+            if (result.Value is { } updated)
+            {
+                View = view with { Kids = [.. view.Kids.Select(item => item.Id == updated.Id ? updated with { PasswordRules = item.PasswordRules } : item)] };
+                _open = null;
+                _status = success;
+                Snackbar.Add(success, Severity.Success);
+            }
+            else if (result.ErrorCode == BrokerErrorCodes.InvalidSession || result.ErrorCode == AdminErrorCodes.ReauthenticationRequired)
+            {
+                Navigation.NavigateTo(AdminText.SignInAgainUrl(Navigation), forceLoad: true);
+            }
+            else
+            {
+                _formError = refused?.Invoke(result) ?? ShipText.DescribeForEveryone(result.ErrorCode, result.ErrorMessage);
+                if (_open?.Kid != kid.Id)
+                {
+                    Snackbar.Add(_formError, Severity.Error);
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+            _busyKid = null;
+        }
+    }
+}

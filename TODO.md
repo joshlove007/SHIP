@@ -125,6 +125,15 @@ Beyond:
       expired; the exact last sign-in from every DC where cheap) acting through the bulk actions (disable, move, add a note, delete
       only with the AD Recycle Bin on); Settings, Stale account cleanup with exclusions and an optional schedule that only reports
       by default (report plus an emailed link), or disables or moves within listed OUs after warning people first, never deletes
+- [x] C47 Kid accounts (H): Settings, Family accounts (kids' OUs, the parent link through manager or secretary, a template,
+      a username scheme, a kids' fine-grained password policy the Family page offers to create); the console's Family page (New
+      kid, parents, pause); My family for parents (`ParentsCanManage`): last sign-in, a new password with a passphrase
+      suggestion, pause and unpause, all as the parent (S4U) through Delegate control's Family preset, only for kids that name
+      them inside the kids' OUs and never protected, admin or helpdesk accounts (7660 to 7666)
+- [x] C48 Schedule-based access (M): named schedules (School nights, Weekends) or custom hours written to logonHours in the
+      family's time zone and rewritten when the week or daylight saving time changes them, more time from parents taken back
+      automatically as the person who granted it, and optional bedtime that disables and enables kids with the broker's
+      rights only inside the kids' OUs (`Family:Bedtime`, off by default; 7665 to 7673)
 - [ ] C12 Security posture dashboard, PingCastle-lite (M)
 - [ ] C15 Self-service groups: join/leave open groups, owners manage members (M)
 - [ ] C20 Joiner/mover/leaver wizards (M)
@@ -160,7 +169,7 @@ Beyond:
       import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
       and a "Finish setting up SHIP" card on Home. Setup needs no code from the home network (`Ship__Setup__RequireCode`,
       3410), offers Install it for me first, and finds the domain controller by DNS SRV and a /24 scan (3411, 3412).
-      Still to come: kid accounts and the other C46 household extras
+      Still to come: the other C46 household extras (kid accounts are C47)
 
 ## Known issues (from review)
 
@@ -251,8 +260,7 @@ object timeline ([~] with A39) · C26 People search extras · C27 webhooks and p
 dashboard widgets · C31 SCIM · C32 SSO companion mode · C33 Windows sign-in screen link · C34
 command palette · C35 shortcuts and favorites · C36 PWA and mobile · C37 accessibility (WCAG 2.2 AA) · C38 localization ·
 C39 built-in help · C40 multiple brokers and HA · C42 configuration bundle · C43 signed broker update pull · C44
-two-person rule for risky settings · C45 Samba AD in CI · C46 household setup wizard · C47 kid accounts · C48
-schedule-based access · C49 Wi-Fi/NPS helper.
+two-person rule for risky settings · C45 Samba AD in CI · C46 household setup wizard · C49 Wi-Fi/NPS helper.
 
 Full descriptions, value/effort and least-privilege notes for every item: [docs/ideas.md](docs/ideas.md).
 
@@ -261,6 +269,12 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
 - [ ] Stale accounts: lastLogon read from every DC for users (computers stay approximate with more than one DC), the
       in-chain exclusion filter, bulk Delete with the Recycle Bin on; a scheduled Disable/Move run as LocalSystem (the exact
       userAccountControl swap, ModifyDN into MoveTo), cleanup.json owned like policy.json, the warning and report emails
+- [ ] Family accounts: the Family preset applied to a parents' group on a kids' OU, then as a parent (S4U): a kid's password
+      (with the kids' PSO applied, a passphrase without complexity), pausing and unpausing (the userAccountControl swap as the
+      parent), more time written to logonHours and taken back by the scheduler as the parent; a parent without the preset
+      (Access denied, 7661); ADUC's Logon Hours showing a schedule in the DC's time zone, and the rewrite the week daylight
+      saving time changes (7665); bedtime as LocalSystem (7668, 7669), family.json owned like policy.json; New kid from the
+      Kid template and manager written as the admin; events 7660 to 7673
 
 - [ ] Registration create/password/enable/delete, name collisions with other UPN suffixes
 - [ ] Recovery reset with password history, unlock, notice mail; questions from pwmResponseSet; ship1 write

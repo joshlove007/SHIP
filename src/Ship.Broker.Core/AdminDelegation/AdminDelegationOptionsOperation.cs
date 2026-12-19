@@ -57,6 +57,11 @@ public sealed class AdminDelegationOptionsOperation(AdminDelegationActions actio
         {
             tasks.Insert(0, new AdminDelegationTask(DelegationTasks.HelpdeskKey, "Helpdesk", "Exactly what SHIP's helpdesk does as the helpdesk user.", off));
         }
+
+        if (actions.FamilyTask() is { Task: null, Unavailable: { } familyOff })
+        {
+            tasks.Insert(0, new AdminDelegationTask(DelegationTasks.FamilyKey, "Family", "Exactly what parents do from My family, as the parent.", familyOff));
+        }
         var custom = policy.AllowCustomPermissions;
         List<AdminDelegationChoice> appliesTo =
         [
