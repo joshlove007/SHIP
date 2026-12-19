@@ -1340,7 +1340,7 @@ so a restart can't bring those sessions back (event 5221 if even that fails). Th
   a sign-in to it that was already under way (for example waiting for an authenticator code) can't finish either, nor set
   up an authenticator app (the code never reaches the broker): the
   portal remembers that moment for an hour, in the same file, and refuses sign-ins that started before it. A session list
-  that can't be read refuses every sign-in that started before the portal did.
+  that can't be read refuses every sign-in that started before the portal did (also after a later restart, for that hour).
 - **A password change** (My profile, or the change password page before signing in) ends every other session of the
   account; **a reset with Forgot password**, **by an admin** or **by the helpdesk** (a password it sets, or one set with
   its set-password link) ends all of them (an admin resetting their own in the console keeps the one they're using). So
