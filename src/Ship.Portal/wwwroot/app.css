@@ -4136,6 +4136,141 @@ html .ship-hours-toggle:focus-visible {
   margin-top: 0;
 }
 
+/* The same look as Home's own tiles (UI P6), here until those land on main. */
+.ship-apps .ship-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 1rem;
+}
+
+.ship-apps .ship-tile {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1.25rem 2.75rem 1.25rem 1.25rem;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 14px;
+  background: var(--mud-palette-surface);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+
+.ship-apps .ship-tile:hover {
+  border-color: color-mix(in srgb, var(--mud-palette-primary) 55%, transparent);
+  box-shadow: 0 10px 30px -14px rgba(15, 23, 42, .3);
+  transform: translateY(-1px);
+}
+
+.ship-apps .ship-tile:has(.ship-tile-link:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+html .ship-apps .ship-tile-link:focus-visible {
+  outline: none;
+}
+
+.ship-apps .ship-tile-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ship-apps .ship-tile-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.ship-apps .ship-tile:hover .ship-tile-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ship-apps .ship-tile-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--mud-palette-primary);
+  background: color-mix(in srgb, var(--mud-palette-primary) 12%, transparent);
+}
+
+.ship-apps .ship-tile-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.ship-apps .ship-tile .ship-tile-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.ship-apps .ship-tile-description {
+  font-size: .9rem;
+  color: var(--mud-palette-text-secondary);
+}
+
+.ship-apps .ship-tile-chevron {
+  position: absolute;
+  top: 1.25rem;
+  right: .9rem;
+  color: var(--mud-palette-text-secondary);
+  pointer-events: none;
+  transition: transform .15s ease, color .15s ease;
+}
+
+.ship-apps .ship-tile:hover .ship-tile-chevron {
+  color: var(--mud-palette-primary);
+  transform: translateX(2px);
+}
+
+@media (max-width: 600px) {
+  .ship-apps .ship-tiles {
+    gap: .5rem;
+  }
+
+  .ship-apps .ship-tile {
+    align-items: center;
+    gap: .75rem;
+    padding: .85rem 2.5rem .85rem .85rem;
+  }
+
+  .ship-apps .ship-tile-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .ship-apps .ship-tile-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .ship-apps .ship-tile-chevron {
+    top: calc(50% - 12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ship-apps .ship-tile:hover,
+  .ship-apps .ship-tile:hover .ship-tile-chevron {
+    transform: none;
+  }
+}
 .ship-app-icon-image {
   width: 28px;
   height: 28px;
