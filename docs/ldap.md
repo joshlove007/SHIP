@@ -70,7 +70,8 @@ If you can install the broker, prefer it.
   change things as the admin, through S4U, so Active Directory's own permissions decide what each admin sees and edits.
   Here the service account would decide instead, for any attribute of any object, so they aren't offered: the console
   hides them, and the in-process broker refuses them (event 7104). A user's page lists their groups without changes. Copying
-  users and renaming, moving and deleting objects build on the same pages and aren't offered either.
+  users and renaming, moving and deleting objects build on the same pages and aren't offered either, nor are a user's sign-ins
+  on every DC and the lockout search, which need the broker on a DC.
 - <a id="authenticator-apps"></a>**Authenticator apps** work, kept in SHIP's own encrypted files: one per user in
   `/config/keys/authenticators/`, each secret encrypted with `/config/keys/authenticator-key.bin` (created on first use).
   If `/config/keys` is lost, accounts listed in `/config/authenticators.json` are refused at sign-in until an admin resets

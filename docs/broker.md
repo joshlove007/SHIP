@@ -393,6 +393,12 @@ Here is a complete example with every section. Copy the parts you need:
     "AllowRestore": true,
     "MaxScanned": 2000
   },
+  "AdminLockout": {
+    "Enabled": true,
+    "LookbackHours": 24,
+    "MaxEvents": 5000,
+    "AllDomainControllers": false
+  },
   "People": {
     "Enabled": true,
     "SearchBases": [ "OU=People,DC=example,DC=com" ],
@@ -1379,6 +1385,51 @@ right on the domain plus permission to create the object where it goes. None of 
   doesn't depend on it.
 
 
+### AdminLockout: sign-ins and lockouts
+
+A user's **Overview** in the console has a **Sign-ins and lockouts** card, like the old LockoutStatus.exe. None of it is
+offered in direct LDAP mode.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `true` | Shows the card: every DC's view of the user's sign-ins, and the lockout search |
+| `LookbackHours` | `24` | How far back a lockout search looks at most (1 to 168); admins can choose less |
+| `MaxEvents` | `5000` | The most Security log events one search reads (100 to 50000), newest first, shared evenly between the DCs it reads |
+| `AllDomainControllers` | `false` | Reads the Security log of every DC rather than only the PDC emulator's |
+
+- **The real last sign-in.** `lastLogon`, `badPwdCount` and `badPasswordTime` aren't replicated: each DC keeps its own. SHIP
+  finds the domain's DCs (the `nTDSDSA` objects under `CN=Sites` that hold the domain, RODCs too, and their servers'
+  `dNSHostName`, kept only when a DC computer account in the domain has that name; the PDC emulator is the one the domain's`n  `fSMORoleOwner` names), asks each for those and `lockoutTime` and
+  `lastLogonTimestamp` (eight at a time, five seconds each, 20 seconds in all, at most 50 DCs), and shows the newest
+  `lastLogon` with the DC it came from, next to `lastLogonTimestamp`, which is replicated but only updated every 9 to 14
+  days. A DC that doesn't answer is shown as such (event 7624) and the rest still count. The user is read as the admin
+  first, so only users the admin can see are looked up; the DCs are then asked with the broker's rights, for these
+  attributes only, none of them confidential. Attributes `Admin:HiddenAttributes` hides are never asked for.
+- **Where lockouts come from.** **Find where the lockouts come from** (offered prominently when the account is locked out or
+  a DC has a recent lockout or wrong password) reads the Security log of the PDC emulator, which records every lockout, or
+  of every DC with `AllDomainControllers`: event 4740 (locked out, with the caller computer), 4771 (Kerberos
+  pre-authentication failed, with the client's address), 4776 (NTLM, with the workstation's name; only failures) and 4625
+  (a failed sign-in, with the logon type, workstation and address). The query asks the DC only for those IDs in the chosen
+  hours whose `TargetUserName` is the user's username or sign-in name (as stored, in lower and in upper case) or whose
+  `TargetSid` is theirs, and SHIP then keeps only events whose SID is the user's (when they carry a domain SID) or whose name
+  matches in any case. Names typed in another mix of case are missed unless the event carries the SID (4740 and 4771 do).
+  Events are grouped by computer or address, those with lockouts and the most wrong passwords first, with counts, first
+  and last seen, the newest 20 events each and a plain guess at what it is (an old saved password on a phone, a scheduled
+  task, a service, a mapped drive, Remote Desktop, something on the DC itself such as Exchange or NPS). Names in the events
+  come from the clients, so they're only shown. **Unlock** stays where it is, in the page header.
+- **Who may search.** Reading the Security log needs Event Log Readers or Administrators. SHIP checks the admin's own
+  Windows logon (S4U) for either (on a DC these are the domain's built-in groups) and refuses when it has neither or SHIP
+  can't tell (event 7621). On the broker's own DC the log is read as the admin, so its own permissions decide too; another
+  DC can't be read as the admin (an S4U logon can't sign in elsewhere), so the broker reads it with its own rights, which
+  needs the broker DC's computer account in Event Log Readers there (otherwise that DC shows as not read, event 7622). When
+  every log refuses, the admin is told they can't read it rather than that nothing happened.
+- **Bounds.** At most `MaxEvents` events, read newest first in batches, 20 seconds of reading (25 before SHIP stops
+  waiting for a DC), four DCs at a time, and two searches at once on the broker; a search cut short says so. Each search is
+  recorded (event 7620) with the admin, the user, the hours, the DCs and how many events and sources it found, never the
+  events themselves.
+- If this section can't be used (it breaks its rules), the card says so and the rest of the user's page still works.
+
+
 ### People: finding colleagues
 
 Signed-in users search the directory by name, email address, job title and so on, and open a card with the person's
@@ -1798,6 +1849,12 @@ name accounts, attributes and outcomes; they never contain passwords, codes, tok
 | 7602 | Warning | An admin changed their own account in a user's Account, Organization or All attributes tab (`Admin:AllowSelfChanges`): the action (names of what changed, never values) and any lockout risks they confirmed (expiry in the past, logon hours, "Log on to", smart card required) |
 | 7603 | Warning | (Portal log) Requests with X-Forwarded-For arrive from an address that isn't in an explicit `Ship__Hosting__TrustedProxyNetworks`, so the admin console can't use what they forward; written once per address, to find the proxy's address |
 | 7604 | Warning | The objectGUID of an admin couldn't be read, so SHIP tells their own account apart by SID only, and treats an account whose SID it can't read as theirs (its lockout guards apply) |
+| **7620 to 7639** | | **A user's sign-ins across domain controllers and where lockouts come from** |
+| 7620 | Information | An admin searched where a user's failed sign-ins and lockouts come from: the user (username and objectGUID), the hours, the domain controllers read, and how many events and sources were found (and whether it was cut short); never the events themselves |
+| 7621 | Warning | Reading a user's sign-ins or searching their lockouts was refused, with the reason (turned off, the domain controllers or the PDC emulator couldn't be found, the admin isn't in Event Log Readers or Administrators or SHIP can't tell, every Security log refused, too many searches at once, no such user) |
+| 7622 | Warning | A domain controller's Security log couldn't be read, or only partly (access denied, unreachable, timed out, cut short at the most events), during a lockout search |
+| 7623 | Debug | An admin read a user's sign-ins on the domain controllers, with how many didn't answer. Not written to the Application log |
+| 7624 | Warning | A domain controller didn't give a user's sign-ins (unreachable, timed out), with the reason |
 | **8000s** | | **Settings (policy changes)** |
 | 8001 | Information | An admin changed settings in Settings: the section, and each changed setting with its new value (write-only settings only as changed or cleared) |
 | 8002 | Warning | A settings change was refused, with the reason (not valid, changed meanwhile, sign-in too old) |
