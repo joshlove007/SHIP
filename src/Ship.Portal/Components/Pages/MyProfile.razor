@@ -9,6 +9,7 @@
 @inject ClientAddress Client
 @inject QuestionsClient Questions
 @inject AuthenticatorClient Authenticators
+@inject PushChannelClient PushChannels
 @inject NavigationManager Navigation
 @inject SessionActivity Activity
 @inject IDialogService Dialogs
@@ -206,6 +207,13 @@ else
             </MudItem>
         }
 
+        @if (PushStatus is { Enabled: true } push)
+        {
+            <MudItem xs="12" md="6">
+                <PushChannelCard Status="push" StatusChanged="status => PushStatus = status" User="_user" />
+            </MudItem>
+        }
+
         <MudItem xs="12" md="@GroupsWidth">
             <MudPaper Class="pa-6 ship-card" Outlined="true">
                 <details class="ship-tech-details">
@@ -264,8 +272,12 @@ else
     [PersistentState]
     public AuthenticatorStatus? AuthenticatorStatus { get; set; }
 
+    // The user's push channel (never the destination in full); null when the broker can't say.
+    [PersistentState]
+    public PushChannelStatus? PushStatus { get; set; }
+
     // Half width when it shares its row with an odd card out above.
-    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
+    private int GroupsWidth => ((QuestionsStatus?.Enabled == true ? 1 : 0) + (AuthenticatorStatus?.Enabled == true ? 1 : 0) + (PushStatus?.Enabled == true ? 1 : 0)) % 2 == 1 ? 6 : 12;
 
     private string? _error;
     private ClaimsPrincipal _user = new();
@@ -349,6 +361,13 @@ else
                     ready ? null : "Set up", "/me#authenticator"));
             }
 
+            if (PushStatus is { Enabled: true } push)
+            {
+                ways.Add(push.Current is { } current
+                    ? new("Push notifications", true, false, $"{current.Name} ({current.Shown}), confirmed.", null, "/me#push")
+                    : new("Push notifications", false, false, "A code on your phone through a push service.", "Set up", "/me#push"));
+            }
+
             return ways;
         }
     }
@@ -429,6 +448,7 @@ else
             EditOptions = (await Profiles.GetOptionsAsync(_user, CancellationToken.None)).Value;
             QuestionsStatus = (await Questions.GetMineAsync(_user, CancellationToken.None)).Value;
             AuthenticatorStatus = (await Authenticators.GetMineAsync(_user, CancellationToken.None)).Value;
+            PushStatus = (await PushChannels.GetMineAsync(_user, CancellationToken.None)).Value;
         }
     }
 

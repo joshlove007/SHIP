@@ -856,6 +856,10 @@ public sealed partial class SettingsService : IDisposable
             {
                 errors.Add(new SettingFieldError(setting.Key, $"Enter up to {BrokerRequests.MaxPasswordLength} characters."));
             }
+            else if (change.Value is not null && secret.Problem(change.Value) is { } problem)
+            {
+                errors.Add(new SettingFieldError(setting.Key, problem));
+            }
             else if (result.Any(entry => entry.Item1 == secret))
             {
                 errors.Add(new SettingFieldError(setting.Key, "This setting was changed twice."));

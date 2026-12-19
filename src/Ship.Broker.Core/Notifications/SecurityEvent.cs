@@ -41,4 +41,7 @@ public enum SecurityEvent
 
     /// <summary>The owner set a password with a set-password link the helpdesk sent.</summary>
     PasswordSetWithLink,
+
+    /// <summary>The owner confirmed or removed a push channel (ntfy, Gotify, Pushover, Telegram, Signal) in My profile.</summary>
+    PushChannelChanged,
 }

@@ -21,6 +21,7 @@ using Ship.Broker.Core.Passwords;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.ProofOfWork;
+using Ship.Broker.Core.PushChannels;
 using Ship.Broker.Core.PwmImport;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
@@ -90,6 +91,7 @@ public static class BrokerCoreServiceCollectionExtensions
         services.AddPasswords();
         services.AddPasswordQuality(policy);
         services.AddMail(policy);
+        services.AddPushChannels(policy);
         services.AddEntraSignIn(policy);
         services.AddRegistration(policy);
         services.AddQuestions(policy);
