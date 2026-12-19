@@ -130,7 +130,7 @@ public sealed partial class RecoveryAnswerOperation(
             LogPaused(logger, account.SamAccountName, policy.MaxWrongAnswers, (int)Math.Ceiling(policy.LockoutDuration.TotalMinutes));
             if (!string.IsNullOrWhiteSpace(candidate.RecoveryEmail))
             {
-                _ = recovery.SendLockoutNoticeInBackground(RecoveryMail.QuestionsLocked(candidate, policy.MaxWrongAnswers, policy.LockoutDuration), account.SamAccountName);
+                _ = recovery.SendLockoutNoticeInBackground(RecoveryMail.QuestionsLocked(recovery.Mail, candidate, policy.MaxWrongAnswers, policy.LockoutDuration), account.SamAccountName);
             }
         }
 

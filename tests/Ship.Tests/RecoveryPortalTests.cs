@@ -95,4 +95,45 @@ public class RecoveryPortalTests
 
         Assert.Equal(RecoveryErrorCodes.Unavailable, started.ErrorCode);
     }
+
+    [Fact]
+    public async Task Sign_in_links_to_forgot_username_which_asks_for_the_recovery_email()
+    {
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));
+        using var browser = portal.CreateBrowser();
+        var ct = TestContext.Current.CancellationToken;
+
+        var signIn = await browser.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
+        using var forgot = await browser.GetAsync(new Uri("/forgot-username", UriKind.Relative), ct);
+        var page = WebUtility.HtmlDecode(await forgot.Content.ReadAsStringAsync(ct));
+
+        Assert.Contains("href=\"/forgot-username\"", signIn, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, forgot.StatusCode);
+        Assert.Contains("Forgot your username?", page, StringComparison.Ordinal);
+        Assert.Contains("Recovery email", page, StringComparison.Ordinal);
+        Assert.Contains("Email my username", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Username_reminders_answer_every_address_alike_and_share_the_clients_recovery_budget()
+    {
+        var mailer = new FakeMailer();
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(mailer));
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+        var ct = TestContext.Current.CancellationToken;
+
+        var known = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JoshRecoveryEmail, ct);
+        var unknown = await recovery.UsernameAsync("203.0.113.5", "nobody@personal.example", ct);
+        for (var i = 2; i < RecoveryClient.PermitLimit; i++)
+        {
+            Assert.NotNull((await recovery.StartAsync("203.0.113.5", $"nobody{i}", PortalSession, ct)).Value);
+        }
+
+        var limited = await recovery.UsernameAsync("203.0.113.5", FakeDirectory.JoshRecoveryEmail, ct);
+
+        Assert.Equal(known.Value!.Message, unknown.Value!.Message);
+        Assert.Equal(FakeDirectory.JoshRecoveryEmail, (await mailer.NextAsync()).To);
+        Assert.Equal(BrokerErrorCodes.Throttled, limited.ErrorCode);
+        Assert.Equal(1, await mailer.CountAfterSettlingAsync());
+    }
 }

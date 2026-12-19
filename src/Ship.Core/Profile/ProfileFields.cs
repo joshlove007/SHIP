@@ -88,6 +88,9 @@ public static partial class ProfileFields
     public static string? DomainOf(string? userPrincipalName) =>
         userPrincipalName?.LastIndexOf('@') is > 0 and var at && at < userPrincipalName.Length - 1 ? userPrincipalName[(at + 1)..] : null;
 
+    /// <summary>Whether <paramref name="value"/> is an email address SHIP would save as a recovery email (length and form, not the domain).</summary>
+    public static bool IsEmailAddress(string? value) => value is { Length: > 0 and <= MaxEmailLength } && IsEmail(value);
+
     private static bool IsEmail(string value)
     {
         var at = value.LastIndexOf('@');

@@ -438,6 +438,13 @@ Here is a complete example with every section. Copy the parts you need:
     "FromName": "SHIP",
     "Username": "ship@example.com"
   },
+  "MailTemplates": {
+    "PortalAddress": "https://ship.example.com",
+    "Templates": [
+      { "Mail": "RecoveryCode", "Subject": "Your Example Co. reset code",
+        "Body": "Hi {DisplayName},\n\nEnter this code on the password reset page:\n\n{Code}\n\nIt expires in {ExpiresIn}. Reset at {PortalAddress}." }
+    ]
+  },
   "Profile": {
     "EditableAttributes": [ "otherMailbox", "mobile" ],
     "VerifyRecoveryEmail": "Required",
@@ -614,6 +621,7 @@ emailed code, never for protected accounts. That's how recovery has always worke
 | Setting | Default | Meaning |
 |---|---|---|
 | `Enabled` | `false` | Turns password recovery on. Email codes also need [mail](#mail-sending-codes-and-notices) |
+| `UsernameReminders` | `true` | "Forgot your username?" on the sign-in page (see [below](#forgotten-usernames)). Needs `Enabled` and mail |
 | `AllowedOus` | `[]` (the whole domain) | Distinguished names of the OUs whose users may reset a forgotten password, sub-OUs included. Applies to every profile |
 | `Profiles` | `[]` | Recovery profiles, tried in order; the first that matches an account is used (see below) |
 | `EmailCode` | `Required` | For everyone no profile matches: `Off`, `Optional` or `Required` |
@@ -653,6 +661,18 @@ Set a user's recovery email in ADUC (Attribute Editor, `otherMailbox`) or with P
 ```powershell
 Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 ```
+
+#### Forgotten usernames
+
+"Forgot your username?" on the sign-in page asks for a recovery email. The broker looks for accounts whose `otherMailbox`
+has that address (at most 11 are read) and emails the username, and every name the account can sign in with, to it when
+exactly **one** of them may use recovery: the same rules as a forgotten password (enabled, inside `AllowedOus`, protected
+accounts only through a profile that allows them), a profile that uses email codes, and that address being the recovery
+email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing.
+The answer on screen is always the same ("If that address belongs to an account, we've sent the username to it"), after
+the same minimum time as other recovery answers, and the mail goes out in the background. Limits: the portal's per-client
+budget for recovery calls, recovery's per-account attempts, and at most 3 reminders per address per hour; past them nothing
+is sent and the answer doesn't change. Events 6300 to 6304 say what happened and why.
 
 **Admins.** Recovering an admin's password is the reason the broker exists: it resets the password on the DC, so no
 domain admin credential ever sits in the portal. Protected accounts (`adminCount=1`, or a member, direct or nested, of
@@ -953,6 +973,37 @@ turn that off. A few things worth knowing:
 - **Revocation is checked by default.** Let's Encrypt certificates now only publish CRLs (there is no OCSP any more), so the
   DC needs outbound HTTP to the CA's CRL host (for Let's Encrypt, `*.lencr.org`). Without it, `ship-broker mail test` fails
   with a chain or revocation error.
+
+### MailTemplates: the wording of SHIP's emails
+
+Settings, **Emails**, lets you change the subject and the text of each email SHIP sends, with a live preview and **Send me
+a test** (it sends the saved wording, with sample values, to your own mail or recovery email). Anything you don't change
+uses SHIP's own wording, and **Reset to default** goes back to it. Only the text changes: SHIP keeps its layout,
+starts a paragraph at each blank line and shows a code (or the username in a reminder) large when it's alone in its
+paragraph. It's not a template language: each `{Placeholder}` is replaced once with its value, values are HTML-encoded in
+the HTML version, and a value that looks like a placeholder stays text.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PortalAddress` | none | The address people use to reach SHIP (`https://` or `http://`, no query), for `{PortalAddress}`. Needed before any email can use it |
+| `Templates` | `[]` | The changed emails, at most one entry each: `Mail` (which email, see below), `Subject` (up to 200 characters, one line) and `Body` (up to 4000 characters). An empty subject or body keeps SHIP's own |
+
+Every email can use `{DisplayName}` (not the registration code, which has no account yet), `{Username}` and `{PortalAddress}`, plus its own:
+
+| `Mail` | Sent | Its own placeholders |
+|---|---|---|
+| `RecoveryCode` | To the recovery email when a password reset starts | `{Code}` (required, never in the subject), `{ExpiresIn}` |
+| `PasswordResetNotice` | After a forgotten password was reset | `{When}`, `{How}` |
+| `WrongAnswersNotice` | When security answers are paused | `{WrongAnswers}`, `{PausedFor}` |
+| `UsernameReminder` | From "Forgot your username?" | `{SignInNames}`; `{Username}` is required |
+| `RecoveryEmailCode` | To confirm a new recovery email in My profile | `{Code}` (required, never in the subject), `{ExpiresIn}` |
+| `RecoveryEmailChanged` | To the old recovery email after a change | `{When}`, `{Change}` (the sentence saying what changed) |
+| `RegistrationCode` | While creating an account | `{Code}` (required, never in the subject), `{ExpiresIn}`; no `{DisplayName}` or `{Username}` |
+| `AdminPasswordReset` | After an admin reset a password | `{When}`, `{Admin}`, `{NextStep}` |
+
+Unknown placeholders, braces that aren't a placeholder, a missing required one and `{PortalAddress}` without a portal
+address are refused when saving (and in a hand-edited policy.json, which then keeps the last good settings). If the
+section can't be read at all, every email goes out with SHIP's own wording, so codes keep working.
 
 ### Profile: what users may change on their own entry
 
@@ -1998,6 +2049,14 @@ an object's history or activity doesn't name it as a target.
 | 6115 | Error | Looking up the groups the recovery profiles name failed; recovery was refused like any other |
 | 6116 | Error | Reading or using an account's security answers during recovery failed (the store or the answer key); they were treated as not set up |
 | 6117 | Error | The answer key couldn't be read, so recovery showed questions picked without it, for every account alike |
+| 6300 | Information | Username reminder sent to an account's recovery email |
+| 6301 | Warning | No username reminder sent, with the reason (no account, more than one, ineligible accounts and why, throttled) |
+| 6302 | Error | Sending the username reminder failed |
+| 6303 | Error | Looking up accounts by recovery email failed; it was answered like any other |
+| 6304 | Warning | Username reminders are turned off or mail isn't configured |
+| 6310 | Information | An admin sent a test of one email from Settings, Emails |
+| 6311 | Warning | A test of one email was refused or failed, with the reason |
+| 6312 | Warning | A saved email wording couldn't be used, so SHIP's own was sent |
 | 6118 | Warning | The forest's UPN suffixes couldn't be read, so names are matched with the AD DNS domain and the registration suffix only for now |
 | **7000s** | | **Directory admin console** |
 | 7001 | Information | An admin's change succeeded (including clearing security questions) |

@@ -97,6 +97,26 @@ public class SettingsPortalTests
     }
 
     [Fact]
+    public async Task The_Emails_section_previews_the_saved_wording_with_sample_values_encoded()
+    {
+        var policy = new Dictionary<string, string?>(AdminPolicy)
+        {
+            ["MailTemplates:Templates:0:Mail"] = "RecoveryCode",
+            ["MailTemplates:Templates:0:Body"] = "Hello <b>{DisplayName}</b>,\n\n{Code}",
+        };
+        await using var portal = await PortalWithBroker.StartAsync(policy: policy);
+        using var browser = await SignInAsync(portal);
+
+        var page = await browser.GetStringAsync(new Uri("/settings/MailTemplates", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Password reset code (changed)", page, StringComparison.Ordinal);
+        Assert.Contains("<p>Hello &lt;b&gt;Jane Doe&lt;/b&gt;,</p>", page, StringComparison.Ordinal);
+        Assert.Contains($"<p style=\"{Ship.Core.Mail.MailTemplateText.HighlightStyle}\">12345678</p>", page, StringComparison.Ordinal);
+        Assert.Contains("Send me a test", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("Check these settings", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_section_policy_json_refuses_is_shown_as_an_error_without_a_form()
     {
         var policy = new Dictionary<string, string?>(AdminPolicy) { ["Recovery:AllowedOu:0"] = "OU=Staff,DC=example,DC=test" };

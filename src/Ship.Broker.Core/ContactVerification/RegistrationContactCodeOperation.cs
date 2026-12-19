@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.OneTimeCodes;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Registration;
@@ -18,6 +19,7 @@ public sealed partial class RegistrationContactCodeOperation(
     OneTimeCodeService codes,
     ContactCodeThrottle throttle,
     IBrokerMailer mailer,
+    MailComposer composer,
     ILogger<RegistrationContactCodeOperation> logger) : IBrokerOperation
 {
     public string Name => ContactVerificationOperations.SendRegistrationCode;
@@ -66,7 +68,7 @@ public sealed partial class RegistrationContactCodeOperation(
         }
         else
         {
-            _ = SendInBackground(ContactMail.RegistrationCode(address, code));
+            _ = SendInBackground(ContactMail.RegistrationCode(composer, address, code));
         }
 
         await gate.HoldUntilFloorAsync(started, cancellationToken);

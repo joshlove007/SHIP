@@ -1,0 +1,104 @@
+@page "/forgot-username"
+@inject RecoveryClient Recovery
+@inject ClientAddress Client
+
+<ShipPageTitle Text="Forgot username" />
+
+<div class="ship-narrow">
+    <PageHeader Icon="@Icons.Material.Outlined.PersonSearch" Title="@(_sent is null ? "Forgot your username?" : "Check your email")">
+        @if (_sent is null)
+        {
+            <span>Enter the recovery email you gave SHIP. If it belongs to an account, we'll email you its username.</span>
+        }
+        else
+        {
+            <span>Look for an email with your username.</span>
+        }
+    </PageHeader>
+
+    <MudPaper Class="pa-6" Outlined="true">
+        @if (_sent is { } message)
+        {
+            <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4" role="status">@message</MudAlert>
+            <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Back to sign in</MudButton>
+        }
+        else
+        {
+            @if (_error is not null)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+            }
+
+            <form @onsubmit="SendAsync">
+                <MudStack Spacing="3">
+                    <MudTextField @bind-Value="_email" Label="Recovery email" Variant="Variant.Outlined" Immediate="true" InputType="InputType.Email"
+                                  HelperText="The personal address you use to reset your password, for example jane@example.com" MaxLength="@RecoveryUsernameRequest.MaxEmailLength"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "email", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || !LooksLikeEmail)">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Sending…</span>
+                        }
+                        else
+                        {
+                            <span>Email my username</span>
+                        }
+                    </MudButton>
+                </MudStack>
+            </form>
+        }
+    </MudPaper>
+
+    @if (_sent is null)
+    {
+        <div class="ship-page-footer">
+            <MudLink Href="/signin" Typo="Typo.body2">Back to sign in</MudLink>
+            <MudLink Href="/forgot" Typo="Typo.body2">Forgot your password?</MudLink>
+        </div>
+    }
+</div>
+
+@code {
+    private string? _email;
+    private string? _sent;
+    private string? _error;
+    private bool _busy;
+
+    private bool LooksLikeEmail => _email?.Trim() is { Length: > 2 and <= RecoveryUsernameRequest.MaxEmailLength } email && email.IndexOf('@', StringComparison.Ordinal) > 0;
+
+    private async Task SendAsync()
+    {
+        if (_busy || !LooksLikeEmail)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            // The broker answers every address the same way, after the same time; only problems with the form, the client's
+            // own limit or the broker's settings come back as errors.
+            var result = await Recovery.UsernameAsync(Client.Value, _email!.Trim(), CancellationToken.None);
+            if (result.Value is { } answer)
+            {
+                _sent = answer.Message;
+                _email = null;
+                return;
+            }
+
+            _error = result.ErrorCode switch
+            {
+                BrokerErrorCodes.InvalidRequest => "Enter an email address, for example jane@example.com.",
+                BrokerErrorCodes.Throttled => result.ErrorMessage ?? ShipText.SomethingWentWrong,
+                RecoveryErrorCodes.Unavailable => "Username reminders aren't available right now. Ask your administrator for your username.",
+                _ => ShipText.Describe(result.ErrorCode),
+            };
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

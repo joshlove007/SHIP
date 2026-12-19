@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Operations;
 using Ship.Broker.Core.Questions;
 using Ship.Channel;
@@ -13,6 +14,7 @@ public sealed partial class RecoveryCoordinator(
     IOptionsMonitor<SecurityQuestionsPolicy> questionsPolicy,
     IOptionsMonitor<AuthenticatorPolicy> authenticatorPolicy,
     IBrokerMailer mailer,
+    MailComposer composer,
     BrokerOperationOptions options,
     TimeProvider timeProvider,
     ILogger<RecoveryCoordinator> logger)
@@ -58,6 +60,9 @@ public sealed partial class RecoveryCoordinator(
     public bool AuthenticatorOffered => UsesAuthenticator(policy.CurrentValue) && authenticatorPolicy.CurrentValue.Enabled;
 
     private static bool UsesAuthenticator(RecoveryPolicy current) => current.AllProfiles.Any(profile => profile.Authenticator != RecoveryMethodUse.Off);
+
+    /// <summary>Builds recovery's emails in the wording set in Settings (Emails).</summary>
+    public MailComposer Mail => composer;
 
     public long Now() => timeProvider.GetTimestamp();
 

@@ -29,6 +29,13 @@ public static class RecoveryOperations
     /// authenticator app (or one of its recovery codes). Every failure looks the same, whatever the account.
     /// </summary>
     public const string Authenticator = "recovery.authenticator";
+
+    /// <summary>
+    /// <see cref="RecoveryUsernameRequest"/> → <see cref="RecoveryUsernameResult"/>: "Forgot your username?". Emails the
+    /// username to the recovery email when exactly one account that may use recovery has it. Always the same answer, after
+    /// the same time, whatever the address.
+    /// </summary>
+    public const string Username = "recovery.username";
 }
 
 /// <summary><see cref="BrokerResponse.ErrorCode"/> values specific to password recovery. Generic ones (invalid session, invalid request) come from <see cref="BrokerErrorCodes"/>.</summary>
@@ -145,3 +152,15 @@ public sealed record RecoveryResetRequest(string ResetToken, string PortalSessio
 /// so SHIP can protect them better.
 /// </param>
 public sealed record RecoveryResetResult(string SamAccountName, bool UpdateQuestions = false);
+
+/// <summary>Payload of <see cref="RecoveryOperations.Username"/>: the recovery email someone remembers.</summary>
+public sealed record RecoveryUsernameRequest(string Email)
+{
+    public const int MaxEmailLength = 254;
+
+    // The address is personal data, so logs only see that one was given.
+    public override string ToString() => nameof(RecoveryUsernameRequest);
+}
+
+/// <summary>The same for every address, so it can't be used to find out which addresses belong to accounts.</summary>
+public sealed record RecoveryUsernameResult(string Message);

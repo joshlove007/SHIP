@@ -45,6 +45,11 @@ internal sealed class RecoveryClient(BrokerClient broker, PasswordAttemptLimiter
             ? CallAsync<RecoveryResetResult>(client, RecoveryOperations.Reset, new RecoveryResetRequest(resetToken, portalSessionId, newPassword), cancellationToken)
             : Task.FromResult(new BrokerResult<RecoveryResetResult>(null, BrokerErrorCodes.Throttled, ThrottledMessage));
 
+    /// <summary>"Forgot your username?". Shares the recovery calls' budget per client, so it can't be used to get more tries.</summary>
+    // TODO(B4): add the proof-of-work bot check here once it is on main (feature/pow-challenge), like the other anonymous recovery calls.
+    public Task<BrokerResult<RecoveryUsernameResult>> UsernameAsync(string? client, string email, CancellationToken cancellationToken) =>
+        CallAsync<RecoveryUsernameResult>(client, RecoveryOperations.Username, new RecoveryUsernameRequest(email), cancellationToken);
+
     public void Dispose() => _limiter.Dispose();
 
     private async Task<BrokerResult<T>> CallAsync<T>(string? client, string operation, object payload, CancellationToken cancellationToken)

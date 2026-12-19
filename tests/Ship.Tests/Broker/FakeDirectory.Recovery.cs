@@ -45,6 +45,32 @@ internal sealed partial class FakeDirectory : IRecoveryDirectory
     public async Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken) =>
         ToRecovery(await FindBySidAsync(sid, cancellationToken));
 
+    /// <summary>Other values of an account's recovery email attribute (otherMailbox is multi-valued), besides the one recovery uses.</summary>
+    public Dictionary<string, List<string>> OtherMailboxes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>How many lookups by recovery email ran, and the limit the last one asked for.</summary>
+    public int EmailLookups { get; private set; }
+
+    public int LastEmailLookupLimit { get; private set; }
+
+    public Task<IReadOnlyList<RecoveryAccount>> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken)
+    {
+        EmailLookups++;
+        LastEmailLookupLimit = limit;
+        var matches = SignInAccounts()
+            .Where(account => (Recovery.TryGetValue(account.Sid, out var details) && string.Equals(details.Email, address, StringComparison.OrdinalIgnoreCase)) ||
+                (OtherMailboxes.TryGetValue(account.Sid, out var others) && others.Contains(address, StringComparer.OrdinalIgnoreCase)))
+            .OrderBy(account => account.Sid, StringComparer.Ordinal)
+            .Take(limit)
+            .ToList();
+        if (FailRecoveryLookups && matches.Count > 0)
+        {
+            throw new InvalidOperationException("The group lookup failed.");
+        }
+
+        return Task.FromResult<IReadOnlyList<RecoveryAccount>>([.. matches.Select(account => ToRecovery(account)!)]);
+    }
+
     /// <summary>When set, a reset is applied but then fails the way a lost LDAP response would.</summary>
     public bool LoseResetResponses { get; set; }
 

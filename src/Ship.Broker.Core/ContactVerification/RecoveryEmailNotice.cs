@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Ship.Broker.Core.Mail;
 using Ship.Broker.Core.Profile;
 
 namespace Ship.Broker.Core.ContactVerification;
@@ -15,6 +16,7 @@ public sealed partial class RecoveryEmailNotice(
     IOptionsMonitor<ProfilePolicy> policy,
     IBrokerMailer mailer,
     ContactCodeThrottle throttle,
+    MailComposer composer,
     TimeProvider timeProvider,
     ILogger<RecoveryEmailNotice> logger)
 {
@@ -72,7 +74,7 @@ public sealed partial class RecoveryEmailNotice(
             return;
         }
 
-        var mail = ContactMail.RecoveryEmailChanged(account, previous, current?.Trim(), known, timeProvider.GetUtcNow());
+        var mail = ContactMail.RecoveryEmailChanged(composer, account, previous, current?.Trim(), known, timeProvider.GetUtcNow());
         _ = Task.Run(async () =>
         {
             try

@@ -73,7 +73,7 @@ public sealed partial class RecoveryStartOperation(
         }
         else
         {
-            _ = recovery.SendInBackground(RecoveryMail.Code(candidate!, code), candidate!.Account.SamAccountName, isCode: true);
+            _ = recovery.SendInBackground(RecoveryMail.Code(recovery.Mail, candidate!, code), candidate!.Account.SamAccountName, isCode: true);
         }
 
         await recovery.HoldUntilFloorAsync(started, cancellationToken);

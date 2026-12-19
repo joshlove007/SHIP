@@ -1,0 +1,154 @@
+namespace Ship.Core.Mail;
+
+/// <summary>
+/// The emails SHIP sends, with their default wording. Admins change the subject and the text in Settings (Emails); the
+/// broker fills in the placeholders and keeps SHIP's own layout (<see cref="MailTemplateText"/>). The portal uses the same
+/// catalog for the preview, so it shows what the broker sends.
+/// </summary>
+public static class MailTemplates
+{
+    /// <summary>The policy.json section that holds the changed wording.</summary>
+    public const string SectionName = "MailTemplates";
+
+    /// <summary>The Settings action that sends a test of one email (its name as input) to the admin's own address.</summary>
+    public const string TestActionKey = "send-test";
+
+    public const int MaxSubjectLength = 200;
+
+    public const int MaxBodyLength = 4000;
+
+    public const string DisplayName = "DisplayName";
+    public const string Username = "Username";
+    public const string PortalAddress = "PortalAddress";
+    public const string Code = "Code";
+    public const string ExpiresIn = "ExpiresIn";
+    public const string When = "When";
+    public const string How = "How";
+    public const string WrongAnswers = "WrongAnswers";
+    public const string PausedFor = "PausedFor";
+    public const string Change = "Change";
+    public const string Admin = "Admin";
+    public const string NextStep = "NextStep";
+    public const string SignInNames = "SignInNames";
+
+    /// <summary>What the preview shows for <c>{PortalAddress}</c> until one is set.</summary>
+    public const string SamplePortalAddress = "https://ship.example.com";
+
+    private const string NeverShare = "Never share this code with anyone; nobody from IT will ask for it.";
+
+    private static readonly MailPlaceholder DisplayNameValue = new(DisplayName, "The person's display name", "Jane Doe");
+    private static readonly MailPlaceholder UsernameValue = new(Username, "Their username", "jane.doe");
+    private static readonly MailPlaceholder PortalAddressValue = new(PortalAddress, "SHIP's address, set above", SamplePortalAddress);
+    private static readonly MailPlaceholder CodeValue = new(Code, "The one-time code", "12345678", Highlight: true);
+    private static readonly MailPlaceholder ExpiresInValue = new(ExpiresIn, "How long the code works, such as \"15 minutes\"", "15 minutes");
+    private static readonly MailPlaceholder WhenValue = new(When, "When it happened, in UTC", "2026-12-18 14:30 UTC");
+
+    public static IReadOnlyList<MailTemplate> All { get; } =
+    [
+        new(
+            MailTemplateKind.RecoveryCode,
+            "Password reset code",
+            "Sent to the recovery email when someone starts resetting a forgotten password.",
+            "Your password reset code",
+            "Hi {DisplayName},\n\n" +
+            "Someone asked to reset the password of the account {Username}. If that was you, enter this code on the password reset page:\n\n" +
+            "{Code}\n\n" +
+            "The code works once and expires in {ExpiresIn}.\n\n" +
+            $"If you didn't ask for this, you can ignore this email: your password hasn't changed. {NeverShare}",
+            [DisplayNameValue, UsernameValue, CodeValue, ExpiresInValue, PortalAddressValue],
+            [Code]),
+        new(
+            MailTemplateKind.PasswordResetNotice,
+            "Password reset notice",
+            "Sent to the recovery email after a forgotten password was reset.",
+            "Your password was reset",
+            "Hi {DisplayName},\n\n" +
+            "The password of the account {Username} was reset on {When} {How}.\n\n" +
+            "If that was you, there's nothing else to do. If it wasn't, contact your administrator right away.",
+            [DisplayNameValue, UsernameValue, WhenValue, new(How, "How it was proven, such as \"using a code sent to this address\"", "using a code sent to this address"), PortalAddressValue],
+            []),
+        new(
+            MailTemplateKind.WrongAnswersNotice,
+            "Wrong security answers",
+            "Sent to the recovery email when answers are paused after too many wrong ones.",
+            "Wrong answers to your security questions",
+            "Hi {DisplayName},\n\n" +
+            "Someone answered the security questions of the account {Username} wrong {WrongAnswers} times while trying to reset its password. Answers are refused for the next {PausedFor}.\n\n" +
+            "If that was you, wait and try again. If it wasn't, your password hasn't changed, but contact your administrator: someone may be trying to get into your account.",
+            [DisplayNameValue, UsernameValue, new(WrongAnswers, "How many answers were wrong", "5"), new(PausedFor, "How long answers are refused, such as \"15 minutes\"", "15 minutes"), PortalAddressValue],
+            []),
+        new(
+            MailTemplateKind.UsernameReminder,
+            "Username reminder",
+            "Sent to the recovery email from \"Forgot your username?\" on the sign-in page.",
+            "Your username",
+            "Hi {DisplayName},\n\n" +
+            "Someone asked for the username of the account that uses this address as its recovery email. Your username is:\n\n" +
+            "{Username}\n\n" +
+            "You can sign in with {SignInNames}.\n\n" +
+            "If you didn't ask for this, you can ignore this email: nothing about your account has changed.",
+            [DisplayNameValue, UsernameValue with { Highlight = true }, new(SignInNames, "Every name they can sign in with", "jane.doe or jane.doe@example.com"), PortalAddressValue],
+            [Username]),
+        new(
+            MailTemplateKind.RecoveryEmailCode,
+            "Recovery email confirmation code",
+            "Sent to a new recovery email someone enters in My profile, to confirm it.",
+            "Confirm your new recovery email",
+            "Hi {DisplayName},\n\n" +
+            "You asked to use this address as the recovery email of the account {Username}. To confirm it, enter this code in My profile:\n\n" +
+            "{Code}\n\n" +
+            "The code works once and expires in {ExpiresIn}.\n\n" +
+            $"If you didn't ask for this, you can ignore this email: nothing changes until the code is entered. {NeverShare}",
+            [DisplayNameValue, UsernameValue, CodeValue, ExpiresInValue, PortalAddressValue],
+            [Code]),
+        new(
+            MailTemplateKind.RecoveryEmailChanged,
+            "Recovery email changed",
+            "Sent to the old recovery email when it's changed or removed in My profile.",
+            "Your recovery email was changed",
+            "Hi {DisplayName},\n\n" +
+            "{Change}\n\n" +
+            "If that was you, there's nothing else to do. If it wasn't, someone may be using your account: change your password and contact your administrator right away.",
+            [
+                DisplayNameValue, UsernameValue, WhenValue,
+                new(Change, "What changed, in a sentence: the new address (partly hidden), or that it was removed",
+                    "The recovery email of the account jane.doe was changed on 2026-12-18 14:30 UTC. Password reset codes now go to j***@example.net instead of this address."),
+                PortalAddressValue,
+            ],
+            []),
+        new(
+            MailTemplateKind.RegistrationCode,
+            "Account registration code",
+            "Sent to the recovery email someone enters while creating an account.",
+            "Your code to create an account",
+            "Hi,\n\n" +
+            "Someone is creating an account and gave this address as its recovery email. If that was you, enter this code on the Create an account page:\n\n" +
+            "{Code}\n\n" +
+            "The code works once and expires in {ExpiresIn}.\n\n" +
+            $"If it wasn't you, you can ignore this email: no account is created and this address isn't used. {NeverShare}",
+            [CodeValue, ExpiresInValue, PortalAddressValue],
+            [Code]),
+        new(
+            MailTemplateKind.AdminPasswordReset,
+            "Password reset by an administrator",
+            "Sent to a user after an admin reset their password in the console. It never contains the password.",
+            "Your password was reset by an administrator",
+            "Hi {DisplayName},\n\n" +
+            "An administrator ({Admin}) reset the password of the account {Username} on {When}. This email doesn't contain the new password: you get it from them. {NextStep}\n\n" +
+            "If you didn't expect this, contact your administrator right away, and don't give your password to anyone who asks for it.",
+            [
+                DisplayNameValue, UsernameValue, WhenValue, new(Admin, "The admin's display name", "Kim Helpdesk"),
+                new(NextStep, "\"When you sign in with it, you'll be asked to choose your own.\" when they must, otherwise nothing",
+                    "When you sign in with it, you'll be asked to choose your own."),
+                PortalAddressValue,
+            ],
+            []),
+    ];
+
+    public static MailTemplate Get(MailTemplateKind kind) =>
+        All.FirstOrDefault(template => template.Kind == kind) ?? throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not an email SHIP sends.");
+
+    /// <summary>The email by its name in policy.json (exactly as written, never a number), or null.</summary>
+    public static MailTemplate? Find(string? name) =>
+        All.FirstOrDefault(template => string.Equals(template.Kind.ToString(), name, StringComparison.Ordinal));
+}

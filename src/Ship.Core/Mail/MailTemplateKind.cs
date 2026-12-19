@@ -1,0 +1,31 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace Ship.Core.Mail;
+
+/// <summary>Every email SHIP sends whose wording an admin can change (Settings, Emails). Names are stored in policy.json, so they never change.</summary>
+public enum MailTemplateKind
+{
+    [Display(Name = "Password reset code", Description = "Sent to the recovery email when someone starts resetting a forgotten password.")]
+    RecoveryCode,
+
+    [Display(Name = "Password reset notice", Description = "Sent to the recovery email after a forgotten password was reset.")]
+    PasswordResetNotice,
+
+    [Display(Name = "Wrong security answers", Description = "Sent to the recovery email when answers are paused after too many wrong ones.")]
+    WrongAnswersNotice,
+
+    [Display(Name = "Username reminder", Description = "Sent to the recovery email from \"Forgot your username?\" on the sign-in page.")]
+    UsernameReminder,
+
+    [Display(Name = "Recovery email confirmation code", Description = "Sent to a new recovery email someone enters in My profile, to confirm it.")]
+    RecoveryEmailCode,
+
+    [Display(Name = "Recovery email changed", Description = "Sent to the old recovery email when it's changed or removed in My profile.")]
+    RecoveryEmailChanged,
+
+    [Display(Name = "Account registration code", Description = "Sent to the recovery email someone enters while creating an account.")]
+    RegistrationCode,
+
+    [Display(Name = "Password reset by an administrator", Description = "Sent to a user after an admin reset their password in the console.")]
+    AdminPasswordReset,
+}

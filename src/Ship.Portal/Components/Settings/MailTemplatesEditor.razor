@@ -1,0 +1,258 @@
+@using System.Text.Json.Nodes
+@using Ship.Core.Mail
+@* Settings, Emails: the wording of each email SHIP sends, with a live preview and a test send. It edits the section's draft
+   like every other editor, so saving, discarding and the summary of changes work as everywhere in Settings. *@
+
+@if (PortalField is { } portal)
+{
+    <SettingFieldEditor Field="portal" Values="Values" Path="@portal.Key" />
+}
+
+<MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="ship-settings-group">Emails</MudText>
+<MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">
+    Change the subject and the text of an email. SHIP keeps its own layout and fills in the placeholders. Empty means SHIP's own wording.
+</MudText>
+
+<MudSelect T="MailTemplateKind" Value="Selected.Kind" ValueChanged="Select" Label="Email" Variant="Variant.Outlined" Class="mb-2"
+           ToStringFunc="@(kind => Label(kind))">
+    @foreach (var template in Available)
+    {
+        <MudSelectItem T="MailTemplateKind" Value="template.Kind">@Label(template.Kind)</MudSelectItem>
+    }
+</MudSelect>
+<MudText Typo="Typo.body2" Class="mud-text-secondary mb-4">@Selected.Description</MudText>
+
+<div class="ship-mail-editor">
+    <div class="ship-mail-fields">
+        <MudTextField T="string" Value="@SubjectText" ValueChanged="value => SetPart(SubjectKey, value)" Label="Subject" Variant="Variant.Outlined" Immediate="true"
+                      Disabled="State.Disabled" MaxLength="MailTemplates.MaxSubjectLength" Error="SubjectError is not null" ErrorText="@SubjectError" Class="mb-3" />
+        <MudTextField T="string" Value="@BodyText" ValueChanged="value => SetPart(BodyKey, value)" Label="Text" Variant="Variant.Outlined" Immediate="true"
+                      Disabled="State.Disabled" Lines="12" Sizing="InputSizing.Auto" MaxLines="30" MaxLength="MailTemplates.MaxBodyLength"
+                      Error="BodyError is not null" ErrorText="@BodyError" HelperText="A blank line starts a new paragraph." />
+
+        <MudText Typo="Typo.subtitle2" HtmlTag="h4" Class="mt-4 mb-1">Placeholders this email can use</MudText>
+        <dl class="ship-mail-placeholders">
+            @foreach (var placeholder in Selected.Placeholders)
+            {
+                <dt><code>@placeholder.Token</code></dt>
+                <dd>
+                    @placeholder.Description
+                    @if (Selected.Required.Contains(placeholder.Name))
+                    {
+                        <span class="ship-setting-default"> (must be in the text)</span>
+                    }
+                </dd>
+            }
+        </dl>
+
+        <div class="ship-admin-actions mt-3">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.RestartAlt" Disabled="@(State.Disabled || Item(Selected.Kind) is null)"
+                       OnClick="ResetSelected">Reset to default</MudButton>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Send"
+                       Disabled="@(_testing || NeedsSignIn || HasUnsavedChanges)" OnClick="SendTestAsync">
+                @(_testing ? "Sending…" : "Send me a test")
+            </MudButton>
+        </div>
+        @if (NeedsSignIn)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Sending a test needs a recent sign-in, like changes do.</MudText>
+        }
+        else if (HasUnsavedChanges)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save your changes first; the test uses the saved wording.</MudText>
+        }
+
+        @if (_testResult is { } result)
+        {
+            <MudAlert Severity="@(result.Succeeded ? Severity.Success : Severity.Error)" Variant="Variant.Outlined" Class="mt-3"
+                      ShowCloseIcon="true" CloseIconClicked="() => _testResult = null">@result.Message</MudAlert>
+        }
+    </div>
+
+    <section class="ship-mail-preview" aria-labelledby="ship-mail-preview-title">
+        <div class="ship-mail-preview-head">
+            <MudText Typo="Typo.subtitle2" HtmlTag="h4" id="ship-mail-preview-title">Preview</MudText>
+            <MudSwitch T="bool" @bind-Value="_plainText" Label="Plain text" Color="Color.Primary" Size="Size.Small" />
+        </div>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">With sample values.</MudText>
+        <div class="ship-mail-preview-subject"><span class="mud-text-secondary">Subject:</span> @Preview.Subject</div>
+        @if (_plainText)
+        {
+            <pre class="ship-mail-preview-text">@Preview.Text</pre>
+        }
+        else
+        {
+            @* Built by MailTemplateText: SHIP's own tags only, with every bit of text and every value HTML-encoded. *@
+            <div class="ship-mail-preview-body">@((MarkupString)Preview.Html)</div>
+        }
+    </section>
+</div>
+
+@code {
+    private const string TemplatesKey = "Templates";
+    private const string MailKey = "Mail";
+    private const string SubjectKey = "Subject";
+    private const string BodyKey = "Body";
+    private const string PortalAddressKey = "PortalAddress";
+
+    [CascadingParameter]
+    private SettingsEditState State { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public SettingsSection Section { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public JsonObject Values { get; set; } = default!;
+
+    /// <summary>Sends a test of one email (by its name) to the admin, with its saved wording.</summary>
+    [Parameter, EditorRequired]
+    public Func<string, Task<SettingsActionResult>> SendTest { get; set; } = default!;
+
+    [Parameter]
+    public bool HasUnsavedChanges { get; set; }
+
+    [Parameter]
+    public bool NeedsSignIn { get; set; }
+
+    private MailTemplateKind? _selected;
+    private bool _plainText;
+    private bool _testing;
+    private SettingsActionResult? _testResult;
+
+    private SettingField? PortalField => Section.Fields.FirstOrDefault(candidate => candidate.Key == PortalAddressKey);
+
+    // The emails this broker knows (its choices) that this portal can preview.
+    private IReadOnlyList<MailTemplate> Available
+    {
+        get
+        {
+            var choices = Section.Fields.FirstOrDefault(candidate => candidate.Key == TemplatesKey)?.Fields?.FirstOrDefault(candidate => candidate.Key == MailKey)?.Choices;
+            return choices is null ? MailTemplates.All : [.. MailTemplates.All.Where(template => choices.Any(choice => choice.Value == template.Kind.ToString()))];
+        }
+    }
+
+    private MailTemplate Selected => Available.FirstOrDefault(template => template.Kind == _selected) ?? Available.FirstOrDefault() ?? MailTemplates.All[0];
+
+    private JsonArray Templates
+    {
+        get
+        {
+            if (Values[TemplatesKey] is not JsonArray items)
+            {
+                items = [];
+                Values[TemplatesKey] = items;
+            }
+
+            return items;
+        }
+    }
+
+    private JsonObject? Item(MailTemplateKind kind) =>
+        Templates.OfType<JsonObject>().FirstOrDefault(item => SettingValueText.Text(item[MailKey]) == kind.ToString());
+
+    private string Path(MailTemplateKind kind, string key)
+    {
+        var index = Templates.IndexOf(Item(kind));
+        return $"{TemplatesKey}[{index}].{key}";
+    }
+
+    private string? Custom(string key) => SettingValueText.Text(Item(Selected.Kind)?[key]);
+
+    private string SubjectText => Custom(SubjectKey) ?? Selected.DefaultSubject;
+
+    private string BodyText => Custom(BodyKey) ?? Selected.DefaultBody;
+
+    private string? SubjectError =>
+        (Item(Selected.Kind) is null ? null : State.ServerErrors.GetValueOrDefault(Path(Selected.Kind, SubjectKey))) ??
+        MailTemplateText.SubjectProblem(Selected, Custom(SubjectKey));
+
+    private string? BodyError =>
+        (Item(Selected.Kind) is null ? null : State.ServerErrors.GetValueOrDefault(Path(Selected.Kind, BodyKey))) ??
+        MailTemplateText.BodyProblem(Selected, Custom(BodyKey)) ??
+        (Item(Selected.Kind) is null ? null : State.ServerErrors.GetValueOrDefault(Path(Selected.Kind, MailKey)));
+
+    private RenderedMail Preview
+    {
+        get
+        {
+            var values = new Dictionary<string, string?>(Selected.Samples, StringComparer.Ordinal)
+            {
+                [MailTemplates.PortalAddress] = SettingValueText.Text(Values[PortalAddressKey])?.Trim() is { Length: > 0 } address ? address : MailTemplates.SamplePortalAddress,
+            };
+            return MailTemplateText.Render(Selected, Custom(SubjectKey), Custom(BodyKey), values);
+        }
+    }
+
+    private string Label(MailTemplateKind kind) =>
+        MailTemplates.Get(kind).Title + (IsChanged(kind) ? " (changed)" : string.Empty);
+
+    private bool IsChanged(MailTemplateKind kind) =>
+        Item(kind) is { } item && (!string.IsNullOrWhiteSpace(SettingValueText.Text(item[SubjectKey])) || !string.IsNullOrWhiteSpace(SettingValueText.Text(item[BodyKey])));
+
+    private void Select(MailTemplateKind kind)
+    {
+        _selected = kind;
+        _testResult = null;
+    }
+
+    // Text equal to SHIP's own isn't stored, so an email only counts as changed when its wording really is.
+    private void SetPart(string key, string? value)
+    {
+        var kind = Selected.Kind;
+        var standard = key == SubjectKey ? Selected.DefaultSubject : Selected.DefaultBody;
+        // Cleared text stays (empty) while the admin types; empty means SHIP's own wording when sent.
+        var stored = value is null || Normalize(value) == Normalize(standard) ? null : value;
+        var item = Item(kind);
+        var path = item is null ? null : Path(kind, key);
+        if (item is null)
+        {
+            if (stored is null)
+            {
+                return;
+            }
+
+            item = new JsonObject { [MailKey] = kind.ToString(), [SubjectKey] = null, [BodyKey] = null };
+            Templates.Add(item);
+        }
+
+        item[key] = stored is null ? null : JsonValue.Create(stored);
+        if (item[SubjectKey] is null && item[BodyKey] is null)
+        {
+            Templates.Remove(item);
+        }
+
+        State.NotifyChanged(path);
+    }
+
+    private void ResetSelected()
+    {
+        if (Item(Selected.Kind) is { } item)
+        {
+            State.ServerErrors.Remove(Path(Selected.Kind, SubjectKey));
+            State.ServerErrors.Remove(Path(Selected.Kind, BodyKey));
+            Templates.Remove(item);
+            State.NotifyChanged();
+        }
+    }
+
+    private async Task SendTestAsync()
+    {
+        var kind = Selected.Kind;
+        _testing = true;
+        _testResult = null;
+        try
+        {
+            var result = await SendTest(kind.ToString());
+            if (Selected.Kind == kind)
+            {
+                _testResult = result;
+            }
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private static string Normalize(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+}

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core;
+using Ship.Broker.Core.DirectoryText;
 using Ship.Broker.Core.Recovery;
 using Ship.Ldap.Client;
 using Ship.Ldap.Filters;
@@ -25,6 +26,24 @@ internal sealed partial class LdapDirectory : IRecoveryDirectory
     public Task<RecoveryAccount?> FindRecoveryAccountBySidAsync(string sid, CancellationToken cancellationToken) =>
         AsServiceAccount(async session =>
             await FindUserBySidAsync(session, sid, RecoveryAttributes, cancellationToken) is { } entry ? await ToRecoveryAccountAsync(session, entry, cancellationToken) : null, cancellationToken);
+
+    // The address comes from an anonymous form, so it's escaped and the search is bounded; RecoveryUsernameOperation decides
+    // who gets a reminder. Without a recovery email attribute (OpenLDAP with none configured) nobody has one.
+    public Task<IReadOnlyList<RecoveryAccount>> FindRecoveryAccountsByEmailAsync(string address, int limit, CancellationToken cancellationToken) =>
+        Map("otherMailbox") is not { } attribute
+            ? Task.FromResult<IReadOnlyList<RecoveryAccount>>([])
+            : AsServiceAccount<IReadOnlyList<RecoveryAccount>>(async session =>
+            {
+                var entries = await session.SearchAsync(
+                    BaseDn, LdapScope.Subtree, $"(&{UsersFilter}({attribute}={LdapFilter.Escape(address)}))", RecoveryAttributes, limit, cancellationToken);
+                var found = new List<RecoveryAccount>();
+                foreach (var entry in entries.Where(entry => !IsServiceAccount(entry)).Take(limit))
+                {
+                    found.Add(await ToRecoveryAccountAsync(session, entry, cancellationToken));
+                }
+
+                return found;
+            }, cancellationToken);
 
     public async Task<PasswordResetOutcome> ResetPasswordAsync(DirectoryAccount account, string newPassword, CancellationToken cancellationToken)
     {
