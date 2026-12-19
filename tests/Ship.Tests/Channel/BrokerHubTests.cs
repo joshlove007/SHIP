@@ -160,6 +160,34 @@ public class BrokerHubTests
         await Assert.ThrowsAsync<BrokerUnavailableException>(() => _hub.SendAsync(BrokerOperations.Ping, null, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task A_failure_the_handler_logged_itself_is_answered_but_not_logged_again()
+    {
+        var (server, client) = WebSocketPair.Create();
+        var ct = TestContext.Current.CancellationToken;
+        var logger = new Microsoft.Extensions.Logging.Testing.FakeLogger<BrokerChannelClient>();
+        var hubTask = _hub.RunConnectionAsync(server, ct);
+        var brokerTask = new BrokerChannelClient(new LoggedItsFailure(), new ReplayGuard(TimeProvider.System), logger).RunSessionAsync(client, Hello, ct);
+        await WaitUntilAsync(() => _hub.Status.IsConnected);
+
+        var response = await _hub.SendAsync(BrokerOperations.Ping, null, ct);
+
+        Assert.Equal(BrokerErrorCodes.BrokerError, response.ErrorCode);
+        Assert.DoesNotContain(logger.Collector.GetSnapshot(), record => record.Id.Id == 2006);
+        client.Abort();
+        await Task.WhenAll(hubTask, brokerTask.ContinueWith(_ => { }, TaskScheduler.Default));
+    }
+
+    private sealed class LoggedItsFailure : IBrokerRequestHandler
+    {
+        public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken)
+        {
+            var failure = new InvalidOperationException("Already in the event log.");
+            BrokerRequestFailure.MarkLogged(failure);
+            throw failure;
+        }
+    }
+
     private sealed class PingHandler : IBrokerRequestHandler
     {
         public Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken) =>

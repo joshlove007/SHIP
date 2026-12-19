@@ -138,6 +138,27 @@ internal static class SetupWizard
         : enabled ? "Never at sign-in; people may set up an app for password recovery"
         : "Never (authenticator apps are off)";
 
+    /// <summary>
+    /// The settings a section step shows right now, each with its own editor and error message, for a draft with
+    /// <paramref name="enabled"/> and <paramref name="signIn"/> (and, on Admin access, <paramref name="restricting"/>). A
+    /// save's errors on any other setting, including one a choice hides (such as Create accounts in while registration is
+    /// off), are listed under the step instead, so they're never left out.
+    /// </summary>
+    public static IReadOnlyList<string> OnScreen(SetupStep step, bool enabled, string? signIn, bool restricting)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        return step.Key switch
+        {
+            // Sign-in and whether apps are on are chosen with radio buttons and a switch, which show no error of their own.
+            "signin-security" => AuthenticatorChoice(enabled, signIn) is "RequiredForAdmins" or "RequiredForEveryone" ? ["EnrollmentDeadline"] : [],
+            "admin-access" => restricting ? ["AllowedNetworks"] : [],
+            "recovery" => enabled ? ["Enabled", "EmailCode", "SecurityQuestions", "Authenticator", "MinimumOptionalMethods", "AllowedOus"] : ["Enabled"],
+            "registration" => enabled ? ["Enabled", "CreateIn", "UpnSuffix", "RequireApproval", "VerifyRecoveryEmail"] : ["Enabled"],
+            "mail" => ["Host", "Port", "Security", "From", "FromName", "Username", "Password"],
+            _ => [],
+        };
+    }
+
     /// <summary>Why "only from networks I pick" can't be saved as it is: an empty list would mean anywhere.</summary>
     public static string? NetworksProblem(bool restrict, IReadOnlyList<string> networks)
     {

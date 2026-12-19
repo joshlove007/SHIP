@@ -68,6 +68,20 @@ public class SetupTests
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 3401 && record.Message.Contains("already names an admin group", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("Domänen-Admins", "Domänen-Admins")]
+    [InlineData(null, null)]
+    public async Task The_status_suggests_the_domains_own_name_for_Domain_Admins(string? name, string? suggested)
+    {
+        _directory.DomainAdminsName = name;
+        var session = await Broker.SignInAsync(_time);
+
+        var status = await StatusAsync(session);
+
+        Assert.Equal(SetupAdminState.Claimable, status.AdminGroup);
+        Assert.Equal(suggested, status.SuggestedGroup);
+    }
+
     [Fact]
     public async Task Other_admin_settings_written_before_stay_when_the_group_is_set()
     {
