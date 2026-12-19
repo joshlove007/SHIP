@@ -402,6 +402,126 @@ public sealed class NotificationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_record_that_cant_be_saved_stops_reminders_until_it_is_so_none_go_out_twice()
+    {
+        EnableReminders("7");
+        _directory.AddExpiring("3001", "first", _time.GetUtcNow().AddDays(2));
+        _ = Broker;
+        var store = new FlakyStateStore { FailWrites = true };
+        var reminders = new ExpiryReminders(
+            _directory, _services!.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<NotificationsPolicy>>(), store, _mailer, _time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ExpiryReminders>.Instance);
+
+        var notSaved = await WhileAdvancingAsync(reminders.RunAsync(ReminderTrigger.Settings, TestContext.Current.CancellationToken));
+        _directory.AddExpiring("3002", "second", _time.GetUtcNow().AddDays(3));
+        var refused = await WhileAdvancingAsync(reminders.RunAsync(ReminderTrigger.Settings, TestContext.Current.CancellationToken));
+        store.FailWrites = false;
+        var next = await WhileAdvancingAsync(reminders.RunAsync(ReminderTrigger.Settings, TestContext.Current.CancellationToken));
+
+        Assert.Equal((1, true), (notSaved!.Sent, notSaved.NotSaved));
+        Assert.Null(refused);
+        Assert.Equal((1, 1, false), (next!.AlreadySent, next.Sent, next.NotSaved));
+        Assert.Equal(["first@personal.example", "second@personal.example"], _mailer.Sent.Select(mail => mail.To));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{ "lastRun": "2026-12-17" }""")]
+    [InlineData("""{ "sent": { "S-1-5-21-1-2-3-4000": { "passwordLastSet": "2026-01-01T00:00:00+00:00", "days": 7, "sentAt": "2026-01-01T00:00:00+00:00", "to": ["someone@example.test"] } } }""")]
+    public void A_record_of_sent_reminders_that_ship_didnt_write_is_unreadable(string text) =>
+        Assert.Throws<FormatException>(() => ReminderState.Parse(text));
+
+    [Fact]
+    public async Task A_reminder_is_written_when_it_goes_out_and_none_go_out_after_the_password_expired()
+    {
+        EnableReminders("7");
+        _policy["Notifications:RemindersPerMinute"] = "1";
+        var now = _time.GetUtcNow();
+        _directory.AddExpiring("3001", "first", now.AddSeconds(20));
+        _directory.AddExpiring("3002", "expires.meanwhile", now.AddSeconds(40));
+        _directory.AddExpiring("3003", "tomorrow", now.AddDays(1).AddSeconds(30));
+
+        var summary = await RunRemindersAsync();
+
+        Assert.Equal((2, 1, 0), (summary!.Sent, summary.Expired, summary.Left));
+        Assert.Equal(["first@personal.example", "tomorrow@personal.example"], _mailer.Sent.Select(mail => mail.To));
+        Assert.All(_mailer.Sent, mail => Assert.Equal("Your password expires within a day", mail.Subject));
+    }
+
+    [Fact]
+    public async Task A_password_that_expires_before_the_second_address_had_its_turn_counts_as_expired()
+    {
+        EnableReminders("7");
+        _policy["Notifications:SendTo"] = "Both";
+        _policy["Notifications:RemindersPerMinute"] = "1";
+        _directory.AddExpiring("3001", "both", _time.GetUtcNow().AddSeconds(30), change: candidate => candidate with { Mail = "both@work.example" });
+
+        var summary = await RunRemindersAsync();
+
+        Assert.Equal((0, 0, 1), (summary!.Sent, summary.PartlySent, summary.Expired));
+        Assert.Equal("both@personal.example", Assert.Single(_mailer.Sent).To);
+    }
+
+    [Fact]
+    public void A_record_of_many_addresses_for_one_reminder_stays_readable()
+    {
+        var state = new ReminderState();
+        for (var i = 0; i < 20; i++)
+        {
+            state.Record("S-1-5-21-1-2-3-4000", _time.GetUtcNow().AddDays(-80), 7, $"person{i}@example.test", _time.GetUtcNow());
+        }
+
+        var read = ReminderState.Parse(state.ToJson());
+
+        Assert.Equal(["person0@example.test"], read.Missing("S-1-5-21-1-2-3-4000", _time.GetUtcNow().AddDays(-80), 7, ["person19@example.test", "person0@example.test"]));
+    }
+
+    [Fact]
+    public async Task With_both_addresses_each_email_waits_its_turn_and_only_the_one_that_failed_is_sent_again()
+    {
+        EnableReminders("7");
+        _policy["Notifications:SendTo"] = "Both";
+        _policy["Notifications:RemindersPerMinute"] = "1";
+        _directory.AddExpiring("3001", "both", _time.GetUtcNow().AddDays(2), change: candidate => candidate with { Mail = "both@work.example" });
+        var tries = new List<DateTimeOffset>();
+        _mailer.SignIn = () => tries.Add(_time.GetUtcNow());
+        _mailer.Refuses = mail => mail.To == "both@work.example";
+
+        var first = await RunRemindersAsync();
+        var firstTries = tries.Count;
+        _mailer.Refuses = null;
+        var second = await RunRemindersAsync();
+        var third = await RunRemindersAsync();
+
+        Assert.Equal((0, 1, 0, 0), (first!.Sent, first.PartlySent, first.Failed, first.Left));
+        Assert.Equal((4, 5), (firstTries, tries.Count));
+        Assert.All(tries.Zip(tries.Skip(1)), pair => Assert.True(pair.Second - pair.First >= TimeSpan.FromMinutes(1), $"{pair.First:O} then {pair.Second:O}"));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 6221);
+        Assert.Equal((1, 0), (second!.Sent, second.AlreadySent));
+        Assert.Equal((0, 1), (third!.Sent, third.AlreadySent));
+        Assert.Equal(["both@personal.example", "both@work.example"], _mailer.Sent.Select(mail => mail.To));
+    }
+
+    private sealed class FlakyStateStore : IReminderStateStore
+    {
+        private readonly InMemoryReminderStateStore _inner = new();
+
+        public bool FailWrites { get; set; }
+
+        public string? Read() => _inner.Read();
+
+        public void Write(string text)
+        {
+            if (FailWrites)
+            {
+                throw new IOException("The disk is full.");
+            }
+
+            _inner.Write(text);
+        }
+    }
+
+    [Fact]
     public async Task Reminders_already_sent_stay_on_record_when_the_host_stops_during_a_run()
     {
         EnableReminders("7");
@@ -455,6 +575,11 @@ public sealed class NotificationTests : IDisposable
     [InlineData("Hi {Name}", "<a href=\"&#106;avascript:alert(1)\">x</a>", false)]
     [InlineData("Hi {Name}", "<p onclick=\"x()\">x</p>", false)]
     [InlineData("Hi {Name}", "<p style=\"background:url(https://tracker.example/x)\">x</p>", false)]
+    [InlineData("Hi {Name}", "<p style=\"background-image:image-set('https://tracker.example/x' 1x)\">x</p>", false)]
+    [InlineData("Hi {Name}", "<p style=\"{Name}\">x</p>", false)]
+    [InlineData("Hi {Name}", "<p style=\"color:{Name}\">x</p>", false)]
+    [InlineData("Hi {Name}", "<p style=\"position:fixed\">x</p>", false)]
+    [InlineData("Hi {Name}", "<div style=\"" + Ship.Core.Mail.MailTemplateText.Style + "\"><a style=\"" + Ship.Core.Mail.MailTemplateText.ButtonStyle + "\" href=\"{PortalUrl}\">x</a><p style=\"color:rgb(1, 2, 3) !important;\">y</p></div>", true)]
     [InlineData("Hi {Name}", "<!-- note --><p>x</p>", false)]
     public void Reminder_templates_take_only_known_placeholders_and_simple_html(string text, string? html, bool valid)
     {

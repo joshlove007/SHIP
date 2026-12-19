@@ -13,7 +13,8 @@ namespace Ship.Broker.Core.Notifications;
 /// (<see cref="ReminderState"/>). Accounts that are disabled, built in, need a smart card, or whose password never expires
 /// or must be changed anyway are skipped; so is everyone when a group the policy names can't be found, rather than sending
 /// to people outside it. At most <see cref="NotificationsPolicy.MaxRemindersPerRun"/> go out per run, soonest expiry first,
-/// at <see cref="NotificationsPolicy.RemindersPerMinute"/>; each is tried a few times, and a run stops when mail keeps failing.
+/// at <see cref="NotificationsPolicy.RemindersPerMinute"/> emails (retries included); each is tried a few times, written as of when it goes out,
+/// and a run stops when mail keeps failing. With two addresses, each is on record separately, so a later run sends only the missing one.
 /// </summary>
 public sealed partial class ExpiryReminders(
     INotificationDirectory directory,
@@ -42,6 +43,11 @@ public sealed partial class ExpiryReminders(
     private int _running;
     private bool _lastScheduledKnown;
     private DateOnly? _lastScheduled;
+    private string? _unsaved;
+
+    // When the last email went out, kept across runs so a run started right after another one waits its turn too. Only a
+    // run touches it, and only one runs at a time.
+    private DateTimeOffset? _lastSend;
 
     /// <summary>Whether a run is going on now.</summary>
     public bool IsRunning => Volatile.Read(ref _running) == 1;
@@ -73,7 +79,7 @@ public sealed partial class ExpiryReminders(
         ReminderState state;
         try
         {
-            state = ReminderState.Parse(store.Read());
+            state = LoadState();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {
@@ -150,10 +156,17 @@ public sealed partial class ExpiryReminders(
             return null;
         }
 
+        // What a run couldn't save is still the record: until it's saved, nothing more goes out (it would go out again).
+        if (Unsaved() is { } unsaved && !TrySave(unsaved))
+        {
+            LogRefused(logger, trigger, "the record of reminders already sent still can't be saved");
+            return null;
+        }
+
         ReminderState state;
         try
         {
-            state = ReminderState.Parse(store.Read());
+            state = LoadState();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {
@@ -172,7 +185,7 @@ public sealed partial class ExpiryReminders(
         if (plan is null)
         {
             LogRefused(logger, trigger, refusal!);
-            TrySave(state);
+            TrySave(state.ToJson());
             return null;
         }
 
@@ -183,7 +196,8 @@ public sealed partial class ExpiryReminders(
 
         LogStarted(logger, trigger, plan.Due.Count);
         var interval = TimeSpan.FromMinutes(1) / current.RemindersPerMinute;
-        var (sent, failed, failuresInARow, stoppedEarly) = (0, 0, 0, false);
+        var (sent, partly, failed, expired, failuresInARow, stoppedEarly) = (0, 0, 0, 0, 0, false);
+        bool saved;
         try
         {
             stoppedEarly = await SendAsync();
@@ -191,62 +205,119 @@ public sealed partial class ExpiryReminders(
         finally
         {
             // Also when the host stops in the middle: what went out must be on record, or it goes out again.
-            TrySave(state);
+            saved = TrySave(state.ToJson());
         }
 
-        var summary = new ReminderSummary(sent, failed, plan.Due.Count - sent - failed + plan.Deferred, plan.AlreadySent, plan.NoAddress, plan.Scanned, plan.Truncated, stoppedEarly);
-        LogSummary(logger, trigger, summary.Sent, summary.Failed, summary.AlreadySent, summary.NoAddress, summary.Left, summary.Scanned);
+        var summary = new ReminderSummary(
+            sent, failed, plan.Due.Count - sent - partly - failed - expired + plan.Deferred, plan.AlreadySent, plan.NoAddress, plan.Scanned, plan.Truncated,
+            stoppedEarly, partly, expired, !saved);
+        LogSummary(logger, trigger, summary.Sent, summary.PartlySent, summary.Failed, summary.Expired, summary.AlreadySent, summary.NoAddress, summary.Left, summary.Scanned);
         return summary;
 
         // True when the run stopped early (mail kept failing, or the record couldn't be saved).
         async Task<bool> SendAsync()
         {
-            for (var i = 0; i < plan.Due.Count; i++)
+            var recorded = 0;
+            foreach (var reminder in plan.Due)
             {
-                if (i > 0)
-                {
-                    await Task.Delay(interval, timeProvider, cancellationToken);
-                }
-
-                var reminder = plan.Due[i];
                 var account = reminder.Candidate.Account;
                 using var focus = Operations.AuditScope.Focus([(null, account.Sid)]);
+                var (delivered, gone) = (0, false);
                 Exception? failure = null;
-                var recorded = false;
                 foreach (var address in reminder.Addresses)
                 {
-                    var error = await SecurityNoticeSender.TrySendAsync(mailer, Mail(current, reminder, address, now), RetryDelays, timeProvider, cancellationToken);
-                    failure ??= error;
-                    if (error is null && !recorded)
+                    var (error, tooLate) = await DeliverAsync(reminder, address);
+                    if (tooLate)
                     {
-                        // On record as soon as one address got it, before anything else can stop the run.
-                        state.Record(account.Sid, reminder.Candidate.PasswordLastSet!.Value, reminder.Threshold, timeProvider.GetUtcNow());
-                        recorded = true;
+                        gone = true;
+                        break;
+                    }
+
+                    if (error is not null)
+                    {
+                        failure ??= error;
+                        continue;
+                    }
+
+                    // On record as soon as an address got it, before anything else can stop the run.
+                    state.Record(account.Sid, reminder.Candidate.PasswordLastSet!.Value, reminder.Threshold, address, timeProvider.GetUtcNow());
+                    delivered++;
+                }
+
+                if (gone)
+                {
+                    // The password expired meanwhile (before every address had it); a reminder now would be wrong.
+                    expired++;
+                }
+                else if (delivered > 0 && failure is null)
+                {
+                    sent++;
+                }
+                else if (delivered > 0)
+                {
+                    partly++;
+                    LogReminderPartlyFailed(logger, failure!, account.SamAccountName, delivered, reminder.Addresses.Count, RetryDelays.Count + 1);
+                }
+                else
+                {
+                    failed++;
+                    LogReminderFailed(logger, failure!, account.SamAccountName, RetryDelays.Count + 1);
+                    if (++failuresInARow >= MaxFailuresInARow)
+                    {
+                        LogStoppedEarly(logger, MaxFailuresInARow);
+                        return true;
                     }
                 }
 
-                if (recorded)
+                if (delivered > 0)
                 {
-                    sent++;
                     failuresInARow = 0;
-                    if (sent % SaveEvery == 0 && !TrySave(state))
+                    if (++recorded % SaveEvery == 0 && !TrySave(state.ToJson()))
                     {
                         return true;
                     }
-
-                    continue;
-                }
-
-                failed++;
-                LogReminderFailed(logger, failure!, account.SamAccountName, RetryDelays.Count + 1);
-                if (++failuresInARow >= MaxFailuresInARow)
-                {
-                    LogStoppedEarly(logger, MaxFailuresInARow);
-                    return true;
                 }
             }
 
             return false;
+        }
+
+        // One address, tried a few times. Every try waits its turn (RemindersPerMinute counts emails, retries included) and
+        // is written with the time it goes out: the "expires in" text is current, and an expired password gets none.
+        async Task<(Exception? Error, bool TooLate)> DeliverAsync(PlannedReminder reminder, string address)
+        {
+            Exception? last = null;
+            for (var attempt = 0; attempt <= RetryDelays.Count; attempt++)
+            {
+                if (attempt > 0)
+                {
+                    await Task.Delay(RetryDelays[attempt - 1], timeProvider, cancellationToken);
+                }
+
+                if (_lastSend is { } previous && previous + interval - timeProvider.GetUtcNow() is var wait && wait > TimeSpan.Zero)
+                {
+                    await Task.Delay(wait, timeProvider, cancellationToken);
+                }
+
+                var at = timeProvider.GetUtcNow();
+                if (reminder.Expires <= at)
+                {
+                    return (null, true);
+                }
+
+                _lastSend = at;
+                try
+                {
+                    await mailer.SendAsync(Mail(current, reminder, address, at), cancellationToken);
+                    return (null, false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    last = ex;
+                }
+            }
+
+            return (last, false);
         }
     }
 
@@ -289,22 +360,25 @@ public sealed partial class ExpiryReminders(
             }
 
             var expires = candidate.PasswordExpires!.Value;
-            var days = Math.Max(1, (int)Math.Ceiling((expires - now).TotalDays));
+            var days = DaysLeft(expires, now);
             var threshold = thresholds.Where(limit => days <= limit).Min();
-            if (state.WasSent(candidate.Account.Sid, candidate.PasswordLastSet!.Value, threshold))
+            var missing = state.Missing(candidate.Account.Sid, candidate.PasswordLastSet!.Value, threshold,
+                NotificationAddresses.For(current.SendTo, candidate.RecoveryEmail, candidate.Mail));
+            if (missing.Count == 0)
             {
-                alreadySent++;
+                if (state.WasSent(candidate.Account.Sid, candidate.PasswordLastSet.Value, threshold))
+                {
+                    alreadySent++;
+                }
+                else
+                {
+                    noAddress++;
+                }
+
                 continue;
             }
 
-            var addresses = NotificationAddresses.For(current.SendTo, candidate.RecoveryEmail, candidate.Mail);
-            if (addresses.Count == 0)
-            {
-                noAddress++;
-                continue;
-            }
-
-            due.Add(new PlannedReminder(candidate, expires, days, threshold, addresses));
+            due.Add(new PlannedReminder(candidate, expires, days, threshold, missing));
         }
 
         // The limit applies to the people who are actually due, soonest expiry first; the rest wait for the next run.
@@ -325,18 +399,19 @@ public sealed partial class ExpiryReminders(
                (groupSids.Count == 0 || (candidate.GroupSids is { } memberOf && memberOf.Any(sid => groupSids.Contains(sid, StringComparer.OrdinalIgnoreCase))));
     }
 
-    /// <summary>The reminder for one person at one address, from the policy's templates.</summary>
+    /// <summary>The reminder for one person at one address, from the policy's templates, as of <paramref name="now"/>.</summary>
     internal static BrokerMail Mail(NotificationsPolicy current, PlannedReminder reminder, string address, DateTimeOffset now)
     {
         var account = reminder.Candidate.Account;
         var portal = current.Portal;
         var change = portal is null ? string.Empty : new Uri(portal, "password").ToString();
+        var days = DaysLeft(reminder.Expires, now);
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [ReminderTemplate.Name] = OneLine(account.DisplayName),
             [ReminderTemplate.Account] = OneLine(account.SamAccountName),
-            [ReminderTemplate.Days] = reminder.Days.ToString(CultureInfo.InvariantCulture),
-            [ReminderTemplate.When] = WhenText(reminder.Days),
+            [ReminderTemplate.Days] = days.ToString(CultureInfo.InvariantCulture),
+            [ReminderTemplate.When] = WhenText(days),
             [ReminderTemplate.ExpiresOn] = Date(reminder.Expires),
             [ReminderTemplate.ChangePasswordUrl] = change,
             [ReminderTemplate.PortalUrl] = portal?.ToString() ?? string.Empty,
@@ -349,6 +424,9 @@ public sealed partial class ExpiryReminders(
     }
 
     private static string WhenText(int days) => days <= 1 ? "within a day" : $"in {days} days";
+
+    /// <summary>Whole days until <paramref name="expires"/>, at least 1.</summary>
+    private static int DaysLeft(DateTimeOffset expires, DateTimeOffset now) => Math.Max(1, (int)Math.Ceiling((expires - now).TotalDays));
 
     private static string Date(DateTimeOffset when) => when.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
 
@@ -367,7 +445,7 @@ public sealed partial class ExpiryReminders(
         DateOnly? last;
         try
         {
-            last = ReminderState.Parse(store.Read()).LastRunDate;
+            last = LoadState().LastRunDate;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {
@@ -387,25 +465,45 @@ public sealed partial class ExpiryReminders(
         }
     }
 
-    private bool TrySave(ReminderState state)
+    /// <summary>The record of reminders sent: what a run couldn't save if there is any, otherwise the saved one.</summary>
+    private ReminderState LoadState() => ReminderState.Parse(Unsaved() ?? store.Read());
+
+    private string? Unsaved()
     {
+        lock (_gate)
+        {
+            return _unsaved;
+        }
+    }
+
+    /// <summary>Saves <paramref name="json"/>; when that fails it's kept in memory and saved before anything else goes out.</summary>
+    private bool TrySave(string json)
+    {
+        bool saved;
         try
         {
-            store.Write(state.ToJson());
-            return true;
+            store.Write(json);
+            saved = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LogStateNotSaved(logger, ex, ex.Message);
-            return false;
+            saved = false;
         }
+
+        lock (_gate)
+        {
+            _unsaved = saved ? null : json;
+        }
+
+        return saved;
     }
 
     [LoggerMessage(EventId = 6210, Level = LogLevel.Information, Message = "Password expiry reminders ({Trigger}): {Count} to send.")]
     private static partial void LogStarted(ILogger logger, ReminderTrigger trigger, int count);
 
-    [LoggerMessage(EventId = 6211, Level = LogLevel.Information, Message = "Password expiry reminders ({Trigger}) finished: {Sent} sent, {Failed} failed, {AlreadySent} already reminded, {NoAddress} without an address to send to, {Left} left for the next run, out of {Scanned} accounts read.")]
-    private static partial void LogSummary(ILogger logger, ReminderTrigger trigger, int sent, int failed, int alreadySent, int noAddress, int left, int scanned);
+    [LoggerMessage(EventId = 6211, Level = LogLevel.Information, Message = "Password expiry reminders ({Trigger}) finished: {Sent} sent, {PartlySent} sent to only some of their addresses, {Failed} failed, {Expired} skipped because the password expired meanwhile, {AlreadySent} already reminded, {NoAddress} without an address to send to, {Left} left for the next run, out of {Scanned} accounts read.")]
+    private static partial void LogSummary(ILogger logger, ReminderTrigger trigger, int sent, int partlySent, int failed, int expired, int alreadySent, int noAddress, int left, int scanned);
 
     [LoggerMessage(EventId = 6212, Level = LogLevel.Warning, Message = "Password expiry reminders ({Trigger}) refused: {Reason}.")]
     private static partial void LogRefused(ILogger logger, ReminderTrigger trigger, string reason);
@@ -425,6 +523,9 @@ public sealed partial class ExpiryReminders(
     [LoggerMessage(EventId = 6218, Level = LogLevel.Error, Message = "Password expiry reminders stopped after {Count} failed in a row; the rest are tried on the next run.")]
     private static partial void LogStoppedEarly(ILogger logger, int count);
 
-    [LoggerMessage(EventId = 6219, Level = LogLevel.Error, Message = "The record of password expiry reminders couldn't be saved, so the run stopped (to avoid sending reminders twice): {Reason}")]
+    [LoggerMessage(EventId = 6219, Level = LogLevel.Error, Message = "The record of password expiry reminders couldn't be saved, so no more go out until it is (to avoid sending reminders twice): {Reason}")]
     private static partial void LogStateNotSaved(ILogger logger, Exception exception, string reason);
+
+    [LoggerMessage(EventId = 6221, Level = LogLevel.Warning, Message = "A password expiry reminder to {Account} reached {Delivered} of {Addresses} addresses; the others failed {Attempts} times and are tried again on the next run.")]
+    private static partial void LogReminderPartlyFailed(ILogger logger, Exception exception, string account, int delivered, int addresses, int attempts);
 }
