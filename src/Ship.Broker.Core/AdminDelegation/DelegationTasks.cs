@@ -1,4 +1,5 @@
 using Ship.Broker.Core.Authenticator;
+using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.Questions;
 
@@ -77,7 +78,43 @@ public static class DelegationTasks
     public const string HelpdeskKey = "helpdesk";
 
     /// <summary>Whether <paramref name="key"/> names a task the wizard offers: one of <see cref="All"/> or the Helpdesk preset.</summary>
-    public static bool IsKnown(string? key) => key is not null && (key == HelpdeskKey || Find(key) is not null);
+    public static bool IsKnown(string? key) => key is not null && (key == HelpdeskKey || key == FamilyKey || Find(key) is not null);
+
+    /// <summary>The key of the Family preset (<see cref="Family"/>).</summary>
+    public const string FamilyKey = "family";
+
+    /// <summary>
+    /// The Family preset, for the parents' group on the kids' OUs: exactly what My family does in Active Directory as the
+    /// parent (S4U). Reset Password for setting a kid's password, reading and writing logonHours for extensions, and reading
+    /// and writing userAccountControl for pausing; reading lastLogonTimestamp and lockoutTime for what My family shows. SHIP
+    /// itself narrows it to each parent's own kids. Null with no reason while family accounts are off (the wizard doesn't
+    /// offer it), and with why while the Family section can't be used.
+    /// </summary>
+    public static (DelegationTask? Task, string? Unavailable) Family(FamilyPolicy? family)
+    {
+        if (family is null)
+        {
+            return (null, "The Family settings can't be used right now, so SHIP can't tell what parents need.");
+        }
+
+        if (!family.Enabled)
+        {
+            return (null, null);
+        }
+
+        List<TaskEntry> entries =
+        [
+            new(AccessRights.ControlAccess, "right:User-Force-Change-Password", "user"),
+            new(ReadWrite, "attribute:logonHours", "user"),
+            new(ReadWrite, "attribute:userAccountControl", "user"),
+            new(AccessRights.ReadProperty, "attribute:lastLogonTimestamp", "user", Optional: true),
+            new(AccessRights.ReadProperty, "attribute:lockoutTime", "user", Optional: true),
+        ];
+        return (new DelegationTask(FamilyKey, "Family",
+            "Exactly what parents do from My family, as the parent, on user accounts: Reset Password; read and write logonHours and userAccountControl; read lastLogonTimestamp and lockoutTime. SHIP only lets each parent act on their own kids.",
+            entries,
+            "They can write userAccountControl on every user in this OU, which holds other account options too (such as \"password not required\"); SHIP only ever switches the disabled flag. Give it to the parents' group on the kids' OUs only, and keep parents' and admins' accounts out of those OUs."), null);
+    }
 
     /// <summary>
     /// The Helpdesk preset: exactly what SHIP's helpdesk does in Active Directory as the helpdesk user (S4U), for the actions the

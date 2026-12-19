@@ -7,6 +7,7 @@ using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.AdminLockout;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.Family;
 using Ship.Broker.Core.Helpdesk;
 using Ship.Broker.Core.History;
 using Ship.Broker.Core.Hygiene;
@@ -54,6 +55,7 @@ internal static class BrokerServices
         services.AddSingleton<IAdminDelegationDirectory>(Instance);
         services.AddSingleton<ISignInActivityDirectory>(Instance);
         services.AddSingleton<ICleanupDirectory>(Instance);
+        services.AddSingleton<IFamilyDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<IHelpdeskDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
@@ -92,6 +94,14 @@ internal static class BrokerServices
     /// </summary>
     public static IServiceCollection AddCleanupStateFile(this IServiceCollection services) =>
         services.AddSingleton<ICleanupStore>(new CleanupStateFile(Path.Combine(BrokerDataDirectory.Path, "cleanup.json"), BrokerDataDirectory.Protect));
+
+    /// <summary>
+    /// What family accounts remember (schedules, extensions to take back, pauses and bedtime), in <c>family.json</c> in the data
+    /// folder, written in one step and owned like the policy file. Registered before the broker core, which otherwise keeps it in
+    /// memory (and would forget extensions to take back after a restart).
+    /// </summary>
+    public static IServiceCollection AddFamilyStateFile(this IServiceCollection services) =>
+        services.AddSingleton<IFamilyStore>(new FamilyStateFile(Path.Combine(BrokerDataDirectory.Path, "family.json"), BrokerDataDirectory.Protect));
 
     /// <summary>
     /// Secrets on this DC: the answer pepper and the encrypted answer files for <see cref="ResponseStorage.BrokerFiles"/>, the
