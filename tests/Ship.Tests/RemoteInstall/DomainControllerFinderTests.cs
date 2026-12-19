@@ -196,7 +196,93 @@ public sealed class DomainControllerFinderTests : IDisposable
             return Task.FromResult(Directories.GetValueOrDefault(address));
         }
 
-        public IReadOnlyList<string> LocalDomains() => [];
+        /// <summary>When set, looking up the container's own domains waits for it (or until cancelled), like a DNS server that doesn't answer.</summary>
+        public TaskCompletionSource? LocalDomainsGate { get; set; }
+
+        public async Task<IReadOnlyList<string>> LocalDomainsAsync(CancellationToken cancellationToken)
+        {
+            if (LocalDomainsGate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+
+            return [];
+        }
+    }
+
+    [Fact]
+    public async Task A_container_name_lookup_that_never_answers_stays_inside_the_time_budget()
+    {
+        _probe.LocalDomainsGate = new TaskCompletionSource();
+        _probe.Directories[IPAddress.Parse("192.168.0.15")] = new RootDse("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true);
+
+        var search = _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => _probe.Connects == 254);
+        Assert.False(search.IsCompleted);
+        _time.Advance(DomainControllerFinder.Budget);
+        var result = await search.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.Null(result.Problem);
+        Assert.Equal("WIN25VM01.local.josh-nas.com", Assert.Single(result.Found).HostName);
+        Assert.Equal(["josh-nas.com"], result.Domains);
+    }
+
+    [Fact]
+    public async Task A_second_request_while_the_first_still_runs_gets_its_result_not_none_found()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _probe.LocalDomainsGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _probe.Directories[IPAddress.Parse("192.168.0.15")] = new RootDse("WIN25VM01.local.josh-nas.com", "DC=local,DC=josh-nas,DC=com", true);
+
+        var first = _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, ct);
+        var second = _finder.FindAsync(Unlocked, "192.168.0.1", "192.168.0.1", null, ct);
+        Assert.False(second.IsCompleted);
+        _probe.LocalDomainsGate.SetResult();
+
+        var result = await first.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        Assert.Same(result, await second.WaitAsync(TimeSpan.FromSeconds(30), ct));
+        Assert.Single(result.Found);
+        Assert.Equal(254, _probe.Connects);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 3000 && !condition(); i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(condition());
+    }
+
+    [Theory]
+    [InlineData(0x82)] // SERVFAIL
+    [InlineData(0x85)] // REFUSED
+    [InlineData(0x83)] // NXDOMAIN
+    public void A_DNS_error_answer_is_no_answer_so_the_next_server_is_asked(byte flags)
+    {
+        var answer = NetworkDomainControllerProbe.DnsQuery("_ldap._tcp.dc._msdcs.example.local", out var id);
+        answer[2] = 0x81;
+        answer[3] = flags;
+
+        Assert.Null(NetworkDomainControllerProbe.ParseSrv(answer, id));
+        answer[3] = 0x80;
+        Assert.Empty(NetworkDomainControllerProbe.ParseSrv(answer, id)!);
+    }
+
+    [Fact]
+    public async Task An_LDAP_message_length_written_in_four_bytes_is_read()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // SearchResultDone (success), its SEQUENCE length in the 4-byte long form Active Directory uses.
+        byte[] done = [0x30, 0x84, 0, 0, 0, 0x0C, 0x02, 0x01, 0x01, 0x65, 0x07, 0x0A, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00];
+
+        var message = await NetworkDomainControllerProbe.ReadMessageAsync(new MemoryStream(done), ct);
+
+        Assert.Equal(done, message);
+        Assert.Equal(5, NetworkDomainControllerProbe.ParseMessage(message!).Op);
+        Assert.Null(await NetworkDomainControllerProbe.ReadMessageAsync(new MemoryStream([0x30, 0x84, 0xFF, 0xFF, 0xFF, 0xFF]), ct));
+        Assert.Null(await NetworkDomainControllerProbe.ReadMessageAsync(new MemoryStream([0x30, 0x85, 0, 0, 0, 0, 0x0C]), ct));
     }
 
     [Fact]

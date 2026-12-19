@@ -621,6 +621,61 @@ public class SettingsTests
     }
 
     [Fact]
+    public async Task Sections_written_as_flattened_names_count_as_written_and_save_back_as_one_object()
+    {
+        _file.Write("""
+            {
+              "Admin:Group": "SHIP Admins", "Registration:Enabled": false, "registration:MaxPerHour": 5, "Mail": { "Host": "mail.example.test" },
+              "Recovery": { "AllowedOus": ["OU=Staff,DC=example,DC=test"] }, "Recovery:AllowedOus:1": "OU=Guests,DC=example,DC=test"
+            }
+            """);
+        var session = await Broker.SignInAsync(_time);
+
+        var registration = await SectionAsync(session, "Registration");
+        Assert.True(registration.IsWritten);
+        Assert.True(registration.IsSettingWritten("Enabled"));
+        Assert.True(registration.IsSettingWritten("MaxPerHour"));
+        Assert.Equal(["Group"], (await SectionAsync(session, "Admin")).Written);
+
+        await SaveAsync(session, "Registration", new Dictionary<string, object?> { ["MaxPerHour"] = 7 });
+        // A save that changes nothing still writes the list back as one, both its items kept.
+        await SaveAsync(session, "Recovery", new Dictionary<string, object?>());
+
+        var file = File(_file);
+        Assert.False(file.ContainsKey("Registration:Enabled"));
+        Assert.False(file.ContainsKey("registration:MaxPerHour"));
+        Assert.False(file["Registration"]!["Enabled"]!.GetValue<bool>());
+        Assert.Equal(7, file["Registration"]!["MaxPerHour"]!.GetValue<int>());
+        Assert.Equal("SHIP Admins", file["Admin:Group"]!.GetValue<string>());
+        Assert.False(file.ContainsKey("Recovery:AllowedOus:1"));
+        Assert.Equal(["OU=Staff,DC=example,DC=test", "OU=Guests,DC=example,DC=test"], file["Recovery"]!["AllowedOus"]!.AsArray().Select(ou => ou!.GetValue<string>()));
+
+        file = File(_file);
+        file.Remove("Registration");
+        file["Registration:MaxPerHour"] = 3;
+        _file.Write(file.ToJsonString());
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Registration", (await SectionAsync(session, "Registration")).Version));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.False(reset.PayloadAs<SettingsUpdateResult>()!.Section!.IsWritten);
+        Assert.DoesNotContain(File(_file), entry => entry.Key.StartsWith("Registration", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_reset_removes_flattened_names_even_when_they_dont_read_as_one_section()
+    {
+        _file.Write("""{ "Admin": { "Group": "SHIP Admins" }, "Mail:Host": "mail.example.test", "Mail:Host:X": "bad" }""");
+        var session = await Broker.SignInAsync(_time);
+        var mail = await SectionAsync(session, "Mail");
+        Assert.True(mail.IsWritten);
+
+        var reset = await SendAsync(SettingsOperations.Reset, new SettingsResetRequest(session, "Mail", mail.Version));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(["Admin"], File(_file).Select(entry => entry.Key));
+    }
+
+    [Fact]
     public async Task Allowed_networks_cant_be_turned_on_while_the_portal_trusts_no_proxy_explicitly()
     {
         var session = await Broker.SignInAsync(_time) with { ClientAddress = "192.168.1.20", NoTrustedProxies = true };

@@ -159,8 +159,7 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var document = _document.Snapshot();
-            var stored = PolicyJson.FindKey(document, section.Name);
-            return new SettingsProposal(section.Name, section.Attribute!.Title, PolicyJson.Version(stored is null ? null : document[stored]), items, errors);
+            return new SettingsProposal(section.Name, section.Attribute!.Title, PolicyJson.Version(PolicyJson.FindSection(document, section.Name, out _)), items, errors);
         }
         finally
         {
@@ -190,8 +189,7 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var document = _document.Snapshot();
-            var key = PolicyJson.FindKey(document, section.Name);
-            var stored = key is null ? null : document[key];
+            var stored = PolicyJson.FindSection(document, section.Name, out var keys);
             if (!string.Equals(PolicyJson.Version(stored), input.Version, StringComparison.Ordinal))
             {
                 RecordRefusal(admin, section.Name, "the settings changed after the admin read them");
@@ -232,20 +230,22 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var updated = WriteSection(section, policy, stored as JsonObject, keep);
-            var changed = !JsonNode.DeepEquals(stored, updated) && !(stored is null && updated.Count == 0 && input.KeepWritten is null);
+            // A section written as flattened names is folded into one object by any save, even one that changes no value.
+            var flattened = keys.Any(written => !string.Equals(written, section.Name, StringComparison.OrdinalIgnoreCase));
+            var changed = (flattened || !JsonNode.DeepEquals(stored, updated)) && !(stored is null && updated.Count == 0 && input.KeepWritten is null);
             string? text = null;
             if (changed)
             {
-                if (key is not null)
+                foreach (var written in keys)
                 {
-                    document.Remove(key);
+                    document.Remove(written);
                 }
 
                 // A section that was written stays written (as {} when everything is back at its default), and so does one
                 // the admin chose to keep, so it still counts as set up.
-                if (updated.Count > 0 || key is not null || input.KeepWritten is not null)
+                if (updated.Count > 0 || keys.Count > 0 || input.KeepWritten is not null)
                 {
-                    document[key ?? section.Name] = updated;
+                    document[SectionKey(keys, section.Name)] = updated;
                 }
 
                 // The same check a hand edit gets, so the file is never written with something the broker couldn't read back.
@@ -331,8 +331,10 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var document = _document.Snapshot();
-            var key = PolicyJson.FindKey(document, section.Name);
-            var stored = key is null ? null : document[key];
+            var stored = PolicyJson.FindSection(document, section.Name, out _);
+
+            // Every name the section has goes, even flattened ones that can't be read as one section (a reset repairs those).
+            var keys = PolicyJson.SectionKeys(document, section.Name);
             if (!string.Equals(PolicyJson.Version(stored), input.Version, StringComparison.Ordinal))
             {
                 RecordRefusal(admin, section.Name, "the settings changed after the admin read them");
@@ -362,9 +364,13 @@ public sealed partial class SettingsService : IDisposable
                 return changedMeanwhile;
             }
 
-            if (key is not null)
+            if (keys.Count > 0)
             {
-                document.Remove(key);
+                foreach (var written in keys)
+                {
+                    document.Remove(written);
+                }
+
                 if (Problems(document, section) is { Count: > 0 } problems)
                 {
                     throw new InvalidOperationException($"The {section.Name} defaults wouldn't read back: {string.Join(" ", problems)}");
@@ -480,15 +486,14 @@ public sealed partial class SettingsService : IDisposable
             }
 
             var document = _document.Snapshot();
-            var key = PolicyJson.FindKey(document, AdminPolicy.SectionName);
-            var admin = key is null ? [] : (JsonObject)document[key]!.DeepClone();
+            var admin = PolicyJson.FindSection(document, AdminPolicy.SectionName, out var keys) is JsonObject stored ? (JsonObject)stored.DeepClone() : [];
             admin[nameof(AdminPolicy.Group)] = group;
-            if (key is not null)
+            foreach (var written in keys)
             {
-                document.Remove(key);
+                document.Remove(written);
             }
 
-            document[key ?? AdminPolicy.SectionName] = admin;
+            document[SectionKey(keys, AdminPolicy.SectionName)] = admin;
             var section = Find(AdminPolicy.SectionName)!;
             if (Problems(document, section) is { Count: > 0 } problems)
             {
@@ -526,19 +531,27 @@ public sealed partial class SettingsService : IDisposable
             return AdminGroupInPolicy.Unknown;
         }
 
+        // Written nested ({ "Admin": { "Group": ... } }) or as a flattened name ({ "Admin:Group": ... }): the same setting.
         var document = _document.Snapshot();
-        if (PolicyJson.FindKey(document, AdminPolicy.SectionName) is not { } key)
+        var group = ConfigurationPath.Combine(AdminPolicy.SectionName, nameof(AdminPolicy.Group));
+        if (!PolicyJson.Flatten(document, out var data, out problem))
         {
-            return AdminGroupInPolicy.None;
+            return AdminGroupInPolicy.Unknown;
         }
 
-        if (document[key] is not JsonObject admin)
+        if (data.Keys.Any(name => string.Equals(name, group, StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith(group + ConfigurationPath.KeyDelimiter, StringComparison.OrdinalIgnoreCase)))
+        {
+            return AdminGroupInPolicy.Written;
+        }
+
+        if (PolicyJson.FindKey(document, AdminPolicy.SectionName) is { } key && document[key] is not JsonObject)
         {
             problem = "the Admin section isn't an object";
             return AdminGroupInPolicy.Unknown;
         }
 
-        return PolicyJson.FindKey(admin, nameof(AdminPolicy.Group)) is null ? AdminGroupInPolicy.None : AdminGroupInPolicy.Written;
+        return AdminGroupInPolicy.None;
     }
 
     public void Dispose()
@@ -759,10 +772,9 @@ public sealed partial class SettingsService : IDisposable
 
     private SettingsSection DescribeSection(Section section, JsonObject document)
     {
-        var key = PolicyJson.FindKey(document, section.Name);
+        var stored = PolicyJson.FindSection(document, section.Name, out _);
         var policy = BindOrDefault(section, out var problem);
         var defaults = Activator.CreateInstance(section.PolicyType)!;
-        var stored = key is null ? null : document[key];
         return new SettingsSection(
             section.Name,
             section.Attribute!.Title,
@@ -774,8 +786,12 @@ public sealed partial class SettingsService : IDisposable
             [.. _actions.Where(action => string.Equals(action.Section, section.Name, StringComparison.OrdinalIgnoreCase)).Select(action => action.Info)],
             problem,
             Warning(section.Name),
-            key is null ? null : Written(section, stored as JsonObject));
+            PolicyJson.SectionKeys(document, section.Name).Count == 0 ? null : Written(section, stored as JsonObject));
     }
+
+    // The name a section is written back under: the one it has in the file, or its own when it's only flattened names.
+    private static string SectionKey(IReadOnlyList<string> keys, string section) =>
+        keys.FirstOrDefault(key => string.Equals(key, section, StringComparison.OrdinalIgnoreCase)) ?? section;
 
     /// <summary>The section's settings written in policy.json, by their setting names (secrets are never written there).</summary>
     private static List<string> Written(Section section, JsonObject? stored) =>
