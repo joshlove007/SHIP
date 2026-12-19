@@ -778,9 +778,11 @@ Set-ADUser jane.doe -Add @{ otherMailbox = 'jane@personal.example' }
 has that address (at most 10 are read; with more, nobody gets one) and emails the username, and every name the account can sign in with, to it when
 exactly **one** of them may use recovery: the same rules as a forgotten password (enabled, inside `AllowedOus`, protected
 accounts only through a profile that allows them), a profile that uses email codes, and that address being the recovery
-email codes go to (the first address in `otherMailbox`). Shared addresses, ineligible and unknown accounts get nothing,
-and so does an address shared with an account SHIP can't decide on (its groups couldn't be read, or a profile's group couldn't be found or looked up):
-that one might be a second account that may use recovery.
+email codes go to (the first address in `otherMailbox`). Unknown and ineligible accounts get nothing. On a shared address,
+nothing is sent when more than one account on it is eligible, or when SHIP can't decide on one of them (its groups
+couldn't be read, or a profile's group couldn't be found or looked up) and a profile that uses email codes might apply to
+it: that one might be a second account that may use recovery. Accounts known to be ineligible, and undecided ones that
+no email-code profile could apply to whatever their groups turn out to be, don't stop the one eligible account's reminder.
 The answer on screen is always the same ("If that address belongs to an account, we've sent the username to it"), after
 the same minimum time as other recovery answers, and the mail goes out in the background. Limits: the portal's per-client
 budget for recovery calls, recovery's per-account attempts, and at most 3 reminders per address per hour; past them nothing
@@ -2270,7 +2272,9 @@ the same rules. None of it is offered in direct LDAP mode.
   so it never misses a stale account but can list one that signed in lately. Where it's cheap SHIP then asks for the exact
   one: with one DC the search already read its `lastLogon`; with more, each other DC is asked for each candidate's `lastLogon`
   (with the broker's rights, like a user's Overview, at most 600 reads for the page), and an account any DC saw sign in since
-  is dropped (the page says how many). Each row says whether its date is from every DC or approximate.
+  is dropped (the page says how many), even when another DC didn't answer. Each row says whether its date is from every DC
+  or approximate; a date is only called exact when every DC answered. A `lastLogonTimestamp` of 0 means never signed in, like
+  no value at all.
 - **Acting on the list** goes through the bulk actions (`Queries`), with their preview, recent sign-in and per-object checks:
   **Disable**, **Move to an OU**, **Add a note to the description** (appended, never replacing it; needs `description` in
   `Queries:BulkAttributes`) and **Delete**, offered only while `AdminLifecycle:AllowDelete` is on and the AD Recycle Bin is,
@@ -2292,8 +2296,9 @@ the same rules. None of it is offered in direct LDAP mode.
   a user with no address to warn). A move keeps the account's name exactly as its DN writes it. Runs never delete. **Run
   now** in Settings starts one with the saved settings.
 - **Reports** open from the Stale accounts page (Scheduled runs) and from the link in the email. A run reads with the broker's
-  rights, so a report shows each admin only the accounts they can read now (the rest are counted, never named), and the
-  listed ones can be acted on there like on the page. A report lists at most 1,000 accounts; when a run found more, the
+  rights, so a report shows each admin only the accounts they can read now (the rest are counted, never named), named as
+  the admin's own lookup names them (so a `displayName` the Admin policy hides isn't shown), and the listed ones can be acted
+  on there like on the page. A report lists at most 1,000 accounts; when a run found more, the
   report and the email say how many aren't listed. If `cleanup.json` can't be saved (event 7653), the email says so and
   has no link, since there's no report to open.
 - A user who signs in after the warning is left alone, and their warning is forgotten, so a later spell of disuse warns

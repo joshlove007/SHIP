@@ -526,7 +526,8 @@ internal sealed partial class BulkActions(
 
         if (note)
         {
-            return (new BulkTarget(request, $"Add the note \"{Short(request.Value!)}\" to the description", Attribute: attribute), null);
+            // Described without the note's text, since the bulk audit events log this; the per-object preview shows the text.
+            return (new BulkTarget(request, "Add a note to the description", Attribute: attribute), null);
         }
 
         var verb = string.IsNullOrEmpty(request.Value) ? "Clear" : "Set";

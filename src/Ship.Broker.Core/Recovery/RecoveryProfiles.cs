@@ -17,15 +17,31 @@ public sealed partial class RecoveryProfiles(
 
     public RecoveryPolicy Policy => policy.CurrentValue;
 
-    public async Task<RecoveryMatch> MatchAsync(RecoveryAccount? candidate, CancellationToken cancellationToken)
+    public Task<RecoveryMatch> MatchAsync(RecoveryAccount? candidate, CancellationToken cancellationToken) =>
+        MatchAsync(candidate, Policy, cancellationToken);
+
+    /// <summary>
+    /// The match under <paramref name="current"/>, a policy snapshot the caller took, so one decision never mixes the rules
+    /// from before and after a reload.
+    /// </summary>
+    public async Task<RecoveryMatch> MatchAsync(RecoveryAccount? candidate, RecoveryPolicy current, CancellationToken cancellationToken) =>
+        (await MatchWithGroupsAsync(candidate, current, cancellationToken)).Match;
+
+    /// <summary>
+    /// <see cref="MatchAsync(RecoveryAccount?, RecoveryPolicy, CancellationToken)"/>, with the SIDs of the profiles' groups
+    /// it was decided with (null for a group that wasn't found); the groups are null when looking them up failed.
+    /// </summary>
+    public async Task<(RecoveryMatch Match, IReadOnlyDictionary<string, string?>? GroupSids)> MatchWithGroupsAsync(
+        RecoveryAccount? candidate, RecoveryPolicy current, CancellationToken cancellationToken)
     {
-        var current = Policy;
+        ArgumentNullException.ThrowIfNull(current);
         // Only look groups up for accounts that could use recovery at all: unknown usernames are answered after the same time
         // floor anyway, and a failed lookup shouldn't leave a disabled or out-of-scope account undecided.
         if (candidate is null || !AccountPolicy.CanSignIn(candidate.Account) ||
             !RecoveryEligibility.IsInAllowedOus(candidate.Account.DistinguishedName, current.AllowedOus))
         {
-            return RecoveryEligibility.Match(candidate, current, new Dictionary<string, string?>());
+            var none = new Dictionary<string, string?>();
+            return (RecoveryEligibility.Match(candidate, current, none), none);
         }
 
         Dictionary<string, string?> groupSids;
@@ -39,10 +55,10 @@ public sealed partial class RecoveryProfiles(
         {
             // Refused rather than matched without the group: falling through to another profile could mean weaker methods.
             LogGroupLookupFailed(logger, ex, candidate.Account.SamAccountName);
-            return RecoveryMatch.Unknown("looking up a recovery profile's groups failed");
+            return (RecoveryMatch.Unknown("looking up a recovery profile's groups failed"), null);
         }
 
-        return RecoveryEligibility.Match(candidate, current, groupSids);
+        return (RecoveryEligibility.Match(candidate, current, groupSids), groupSids);
     }
 
     private async Task<Dictionary<string, string?>> ResolveGroupsAsync(RecoveryPolicy current, CancellationToken cancellationToken)

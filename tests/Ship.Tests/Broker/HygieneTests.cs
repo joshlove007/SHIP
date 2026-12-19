@@ -214,6 +214,51 @@ public class HygieneTests
     }
 
     [Fact]
+    public async Task A_recent_sign_in_on_one_domain_controller_drops_the_account_even_when_another_doesnt_answer()
+    {
+        var offline = new Ship.Broker.Core.AdminLockout.DomainController("dc3.example.test", IsPdc: false, IsLocal: false);
+        _directory.DomainControllers.Add(FakeDirectory.OtherDc);
+        _directory.DomainControllers.Add(offline);
+        _directory.FailingDcs.Add(offline.Name);
+        foreach (var id in new[] { FakeDirectory.Ann.Summary.Id, FakeDirectory.LockedBob.Summary.Id })
+        {
+            _directory.Object(id).Values["whenCreated"] = [Generalized(Now.AddDays(-500))];
+            _directory.Object(id).Values["lastLogonTimestamp"] = [FileTime(Now.AddDays(-200))];
+        }
+
+        _directory.SetSignIn(FakeDirectory.OtherDc, FakeDirectory.Ann.Summary.Id, lastLogon: Now.AddDays(-2));
+        _directory.SetSignIn(FakeDirectory.OtherDc, FakeDirectory.LockedBob.Summary.Id, lastLogon: Now.AddDays(-150));
+        var session = await SignInAsync();
+
+        var result = await StaleAsync(session);
+
+        // Ann signed in on dc2 two days ago, which dc3 being offline can't undo; Bob's newest known sign-in is still long
+        // ago, but dc3 might know a later one, so his date is the newest seen and never called exact.
+        var bob = Assert.Single(result.Accounts);
+        Assert.Equal(FakeDirectory.LockedBob.Summary.Id, bob.Item.Id);
+        Assert.Equal(AdminSignInSource.Approximate, bob.Source);
+        Assert.Equal(Now.AddDays(-150), bob.LastSignIn!.Value, TimeSpan.FromSeconds(1));
+        Assert.Equal(1, result.SignedInSince);
+        Assert.StartsWith("1 of these accounts", result.ExactNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_last_sign_in_of_zero_means_never_and_a_malformed_one_is_left_out()
+    {
+        var rules = Rules();
+        var old = Now.AddDays(-400);
+
+        var zero = rules.Classify(User("zero", "-5020", old, null, more: ("lastLogonTimestamp", "0")));
+        Assert.Equal(StaleVerdict.Stale, zero.Verdict);
+        Assert.Equal([AdminStaleReason.NeverSignedIn], zero.Candidate!.Reasons);
+        Assert.Null(zero.Candidate.LastSignIn);
+        // Still a grace period for a new account, and a value that isn't a time is never read as "never".
+        Assert.Equal(StaleVerdict.NotStale, rules.Classify(User("zero-new", "-5021", Now.AddDays(-5), null, more: ("lastLogonTimestamp", "0"))).Verdict);
+        Assert.Equal(StaleVerdict.NotStale, rules.Classify(User("negative", "-5022", old, null, more: ("lastLogonTimestamp", "-5"))).Verdict);
+        Assert.Equal(StaleVerdict.NotStale, rules.Classify(User("garbled", "-5023", old, null, more: ("lastLogonTimestamp", "soon"))).Verdict);
+    }
+
+    [Fact]
     public async Task Adding_a_note_keeps_the_description_and_skips_what_already_has_it()
     {
         var gone = _directory.AddStale(1, "Long Gone", "long.gone", Now.AddDays(-400), Now.AddDays(-200));
@@ -225,9 +270,16 @@ public class HygieneTests
 
         Assert.Equal(AdminBulkItemState.Change, plan.Items.Single(item => item.Id == gone.Id).State);
         Assert.Equal(AdminBulkItemState.NoChange, plan.Items.Single(item => item.Id == noted.Id).State);
+        Assert.Contains("Stale 2026-12", plan.Items.Single(item => item.Id == gone.Id).Detail, StringComparison.Ordinal);
         var applied = await Broker.SendAsync(_time, AdminQueryOperations.BulkApply, new AdminBulkApplyRequest(session, plan.PlanId!.Value, [gone.Id]));
         Assert.True(applied.Success, applied.ErrorMessage);
         Assert.Equal(["Test account Stale 2026-12"], gone.Values["description"]);
+        // The note's text stays out of the bulk audit events (7360 to 7366): they describe the action only.
+        var bulkEvents = _logs.GetSnapshot().Where(record => record.Id.Id is >= 7360 and <= 7366).ToList();
+        Assert.Contains(bulkEvents, record => record.Id.Id == 7360);
+        Assert.Contains(bulkEvents, record => record.Id.Id == 7361);
+        Assert.All(bulkEvents, record => Assert.DoesNotContain("2026-12", record.Message, StringComparison.Ordinal));
+        Assert.DoesNotContain("2026-12", plan.Description, StringComparison.Ordinal);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await PreviewAsync(session, AdminBulkAction.AddNote, [gone.Id], value: "  ")).ErrorCode);
         Assert.Equal(BrokerErrorCodes.InvalidRequest, (await PreviewAsync(session, AdminBulkAction.AddNote, [gone.Id])).ErrorCode);
     }
@@ -431,6 +483,7 @@ public class HygieneTests
         var shown = _directory.AddStale(1, "Long Gone", "long.gone", Now.AddDays(-400), Now.AddDays(-200));
         var hidden = _directory.AddStale(2, "Hidden Away", "hidden.away", Now.AddDays(-400), Now.AddDays(-200));
         _directory.HiddenFromAdmins.Add(hidden.Id);
+        shown.Values["displayName"] = ["Gone, Long (contractor)"];
         _policy["Cleanup:ScheduleEnabled"] = "true";
         var run = await Runs.RunAsync(AdminCleanupTrigger.Settings, TestContext.Current.CancellationToken);
         var session = await SignInAsync();
@@ -443,13 +496,17 @@ public class HygieneTests
         Assert.Equal([shown.Id], report.Entries.Select(entry => entry.Id));
         Assert.Equal(1, report.Hidden);
         Assert.NotNull(report.Entries[0].LastSignIn);
+        Assert.Equal("Gone, Long (contractor)", report.Entries[0].Name);
 
-        // Sign-in dates the policy hides from admins aren't shown from a report either.
+        // Sign-in dates and display names the policy hides from admins aren't shown from a report either, though the run
+        // saved them with the broker's rights.
         _policy["Admin:HiddenAttributes:0"] = "lastLogon";
+        _policy["Admin:HiddenAttributes:1"] = "displayName";
         _broker = null;
         session = await SignInAsync();
         var redacted = (await Broker.SendAsync(_time, AdminHygieneOperations.Run, new AdminCleanupRunRequest(session, run.Summary.Id))).PayloadAs<AdminCleanupRun>()!;
         Assert.Null(Assert.Single(redacted.Entries).LastSignIn);
+        Assert.Equal("Long Gone", redacted.Entries[0].Name);
         Assert.Equal(AdminHygieneErrorCodes.RunNotFound, (await Broker.SendAsync(_time, AdminHygieneOperations.Run, new AdminCleanupRunRequest(session, Guid.NewGuid()))).ErrorCode);
     }
 

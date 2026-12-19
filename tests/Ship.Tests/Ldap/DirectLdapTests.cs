@@ -290,7 +290,8 @@ public class DirectLdapTests
         var inTop = await ((Ship.Broker.Core.Admin.IAdminDirectory)broker.Directory).IsMemberOfGroupAsync(account!, "Level 11", ct);
         var ann = await broker.Directory.FindRecoveryAccountAsync("ann.other", ct);
 
-        Assert.Equal(1, jane!.AdminCount);
+        // Unknown groups count as protected on their own; adminCount stays what the directory says.
+        Assert.Equal(0, jane!.AdminCount);
         Assert.Null(jane.GroupSids);
         Assert.False(inTop);
         Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3212);
@@ -324,7 +325,7 @@ public class DirectLdapTests
         var unknown = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
         Assert.Equal(0, annAgain!.AdminCount);
         Assert.NotNull(annAgain.GroupSids);
-        Assert.Equal(1, unknown!.AdminCount);
+        Assert.Equal(0, unknown!.AdminCount);
         Assert.Null(unknown.GroupSids);
     }
 
@@ -419,12 +420,12 @@ public class DirectLdapTests
         var josh = await broker.Directory.FindRecoveryAccountAsync("josh.lovelace", ct);
 
         Assert.Null(josh!.GroupSids);
-        Assert.Equal(1, josh.AdminCount);
+        Assert.Equal(0, josh.AdminCount);
         Assert.Equal(1, jane!.AdminCount);
         Assert.Contains(server.SidOf($"CN=Staff Users,{LdapBroker.Other}"), jane.GroupSids!);
         Assert.Contains(server.SidOf($"CN=Strong Recovery,{LdapBroker.Other}"), jane.GroupSids!);
         // A primary group that can't be found makes the groups unknown rather than leaving its parents out.
-        Assert.Equal(1, ann!.AdminCount);
+        Assert.Equal(0, ann!.AdminCount);
         Assert.Null(ann.GroupSids);
         Assert.Contains(logs.GetSnapshot(), record => record.Id.Id == 3214);
     }
@@ -450,7 +451,7 @@ public class DirectLdapTests
         // More uid values than membership is looked up by: unknown, not a shorter list.
         server[LdapBroker.Jane(server)].Set("uid", [.. Enumerable.Range(0, 21).Select(i => i == 0 ? "jane.doe" : $"jane{i}")]);
         var many = await broker.Directory.FindRecoveryAccountAsync("jane.doe", ct);
-        Assert.Equal(1, many!.AdminCount);
+        Assert.Equal(0, many!.AdminCount);
         Assert.Null(many.GroupSids);
     }
 
@@ -713,7 +714,7 @@ public class DirectLdapTests
         var adJane = await LdapBroker.Create(ad).Directory.FindRecoveryAccountAsync("jane.doe", ct);
 
         Assert.Null(noGid!.GroupSids);
-        Assert.Equal(1, noGid.AdminCount);
+        Assert.Equal(0, noGid.AdminCount);
         Assert.Null(badGid!.GroupSids);
         Assert.NotNull(notPosix!.GroupSids);
         Assert.Null(adJane!.GroupSids);

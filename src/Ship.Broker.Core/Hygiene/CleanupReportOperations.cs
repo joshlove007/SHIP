@@ -60,16 +60,23 @@ public sealed partial class CleanupReportOperations(
             return BrokerResponse.Fail(request.Id, AdminHygieneErrorCodes.RunNotFound, "That report doesn't exist anymore. SHIP keeps the latest ones only.");
         }
 
-        var visible = new HashSet<Guid>();
+        var visible = new Dictionary<Guid, AdminObjectSummary>();
         foreach (var chunk in found.Entries.Select(entry => entry.Id).Distinct().Chunk(LookupChunk))
         {
-            visible.UnionWith((await objects.ResolveAsync(admin.Account, chunk, cancellationToken)).Keys);
+            foreach (var (id, summary) in await objects.ResolveAsync(admin.Account, chunk, cancellationToken))
+            {
+                visible[id] = summary;
+            }
         }
 
-        // The run read sign-in dates with the broker's rights; an admin the policy hides them from doesn't get them here either.
+        // The run read names and sign-in dates with the broker's rights; an admin the policy hides them from doesn't get them
+        // here either: each account is named as the admin's own lookup names it (no displayName when that's hidden).
         var hidden = objects.Rules.NeverRead;
         var datesHidden = hidden.Contains("lastLogon") || hidden.Contains("lastLogonTimestamp");
-        var shown = found.Entries.Where(entry => visible.Contains(entry.Id)).Select(entry => datesHidden ? entry with { LastSignIn = null } : entry).ToList();
+        var shown = found.Entries
+            .Where(entry => visible.ContainsKey(entry.Id))
+            .Select(entry => entry with { Name = visible[entry.Id].Name, LastSignIn = datesHidden ? null : entry.LastSignIn })
+            .ToList();
         LogOpened(logger, admin.Account.SamAccountName, found.Summary.Id, shown.Count, found.Entries.Count - shown.Count);
         return BrokerResponse.Ok(request.Id, new AdminCleanupRun(found.Summary, found.Rules, shown, found.Entries.Count - shown.Count, await actions.ForAsync(admin, cancellationToken)));
     }
