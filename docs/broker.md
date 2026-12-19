@@ -1575,7 +1575,8 @@ them: every change in the admin console (the Account, Organization and All attri
 unlock, password and authenticator resets, clearing security answers, LAPS expiry, creating, copying, renaming, moving,
 deleting and clearing protection, restoring from the Recycle Bin, creating, changing, deleting and applying fine-grained
 password policies, delegating control and taking it back), the helpdesk's changes (password resets, including one made with
-a set-password link, unlocks, clearing security answers and authenticator resets), bulk actions, registration, saving
+a set-password link, unlocks, clearing security answers and authenticator resets), bulk actions, the disables and moves
+of a scheduled stale account cleanup (when the broker stays busy, the rest wait for the next run), registration, saving
 or resetting any Settings section, and the changes users make to their own account (My profile, including a confirmed
 recovery email and the photo, security questions, setting up or removing an authenticator and new recovery codes, and a
 forgotten-password reset, which waits only once its reset token checks out). Each one
@@ -2255,7 +2256,7 @@ the same rules. None of it is offered in direct LDAP mode.
 | `IncludeExpired` | `true` | Users whose `accountExpires` has passed count too |
 | `IncludeComputers` | `true` | Computers count too, for scheduled runs (domain controllers never do) |
 | `ExcludeGroups` | `[]` | Groups (sAMAccountName or DN) whose members are never listed or changed: nested membership and the primary group count. If one can't be found (or the admin looking can't see it), nothing is listed and no run happens until it's fixed |
-| `ExcludeOus` | `[]` | OUs (sub-OUs included) whose accounts are never listed or changed |
+| `ExcludeOus` | `[]` | OUs (sub-OUs included) whose accounts are never listed or changed. Compared the way LDAP compares names, so `OU=Break\2Cglass` and `OU=Break\,glass` are the same OU (so are those in `Ous`) |
 | `MaxScanned` | `5000` | The most objects one look or run reads (100 to 20000); a list cut short says so |
 | `ScheduleEnabled` | `false` | Runs the rules every `EveryDays` days at `RunTime` and writes a report |
 | `ScheduledAction` | `ReportOnly` | `ReportOnly`, `Disable` or `Move`. There is no delete |
@@ -2287,12 +2288,20 @@ the same rules. None of it is offered in direct LDAP mode.
   critical or built-in accounts, domain controllers, members of the admin group (`Admin:Group`, which must be found) or
   anything excluded; for a stale sign-in, only once every DC confirmed it (an expired account needs no sign-in check);
   after warning the user `WarnDays` earlier (computers aren't warned); at most `MaxChangesPerRun` a run, each object read
-  and checked again right before the change. Runs never delete. **Run now** in Settings starts one with the saved settings.
+  and checked again right before the change, under the same lock as every other change SHIP makes (see "One change at a
+  time"; when another change holds it for 30 seconds, that account and the rest, unwarned ones included, wait for the next run). Every DC is asked about the
+  accounts a run could change, longest unused first, leaving out those it would skip anyway (outside `Ous`, protected, or
+  a user with no address to warn). A move keeps the account's name exactly as its DN writes it. Runs never delete. **Run
+  now** in Settings starts one with the saved settings.
 - **Reports** open from the Stale accounts page (Scheduled runs) and from the link in the email. A run reads with the broker's
   rights, so a report shows each admin only the accounts they can read now (the rest are counted, never named), and the
-  listed ones can be acted on there like on the page.
+  listed ones can be acted on there like on the page. A report lists at most 1,000 accounts; when a run found more, the
+  report and the email say how many aren't listed. If `cleanup.json` can't be saved (event 7653), the email says so and
+  has no link, since there's no report to open.
 - A user who signs in after the warning is left alone, and their warning is forgotten, so a later spell of disuse warns
-  them again. Warnings older than 180 days are dropped. If `cleanup.json` can't be read, runs stop (event 7652) rather than
+  them again. A warning only counts while nobody signed in to the account since it was sent (the run keeps the last sign-in
+  it warned about and checks it again in its final read before a change), so someone who signed in once and went quiet again before the next run is warned again rather than
+  changed. Warnings older than 180 days don't count and are dropped. If `cleanup.json` can't be read, runs stop (event 7652) rather than
   forget who was warned; fix or delete it.
 - If this section can't be used (it breaks its rules), the Stale accounts page and runs are refused (event 2006 / 7644);
   nothing else depends on it.
