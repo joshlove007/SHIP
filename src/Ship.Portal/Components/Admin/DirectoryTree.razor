@@ -2,7 +2,7 @@
 @implements IDisposable
 
 @* The domain as a tree: OUs and containers, loaded one level at a time as they're opened. The filter box finds OUs and
-   containers anywhere by name instead. It loads once the page is interactive, so prerendering never asks the broker, and
+   containers anywhere by name instead (both follow the Advanced switch). It loads once the page is interactive, so prerendering never asks the broker, and
    reads its open levels again whenever the console creates, renames, moves or deletes something (DirectoryChanges). *@
 
 <nav class="ship-tree" aria-label="Directory tree">
@@ -249,7 +249,7 @@
         }
 
         var user = await GetUserAsync();
-        var result = await Admin.SearchObjectsAsync(user, value.Trim(), AdminObjectFilter.Container, 0, CancellationToken.None, AdminObjectSearchRequest.MaxPageSize);
+        var result = await Admin.SearchObjectsAsync(user, value.Trim(), AdminObjectFilter.Container, 0, CancellationToken.None, AdminObjectSearchRequest.MaxPageSize, Shell.Advanced);
         if (version != _filterVersion)
         {
             return;
@@ -277,7 +277,10 @@
             _root = null;
             _branches.Clear();
             StateHasChanged();
+            // A search being shown follows the switch too (its old matches go at once, as OnFilterChanged clears them).
+            var search = string.IsNullOrWhiteSpace(_filter) ? Task.CompletedTask : OnFilterChanged(_filter);
             await LoadRootAsync();
+            await search;
         }
 
         StateHasChanged();

@@ -1,7 +1,8 @@
 @inherits AdminPageBase
 @implements IDisposable
 
-@* What's inside an OU or container (or the domain), containers first, a page at a time. *@
+@* What's inside an OU or container (or the domain), containers first, a page at a time. The filter, page and Advanced
+   switch are kept in the address (q, page, adv), so coming back from an object shows the list as it was. *@
 
 <SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="Filter by name">
     <MudTooltip Text="Also show objects and containers ADUC only shows with Advanced Features, such as System, here and in the tree">
@@ -11,11 +12,11 @@
 @if (_error is not null)
 {
     <MudAlert Severity="Severity.Error" Class="mb-3">
-        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="() => GoToAsync(0)">Try again</MudButton>
+        @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" Disabled="_loading" OnClick="ReloadAsync">Try again</MudButton>
     </MudAlert>
 }
 
-<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && _list is not null)"
+<MudTable T="AdminObjectSummary" Items="@(_list?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && _list is { Items.Count: > 0 })"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-card-table" RowsPerPage="PageSize" LoadingProgressColor="Color.Primary"
           MultiSelection="true" SelectOnRowClick="false" @bind-SelectedItems="_selection.Selected"
           ToolBarContent="@(_selection.Selected.Count > 0 && _selection.CanAct ? SelectionBar : null)">
@@ -54,8 +55,8 @@
                 <MudText Typo="Typo.body2" Class="mud-text-secondary mr-2">
                     @(list.Page * list.PageSize + 1)–@(list.Page * list.PageSize + list.Items.Count)@(list.Total is { } total ? $" of {total}" : string.Empty)
                 </MudText>
-                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(list.Page == 0 || _loading)" OnClick="() => GoToAsync(list.Page - 1)" />
-                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!list.HasMore || _loading)" OnClick="() => GoToAsync(list.Page + 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" aria-label="Previous page" Disabled="@(list.Page == 0 || _loading)" OnClick="() => GoToPage(list.Page - 1)" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" aria-label="Next page" Disabled="@(!list.HasMore || _loading)" OnClick="() => GoToPage(list.Page + 1)" />
             </MudStack>
         }
     </PagerContent>
@@ -88,33 +89,93 @@
     [Parameter]
     public EventCallback<AdminObjectSummary> OnParent { get; set; }
 
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageQuery { get; set; }
+
+    /// <summary>"1" while the Advanced switch is on.</summary>
+    [SupplyParameterFromQuery(Name = "adv")]
+    public string? AdvancedQuery { get; set; }
+
     private AdminObjectList? _list;
+    private bool? _listAdvanced;
     private readonly ContainerSelection _selection = new();
     private bool _moving;
     private string? _query;
     private string? _error;
     private bool _loading = true;
-    private Guid? _loaded = Guid.Empty;
     private int _version;
-    private bool _shownAdvanced;
+    private bool _synced;
+    private bool? _addressAsked;
+    private string? _shownKey;
     private bool _parentSent;
-    private bool _reveal;
+    private bool _revealed;
+
+    private bool AdvancedInAddress => AdvancedQuery == "1";
+
+    private string KeyFor(bool advanced) => $"{ParentId}|{advanced}|{Query?.Trim()}|{Math.Max(PageQuery ?? 0, 0)}";
+
+    // Back/forward or a pasted link changed the filter; typing doesn't come through here until the address catches up.
+    protected override void OnParametersSet()
+    {
+        if (!string.Equals(Query ?? string.Empty, _query?.Trim() ?? string.Empty, StringComparison.Ordinal))
+        {
+            _query = Query;
+        }
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_loaded != ParentId)
+        _synced = true;
+        var (advanced, asked, updateAddress) = AdvancedFor(AdvancedInAddress, Shell.Advanced, _addressAsked);
+        _addressAsked = asked;
+        // Coming back to a list shown with Advanced on turns it on again, for the tree beside it too.
+        Shell.Advanced = advanced;
+        if (updateAddress)
         {
-            _loaded = ParentId;
-            _query = null;
-            await GoToAsync(0);
-            _reveal = true;
+            // Loads once the address says what's shown, so Back comes to this same list.
+            if (_addressAsked != advanced)
+            {
+                _addressAsked = advanced;
+                Navigation.NavigateTo(AdvancedUri(advanced, firstPage: false), replace: true);
+            }
+
+            return;
+        }
+
+        var key = KeyFor(advanced);
+        if (key != _shownKey)
+        {
+            await LoadAsync(key, advanced);
             StateHasChanged();
         }
-        else if (_reveal && !_loading && _list is not null)
+        else if (!_revealed && !_loading && _list is not null)
         {
-            _reveal = false;
+            _revealed = true;
             await RevealReturnedRowAsync(_list.Items.Select(item => item.Id));
         }
+    }
+
+    /// <summary>
+    /// The Advanced setting to show, the address update still on its way (<paramref name="asked"/>, null once it arrived),
+    /// and whether the address must change to say what's shown. A list's address only ever says Advanced is on (adv=1).
+    /// An address with it that the list didn't ask for (Back or Forward to a list shown with it, a pasted link) turns the
+    /// switch on; otherwise the address follows the switch, which stays on as the admin moves around the console.
+    /// </summary>
+    internal static (bool Advanced, bool? Asked, bool UpdateAddress) AdvancedFor(bool inAddress, bool switchedOn, bool? asked)
+    {
+        if (asked == inAddress)
+        {
+            asked = null;
+        }
+        else if (asked is null && inAddress)
+        {
+            switchedOn = true;
+        }
+
+        return (switchedOn, asked, switchedOn != inAddress);
     }
 
     // This list shows the one Advanced switch; while it's on screen the tree beside it doesn't.
@@ -130,27 +191,58 @@
         Shell.RemoveAdvancedSwitch();
     }
 
-    // Changed in the tree's drawer (narrow screens): show the list again with it.
-    private void OnAdvancedSwitched() => _ = InvokeAsync(async () =>
+    // Changed here or in the tree's drawer (narrow screens): the rows of the other setting go at once, and the list loads
+    // again from the first page once the address says it.
+    private void OnAdvancedSwitched() => _ = InvokeAsync(() =>
     {
-        if (_shownAdvanced != Shell.Advanced && _loaded == ParentId)
+        if (!_synced || AdvancedInAddress == Shell.Advanced)
         {
-            await GoToAsync(0);
-            StateHasChanged();
+            return;
         }
-    });
 
-    private async Task GoToAsync(int page)
-    {
-        var version = ++_version;
-        var advanced = Shell.Advanced;
-        _shownAdvanced = advanced;
-        var view = $"{ParentId}|{advanced}|{_query?.Trim()}|{page}";
+        _version++;
+        _list = null;
+        _shownKey = null;
         _loading = true;
         _error = null;
-        _selection.Loading(view);
+        _selection.Loading(KeyFor(Shell.Advanced));
+        _addressAsked = Shell.Advanced;
+        Navigation.NavigateTo(AdvancedUri(Shell.Advanced, firstPage: true), replace: true);
+        StateHasChanged();
+    });
+
+    // A switch the admin changed starts the list again from its first page; an address only catching up keeps it.
+    private string AdvancedUri(bool advanced, bool firstPage)
+    {
+        var parameters = new Dictionary<string, object?> { ["adv"] = advanced ? "1" : null };
+        if (firstPage)
+        {
+            parameters["page"] = null;
+        }
+
+        return Navigation.GetUriWithQueryParameters(parameters);
+    }
+
+    private async Task LoadAsync(string key, bool advanced)
+    {
+        var version = ++_version;
+        var parent = ParentId;
+        var query = Query?.Trim();
+        var page = Math.Max(PageQuery ?? 0, 0);
+        _shownKey = key;
+        _loading = true;
+        _error = null;
+        _selection.Loading(key);
+        if (_listAdvanced != advanced)
+        {
+            // Rows of the other Advanced setting (the switch came back on from the address) never show as this one's.
+            _list = null;
+        }
+
+        // Started after a render (a new address), so nothing else shows the loading state until the answer comes.
+        StateHasChanged();
         var user = await GetUserAsync();
-        var result = await Admin.GetChildrenAsync(user, ParentId, containersOnly: false, advanced, _query?.Trim(), page, PageSize, CancellationToken.None);
+        var result = await Admin.GetChildrenAsync(user, parent, containersOnly: false, advanced, query, page, PageSize, CancellationToken.None);
         if (version != _version)
         {
             return;
@@ -160,11 +252,12 @@
         if (result.Value is { } value)
         {
             _list = value;
-            _selection.Loaded(view, value.Items);
-            if (!_parentSent && value.Parent is { } parent)
+            _listAdvanced = advanced;
+            _selection.Loaded(key, value.Items);
+            if (!_parentSent && value.Parent is { } parentSummary)
             {
                 _parentSent = true;
-                await OnParent.InvokeAsync(parent);
+                await OnParent.InvokeAsync(parentSummary);
             }
         }
         else
@@ -177,18 +270,30 @@
         }
     }
 
-    private Task OnQueryChanged(string? value)
+    /// <summary>Reads the view in the address again (Try again, or after a move).</summary>
+    private async Task ReloadAsync()
     {
-        _query = value;
-        return GoToAsync(0);
+        if (AdvancedInAddress == Shell.Advanced)
+        {
+            await LoadAsync(KeyFor(Shell.Advanced), Shell.Advanced);
+        }
     }
 
-    private Task OnAdvancedChanged(bool value)
+    private void OnQueryChanged(string? value)
     {
-        // The tree beside the list follows the same switch, and so does this list (OnAdvancedSwitched).
-        Shell.Advanced = value;
-        return Task.CompletedTask;
+        _query = value;
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(value) ? null : value.Trim(),
+            ["page"] = null,
+        }), replace: true);
     }
+
+    private void GoToPage(int page) =>
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("page", page > 0 ? page : null), replace: false);
+
+    // The tree beside the list follows the same switch, and so does this list (OnAdvancedSwitched).
+    private void OnAdvancedChanged(bool value) => Shell.Advanced = value;
 
     private async Task MoveSelectedAsync()
     {
@@ -206,7 +311,7 @@
             if (await MoveObjectsAsync(items) && parent == ParentId)
             {
                 _selection.Selected.Clear();
-                await GoToAsync(_list?.Page ?? 0);
+                await ReloadAsync();
             }
         }
         finally

@@ -402,7 +402,7 @@
                 foreach (var outcome in applied.Items)
                 {
                     _outcomes[outcome.Id] = outcome;
-                    _changed |= outcome.State == AdminBulkOutcomeState.Done;
+                    _changed |= outcome.State == AdminBulkOutcomeState.Done || outcome.PartlyDone;
                 }
 
                 _summary = applied.Summary;

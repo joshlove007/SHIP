@@ -31,7 +31,7 @@
             @_error
             @if (_canRetry)
             {
-                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" Disabled="_loadingCatalog" OnClick="RetryAsync">Try again</MudButton>
             }
         </MudAlert>
     }
@@ -52,12 +52,12 @@ else
                     if (parameter.Type == AdminQueryParameterType.Days)
                     {
                         <MudNumericField T="int" Value="@DaysValue(parameter)" ValueChanged="value => _values[name] = value.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                                         Label="@parameter.Label" Min="parameter.Min" Max="parameter.Max" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                         Label="@parameter.Label" Min="parameter.Min" Max="parameter.Max" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
                                          HelperText="@($"{parameter.Min} to {parameter.Max}")" />
                     }
                     else
                     {
-                        <MudTextField T="string" Value="@_values.GetValueOrDefault(name)" ValueChanged="value => _values[name] = value ?? string.Empty"
+                        <MudTextField T="string" Value="@_values.GetValueOrDefault(name)" ValueChanged="value => _values[name] = value ?? string.Empty" Immediate="true"
                                       Label="@parameter.Label" MaxLength="parameter.Max" Variant="Variant.Outlined" Margin="Margin.Dense" />
                     }
                 }
@@ -120,6 +120,7 @@ else
     private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
     private string? _error;
     private bool _canRetry;
+    private bool _loadingCatalog;
     private bool _deleting;
     private int _runCount;
     private string? _shownKey;
@@ -147,8 +148,16 @@ else
         var route = $"{Id}\n{SavedId}";
         _error = ErrorForRoute(_error, _canRetry, route != _routeKey);
         _routeKey = route;
+        ShowRoute();
+    }
 
-        var key = $"{Id}\n{SavedId}\n{DaysQuery}\n{OsQuery}";
+    /// <summary>
+    /// Puts the run's parameters from the address into the form, once the catalog says what they are (so also after Try
+    /// again), and says when the query in the address doesn't exist.
+    /// </summary>
+    private void ShowRoute()
+    {
+        var key = $"{Catalog is not null}\n{Id}\n{SavedId}\n{DaysQuery}\n{OsQuery}";
         if (key != _shownKey)
         {
             _shownKey = key;
@@ -164,6 +173,17 @@ else
         }
     }
 
+    private async Task RetryAsync()
+    {
+        if (_loadingCatalog)
+        {
+            return;
+        }
+
+        await LoadAsync();
+        ShowRoute();
+    }
+
     /// <summary>
     /// The error to keep when the route may have changed: one about the last query (it doesn't exist, or can't run) goes
     /// with it, while a catalog that couldn't load (<paramref name="canRetry"/>) stays until Try again.
@@ -173,16 +193,24 @@ else
     private async Task LoadAsync()
     {
         _error = null;
-        var user = await GetUserAsync();
-        var result = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
-        if (result.Value is { } value)
+        _loadingCatalog = true;
+        try
         {
-            Catalog = value;
+            var user = await GetUserAsync();
+            var result = await QueryCalls.GetCatalogAsync(user, CancellationToken.None);
+            if (result.Value is { } value)
+            {
+                Catalog = value;
+            }
+            else if (!TryHandleSessionError(user, result.ErrorCode))
+            {
+                _canRetry = true;
+                _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            }
         }
-        else if (!TryHandleSessionError(user, result.ErrorCode))
+        finally
         {
-            _canRetry = true;
-            _error = ShipText.Describe(result.ErrorCode, result.ErrorMessage);
+            _loadingCatalog = false;
         }
     }
 
