@@ -2103,7 +2103,7 @@ set-password links it sends work from anywhere.
 | `Enabled` | `false` | Turns the helpdesk on |
 | `Groups` | `[]` | Groups (sAMAccountName or distinguished name) whose members, nested ones included, may use the helpdesk. At least one is needed while it's on; a group that can't be found lets nobody in |
 | `ScopeOus` | `[]` | OUs (sub-OUs included) whose users the helpdesk finds and helps. At least one is needed while it's on; nobody outside them is shown or changed, and OUs outside the domain's own partition are never searched |
-| `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused. Search results and cards carry the email only when `mail` is in the list |
+| `ProfileFields` | `title`, `department`, `mail`, `telephoneNumber` | What the user card shows, in order. Only `title`, `department`, `company`, `physicalDeliveryOfficeName`, `mail`, `telephoneNumber`, `mobile` and `description` can be chosen; anything else is refused. Search results and cards carry the email, and a search matches email addresses, only when `mail` is in the list |
 | `MaxSignInAge` | `00:15:00` | Password resets, clearing security questions and resetting authenticator apps need a sign-in at most this old (1 minute to 8 hours). Unlocking doesn't |
 | `AllowDirectLdap` | `false` | In direct LDAP mode the helpdesk can't act as the helpdesk user: changes use the service account's rights, only for accounts in `DirectLdap:AdminOus`. The helpdesk is only offered there when this is on |
 | `AllowPasswordReset`, `AllowUnlock`, `AllowClearQuestions`, `AllowResetAuthenticator` | `true` | What the helpdesk may do. At least one has to stay on while the helpdesk is |
@@ -2184,19 +2184,21 @@ offered in direct LDAP mode.
 |---|---|---|
 | `Enabled` | `true` | Shows the card: every DC's view of the user's sign-ins, and the lockout search |
 | `LookbackHours` | `24` | How far back a lockout search looks at most (1 to 168); admins can choose less |
-| `MaxEvents` | `5000` | The most Security log events one search reads (100 to 50000), newest first, shared between the DCs it reads so the shares add up to it exactly |
+| `MaxEvents` | `5000` | The most Security log events one search keeps and looks at (100 to 50000), newest first, shared between the DCs it reads so the shares add up to it exactly. SHIP may fetch one more per DC to tell whether there were more |
 | `AllDomainControllers` | `false` | Reads the Security log of every DC rather than only the PDC emulator's |
 
 - **The real last sign-in.** `lastLogon`, `badPwdCount` and `badPasswordTime` aren't replicated: each DC keeps its own. SHIP
   finds the domain's DCs (the `nTDSDSA` objects under `CN=Sites` that hold the domain, RODCs too, and their servers'
-  `dNSHostName`, kept only when a DC computer account in the domain has that name; the PDC emulator is the one the domain's`n  `fSMORoleOwner` names), asks each for those and `lockoutTime` and
+  `dNSHostName`, kept only when a DC computer account in the domain has that name; the PDC emulator is the one the domain's
+  `fSMORoleOwner` names), asks each for those and `lockoutTime` and
   `lastLogonTimestamp` (eight at a time, five seconds each, 20 seconds in all, at most 50 DCs), and shows the newest
   `lastLogon` with the DC it came from, next to `lastLogonTimestamp`, which is replicated but only updated every 9 to 14
   days. A DC that doesn't answer is shown as such (event 7624) and the rest still count. The user is read as the admin
   first, so only users the admin can see are looked up; the DCs are then asked with the broker's rights, for these
   attributes only, none of them confidential. Attributes `Admin:HiddenAttributes` hides are never asked for, and the card
   says they're hidden rather than "Never". `lockoutTime` is shown as the last lockout: it stays after the lockout duration
-  runs out, so it's only shown as a lock while the account is locked now.
+  runs out, so it's only shown as a lock while the account is locked now. Unlocking sets it back to 0, so after an unlock
+  the card says the last lockout isn't recorded rather than "None".
 - **Where lockouts come from.** **Find where the lockouts come from** (offered prominently when the account is locked out or
   a DC has a recent lockout or wrong password) reads the Security log of the PDC emulator, which records every lockout, or
   of every DC with `AllDomainControllers`: event 4740 (locked out, with the caller computer), 4771 (Kerberos
@@ -2215,7 +2217,7 @@ offered in direct LDAP mode.
   DC can't be read as the admin (an S4U logon can't sign in elsewhere), so the broker reads it with its own rights, which
   needs the broker DC's computer account in Event Log Readers there (otherwise that DC shows as not read, event 7622). When
   every log refuses, the admin is told they can't read it rather than that nothing happened.
-- **Bounds.** At most `MaxEvents` events, read newest first in batches, 20 seconds of reading (25 before SHIP stops
+- **Bounds.** At most `MaxEvents` events kept and looked at (SHIP may fetch one more per DC, only to tell the search was cut short), read newest first in batches, 20 seconds of reading (25 before SHIP stops
   waiting for a DC), four DCs at a time, at most 50 DCs, and two searches at once on the broker; a search cut short says
   so, and so does a search of every DC in a domain with more than 50. Each search is
   recorded (event 7620) with the admin, the user, the hours, the DCs and how many events and sources it found, never the

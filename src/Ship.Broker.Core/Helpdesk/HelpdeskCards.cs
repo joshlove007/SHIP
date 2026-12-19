@@ -23,8 +23,15 @@ public sealed partial class HelpdeskCards(
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(policy);
-        var mail = policy.ProfileFields.Any(name => string.Equals(name?.Trim(), "mail", StringComparison.OrdinalIgnoreCase)) ? user.Mail : null;
+        var mail = ShowsMail(policy) ? user.Mail : null;
         return new HelpdeskUserSummary(user.Id, user.DisplayName, user.SamAccountName, mail, user.OrganizationalUnit, user.Enabled, user.LockedOut);
+    }
+
+    /// <summary>Whether <see cref="HelpdeskPolicy.ProfileFields"/> lets the helpdesk see email addresses (and so search by them).</summary>
+    public static bool ShowsMail(HelpdeskPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.ProfileFields.Any(name => string.Equals(name?.Trim(), "mail", StringComparison.OrdinalIgnoreCase));
     }
 
     public async Task<HelpdeskUserCard> BuildAsync(DirectoryAccount helpdesk, HelpdeskPolicy policy, HelpdeskTarget target, CancellationToken cancellationToken)

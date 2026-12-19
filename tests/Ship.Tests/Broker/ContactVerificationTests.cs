@@ -219,8 +219,7 @@ public class ContactVerificationTests
         }
 
         Assert.All(cleared, response => Assert.True(response.Success, response.ErrorMessage));
-        await _mailer.CountAfterSettlingAsync();
-        Assert.Equal(ContactCodeThrottle.PerAddress, _mailer.Sent.Count(mail => mail.To == "victim@other.example"));
+        Assert.Equal(ContactCodeThrottle.PerAddress, await _mailer.CountAfterSettlingAsync(mail => mail.To == "victim@other.example", ContactCodeThrottle.PerAddress));
         Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 5110);
     }
 

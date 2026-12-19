@@ -100,7 +100,8 @@
                         }
                         else
                         {
-                            <span>@(IsHidden(activity, "lockoutTime") ? HiddenByPolicy : "None")</span>
+                            @* Unlocking sets lockoutTime back to 0, so no time doesn't mean there was never a lockout. *@
+                            <span>@TimeCell(null, IsHidden(activity, "lockoutTime"), "Not recorded", Now)</span>
                         }
                     </MudTd>
                 }

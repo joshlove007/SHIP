@@ -100,11 +100,16 @@ public static class DaclWrite
             }
 
             // Someone wrote over it at the same moment: the edit is made again on a fresh read, so whatever else they changed
-            // by then is kept. This write was made, so that read failing is still "written but not verified".
+            // by then is kept. This write was made, so that read failing, or giving a descriptor that doesn't parse (which
+            // would otherwise throw in the edit), is still "written but not verified".
             byte[]? fresh;
             try
             {
                 fresh = read();
+                if (fresh is not null)
+                {
+                    _ = OwnEntries(fresh).ToList();
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

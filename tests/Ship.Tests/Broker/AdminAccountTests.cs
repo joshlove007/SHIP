@@ -222,7 +222,18 @@ public class AdminAccountTests
             _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
         var malformed = DaclWrite.Apply(Guid.NewGuid(), () => writes < 3 ? store : [1, 2, 3], _ => DaclEdit.To(Descriptor(owner, deny)), _ => writes++, AdminChangeOutcome.NotFound);
 
-        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 3), (gone, dropped, malformed, writes));
+        // The write is read back overwritten by someone else's, and the fresh read for the retry doesn't parse.
+        var theirs = Descriptor(owner, Entry(ChangePasswordRights.AccessDenied, 0, 0x10000, null, Sid(1, 5, 21, 1, 2, 3, 2222)));
+        var reads = 0;
+        var retried = DaclWrite.Apply(Guid.NewGuid(), () => ++reads switch { 1 => Descriptor(owner), 2 => theirs, _ => [1, 2, 3] },
+            descriptor =>
+            {
+                _ = ChangePasswordRights.Read(descriptor);
+                return DaclEdit.To(Descriptor(owner, deny));
+            }, _ => writes++, AdminChangeOutcome.NotFound);
+
+        Assert.Equal((AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, AdminChangeOutcome.Unverified, 4),
+            (gone, dropped, malformed, retried, writes));
     }
 
     [Fact]
