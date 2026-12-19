@@ -1,0 +1,19 @@
+@* The one breadcrumb line: links to the pages above, then this page's name. *@
+
+<nav class="ship-crumbs" aria-label="Breadcrumb">
+    <ol>
+        @foreach (var (label, href) in Items)
+        {
+            <li><a href="@href">@label</a><MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Size="Size.Small" aria-hidden="true" /></li>
+        }
+        <li aria-current="page"><span>@Current</span></li>
+    </ol>
+</nav>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<(string Label, string Href)> Items { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string Current { get; set; } = default!;
+}

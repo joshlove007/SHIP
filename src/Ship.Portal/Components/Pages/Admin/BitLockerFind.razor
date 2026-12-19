@@ -3,15 +3,10 @@
 
 <ShipPageTitle Text="Find a BitLocker recovery key · Directory admin" />
 
-<MudButton Href="/admin/computers" Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.ArrowBack" Class="mb-2 ml-n2">Computers</MudButton>
-
-<div class="ship-admin-title">
-    <MudText Typo="Typo.h4" HtmlTag="h1">Find a BitLocker recovery key</MudText>
-    <MudText Class="mud-text-secondary">
-        Someone is looking at a BitLocker recovery screen? Enter the first 8 characters of the key ID it shows (or the whole ID)
-        to find the computer and its recovery password.
-    </MudText>
-</div>
+<ShipPageHeader Title="Find a BitLocker recovery key" Crumbs="@([("Computers", "/admin/computers")])" CrumbCurrent="Find a BitLocker key">
+    Someone is looking at a BitLocker recovery screen? Enter the first 8 characters of the key ID it shows (or the whole ID)
+    to find the computer and its recovery password.
+</ShipPageHeader>
 
 <MudPaper Outlined="true" Class="pa-4 mb-4">
     <form @onsubmit="SearchAsync" class="ship-bitlocker-search">
@@ -26,7 +21,7 @@
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+    <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
 }
 else if (Results is { } results && ResultsFor == Normalized(Id))
 {

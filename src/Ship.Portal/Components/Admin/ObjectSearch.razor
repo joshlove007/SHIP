@@ -1,34 +1,30 @@
 @inherits AdminPageBase
 @* A search box and a paged table of directory objects of one kind, with the query and page kept in the URL. *@
 
-<DesktopAutofocus>
-    <MudPaper Outlined="true" Class="ship-admin-search pa-3 mb-4">
-        <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300"
-                      Placeholder="@Placeholder" Variant="Variant.Text" Underline="false" Clearable="true"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" AdornmentAriaLabel="Search"
-                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = Placeholder, ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
-    </MudPaper>
-</DesktopAutofocus>
+<SearchBar Value="@_query" ValueChanged="OnQueryChanged" Placeholder="@Placeholder" Autofocus="true" />
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">@_error</MudAlert>
+    <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
 }
 
 @* Screen readers hear how many matched as the results change. *@
 <div class="ship-sr-only" role="status" aria-live="polite">@(_loading ? null : _error ?? (Results is { } found ? ShipText.Found(found.Items.Count, found.HasMore, "result") : null))</div>
 
-<MudTable T="AdminObjectSummary" Items="@(Results?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Loading="_loading"
+<MudTable T="AdminObjectSummary" Items="@(Results?.Items ?? [])" Hover="true" Outlined="true" Elevation="0" Dense="true" Loading="@(_loading && Results is not null)"
           Breakpoint="Breakpoint.Xs" OnRowClick="OnRowClick" RowClass="ship-admin-row" Class="ship-admin-table ship-card-table" RowsPerPage="AdminObjectSearchRequest.MaxPageSize" LoadingProgressColor="Color.Primary">
-    <HeaderContent>@Header</HeaderContent>
-    <RowTemplate>@Row(context)</RowTemplate>
+    <HeaderContent>@Header(Descriptions)</HeaderContent>
+    <RowTemplate>@Row(new ObjectSearchRow(context, Descriptions))</RowTemplate>
     <NoRecordsContent>
-        @if (!_loading && _error is null)
+        @if (_loading)
         {
-            <MudStack AlignItems="AlignItems.Center" Class="py-6" Spacing="1">
-                <MudIcon Icon="@EmptyIcon" Size="Size.Large" Color="Color.Default" />
-                <MudText>@(string.IsNullOrWhiteSpace(_query) ? $"No {Noun} you can see." : $"No {Noun} match \u201c{_query}\u201d.")</MudText>
-            </MudStack>
+            <ListSkeleton />
+        }
+        else if (_error is null)
+        {
+            <EmptyState Icon="@EmptyIcon" Title="@(string.IsNullOrWhiteSpace(_query) ? $"No {Noun} you can see" : $"No {Noun} match \u201c{_query}\u201d")">
+                @(string.IsNullOrWhiteSpace(_query) ? "Your account can't read any here." : "Try another part of the name.")
+            </EmptyState>
         }
     </NoRecordsContent>
     <PagerContent>
@@ -58,11 +54,14 @@
     [Parameter]
     public string EmptyIcon { get; set; } = Icons.Material.Outlined.Search;
 
+    /// <summary>The header row, told whether any row shown has a description (the column is left out when none has).</summary>
     [Parameter, EditorRequired]
-    public RenderFragment Header { get; set; } = default!;
+    public RenderFragment<bool> Header { get; set; } = default!;
 
     [Parameter, EditorRequired]
-    public RenderFragment<AdminObjectSummary> Row { get; set; } = default!;
+    public RenderFragment<ObjectSearchRow> Row { get; set; } = default!;
+
+    private bool Descriptions => Results?.Items.Any(item => !string.IsNullOrWhiteSpace(item.Description)) == true;
 
     [SupplyParameterFromQuery(Name = "q")]
     public string? Query { get; set; }
@@ -85,6 +84,17 @@
     private string Key => $"{Filter}\n{Query?.Trim()}\n{PageQuery ?? 0}";
 
     protected override void OnInitialized() => _query = Query;
+
+    private bool _revealed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_revealed && !_loading && Results is not null && ResultsKey == Key)
+        {
+            _revealed = true;
+            await RevealReturnedRowAsync();
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {

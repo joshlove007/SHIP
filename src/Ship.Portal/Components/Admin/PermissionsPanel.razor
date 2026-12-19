@@ -5,23 +5,20 @@
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">@_error</MudAlert>
+    <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Refresh" OnClick="LoadAsync">Try again</MudButton>
 }
 else if (Permissions is not { } permissions || permissions.Target.Id != TargetId)
 {
-    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
-        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
-        <MudText>Loading…</MudText>
-    </MudStack>
+    <ListSkeleton Rows="4" />
 }
 else
 {
     var risky = permissions.Entries.Count(entry => entry.Danger is not null);
     <div class="ship-panel-tools">
         <MudTextField T="string" @bind-Value="_query" Immediate="true" Placeholder="Filter by name or right"
-                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
-                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter permissions by name or right", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
+                      UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter permissions by name or right", ["autocomplete"] = "off" })" Class="ship-panel-filter ship-search" />
         <MudSwitch T="bool" @bind-Value="_ownOnly" Color="Color.Primary" Label="Only set here" />
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" Disabled="Busy" OnClick="EstimateAsync">
             @(_estimating ? "Checking…" : "Check effective access")

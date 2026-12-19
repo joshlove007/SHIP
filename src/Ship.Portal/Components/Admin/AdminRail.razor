@@ -1,0 +1,174 @@
+@implements IAsyncDisposable
+@inject AdminShell Shell
+@inject NavigationManager Navigation
+@inject IJSRuntime Browser
+
+@* The console's menu: a column beside the page on wide screens, and on narrower ones a drawer opened by the "Admin menu"
+   button above the page. When the admin is browsing by location, the OU tree comes with it (beside the menu when there's
+   room, under it otherwise). *@
+
+<div class="ship-admin-menubar">
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Menu" OnClick="Open" id="@OpenerId"
+               aria-controls="ship-admin-side" aria-expanded="@(_open ? "true" : "false")" Class="ship-admin-menubar-button">
+        Admin menu
+        @if (CurrentLabel is { } here)
+        {
+            <span class="ship-admin-menubar-here">@here</span>
+        }
+    </MudButton>
+</div>
+
+@if (_open)
+{
+    <div class="ship-admin-side-backdrop" @onclick="Close" aria-hidden="true" data-ship-modal-keep></div>
+}
+
+<aside id="ship-admin-side" class="@SideClass" @ref="_pane" tabindex="-1"
+       role="@(_open ? "dialog" : null)" aria-modal="@(_open ? "true" : null)" aria-labelledby="@(_open ? "ship-admin-side-title" : null)">
+    <div class="ship-admin-rail">
+        <div class="ship-admin-rail-head">
+            <span class="ship-admin-rail-title" id="ship-admin-side-title">
+                <MudIcon Icon="@Icons.Material.Outlined.AdminPanelSettings" Size="Size.Small" aria-hidden="true" /> Directory admin
+            </span>
+            <MudIconButton Class="ship-admin-side-close" Icon="@Icons.Material.Outlined.Close" aria-label="Close the admin menu" OnClick="Close" />
+        </div>
+        <nav class="ship-admin-nav" aria-label="Directory admin sections">
+            @foreach (var group in Sections.GroupBy(section => section.Group))
+            {
+                @if (Sections.Select(section => section.Group).Distinct().Count() > 1)
+                {
+                    <div class="ship-admin-nav-group" aria-hidden="true">@group.Key</div>
+                }
+                @foreach (var section in group)
+                {
+                    var active = section.Href == Shell.Section;
+                    <a href="@section.Href" class="ship-admin-nav-link @(active ? "active" : null)" aria-current="@(active ? "page" : null)">
+                        <MudIcon Icon="@section.Icon" Size="Size.Small" aria-hidden="true" /> @section.Label
+                    </a>
+                }
+            }
+            @if (More is not null)
+            {
+                <div class="ship-admin-nav-group" aria-hidden="true">More</div>
+                @More
+            }
+        </nav>
+    </div>
+    @if (ShowTree)
+    {
+        <div class="ship-admin-side-tree">
+            <div class="ship-admin-nav-group">Browse by location</div>
+            <DirectoryTree />
+        </div>
+    }
+</aside>
+
+@code {
+    /// <summary>The sections this console offers (users only without the broker).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<AdminSection> Sections { get; set; } = [];
+
+    /// <summary>Whether groups, computers and OUs are offered, and so the tree.</summary>
+    [Parameter]
+    public bool ObjectsOffered { get; set; }
+
+    /// <summary>Links outside the console (Settings, Helpdesk), under a "More" heading.</summary>
+    [Parameter]
+    public RenderFragment? More { get; set; }
+
+    private const string OpenerId = "ship-admin-menu-open";
+
+    private bool _open;
+    private bool _modal;
+    private bool _returnFocus;
+    private ElementReference _pane;
+    private DotNetObjectReference<AdminRail>? _self;
+
+    private bool ShowTree => ObjectsOffered && Shell.Browsing;
+
+    private string SideClass => $"ship-admin-side{(ShowTree ? " browsing" : null)}{(_open ? " open" : null)}";
+
+    private string? CurrentLabel => Sections.FirstOrDefault(section => section.Href == Shell.Section) is { } section ? section.Label : null;
+
+    protected override void OnInitialized()
+    {
+        Shell.Changed += OnShellChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnShellChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void Open() => _open = true;
+
+    private void Close()
+    {
+        _open = false;
+        _returnFocus = true;
+    }
+
+    /// <summary>Escape, or the window growing wide enough to show the menu beside the page.</summary>
+    [JSInvokable]
+    public Task CloseFromScript() => InvokeAsync(() =>
+    {
+        if (_open)
+        {
+            Close();
+            StateHasChanged();
+        }
+    });
+
+    // Following a link in the drawer closes it, so the page it opened is visible (the new page's heading gets focus).
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => _ = InvokeAsync(() =>
+    {
+        if (_open)
+        {
+            _open = false;
+            _returnFocus = false;
+        }
+
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (_open && !_modal)
+            {
+                _modal = true;
+                _self ??= DotNetObjectReference.Create(this);
+                await Browser.InvokeVoidAsync("ship.modal.open", _pane, _self, OpenerId, "(min-width: 961px)");
+            }
+            else if (!_open && _modal)
+            {
+                _modal = false;
+                await Browser.InvokeVoidAsync("ship.modal.close", _returnFocus);
+            }
+        }
+        catch (JSException)
+        {
+            // The menu still opens and closes; only the focus handling is missing.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Shell.Changed -= OnShellChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+        if (_modal)
+        {
+            // Leaving the console with the menu open: the app bar must not stay inert.
+            _modal = false;
+            try
+            {
+                await Browser.InvokeVoidAsync("ship.modal.close", false);
+            }
+            catch (Exception e) when (e is JSDisconnectedException or JSException)
+            {
+                // The page is gone anyway, or never had the script.
+            }
+        }
+
+        _self?.Dispose();
+    }
+}

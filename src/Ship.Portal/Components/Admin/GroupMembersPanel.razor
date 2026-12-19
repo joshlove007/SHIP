@@ -4,8 +4,8 @@
 
 <div class="ship-panel-tools">
     <MudTextField T="string" Value="_query" ValueChanged="OnQueryChanged" Immediate="true" DebounceInterval="300" Placeholder="Filter members by name"
-                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
-                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter members by name", ["autocomplete"] = "off" })" Class="ship-panel-filter" />
+                  Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search"
+                  UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Filter members by name", ["autocomplete"] = "off" })" Class="ship-panel-filter ship-search" />
     @if (CanChange)
     {
         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.PersonAdd" Disabled="_busy" OnClick="AddAsync">Add members</MudButton>
@@ -16,7 +16,7 @@
 
 @if (_error is not null)
 {
-    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-3">
+    <MudAlert Severity="Severity.Error" Class="mb-3">
         @_error <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" OnClick="LoadAsync">Try again</MudButton>
     </MudAlert>
 }
@@ -43,9 +43,13 @@
         <MudTd DataLabel="Location"><span class="ship-admin-sub">@context.Location</span></MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        @if (!_loading && _error is null && _list is not null)
+        @if (_loading)
         {
-            <MudText Class="py-4">@(string.IsNullOrWhiteSpace(_query) ? "This group has no direct members." : $"No members match \u201c{_query}\u201d.")</MudText>
+            <ListSkeleton Rows="3" />
+        }
+        else if (_error is null && _list is not null)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.Groups" Title="@(string.IsNullOrWhiteSpace(_query) ? "This group has no direct members" : $"No members match \u201c{_query}\u201d")" />
         }
     </NoRecordsContent>
     <PagerContent>

@@ -4,28 +4,30 @@
 
 <ShipPageTitle Text="@($"{Title} · Directory admin")" />
 
-<div class="ship-admin-title">
-    <MudBreadcrumbs Items="_crumbs" Class="pa-0 mb-1" />
-    <MudText Typo="Typo.h4" HtmlTag="h1">@Title</MudText>
-    @if (Definition is { } definition)
-    {
-        <MudText Class="mud-text-secondary">@definition.Explanation</MudText>
-    }
-    else if (Saved is { } saved)
-    {
-        @if (!string.IsNullOrEmpty(saved.Description))
+<ShipPageHeader Title="@Title" Crumbs="@([("Queries", "/admin/queries")])">
+    <ChildContent>
+        @if (Definition is { } definition)
         {
-            <MudText Class="mud-text-secondary">@saved.Description</MudText>
+            @definition.Explanation
         }
-        <MudText Typo="Typo.caption" Class="mud-text-secondary">@(saved.Shared ? $"Shared by {saved.Owner}" : "Only you can see this query.")</MudText>
-    }
-</div>
+        else if (Saved is { Description.Length: > 0 } described)
+        {
+            @described.Description
+        }
+    </ChildContent>
+    <Meta>
+        @if (Definition is null && Saved is { } saved)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">@(saved.Shared ? $"Shared by {saved.Owner}" : "Only you can see this query.")</MudText>
+        }
+    </Meta>
+</ShipPageHeader>
 
 @if (Catalog is null || _error is not null)
 {
     @if (_error is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">
+        <MudAlert Severity="Severity.Error" Class="mb-4">
             @_error
             @if (_canRetry)
             {
@@ -35,7 +37,7 @@
     }
     else
     {
-        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-4" />
+        <ListSkeleton Rows="4" />
     }
 }
 else
@@ -101,7 +103,6 @@ else
     public AdminQueryCatalog? Catalog { get; set; }
 
     private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
-    private List<BreadcrumbItem> _crumbs = [];
     private string? _error;
     private bool _canRetry;
     private bool _deleting;
@@ -143,7 +144,6 @@ else
             }
         }
 
-        _crumbs = [new BreadcrumbItem("Queries", "/admin/queries"), new BreadcrumbItem(Title, null, disabled: true)];
         if (Catalog is not null && _error is null && Spec is null)
         {
             _canRetry = false;

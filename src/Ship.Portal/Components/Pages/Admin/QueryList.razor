@@ -3,36 +3,35 @@
 
 <ShipPageTitle Text="Queries · Directory admin" />
 
-<div class="ship-admin-title ship-query-head">
-    <div>
-        <MudText Typo="Typo.h4" HtmlTag="h1">Queries</MudText>
-        <MudText Class="mud-text-secondary">
-            Find accounts and groups that need attention, export them, or change many at once. Every query runs with your own
-            permissions, so you only see what Active Directory lets you see.
-        </MudText>
-    </div>
-    <MudButton Href="/admin/queries/new" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add">New query</MudButton>
-</div>
+<ShipPageHeader Title="Queries">
+    <ChildContent>
+        Find accounts and groups that need attention, export them, or change many at once. Every query runs with your own
+        permissions, so you only see what Active Directory lets you see.
+    </ChildContent>
+    <Actions>
+        <MudButton Href="/admin/queries/new" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add">New query</MudButton>
+    </Actions>
+</ShipPageHeader>
 
 @if (Catalog is null)
 {
     @if (_error is not null)
     {
-        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4">
+        <MudAlert Severity="Severity.Error" Class="mb-4">
             @_error
             <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" Class="ml-2" OnClick="LoadAsync">Try again</MudButton>
         </MudAlert>
     }
     else
     {
-        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-4" />
+        <ListSkeleton Rows="4" />
     }
 }
 else
 {
     @if (Catalog.SavedError is { } savedError)
     {
-        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">@savedError</MudAlert>
+        <MudAlert Severity="Severity.Warning" Class="mb-4">@savedError</MudAlert>
     }
 
     @if (Catalog.Saved.Count > 0)

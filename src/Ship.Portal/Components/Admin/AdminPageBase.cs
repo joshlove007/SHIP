@@ -34,6 +34,10 @@ public abstract class AdminPageBase : ComponentBase
     [Inject]
     private SessionActivity Activity { get; set; } = default!;
 
+    /// <summary>Where the admin is in the console and how they got there (the trail behind back links).</summary>
+    [Inject]
+    private protected AdminShell Shell { get; set; } = default!;
+
     /// <summary>Tells the directory tree that objects were created, renamed, moved or deleted.</summary>
     [Inject]
     private protected DirectoryChanges DirectoryChanges { get; set; } = default!;
@@ -94,6 +98,27 @@ public abstract class AdminPageBase : ComponentBase
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// On a list just come back to from an object's page: scrolls that object's row into view and focuses its link, once
+    /// the rows are there. Lists mark each row's link with data-ship-row.
+    /// </summary>
+    private protected async Task RevealReturnedRowAsync(IEnumerable<Guid>? shown = null)
+    {
+        if (Shell.TakeFocus(shown) is not { } id)
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("ship.revealRow", id.ToString("D"));
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+            // The list is still there, just not scrolled to the row.
+        }
     }
 
     private protected async Task CopyAsync(string text, string what = "Copied.")
