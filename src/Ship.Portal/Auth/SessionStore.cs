@@ -9,24 +9,42 @@ namespace Ship.Portal.Auth;
 /// the container. Holds no secrets: sessions are named by a hash of their id, never the id itself. The file is replaced in
 /// one step, readable only by the app.
 /// </summary>
-internal sealed class SessionStore(string path)
+internal class SessionStore(string path)
 {
     public const string FileName = "sessions.json";
 
     /// <summary>Far more than <see cref="SessionActivity.MaxSessions"/> sessions ever take; a bigger file isn't one SHIP wrote.</summary>
     private const long MaxFileBytes = 8 * 1024 * 1024;
 
+    /// <summary>
+    /// How long to wait before each further try of a save. Something else holding the file for a moment (an antivirus scan, a
+    /// backup) makes a replace fail on Windows; trying again a little later usually works.
+    /// </summary>
+    private static readonly TimeSpan[] SaveRetryDelays = [TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(80)];
+
     public string Path { get; } = path;
 
     /// <summary>
-    /// The saved sessions, and when each account's sessions were last all ended; empty when there is no file. Throws when the
-    /// file can't be read or isn't one SHIP wrote.
+    /// A file of its own (<c>sessions.json.ended</c>) that says sessions ended after the list was last saved: written when
+    /// neither saving nor removing the list worked, so the next start ignores the list rather than bring those sessions back.
     /// </summary>
-    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended) Load()
+    public string EndedMarkerPath => Path + ".ended";
+
+    /// <summary>
+    /// The saved sessions, when each account's sessions were last all ended, and before when no sign-in under way may finish
+    /// at all (after a list that couldn't be used); empty when there is no file. Throws when the file can't be read, isn't
+    /// one SHIP wrote, or sessions ended after it was saved (<see cref="EndedMarkerPath"/>).
+    /// </summary>
+    public (IReadOnlyList<SessionRecord> Sessions, IReadOnlyDictionary<string, DateTimeOffset> Ended, DateTimeOffset? EverythingEnded) Load()
     {
+        if (File.Exists(EndedMarkerPath))
+        {
+            throw new InvalidDataException("Sessions ended after the list was last saved, so it can't be trusted.");
+        }
+
         try
         {
-            using var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length > MaxFileBytes)
             {
                 throw new InvalidDataException("The file is larger than any session list SHIP writes.");
@@ -34,22 +52,52 @@ internal sealed class SessionStore(string path)
 
             var file = JsonSerializer.Deserialize<StoredSessions>(stream);
             return file is { Version: 1, Sessions: { } sessions }
-                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>())
+                ? (sessions, file.Ended ?? new Dictionary<string, DateTimeOffset>(), file.EverythingEnded)
                 : throw new InvalidDataException("The file isn't a SHIP session list.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return ([], new Dictionary<string, DateTimeOffset>());
+            return ([], new Dictionary<string, DateTimeOffset>(), null);
         }
     }
 
-    public void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended) =>
-        StagedFile.Write(Path, JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended))), PrivateFile.Create, PrivateFile.Secure);
+    /// <summary>
+    /// Replaces the file, trying again briefly when it's held by something else for a moment, then removes the
+    /// <see cref="EndedMarkerPath"/> marker, since the list is current again. Throws when either can't be done.
+    /// </summary>
+    public virtual void Save(IReadOnlyCollection<SessionRecord> sessions, IReadOnlyDictionary<string, DateTimeOffset> ended, DateTimeOffset? everythingEnded)
+    {
+        var content = JsonSerializer.SerializeToUtf8Bytes(new StoredSessions(1, [.. sessions], new Dictionary<string, DateTimeOffset>(ended), everythingEnded));
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                StagedFile.Write(Path, content, PrivateFile.Create, PrivateFile.Secure);
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < SaveRetryDelays.Length)
+            {
+                Thread.Sleep(SaveRetryDelays[attempt]);
+            }
+        }
+
+        File.Delete(EndedMarkerPath);
+    }
 
     /// <summary>Removes the file, so a restart signs everyone out rather than bring back sessions that were ended.</summary>
-    public void Delete() => File.Delete(Path);
+    public virtual void Delete() => File.Delete(Path);
 
-    private sealed record StoredSessions(int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null);
+    /// <summary>Writes the <see cref="EndedMarkerPath"/> marker, when neither saving nor removing the list worked.</summary>
+    public void MarkEnded()
+    {
+        if (!File.Exists(EndedMarkerPath))
+        {
+            PrivateFile.Create(EndedMarkerPath).Dispose();
+        }
+    }
+
+    private sealed record StoredSessions(
+        int Version, List<SessionRecord>? Sessions, Dictionary<string, DateTimeOffset>? Ended = null, DateTimeOffset? EverythingEnded = null);
 }
 
 /// <summary>One signed-in session, as the portal remembers it.</summary>

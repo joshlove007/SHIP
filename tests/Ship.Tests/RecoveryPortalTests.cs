@@ -52,6 +52,29 @@ public class RecoveryPortalTests
     }
 
     [Fact]
+    public async Task A_reset_whose_answer_is_lost_still_signs_the_account_out_since_the_password_may_be_set()
+    {
+        var mailer = new FakeMailer();
+        await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(mailer));
+        var recovery = portal.Factory.Services.GetRequiredService<RecoveryClient>();
+        var ct = TestContext.Current.CancellationToken;
+        using var browser = portal.CreateBrowser();
+        using var signIn = await PortalWithBroker.PostSignInAsync(browser, "josh.lovelace", FakeDirectory.Password);
+        using var before = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+
+        await recovery.StartAsync("203.0.113.5", "josh.lovelace", PortalSession, await Proof(portal, "203.0.113.5"), ct);
+        var code = FakeMailer.CodeIn(await mailer.NextAsync());
+        var verified = await recovery.VerifyAsync("203.0.113.5", "josh.lovelace", code, PortalSession, ct);
+        portal.Directory.LoseResetResponses = true;
+        var reset = await recovery.ResetAsync("203.0.113.5", verified.Value!.ResetToken!, PortalSession, "Brand-New-Secret-42", ct, verified.Value.SamAccountName);
+        using var after = await browser.GetAsync(new Uri("/me", UriKind.Relative), ct);
+
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        Assert.Equal(BrokerErrorCodes.BrokerError, reset.ErrorCode);
+        Assert.NotEqual(HttpStatusCode.OK, after.StatusCode);
+    }
+
+    [Fact]
     public async Task Each_client_gets_a_limited_number_of_recovery_attempts()
     {
         await using var portal = await PortalWithBroker.StartAsync(policy: Enabled, brokerServices: services => services.AddSingleton<IBrokerMailer>(new FakeMailer()));

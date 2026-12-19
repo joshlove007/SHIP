@@ -58,6 +58,10 @@ public class SecureAccountTests
         var link = Links.LinkFor(FakeDirectory.Josh)!;
 
         var first = await SecureAsync(TokenOf(link));
+        // Moments later (its answer may never have reached the browser) the same link repeats its success; then it's used up.
+        _time.Advance(SecureLinkUses.RepeatGrace - TimeSpan.FromSeconds(1));
+        var repeated = await SecureAsync(TokenOf(link));
+        _time.Advance(TimeSpan.FromSeconds(1));
         var second = await SecureAsync(TokenOf(link));
 
         Assert.Equal($"{PortalAddress}/secure-account", link.GetLeftPart(UriPartial.Path));
@@ -65,9 +69,15 @@ public class SecureAccountTests
         Assert.DoesNotContain(FakeDirectory.Josh.Sid, link.AbsoluteUri, StringComparison.OrdinalIgnoreCase);
         Assert.True(first.Success, first.ErrorMessage);
         Assert.Equal(new SecureAccountResult(FakeDirectory.Josh.Sid, FakeDirectory.Josh.SamAccountName), first.PayloadAs<SecureAccountResult>());
+        Assert.Equal(first.PayloadAs<SecureAccountResult>(), repeated.PayloadAs<SecureAccountResult>());
         Assert.Equal(SessionErrorCodes.InvalidLink, second.ErrorCode);
         var logs = _logs.GetSnapshot();
-        Assert.Contains(logs, record => record.Id.Id == 5201 && record.Level == Microsoft.Extensions.Logging.LogLevel.Critical && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
+        var secured = Assert.Single(logs, record => record.Id.Id == 5201);
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Critical, secured.Level);
+        Assert.Contains("josh.lovelace", secured.Message, StringComparison.Ordinal);
+        // The account is a target, so the event shows in its own activity.
+        Assert.Contains(secured.Scopes.OfType<Ship.Broker.Core.Operations.AuditScope>(), scope => scope.ToString().Contains(FakeDirectory.Josh.Sid, StringComparison.Ordinal));
+        Assert.Contains(logs, record => record.Id.Id == 5207 && record.Message.Contains("josh.lovelace", StringComparison.Ordinal));
         Assert.Contains(logs, record => record.Id.Id == 5202 && record.Message.Contains("used already", StringComparison.Ordinal));
         Assert.DoesNotContain(logs, record => record.Message.Contains(TokenOf(link), StringComparison.Ordinal));
     }
@@ -116,7 +126,10 @@ public class SecureAccountTests
         var expires = issued.AddDays(7);
         SecureLinkUses Open() => new(new SecureLinkStorage(path), _time, NullLogger<SecureLinkUses>.Instance);
 
-        Assert.True(Open().TryUse("aa", issued, expires));
+        var uses = Open();
+        Assert.True(uses.TryUse("aa", issued, expires, out var repeated) && !repeated);
+        Assert.True(uses.TryUse("aa", issued, expires, out repeated) && repeated);
+        // Only in memory: after a restart a used link is refused at once.
         Assert.False(Open().TryUse("aa", issued, expires));
         Assert.True(Open().TryUse("bb", issued, expires));
 

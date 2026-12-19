@@ -26,12 +26,25 @@ public sealed partial class SecureAccountOperation(SecureAccountLinks links, ILo
             return Task.FromResult(BrokerResponse.Fail(request.Id, SessionErrorCodes.InvalidLink, "This link can't be used."));
         }
 
-        LogSecured(logger, account.SamAccountName);
+        // So the event shows in the account's own activity, not only in the full list.
+        AuditScope.AddTarget(null, account.Sid);
+        if (account.Repeated)
+        {
+            LogRepeated(logger, account.SamAccountName);
+        }
+        else
+        {
+            LogSecured(logger, account.SamAccountName);
+        }
+
         return Task.FromResult(BrokerResponse.Ok(request.Id, new SecureAccountResult(account.Sid, account.SamAccountName)));
     }
 
     [LoggerMessage(EventId = 5201, Level = LogLevel.Critical, Message = "{Account} used a \"Wasn't me\" link from a security email: they say they didn't make a change to their account. SHIP signs them out everywhere and asks them to change their password. Check the account's recent activity.")]
     private static partial void LogSecured(ILogger logger, string account);
+
+    [LoggerMessage(EventId = 5207, Level = LogLevel.Warning, Message = "The \"Wasn't me\" link of {Account} was used again moments after its first use (its first answer may not have reached the browser), so SHIP signs them out everywhere again.")]
+    private static partial void LogRepeated(ILogger logger, string account);
 
     [LoggerMessage(EventId = 5202, Level = LogLevel.Warning, Message = "A \"Wasn't me\" link was refused: {Reason}.")]
     private static partial void LogRefused(ILogger logger, string reason);
