@@ -16,8 +16,9 @@ internal sealed class HistoryClient(BrokerClient broker, ClientAddress address)
     public Task<BrokerResult<AdminAttributeHistory>> GetAttributeHistoryAsync(ClaimsPrincipal user, Guid target, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminAttributeHistory>(AdminHistoryOperations.Attributes, new AdminObjectRequest(ShipClaims.ToSessionRequest(user, address), target.ToString("D")), cancellationToken);
 
-    public Task<BrokerResult<AdminActivityPage>> SearchAsync(ClaimsPrincipal user, ActivityFilter filter, int page, int pageSize, CancellationToken cancellationToken) =>
-        broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.Activity, filter.ToRequest(ShipClaims.ToSessionRequest(user, address), page, pageSize), cancellationToken, LongCall);
+    /// <param name="through">The <see cref="AdminActivityPage.Through"/> of an earlier page of the same search, so this page holds the same events.</param>
+    public Task<BrokerResult<AdminActivityPage>> SearchAsync(ClaimsPrincipal user, ActivityFilter filter, int page, int pageSize, CancellationToken cancellationToken, long? through = null) =>
+        broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.Activity, filter.ToRequest(ShipClaims.ToSessionRequest(user, address), page, pageSize, through), cancellationToken, LongCall);
 
     public Task<BrokerResult<AdminActivityPage>> ExportAsync(ClaimsPrincipal user, ActivityFilter filter, CancellationToken cancellationToken) =>
         broker.CallAsync<AdminActivityPage>(AdminHistoryOperations.ExportActivity, filter.ToRequest(ShipClaims.ToSessionRequest(user, address), 0, 1), cancellationToken, LongCall);
@@ -36,8 +37,8 @@ public sealed record ActivityFilter(
     Guid? Target = null,
     string? Text = null)
 {
-    public AdminActivityRequest ToRequest(SessionRequest session, int page, int pageSize) =>
-        new(session, Start(From), Start(To?.AddDays(1)), Feature, null, null, Outcome, Actor, Target?.ToString("D"), Text, page, pageSize);
+    public AdminActivityRequest ToRequest(SessionRequest session, int page, int pageSize, long? through = null) =>
+        new(session, Start(From), Start(To?.AddDays(1)), Feature, null, null, Outcome, Actor, Target?.ToString("D"), Text, page, pageSize, through);
 
     /// <summary>Tells two filters apart, so a page can drop results for one it has moved on from.</summary>
     public string Key => string.Join('\n', From, To, Feature, Outcome, Actor, Target, Text);

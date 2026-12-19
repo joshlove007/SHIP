@@ -319,7 +319,11 @@ internal sealed partial class BrokerHub(TimeProvider timeProvider, ILogger<Broke
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            LogLocalRequestFailed(logger, ex, request.Operation, request.Id);
+            if (!BrokerRequestFailure.IsLogged(ex))
+            {
+                LogLocalRequestFailed(logger, ex, request.Operation, request.Id);
+            }
+
             return BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError, "SHIP couldn't complete the request. Details are in its log.");
         }
         finally

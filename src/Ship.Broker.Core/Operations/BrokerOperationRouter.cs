@@ -6,9 +6,10 @@ namespace Ship.Broker.Core.Operations;
 /// <summary>
 /// Sends each request to the operation with its name, inside the request's <see cref="AuditScope"/>; one that changes the
 /// directory (<see cref="IDirectoryWriteOperation"/>) runs while holding the <see cref="DirectoryWriteLock"/>, or is refused
-/// as busy when another change holds it too long.
+/// as busy when another change holds it too long. An operation that throws is logged here (event 2006), while the scope still
+/// names who acted and on what, and the exception goes on to the host, which answers with a generic error.
 /// </summary>
-public sealed class BrokerOperationRouter : IBrokerRequestHandler
+public sealed partial class BrokerOperationRouter : IBrokerRequestHandler
 {
     private readonly Dictionary<string, IBrokerOperation> _operations;
     private readonly DirectoryWriteLock _writes;
@@ -46,6 +47,20 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
 
         // Only a known operation's own name goes in the scope, never text the portal made up.
         using var scope = AuditScope.Begin(_logger, operation.Name);
+        try
+        {
+            return await RunAsync(operation, request, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogFailed(_logger, ex, operation.Name, request.Id);
+            BrokerRequestFailure.MarkLogged(ex);
+            throw;
+        }
+    }
+
+    private async Task<BrokerResponse> RunAsync(IBrokerOperation operation, BrokerRequest request, CancellationToken cancellationToken)
+    {
         if (operation is not IDirectoryWriteOperation)
         {
             return await operation.HandleAsync(request, cancellationToken);
@@ -61,4 +76,8 @@ public sealed class BrokerOperationRouter : IBrokerRequestHandler
 
         return await operation.HandleAsync(request, cancellationToken);
     }
+
+    // The same event the host writes for a request that failed, so the activity log finds it by who acted and on what.
+    [LoggerMessage(EventId = 2006, Level = LogLevel.Error, Message = "{Operation} request {RequestId} failed.")]
+    private static partial void LogFailed(ILogger logger, Exception exception, string operation, Guid requestId);
 }

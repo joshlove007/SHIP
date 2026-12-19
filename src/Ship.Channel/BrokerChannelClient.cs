@@ -11,6 +11,23 @@ public interface IBrokerRequestHandler
     Task<BrokerResponse> HandleAsync(BrokerRequest request, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Lets a handler log a request's exception itself (where it knows more, such as who acted) and still throw it, without the
+/// channel logging it a second time.
+/// </summary>
+public static class BrokerRequestFailure
+{
+    private const string LoggedKey = "Ship.Channel.Logged";
+
+    public static void MarkLogged(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        exception.Data[LoggedKey] = true;
+    }
+
+    public static bool IsLogged(Exception exception) => exception?.Data[LoggedKey] is true;
+}
+
 /// <summary>Broker side of the channel: connects out to the portal and answers its requests.</summary>
 public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, ReplayGuard replayGuard, ILogger<BrokerChannelClient> logger)
 {
@@ -134,7 +151,11 @@ public sealed partial class BrokerChannelClient(IBrokerRequestHandler handler, R
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    LogHandlerFailed(logger, ex, request.Operation, request.Id);
+                    if (!BrokerRequestFailure.IsLogged(ex))
+                    {
+                        LogHandlerFailed(logger, ex, request.Operation, request.Id);
+                    }
+
                     response = BrokerResponse.Fail(request.Id, BrokerErrorCodes.BrokerError, "The broker couldn't complete the request. Details are in its event log.");
                 }
             }

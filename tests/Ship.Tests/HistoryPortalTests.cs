@@ -1,5 +1,6 @@
 using System.Net;
 using Ship.Broker.Core.History;
+using Ship.Channel;
 using Ship.Tests.Broker;
 using Ship.Tests.Hosting;
 
@@ -35,7 +36,11 @@ public class HistoryPortalTests
         Assert.Contains("Nothing SHIP did matches these filters.", nothing, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", invalid, StringComparison.Ordinal);
         Assert.Contains("This address has filters SHIP", farAway, StringComparison.Ordinal);
-        Assert.Equal(2, log.Queries.Count);
+        // Only the two usable addresses were searched. Count what was searched, not how often: a page rendered again while
+        // its search runs may ask once more.
+        Assert.Equal(
+            ["failed", "signin"],
+            log.Queries.Select(query => query.Levels is [AuditLogLevel.Error] ? "failed" : AdminActivityFeatures.Of(query.Ranges[0].First)?.Key).Distinct().Order());
     }
 
     [Fact]
