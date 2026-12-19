@@ -67,6 +67,9 @@ ADUC replacement:
 - [~] A36 AD Recycle Bin browse and restore (M): a Deleted page in the console that explains how to turn the Recycle Bin on
       when it's off, lists deleted objects with where they were, and restores them (OUs deleted too first, or elsewhere,
       with a new name), as the admin
+- [~] A28 Accurate last sign-in across DCs (S-M) · A29 Lockout source finder (M): a user's Overview asks every DC for
+      lastLogon, badPwdCount, badPasswordTime and lockoutTime, and searches the PDC emulator's Security log (or every DC's)
+      for 4740, 4771, 4776 and 4625 to show where failed sign-ins and lockouts come from, for admins in Event Log Readers
 - [~] A37 Fine-grained password policies, and the change-password checklist using the user's resultant PSO (M): Password
       policies page (the domain's settings and every PSO decoded), create, edit (reviewed, swapping exact values with a
       recheck on conflict), delete, apply to users and global security groups, the resultant PSO on user pages and in the
@@ -108,6 +111,9 @@ Beyond:
       path on the canonical address, X-Forwarded-Host only from trusted proxies, settings checked at startup
 - [~] One change at a time: every directory-changing broker operation (admin console, bulk, registration, Settings save and
       reset) runs whole under one broker-wide lock (`DirectoryWriteLock`, 30 s wait, then "busy"); reads never wait
+- [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
+      before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
+      challenges, difficulty that adapts to load and failures, events 1400 to 1405
 - [~] C46 household setup wizard (part): after pairing, /setup/wizard signs in and walks through the admin group
       (`setup.claim-admin`: no Admin:Group yet, domain administrator by S4U token, member of the group; 3400 to 3403), PWM
       import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
@@ -143,6 +149,15 @@ non-blockers under the beta triage rule, not filed yet:
 - With direct LDAP to a directory that hides objectGUID/entryUUID from the service account, the admin's own account is
   only known by SID, so self changes allowed by `Admin:AllowSelfChanges` are refused when they also can't read their
   objectSid (the guards still apply).
+- Bot check: the per-username failure count keys on the name as typed (`DOMAIN\` and `@suffix` removed), so an account
+  whose UPN prefix differs from its sAMAccountName has two counts; spreading guesses across both doubles the tries before
+  the username rule asks for the check (the per-address count and the broker's per-account limit still apply). Count under
+  an identifier the broker resolves, without revealing whether the account exists.
+- Bot check: anyone can raise everyone's difficulty (up to `MaxDifficulty`) by asking for many challenges from many
+  addresses, since the global load adds bits. That's the intended "harder under load", but it lets a flood slow down
+  real visitors too (about 15 seconds on a phone at the default ceiling).
+- Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
+  easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
 
 Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-blockers:
 
@@ -179,7 +194,7 @@ ADUC replacement: A2 Advanced Features view · A9 protect from accidental deleti
 properties and conversion · A13 contacts · A14 remaining ADUC tabs (dial-in, certificates; telephones and address are in the Organization tab) · A15
 PowerShell equivalent of each action · A16 deep links by GUID · A18 profile tab (paths; no folder creation) · A21 mail
 attributes without Exchange (proxyAddresses, uniqueness check) · A22 service accounts and gMSA · A23 SPN editor with
-duplicate check · A24 delegation view · A28 accurate last logon across DCs · A29 lockout source finder · A30 offline
+duplicate check · A24 delegation view · A30 offline
 domain join helper · A31 Find dialog parity · A33 column chooser and saved views · A35 CSV/LDIF import and export · A38
 domain policy view · A40 ACL viewer · A41 effective permissions · A43 replication status · A44 sites, subnets, roles ·
 A45 GPO links · A46 DNS zones · A47 printers and shares · A48 UPN suffixes and trusts · A49 schema browser · A50
@@ -187,7 +202,7 @@ multi-domain · A51 authentication policies and silos.
 
 PWM parity: B3 account information page · B4 forgotten username · B5 account activation · B6 guest/sponsor accounts ·
 B8 self-delete for registered accounts · B9 shortcuts and app tiles · B11 passphrase generator · B12 password entry
-details · B14 active on all DCs check · B15 intruder dashboard · B16 CAPTCHA (self-hosted proof of work) · B17 email and
+details · B14 active on all DCs check · B15 intruder dashboard · B17 email and
 SMS templates with preview · B18 more code channels (SMS, ntfy, Gotify, Pushover, Signal, Telegram) · B20 helpdesk-only
 questions · B21 enrollment and usage reports · B22 audit forwarding (syslog) · B24 sessions view and sign out everywhere ·
 B25 generic OIDC sign-in · B26 registration extras · B27 read-only REST API · B28 config editor niceties.
@@ -272,6 +287,11 @@ Full descriptions, value/effort and least-privilege notes for every item: [docs/
       Send reminders now and Preview reminders from Settings, retries when the mail server is down; security notices for a
       password change, an admin unlock (single and bulk), an authenticator reset by an admin, a changed mobile phone, and a
       sign-in from a new browser behind the reverse proxy (the IP address is the client's, not the proxy's)
+- [ ] Sign-ins and lockouts on a domain with two or more DCs: the DC list from the nTDSDSA objects (an RODC too) and the PDC
+      from fSMORoleOwner, lastLogon on each with one DC stopped (5 second timeout, event 7624), the Security log read as the
+      admin on the broker's DC with and without Event Log Readers (events 7621 and 7622), another DC's log read with the
+      broker's rights (whether DC$ needs Event Log Readers there), the query with an apostrophe in a UPN, a real lockout from
+      a phone's mail app (4740's caller computer, 4776's workstation), 4771 from a mapped drive, and MaxEvents on a busy PDC
 - [ ] Queries and bulk actions as a delegated admin: the built-in pack on a big domain (paging, lastLogonTimestamp lag,
       msDS-UserPasswordExpiryTimeComputed with a fine-grained policy), a custom query with nested groups (in-chain), CSV in
       Excel, the uac swap with a concurrent change, bulk Expire the LAPS password (with and without

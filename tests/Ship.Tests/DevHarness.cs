@@ -21,7 +21,8 @@ namespace Ship.Tests.Hosting;
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
 /// templates). The Queries page has something for most built-in queries to find. The Deleted page lists a deleted user and a
-/// deleted OU with an account in it, to restore (deleting objects in the console adds to it).
+/// deleted OU with an account in it, to restore (deleting objects in the console adds to it). A user's Overview shows their
+/// sign-ins on three domain controllers (one of them down); Bob Locked's has lockouts to trace to a phone.
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
@@ -155,6 +156,9 @@ public class DevHarness
         portal.Directory.AddObjectUser("CN=Past Consultant,OU=Closed projects," + FakeDirectory.DomainDn, "past.consultant");
         portal.Directory.MarkDeleted(closed, now.AddDays(-3));
         portal.Directory.MarkDeleted(portal.Directory.AddObjectUser("CN=Leaver Example,OU=Staff," + FakeDirectory.DomainDn, "leaver.example"), now.AddDays(-12));
+        // Sign-ins and lockouts: three DCs, one of them down. Bob Locked was locked out from a phone with an old password, and a
+        // scheduled task on a server and a laptop on Wi-Fi try it too; Ann's newest sign-in is on DC2, days after the replicated one.
+        AddSignInSamples(portal.Directory, now);
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
         // The History tab has replication metadata to show for Ann and the Staff group, including a removed member.
         portal.Directory.AddHistorySamples(now);
@@ -162,6 +166,40 @@ public class DevHarness
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);
         await Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+    }
+
+    private static void AddSignInSamples(FakeDirectory directory, DateTimeOffset now)
+    {
+        var down = new Ship.Broker.Core.AdminLockout.DomainController("dc3.example.test", IsPdc: false, IsLocal: false);
+        directory.DomainControllers.Add(down);
+        directory.FailingDcs.Add(down.Name);
+        var bob = FakeDirectory.LockedBob.Summary;
+        directory.SetSignIn(FakeDirectory.Pdc, bob.Id, lastLogon: now.AddDays(-2), badPwdCount: 5, badPasswordTime: now.AddMinutes(-3), lockoutTime: now.AddMinutes(-3),
+            lastLogonTimestamp: now.AddDays(-9));
+        directory.SetSignIn(FakeDirectory.OtherDc, bob.Id, lastLogon: now.AddHours(-20), badPwdCount: 2, badPasswordTime: now.AddMinutes(-41), lastLogonTimestamp: now.AddDays(-9));
+        var ann = FakeDirectory.Ann.Summary;
+        directory.SetSignIn(FakeDirectory.Pdc, ann.Id, lastLogon: now.AddDays(-6), badPwdCount: 0, lastLogonTimestamp: now.AddDays(-11));
+        directory.SetSignIn(FakeDirectory.OtherDc, ann.Id, lastLogon: now.AddMinutes(-35), badPwdCount: 0, lastLogonTimestamp: now.AddDays(-11));
+
+        void Add(Ship.Broker.Core.AdminLockout.DomainController dc, int id, double minutesAgo, params (string Name, string Value)[] data) =>
+            directory.AddSecurityEvent(dc, id, now.AddMinutes(-minutesAgo), [("TargetUserName", bob.SamAccountName), ("TargetSid", bob.Sid), .. data]);
+
+        Add(FakeDirectory.Pdc, 4740, 3, ("TargetDomainName", "PHONE-BOB"));
+        Add(FakeDirectory.Pdc, 4740, 95, ("TargetDomainName", "PHONE-BOB"));
+        foreach (var minutes in new[] { 3.2, 3.5, 4, 5, 7, 95.1, 95.4, 96, 97, 99 })
+        {
+            Add(FakeDirectory.Pdc, 4776, minutes, ("Workstation", "PHONE-BOB"), ("Status", "0xC000006A"));
+        }
+
+        Add(FakeDirectory.Pdc, 4776, 1, ("Workstation", "PHONE-BOB"), ("Status", "0xC0000234"));
+        foreach (var hours in new[] { 1, 5, 9, 13, 17, 21 })
+        {
+            Add(FakeDirectory.Pdc, 4625, hours * 60, ("TargetUserSid", "S-1-0-0"), ("WorkstationName", "APP01"), ("IpAddress", "192.168.10.20"),
+                ("Status", "0xC000006D"), ("SubStatus", "0xC000006A"), ("LogonType", "4"));
+        }
+
+        Add(FakeDirectory.Pdc, 4771, 41, ("IpAddress", "::ffff:192.168.20.57"), ("Status", "0x18"));
+        Add(FakeDirectory.Pdc, 4771, 43, ("IpAddress", "::ffff:192.168.20.57"), ("Status", "0x18"));
     }
 
     /// <summary>
