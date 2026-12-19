@@ -46,6 +46,7 @@ public partial class HelpdeskTests
     private readonly DirectoryAccount _kim;
     private readonly DirectoryAccount _lee;
     private TimeSpan _floor = TimeSpan.Zero;
+    private FakeResponseFiles? _responseFiles;
     private IBrokerRequestHandler? _broker;
     private IServiceProvider? _services;
 
@@ -65,6 +66,10 @@ public partial class HelpdeskTests
         services.AddSingleton<IAnswerPepper>(_pepper);
         services.AddSingleton<IAuthenticatorStore>(_authenticators);
         services.AddSingleton<IAuthenticatorKey>(_authenticatorKey);
+        if (_responseFiles is not null)
+        {
+            services.AddSingleton<IResponseStore>(_responseFiles);
+        }
     }, built: provider => _services = provider);
 
     /// <summary>The security notices waiting to be sent, taken off the queue.</summary>
@@ -146,6 +151,25 @@ public partial class HelpdeskTests
         var elsewhere = await SignInAsync();
         Assert.Empty((await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(elsewhere, null))).PayloadAs<HelpdeskSearchResult>()!.Users);
         Assert.Equal(HelpdeskErrorCodes.NotFound, (await GetAsync(elsewhere, FakeDirectory.Ann)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Search_results_and_cards_carry_the_email_only_when_the_profile_fields_show_it()
+    {
+        var kim = await SignInAsync();
+        var shown = (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(kim, null))).PayloadAs<HelpdeskSearchResult>()!;
+        Assert.Equal(FakeDirectory.Ann.Summary.Mail, shown.Users.Single(user => user.Id == FakeDirectory.Ann.Summary.Id).Mail);
+
+        _policy["Helpdesk:ProfileFields:0"] = "title";
+        _broker = null;
+        kim = await SignInAsync();
+        var found = (await SendAsync(HelpdeskOperations.Search, new HelpdeskSearchRequest(kim, null))).PayloadAs<HelpdeskSearchResult>()!;
+        var card = (await GetAsync(kim, FakeDirectory.Ann)).PayloadAs<HelpdeskUserCard>()!;
+
+        Assert.NotEmpty(found.Users);
+        Assert.All(found.Users, user => Assert.Null(user.Mail));
+        Assert.Null(card.Summary.Mail);
+        Assert.Equal(["Engineer"], card.Fields.Select(field => field.Value));
     }
 
     [Fact]
@@ -278,6 +302,36 @@ public partial class HelpdeskTests
     }
 
     [Fact]
+    public async Task Security_answers_in_SHIPs_files_are_only_cleared_where_AD_lets_the_helpdesk_user_write_pwdLastSet()
+    {
+        _policy["SecurityQuestions:Storage"] = "BrokerFiles";
+        _responseFiles = new FakeResponseFiles();
+        var sid = FakeDirectory.Ann.Summary.Sid;
+        _responseFiles.Files[sid] =
+            ShipResponseSet.Create([.. AnnAnswers.Select(pair => (pair.Key, false, pair.Value))], true, _time.GetUtcNow(), _pepper, TestBroker.AnswerHashIterations);
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Task<BrokerResponse> ClearAsync() => SendAsync(HelpdeskOperations.ClearQuestions, new HelpdeskUserRequest(kim, Id(FakeDirectory.Ann)));
+
+        _directory.Object(FakeDirectory.Ann.Summary.Id).DenyWrite.Add(HelpdeskFileSecrets.Marker);
+        var denied = await ClearAsync();
+        Assert.Equal(AdminErrorCodes.AccessDenied, denied.ErrorCode);
+        Assert.Contains("pwdLastSet", denied.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(_responseFiles.Files.ContainsKey(sid));
+
+        // Rights that can't be read refuse as well.
+        _directory.Object(FakeDirectory.Ann.Summary.Id).DenyWrite.Clear();
+        _directory.HiddenFromAdmins.Add(FakeDirectory.Ann.Summary.Id);
+        Assert.Equal(AdminErrorCodes.AccessDenied, (await ClearAsync()).ErrorCode);
+        Assert.True(_responseFiles.Files.ContainsKey(sid));
+
+        _directory.HiddenFromAdmins.Clear();
+        var cleared = await ClearAsync();
+        Assert.True(cleared.Success, cleared.ErrorMessage);
+        Assert.False(_responseFiles.Files.ContainsKey(sid));
+    }
+
+    [Fact]
     public async Task With_allowed_networks_the_helpdesk_only_works_from_inside_them_and_its_links_work_anywhere()
     {
         _policy["Admin:AllowedNetworks:0"] = "192.168.1.0/24";
@@ -340,12 +394,15 @@ public partial class HelpdeskTests
     public async Task No_link_goes_to_an_account_that_must_change_its_password_already()
     {
         // pwdLastSet is 0 then, so a later reset with "must change" would look the same and the link couldn't tell.
-        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Josh, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
         var kim = await SignInAsync();
-        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await GetAsync(kim, FakeDirectory.Ann)).PayloadAs<HelpdeskUserCard>()!.Reset!.Link);
+        await ((IAdminDirectory)_directory).ResetPasswordAsync(FakeDirectory.Josh, FakeDirectory.Ann.Summary.Id, "Admin-Chosen-Pass-9!", true, false, TestContext.Current.CancellationToken);
+        var card = await VerifyByCodeAsync(kim, FakeDirectory.Ann);
 
         var link = await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link);
 
+        // The card doesn't offer it either, so the page picks a way that works.
+        Assert.Equal((false, true), (card.Reset!.Link, card.Reset.Generated));
         Assert.Equal(HelpdeskErrorCodes.MethodUnavailable, link.ErrorCode);
         Assert.Contains("generated or typed password", link.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal("Admin-Chosen-Pass-9!", _directory.ResetPasswords[FakeDirectory.Ann.Summary.Id]);
@@ -371,6 +428,25 @@ public partial class HelpdeskTests
         Assert.Equal(GoodPassword, _directory.ResetPasswords[bob.Id]);
         var after = await ((IAdminDirectory)_directory).GetUserAsync(FakeDirectory.Josh, AdminTarget.FromGuid(bob.Id), TestContext.Current.CancellationToken);
         Assert.True(after!.Summary.LockedOut);
+        Assert.True(reset.PayloadAs<HelpdeskLinkResetResult>()!.StillLockedOut);
+    }
+
+    [Fact]
+    public async Task A_link_that_sets_the_password_but_cant_unlock_says_the_account_is_still_locked()
+    {
+        var bob = FakeDirectory.LockedBob.Summary;
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.LockedBob);
+        Assert.True((await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        _directory.NextChangeOutcome = AdminChangeOutcome.PartiallyApplied;
+
+        var reset = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
+
+        Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal(("bob.locked", bob.Sid, true), reset.PayloadAs<HelpdeskLinkResetResult>() is { } set ? (set.SamAccountName, set.Sid, set.StillLockedOut) : default);
+        Assert.Contains(Changes(), call => call.StartsWith("reset ", StringComparison.Ordinal));
+        Assert.Equal(HelpdeskErrorCodes.LinkInvalid, (await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword))).ErrorCode);
     }
     [Fact]
     public async Task An_unusable_link_waits_out_the_failure_floor_without_holding_up_other_changes()
@@ -410,6 +486,7 @@ public partial class HelpdeskTests
         var reset = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword));
 
         Assert.True(reset.Success, reset.ErrorMessage);
+        Assert.Equal((FakeDirectory.Ann.Summary.Sid, false), reset.PayloadAs<HelpdeskLinkResetResult>() is { } set ? (set.Sid, set.StillLockedOut) : default);
         Assert.Equal(GoodPassword, _directory.ResetPasswords[FakeDirectory.Ann.Summary.Id]);
         Assert.All(Changes(), call => Assert.EndsWith("by kim.helpdesk", call, StringComparison.Ordinal));
         var again = await SendAsync(HelpdeskOperations.LinkReset, new HelpdeskLinkResetRequest(token, GoodPassword + "2"));
@@ -417,6 +494,21 @@ public partial class HelpdeskTests
         Assert.Equal(HelpdeskErrorCodes.LinkInvalid, again.ErrorCode);
         Assert.Equal((unknown.ErrorCode, unknown.ErrorMessage), (again.ErrorCode, again.ErrorMessage));
         Assert.DoesNotContain(_logs.GetSnapshot(), record => record.Message.Contains(token, StringComparison.Ordinal) || record.Message.Contains(GoodPassword, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_link_whose_password_rules_cant_be_read_says_so_rather_than_sending_others()
+    {
+        _policy["PasswordRules:MaxCharacterRun"] = "1";
+        var kim = await SignInAsync();
+        await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+
+        var info = (await SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token))).PayloadAs<HelpdeskLinkInfo>()!;
+
+        Assert.Equal((null, true), (info.Policy, info.RulesUnavailable));
+        Assert.Contains(_logs.GetSnapshot(), record => record.Id.Id == 7581 && record.Message.Contains("ann.example", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -496,6 +588,7 @@ public partial class HelpdeskTests
         var reset = (await ResetAsync(kim, FakeDirectory.LockedBob, HelpdeskResetMode.Generated, unlock: true)).PayloadAs<HelpdeskResetResult>()!;
 
         Assert.Equal(reset.Password, _directory.ResetPasswords[FakeDirectory.LockedBob.Summary.Id]);
+        Assert.Equal(FakeDirectory.LockedBob.Summary.Sid, reset.Sid);
         Assert.True(reset.Password!.Length >= 16);
         Assert.True(reset.User.PasswordMustChange);
         Assert.False(reset.User.Summary.LockedOut);
@@ -581,6 +674,13 @@ public partial class HelpdeskTests
         Assert.False(bobRules.FineGrained);
         Assert.Equal(HelpdeskErrorCodes.Protected, joshRules.ErrorCode);
         await VerifyByCodeAsync(kim, FakeDirectory.Ann);
+
+        // The set-password page checks a link's new password against the same rules.
+        Assert.True((await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Link)).Success);
+        var token = LinkToken().Match((await _mailer.NextAsync()).TextBody).Groups[1].Value;
+        var info = (await SendAsync(HelpdeskOperations.LinkCheck, new HelpdeskLinkRequest(token))).PayloadAs<HelpdeskLinkInfo>()!;
+        Assert.Equal(24, info.Policy!.MinimumLength);
+
         var reset = (await ResetAsync(kim, FakeDirectory.Ann, HelpdeskResetMode.Generated)).PayloadAs<HelpdeskResetResult>()!;
         Assert.True(reset.Password!.Length >= 24, $"{reset.Password.Length} characters.");
 
