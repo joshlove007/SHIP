@@ -8,12 +8,14 @@
         <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="ship-settings-group">@heading</MudText>
     }
 
-    <div class="ship-settings-fields">
-        @foreach (var field in fields)
-        {
-            <SettingFieldEditor @key="field.Key" Field="field" Values="Values" Path="@PathOf(field)" />
-        }
-    </div>
+    <CascadingValue Name="ShipSettingsGroup" Value="heading">
+        <div class="ship-settings-fields">
+            @foreach (var field in fields)
+            {
+                <SettingFieldEditor @key="field.Key" Field="field" Values="Values" Path="@PathOf(field)" />
+            }
+        </div>
+    </CascadingValue>
 }
 
 @code {

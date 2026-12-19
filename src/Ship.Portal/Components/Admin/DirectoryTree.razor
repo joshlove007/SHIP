@@ -12,7 +12,7 @@
                       Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.FilterList"
                       UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = "Find an OU or container", ["autocomplete"] = "off", ["spellcheck"] = "false" })" />
         <MudTooltip Text="Also show containers ADUC only shows with Advanced Features, such as System">
-            <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Size="Size.Small" Label="Advanced" Class="ml-1" />
+            <MudSwitch T="bool" Value="_advanced" ValueChanged="OnAdvancedChanged" Color="Color.Primary" Size="Size.Small" Label="Advanced" Class="ml-1"><span class="ship-sr-only">: also show containers ADUC only shows with Advanced Features, such as System</span></MudSwitch>
         </MudTooltip>
     </div>
 

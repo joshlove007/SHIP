@@ -104,17 +104,32 @@
         }
 
         var principal = await GetUserAsync();
+        var restorable = false;
         var dialog = await Dialogs.ShowAsync<DeleteDialog>($"Delete {target.Name}", new DialogParameters<DeleteDialog>
         {
             { x => x.Principal, principal },
             { x => x.Target, target },
+            { x => x.Restorable, () => restorable = true },
         }, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
         if (await dialog.Result is not { Canceled: false, Data: BrokerResult<AdminLifecycleResult> result })
         {
             return;
         }
 
-        if (ReportLifecycle(principal, result, $"{target.Name} was deleted."))
+        // With the Recycle Bin on, say where it went and offer the way there.
+        var deletedObjects = $"/admin/deleted?q={Uri.EscapeDataString(target.Name)}";
+        if (restorable
+                ? ReportLifecycle(principal, result, $"{target.Name} was deleted. It can be restored from Deleted objects.", options =>
+                {
+                    options.Action = "Deleted objects";
+                    options.ActionColor = Color.Inherit;
+                    options.OnClick = _ =>
+                    {
+                        Navigation.NavigateTo(deletedObjects);
+                        return Task.CompletedTask;
+                    };
+                })
+                : ReportLifecycle(principal, result, $"{target.Name} was deleted."))
         {
             // The page showed something that's gone: go to where it was (the users list for users).
             Navigation.NavigateTo(target.Kind == AdminObjectKind.User ? "/admin/users" : "/admin/browse", replace: true);

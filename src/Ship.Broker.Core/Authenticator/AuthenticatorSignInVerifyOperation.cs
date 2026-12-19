@@ -41,6 +41,13 @@ public sealed partial class AuthenticatorSignInVerifyOperation(
         }
 
         var account = await directory.FindBySidAsync(pending.Sid, cancellationToken);
+        AuditScope.AddTarget(null, pending.Sid);
+        if (account is not null)
+        {
+            // Its password (or Microsoft sign-in) was proven to start this sign-in.
+            AuditScope.SetActor(account);
+        }
+
         if (account is null || !AccountPolicy.CanSignIn(account))
         {
             challenges.Complete(input.Challenge, pending);

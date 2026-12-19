@@ -20,13 +20,16 @@ namespace Ship.Tests.Hosting;
 /// keys to show (try "Find a BitLocker recovery key" with 1A2B3C4D). Bob Locked reports to Ann Example (the Organization
 /// tab), and Dana Admin has a fine-grained password policy (the rules the reset dialog shows). The New menus create users,
 /// groups, OUs, contacts and computers in it, with a "Staff" user template and a "Team group" template (Settings, Object
-/// templates). The Queries page has something for most built-in queries to find.
+/// templates). The Queries page has something for most built-in queries to find. The Deleted page lists a deleted user and a
+/// deleted OU with an account in it, to restore (deleting objects in the console adds to it).
 /// A new recovery email (My profile, Create an account) is confirmed with a code from that file too.
 /// Authenticator apps are on and required for admins, so josh.lovelace sets one up while signing in;
 /// any authenticator app (or <c>oathtool --totp -b KEY</c>) works with the key the setup page shows.
 /// Password rules are on (at least 12 characters, no names or "example", strength Fair or better); the breach check knows
-/// "Password123!" and "Brand-New-Pass-1" as breached. Security notices (a sign-in from a new browser too) and password expiry
-/// reminders (pat.expiring and sam.soon) are written to the mail file; Settings, Notifications previews them.
+/// "Password123!" and "Brand-New-Pass-1" as breached. The Activity page lists what the broker logged since it started (as it
+/// would read the Application log on a DC), and the History tabs of Ann Example and the Staff group have replication metadata.
+/// Security notices (a sign-in from a new browser too) and password expiry reminders (pat.expiring and sam.soon) are written
+/// to the mail file; Settings, Notifications previews them.
 /// </summary>
 public class DevHarness
 {
@@ -106,10 +109,13 @@ public class DevHarness
             ("Ship:Broker:ChannelPort", (port + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)),
             ("Ship:Hosting:ListenAddress", "127.0.0.1"));
         factory.UseKestrel();
+        // The Activity page reads what the broker logs while you click around, as it reads the Application log on a DC.
+        using var auditLog = new FakeAuditLog(TimeProvider.System);
         await using var portal = await PortalWithBroker.StartAsync(
             policy: policy,
             brokerServices: services =>
             {
+                auditLog.Register(services);
                 services.AddSingleton<IBrokerMailer>(new FileMailer());
                 services.AddMailPasswordStore(new FakeMailPasswordStore());
                 services.AddSingleton<Ship.Broker.Core.Authenticator.IAuthenticatorStore>(new FakeAuthenticatorFiles());
@@ -144,7 +150,14 @@ public class DevHarness
         portal.Directory.AddOu("OU=Empty," + FakeDirectory.DomainDn, protectedFromDeletion: true);
         portal.Directory.AddOu("OU=Old projects," + FakeDirectory.DomainDn);
         portal.Directory.AddObjectUser("CN=Old Account,OU=Old projects," + FakeDirectory.DomainDn, "old.account");
+        // The Deleted page (AD Recycle Bin) has a deleted user and a deleted OU with an account in it to restore.
+        var closed = portal.Directory.AddOu("OU=Closed projects," + FakeDirectory.DomainDn);
+        portal.Directory.AddObjectUser("CN=Past Consultant,OU=Closed projects," + FakeDirectory.DomainDn, "past.consultant");
+        portal.Directory.MarkDeleted(closed, now.AddDays(-3));
+        portal.Directory.MarkDeleted(portal.Directory.AddObjectUser("CN=Leaver Example,OU=Staff," + FakeDirectory.DomainDn, "leaver.example"), now.AddDays(-12));
         portal.Directory.Add("1201", "dana.admin", "dana@personal.example", adminCount: 1, groups: [FakeDirectory.DomainUsers, FakeDirectory.DomainAdmins]);
+        // The History tab has replication metadata to show for Ann and the Staff group, including a removed member.
+        portal.Directory.AddHistorySamples(now);
         // A few people have photos; the rest show their initials.
         portal.Directory.PeoplePhotos[FakeDirectory.Ada.Id] = (TestPng.Gradient(96, (124, 58, 237), (236, 72, 153)), TestPng.Gradient(256, (124, 58, 237), (236, 72, 153)));
         portal.Directory.PeoplePhotos[FakeDirectory.Alan.Id] = (TestPng.Gradient(96, (14, 165, 233), (16, 185, 129)), null);

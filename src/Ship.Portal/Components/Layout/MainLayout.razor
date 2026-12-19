@@ -1,11 +1,16 @@
 @inherits LayoutComponentBase
 @implements IDisposable
 @inject BrandingStore Branding
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 <MudThemeProvider @ref="_themeProvider" Theme="ShipTheme.For(_branding.AccentColor)" @bind-IsDarkMode="_isDarkMode" />
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
+
+@* The page's own address with #main: a bare #main would resolve against <base href="/"> and leave the page. *@
+<a href="@MainHref" class="ship-skip">Skip to main content</a>
 
 <MudLayout>
     <MudAppBar Elevation="0">
@@ -26,7 +31,7 @@
                            Class="ship-user-button">@ShipClaims.DisplayNameOf(context.User)</MudButton>
                 <form method="post" action="/auth/signout" class="ship-inline-form">
                     <AntiforgeryToken />
-                    <MudTooltip Text="Sign out">
+                    <MudTooltip Text="Sign out" Placement="Placement.Bottom">
                         <MudIconButton ButtonType="ButtonType.Submit" Icon="@Icons.Material.Outlined.Logout" Color="Color.Inherit" aria-label="Sign out" />
                     </MudTooltip>
                 </form>
@@ -35,15 +40,33 @@
                 <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
             </NotAuthorized>
         </AuthorizeView>
-        <MudTooltip Text="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")">
-            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
-                           Color="Color.Inherit" OnClick="ToggleDarkMode" aria-label="Toggle dark mode" />
-        </MudTooltip>
+        @if (!RendererInfo.IsInteractive)
+        {
+            @* Plain-HTML pages (sign-in and its steps), and any page until its live connection starts, post the choice instead. *@
+            <form method="post" action="@ThemePreference.PostPath" class="ship-inline-form">
+                <AntiforgeryToken />
+                <input type="hidden" name="mode" value="@(_isDarkMode ? ThemePreference.Light : ThemePreference.Dark)" />
+                <input type="hidden" name="returnUrl" value="@CurrentPath" />
+                <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
+                    <MudIconButton ButtonType="ButtonType.Submit" Icon="@ThemeIcon" Color="Color.Inherit" aria-label="Dark mode"
+                                   aria-pressed="@(_isDarkMode ? "true" : "false")" />
+                </MudTooltip>
+            </form>
+        }
+        else
+        {
+            <MudTooltip Text="@ThemeTooltip" Placement="Placement.Left">
+                <MudIconButton Icon="@ThemeIcon" Color="Color.Inherit" OnClick="ToggleDarkModeAsync" aria-label="Dark mode"
+                               aria-pressed="@(_isDarkMode ? "true" : "false")" />
+            </MudTooltip>
+        }
     </MudAppBar>
     <MudMainContent>
-        <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
-            @Body
-        </MudContainer>
+        <main id="main" tabindex="-1">
+            <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
+                @Body
+            </MudContainer>
+        </main>
     </MudMainContent>
 </MudLayout>
 
@@ -56,10 +79,25 @@
 @code {
     private MudThemeProvider? _themeProvider;
     private bool _isDarkMode;
+    private bool _themeChosen;
     private PortalBranding _branding = new();
+
+    /// <summary>The theme the browser remembered when the page was requested (see <see cref="ThemePreference"/>).</summary>
+    [CascadingParameter]
+    private ThemeStart? Theme { get; set; }
+
+    private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0];
+
+    private string MainHref => CurrentPath + "#main";
+
+    private string ThemeTooltip => _isDarkMode ? "Switch to light mode" : "Switch to dark mode";
+
+    private string ThemeIcon => _isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode;
 
     protected override void OnInitialized()
     {
+        _isDarkMode = Theme?.Dark == true;
+        _themeChosen = Theme?.Chosen == true;
         _branding = Branding.Current;
         Branding.Changed += OnBrandingChanged;
     }
@@ -75,12 +113,42 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && _themeProvider is not null)
+        // Without a choice of their own, people get what their device asks for. The page script remembers that for the
+        // next visit, so normally the server already rendered it and nothing changes here.
+        if (firstRender && !_themeChosen && _themeProvider is not null)
         {
-            _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
-            StateHasChanged();
+            var system = await _themeProvider.GetSystemDarkModeAsync();
+            if (system != _isDarkMode)
+            {
+                _isDarkMode = system;
+                StateHasChanged();
+                // Only the page's marker follows; no choice is saved, so the device keeps deciding.
+                await ShowThemeAsync();
+            }
         }
     }
 
-    private void ToggleDarkMode() => _isDarkMode = !_isDarkMode;
+    private async Task ToggleDarkModeAsync()
+    {
+        _isDarkMode = !_isDarkMode;
+        _themeChosen = true;
+        await CallThemeScriptAsync("ship.setTheme");
+    }
+
+    private Task ShowThemeAsync() => CallThemeScriptAsync("ship.showTheme");
+
+    private async Task CallThemeScriptAsync(string function)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(function, _isDarkMode ? ThemePreference.Dark : ThemePreference.Light);
+        }
+        catch (JSException)
+        {
+            // The theme still changes on this page; it just isn't remembered or marked.
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
 }

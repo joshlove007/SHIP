@@ -5,13 +5,16 @@ using Ship.Broker.Core.AdminCreate;
 using Ship.Broker.Core.AdminLifecycle;
 using Ship.Broker.Core.Authenticator;
 using Ship.Broker.Core.Entra;
+using Ship.Broker.Core.History;
 using Ship.Broker.Core.Mail;
+using Ship.Broker.Core.PasswordPolicies;
 using Ship.Broker.Core.Notifications;
 using Ship.Broker.Core.People;
 using Ship.Broker.Core.Profile;
 using Ship.Broker.Core.Queries;
 using Ship.Broker.Core.Questions;
 using Ship.Broker.Core.Recovery;
+using Ship.Broker.Core.RecycleBin;
 using Ship.Broker.Core.Registration;
 using Ship.Broker.Core.Settings;
 
@@ -41,6 +44,8 @@ internal static class BrokerServices
         services.AddSingleton<IAdminCreateDirectory>(Instance);
         services.AddSingleton<IQueryDirectory>(Instance);
         services.AddSingleton<IAdminLifecycleDirectory>(Instance);
+        services.AddSingleton<IRecycleBinDirectory>(Instance);
+        services.AddSingleton<IPasswordPolicyDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
         services.AddSingleton<INotificationDirectory>(Instance);
@@ -55,6 +60,13 @@ internal static class BrokerServices
     /// </summary>
     public static IServiceCollection AddSavedQueryFile(this IServiceCollection services) =>
         services.AddSingleton<ISavedQueryStore>(new SavedQueryFile(Path.Combine(BrokerDataDirectory.Path, "queries.json"), BrokerDataDirectory.Protect));
+
+    /// <summary>
+    /// The activity log: the broker's own events in the Application log, which it reads itself. Registered before the broker
+    /// core, which otherwise refuses the activity log.
+    /// </summary>
+    public static IServiceCollection AddEventLogAudit(this IServiceCollection services) =>
+        services.AddSingleton<IAuditLogReader, EventLogAuditReader>();
 
     /// <summary>
     /// Which password expiry reminders went out, in <c>reminders.json</c> in the data folder, written in one step and owned like

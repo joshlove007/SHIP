@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ship.Broker.Core.DirectoryText;
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Admin;
@@ -78,6 +79,7 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         }
 
         var sid = AdminObjectText.SidText(entry.Bytes("objectSid"));
+        AuditScope.AddTarget(summary.Id, sid);
         var details = new AdminObjectDetails(
             summary,
             sid,
@@ -239,8 +241,11 @@ public sealed partial class AdminObjects(IAdminObjectDirectory directory, AdminR
         return await DomainDnAsync(admin, cancellationToken) is { } domain && IsInDomain(entry, domain) ? entry : null;
     }
 
-    private async Task<AdminEntryPage> SearchInDomainAsync(DirectoryAccount admin, AdminEntrySearch search, CancellationToken cancellationToken)
+    /// <summary>A search as the admin, with anything outside the domain's own naming context left out (see <see cref="ReadInDomainAsync"/>).</summary>
+    public async Task<AdminEntryPage> SearchInDomainAsync(DirectoryAccount admin, AdminEntrySearch search, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(admin);
+        ArgumentNullException.ThrowIfNull(search);
         var found = await directory.SearchAsync(admin, search, cancellationToken);
         if (await DomainDnAsync(admin, cancellationToken) is not { } domain)
         {

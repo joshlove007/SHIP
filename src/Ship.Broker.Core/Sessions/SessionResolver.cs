@@ -1,3 +1,4 @@
+using Ship.Broker.Core.Operations;
 using Ship.Channel;
 
 namespace Ship.Broker.Core.Sessions;
@@ -20,7 +21,13 @@ public sealed class SessionResolver(SessionTicketService tickets, IAccountDirect
         }
 
         var account = await directory.FindBySidAsync(ticket.Sid, cancellationToken);
-        return account is not null && AccountPolicy.CanSignIn(account) ? new ResolvedSession(account, ticket) : null;
+        if (account is null || !AccountPolicy.CanSignIn(account))
+        {
+            return null;
+        }
+
+        AuditScope.SetActor(account);
+        return new ResolvedSession(account, ticket);
     }
 
     public static BrokerResponse InvalidSession(BrokerRequest request)
