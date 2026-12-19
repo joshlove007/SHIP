@@ -84,9 +84,8 @@ internal sealed class PeopleClient(BrokerClient broker, TimeProvider timeProvide
         ArgumentNullException.ThrowIfNull(result);
         return result.ErrorCode switch
         {
-            BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before people can be searched.",
             PeopleErrorCodes.Misconfigured or PeopleErrorCodes.QueryTooShort when result.ErrorMessage is { Length: > 0 } message => message,
-            _ => Components.Common.ShipText.Describe(result.ErrorCode, "The directory couldn't be searched just now. Try again in a moment."),
+            _ => Components.Common.ShipText.DescribeForEveryone(result.ErrorCode, "People couldn't be searched just now. Try again in a moment."),
         };
     }
 

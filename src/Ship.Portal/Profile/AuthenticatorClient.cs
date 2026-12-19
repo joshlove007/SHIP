@@ -77,10 +77,9 @@ internal sealed class AuthenticatorClient(BrokerClient broker, EnrolledAuthentic
         ArgumentNullException.ThrowIfNull(result);
         return result.ErrorCode switch
         {
-            BrokerErrorCodes.UnknownOperation => "The SHIP broker on your domain controller needs an update before authenticator apps can be set up.",
             AuthenticatorErrorCodes.InvalidCode or AuthenticatorErrorCodes.Disabled or AuthenticatorErrorCodes.NotSaved or AuthenticatorErrorCodes.Required or
                 AuthenticatorErrorCodes.SetupExpired when result.ErrorMessage is { Length: > 0 } message => message,
-            _ => Components.Common.ShipText.Describe(result.ErrorCode, "That didn't work. Try again in a moment."),
+            _ => Components.Common.ShipText.DescribeForEveryone(result.ErrorCode, "That didn't work. Try again in a moment."),
         };
     }
 }

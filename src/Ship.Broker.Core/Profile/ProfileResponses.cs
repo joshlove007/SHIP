@@ -12,9 +12,9 @@ internal static class ProfileResponses
             "Your account isn't allowed to change this. Ask an administrator."),
         ProfileWriteOutcome.PartlyWritten => BrokerResponse.Fail(request.Id, ProfileErrorCodes.PartlySaved,
             "Some of your changes were saved, but not all of them. Check your details and try again, or ask an administrator."),
-        _ => BrokerResponse.Fail(request.Id, ProfileErrorCodes.InvalidValue, "The directory didn't accept that value."),
+        _ => BrokerResponse.Fail(request.Id, ProfileErrorCodes.InvalidValue, "That value wasn't accepted. Check it and try again."),
     };
 
     public static BrokerResponse PhotoDisabled(BrokerRequest request) =>
-        BrokerResponse.Fail(request.Id, ProfileErrorCodes.PhotoDisabled, "Changing your photo is turned off for this domain.");
+        BrokerResponse.Fail(request.Id, ProfileErrorCodes.PhotoDisabled, "Changing your photo is turned off.");
 }

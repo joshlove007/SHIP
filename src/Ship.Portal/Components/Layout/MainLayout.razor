@@ -44,7 +44,10 @@
                 <AccountMenu Class="ship-appbar-narrow" Name="@ShipClaims.DisplayNameOf(context.User)" IsDarkMode="_isDarkMode" OnToggleDarkMode="ToggleDarkModeAsync" ReturnUrl="@CurrentPath" />
             </Authorized>
             <NotAuthorized>
-                <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
+                @if (!OnAuthPage)
+                {
+                    <MudButton Href="/signin" Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Small" Class="mr-2">Sign in</MudButton>
+                }
                 @ThemeToggle
             </NotAuthorized>
         </AuthorizeView>
@@ -58,10 +61,10 @@
     </MudMainContent>
 </MudLayout>
 
-<div id="blazor-error-ui" data-nosnippet>
-    Something went wrong.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
+<div id="blazor-error-ui" data-nosnippet role="alert">
+    Something went wrong on this page.
+    <a href="" class="reload">Reload</a>
+    <button type="button" class="dismiss" aria-label="Dismiss">×</button>
 </div>
 
 @code {
@@ -69,6 +72,18 @@
     private bool _isDarkMode;
     private bool _themeChosen;
     private PortalBranding _branding = new();
+
+    // The sign-in, recovery, registration and password pages have their own way in, so the app bar doesn't offer another.
+    private static readonly string[] AuthPaths = ["signin", "forgot", "register", "password"];
+
+    private bool OnAuthPage
+    {
+        get
+        {
+            var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+            return AuthPaths.Any(auth => path.Equals(auth, StringComparison.OrdinalIgnoreCase) || path.StartsWith(auth + "/", StringComparison.OrdinalIgnoreCase));
+        }
+    }
 
     /// <summary>The theme the browser remembered when the page was requested (see <see cref="ThemePreference"/>).</summary>
     [CascadingParameter]
@@ -88,7 +103,10 @@
         _themeChosen = Theme?.Chosen == true;
         _branding = Branding.Current;
         Branding.Changed += OnBrandingChanged;
+        Navigation.LocationChanged += OnLocationChanged;
     }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(StateHasChanged);
 
     // A change saved in Settings shows in every open tab.
     private void OnBrandingChanged() => _ = InvokeAsync(() =>
@@ -97,7 +115,11 @@
         StateHasChanged();
     });
 
-    public void Dispose() => Branding.Changed -= OnBrandingChanged;
+    public void Dispose()
+    {
+        Branding.Changed -= OnBrandingChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

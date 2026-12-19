@@ -7,228 +7,220 @@
 
 <ShipPageTitle Text="Forgot password" />
 
-<div class="ship-narrow">
-    <PageHeader Icon="@StepIcon" Title="@StepTitle">@StepSubtitle</PageHeader>
-
-    <ol class="ship-steps" aria-label="Progress">
-        @foreach (var (stage, label) in Stages)
-        {
-            <li class="@StageClass(stage)" aria-current="@(stage == CurrentStage ? "step" : null)">
-                <span class="ship-step-dot">
-                    @if (stage < CurrentStage)
-                    {
-                        <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" />
-                    }
-                    else
-                    {
-                        @((int)stage + 1)
-                    }
-                </span>
-                <span class="ship-step-label">@label</span>
-            </li>
-        }
-    </ol>
-
-    <MudPaper Class="pa-6" Outlined="true">
-        @if (_error is not null)
-        {
-            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
-        }
-
-        @if (_notice is not null && _step is Step.Code or Step.Questions or Step.Authenticator)
-        {
-            <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">@_notice</MudAlert>
-        }
-
-        @switch (_step)
-        {
-            case Step.Account:
-                <form @onsubmit="StartAsync">
-                    <MudStack Spacing="3">
-                        <MudTextField @bind-Value="_username" Label="Username" Variant="Variant.Outlined" Immediate="true"
-                                      HelperText="For example jane.doe or jane.doe@example.com"
-                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "username", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
-                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || string.IsNullOrWhiteSpace(_username))">
-                            @if (_busy)
-                            {
-                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                                <span>Checking…</span>
-                            }
-                            else
-                            {
-                                <span>Continue</span>
-                            }
-                        </MudButton>
-                    </MudStack>
-                </form>
-                break;
-
-            case Step.Code:
-                <form @onsubmit="VerifyAsync">
-                    <MudStack Spacing="3">
-                        <MudTextField @bind-Value="_code" Label="@($"{_codeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
-                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
-                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || !CodeComplete)">
-                            @if (_busy)
-                            {
-                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                                <span>Checking…</span>
-                            }
-                            else
-                            {
-                                <span>Continue</span>
-                            }
-                        </MudButton>
-                    </MudStack>
-                </form>
-
-                <div class="ship-recovery-actions">
-                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="ResendAsync">Send a new code</MudButton>
-                    @if (_questionsOffered && !_proven)
-                    {
-                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
-                    }
-                    @if (_authenticatorOffered && !_proven)
-                    {
-                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
-                    }
-                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
-                </div>
-                break;
-
-            case Step.Authenticator:
-                <form @onsubmit="AuthenticatorCodeAsync">
-                    <MudStack Spacing="3">
-                        <MudTextField @bind-Value="_appCode" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
-                                      HelperText="Or one of your recovery codes."
-                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["maxlength"] = "64", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
-                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || string.IsNullOrWhiteSpace(_appCode))">
-                            @if (_busy)
-                            {
-                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                                <span>Checking…</span>
-                            }
-                            else
-                            {
-                                <span>Continue</span>
-                            }
-                        </MudButton>
-                    </MudStack>
-                </form>
-
-                <div class="ship-recovery-actions">
-                    @if (_codeOffered && !_proven)
-                    {
-                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
-                    }
-                    @if (_questionsOffered && !_proven)
-                    {
-                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
-                    }
-                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
-                </div>
-                break;
-
-            case Step.Questions:
-                <form @onsubmit="AnswerAsync">
-                    <MudStack Spacing="3">
-                        @foreach (var question in _questions)
+<AuthShell Title="@StepTitle" Subtitle="@StepSubtitle" Footer="@Paths">
+    @if (_step != Step.Done)
+    {
+        <ol class="ship-steps" aria-label="Progress">
+            @foreach (var (stage, label) in Stages)
+            {
+                <li class="@StageClass(stage)" aria-current="@(stage == CurrentStage ? "step" : null)">
+                    <span class="ship-step-dot" aria-hidden="true">
+                        @if (stage < CurrentStage)
                         {
-                            <div>
-                                <MudText Class="mb-2"><b>@question.Text</b></MudText>
-                                <MudTextField T="string" Value="@_answers.GetValueOrDefault(question.Text)" ValueChanged="@(value => _answers[question.Text] = value ?? string.Empty)"
-                                              Label="Answer" Variant="Variant.Outlined" Immediate="true" MaxLength="500"
-                                              UserAttributes="@(new Dictionary<string, object?> { ["aria-label"] = question.Text, ["autocomplete"] = "off", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
-                            </div>
-                        }
-                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(_busy || !AnswersComplete)">
-                            @if (_busy)
-                            {
-                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                                <span>Checking…</span>
-                            }
-                            else
-                            {
-                                <span>Continue</span>
-                            }
-                        </MudButton>
-                    </MudStack>
-                </form>
-
-                <div class="ship-recovery-actions">
-                    @if (_codeOffered && !_proven)
-                    {
-                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
-                    }
-                    @if (_authenticatorOffered && !_proven)
-                    {
-                        <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
-                    }
-                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
-                </div>
-                break;
-
-            case Step.Password:
-                <MudText Class="mb-4">Choose a new password for <strong>@_verified?.SamAccountName</strong>.</MudText>
-                <form @onsubmit="ResetAsync">
-                    <MudStack Spacing="3">
-                        <MudTextField @bind-Value="_new" Label="New password" InputType="@(_showNew ? InputType.Text : InputType.Password)" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
-                                      Adornment="Adornment.End" AdornmentIcon="@(_showNew ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
-                                      AdornmentAriaLabel="Show or hide the new password" OnAdornmentClick="() => _showNew = !_showNew"
-                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
-                        <MudTextField @bind-Value="_confirm" Label="Confirm new password" InputType="InputType.Password" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
-                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
-                    </MudStack>
-
-                    @if (!_loadingPolicy)
-                    {
-                        <PasswordChecklist Check="Check" ShowHistory="true" OnRetry="LoadPolicyAsync" />
-                    }
-
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="@(!CanReset)">
-                        @if (_busy)
-                        {
-                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                            <span>Resetting…</span>
+                            <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" />
                         }
                         else
                         {
-                            <span>Reset password</span>
+                            @((int)stage + 1)
+                        }
+                    </span>
+                    <span class="ship-step-label">@label<span class="ship-sr-only">@(stage < CurrentStage ? ", done" : null)</span></span>
+                </li>
+            }
+        </ol>
+        <p class="ship-steps-caption" aria-hidden="true">Step @((int)CurrentStage + 1) of @Stages.Length · @Stages[(int)CurrentStage].Label</p>
+    }
+
+    @if (_notice is not null && _step is Step.Code or Step.Questions or Step.Authenticator)
+    {
+        <div class="ship-auth-alert ship-auth-alert-info" role="status">@_notice</div>
+    }
+
+    @switch (_step)
+    {
+        case Step.Account:
+            <form @onsubmit="StartAsync" novalidate>
+                <MudStack Spacing="3">
+                    <MudTextField @ref="_usernameField" @bind-Value="_username" Label="Username" Variant="Variant.Outlined" Immediate="true"
+                                  HelperText="The one you sign in with, for example jane.doe" Error="@(UsernameError is not null)" ErrorText="@UsernameError"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "username", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                    @ErrorBlock
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Checking…</span>
+                        }
+                        else
+                        {
+                            <span>Continue</span>
                         }
                     </MudButton>
-                </form>
-                break;
+                </MudStack>
+            </form>
+            break;
 
-            case Step.Done:
-                <MudAlert Severity="Severity.Success" Variant="Variant.Outlined" Class="mb-4">
-                    Your password has been reset. Use the new one everywhere you sign in, including on your phone and other devices.
-                </MudAlert>
-                @if (_updateQuestions)
+        case Step.Code:
+            <form @onsubmit="VerifyAsync" novalidate>
+                <MudStack Spacing="3">
+                    <MudTextField @ref="_codeField" @bind-Value="_code" Label="@($"{_codeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                                  Error="@(CodeError is not null)" ErrorText="@CodeError"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
+                    @ErrorBlock
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Checking…</span>
+                        }
+                        else
+                        {
+                            <span>Continue</span>
+                        }
+                    </MudButton>
+                </MudStack>
+            </form>
+
+            <div class="ship-recovery-actions">
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Refresh" Disabled="_busy" OnClick="ResendAsync">Send a new code</MudButton>
+                @if (_questionsOffered && !_proven)
                 {
-                    <MudAlert Severity="Severity.Info" Variant="Variant.Text" Dense="true" Class="mb-4">
-                        Your security questions were set up in the old password portal. Sign in and save them again in My profile so SHIP can protect your answers better.
-                    </MudAlert>
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
                 }
-                <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
-                break;
-        }
+                @if (_authenticatorOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+            </div>
+            break;
 
-        @* Starting (and sending a new code) needs the bot check; it runs while the username is typed. *@
-        @if (_step is Step.Account or Step.Code)
-        {
-            <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Recovery" />
-        }
-    </MudPaper>
+        case Step.Authenticator:
+            <form @onsubmit="AuthenticatorCodeAsync" novalidate>
+                <MudStack Spacing="3">
+                    <MudTextField @ref="_appCodeField" @bind-Value="_appCode" Label="Code from your authenticator app" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                                  HelperText="Or one of your recovery codes." Error="@(AppCodeError is not null)" ErrorText="@AppCodeError"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["maxlength"] = "64", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                    @ErrorBlock
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Checking…</span>
+                        }
+                        else
+                        {
+                            <span>Continue</span>
+                        }
+                    </MudButton>
+                </MudStack>
+            </form>
 
-    @if (_step != Step.Done)
-    {
-        <div class="ship-page-footer">
-            <MudLink Href="/signin" Typo="Typo.body2">Back to sign in</MudLink>
-            <MudLink Href="/forgot-username" Typo="Typo.body2">Forgot your username?</MudLink>
-        </div>
+            <div class="ship-recovery-actions">
+                @if (_codeOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                }
+                @if (_questionsOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Quiz" Disabled="_busy" OnClick="UseQuestionsAsync">Answer security questions instead</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+            </div>
+            break;
+
+        case Step.Questions:
+            <form @onsubmit="AnswerAsync" novalidate>
+                <MudStack Spacing="3">
+                    @foreach (var question in _questions)
+                    {
+                        var error = AnswerError(question);
+                        <MudTextField T="string" @ref="_answerFields[question.Text]" Value="@_answers.GetValueOrDefault(question.Text)" ValueChanged="@(value => _answers[question.Text] = value ?? string.Empty)"
+                                      Label="@question.Text" Variant="Variant.Outlined" Immediate="true" MaxLength="500" Error="@(error is not null)" ErrorText="@error"
+                                      UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off", ["autocapitalize"] = "none", ["spellcheck"] = "false" })" />
+                    }
+                    @ErrorBlock
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="_busy">
+                        @if (_busy)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Checking…</span>
+                        }
+                        else
+                        {
+                            <span>Continue</span>
+                        }
+                    </MudButton>
+                </MudStack>
+            </form>
+
+            <div class="ship-recovery-actions">
+                @if (_codeOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.MarkEmailRead" Disabled="_busy" OnClick="UseCode">Use a code from email instead</MudButton>
+                }
+                @if (_authenticatorOffered && !_proven)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.PhonelinkLock" Disabled="_busy" OnClick="UseAuthenticator">Use my authenticator app instead</MudButton>
+                }
+                <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Outlined.ArrowBack" Disabled="_busy" OnClick="StartOver">Different username</MudButton>
+            </div>
+            break;
+
+        case Step.Password:
+            <p class="ship-auth-note">Choose a new password for <strong>@_verified?.SamAccountName</strong>.</p>
+            <form @onsubmit="ResetAsync" novalidate>
+                <MudStack Spacing="3">
+                    <MudTextField @ref="_newField" @bind-Value="_new" Label="New password" InputType="@(_showNew ? InputType.Text : InputType.Password)" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                  Adornment="Adornment.End" AdornmentIcon="@(_showNew ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                  AdornmentAriaLabel="@(_showNew ? "Hide the new password" : "Show the new password")" OnAdornmentClick="() => _showNew = !_showNew"
+                                  Error="@(NewError is not null)" ErrorText="@NewError"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
+                    <MudTextField @ref="_confirmField" @bind-Value="_confirm" Label="New password again" InputType="@(_showNew ? InputType.Text : InputType.Password)" Variant="Variant.Outlined" Immediate="true" Disabled="_busy"
+                                  Error="@(ConfirmError is not null)" ErrorText="@ConfirmError"
+                                  UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "new-password" })" />
+                </MudStack>
+
+                @if (!_loadingPolicy)
+                {
+                    <PasswordChecklist Check="Check" ShowHistory="true" OnRetry="LoadPolicyAsync" />
+                }
+
+                <div class="mt-4">@ErrorBlock</div>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Class="mt-4" Disabled="_busy">
+                    @if (_busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                        <span>Resetting…</span>
+                    }
+                    else
+                    {
+                        <span>Reset password</span>
+                    }
+                </MudButton>
+            </form>
+            break;
+
+        case Step.Done:
+            <div class="ship-auth-alert ship-auth-alert-success" role="status">
+                Your password has been reset. Use the new one everywhere you sign in, including on your phone and other devices.
+            </div>
+            @if (_updateQuestions)
+            {
+                <div class="ship-auth-alert ship-auth-alert-info" role="status">
+                    Your security questions were set up on your old password site. Sign in and save them again in My profile, so your answers are better protected.
+                </div>
+            }
+            <MudButton Href="/signin" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" EndIcon="@Icons.Material.Outlined.ArrowForward">Sign in</MudButton>
+            break;
     }
-</div>
 
+    @* Starting (and sending a new code) needs the bot check; it runs while the username is typed. *@
+    @if (_step is Step.Account or Step.Code)
+    {
+        <BotCheckStatus @ref="_botCheck" Purpose="BotCheckPurpose.Recovery" />
+    }
+</AuthShell>
 @code {
     private enum Step
     {
@@ -299,25 +291,119 @@
         _ => "All done",
     };
 
-    private string StepSubtitle => _step switch
+    private string StepSubtitleText => _step switch
     {
-        Step.Account => "Enter your username. Then we'll check it's you with a code sent to your recovery email, or with your security questions or authenticator app if your organization uses them.",
+        Step.Account => "Enter the username you normally sign in with. Next, we'll check it's you.",
         Step.Code => "Enter the code from the email. It expires 15 minutes after it was sent.",
         Step.Questions => "Answer them the way you did when you set them up.",
-        Step.Authenticator => "Open the authenticator app you set up in My profile and enter the 6-digit code it shows.",
+        Step.Authenticator => "Open your authenticator app and enter the 6-digit code it shows.",
         Step.Password => "Pick something you haven't used before.",
         _ => "You can sign in with your new password now.",
     };
 
-    private string StepIcon => _step switch
+    private RenderFragment StepSubtitle => @<span>@StepSubtitleText</span>;
+
+    private RenderFragment? Paths => _step switch
     {
-        Step.Account => Icons.Material.Outlined.LockReset,
-        Step.Code => Icons.Material.Outlined.MarkEmailRead,
-        Step.Questions => Icons.Material.Outlined.Quiz,
-        Step.Authenticator => Icons.Material.Outlined.PhonelinkLock,
-        Step.Password => Icons.Material.Outlined.Password,
-        _ => Icons.Material.Outlined.TaskAlt,
+        Step.Account => @<span class="ship-auth-footer-links"><span>Know your password? <a href="/password">Change it instead</a></span><a href="/forgot-username">Forgot your username?</a><a href="/signin">Back to sign in</a></span>,
+        Step.Done => null,
+        _ => @<a href="/signin">Back to sign in</a>,
     };
+
+    // The error from the last thing sent, shown right above the button that sent it.
+    private RenderFragment ErrorBlock => __builder =>
+    {
+        if (_error is not null)
+        {
+            <div class="ship-auth-alert" role="alert">@_error</div>
+        }
+        else if (FieldsToFix() is { Count: > 0 } fix)
+        {
+            <p class="ship-form-summary" role="alert">@FormProblems.Summary(fix)</p>
+        }
+    };
+
+    /// <summary>The fields on this step that still need something, after its button was pressed.</summary>
+    private List<string> FieldsToFix()
+    {
+        var fields = new List<string>();
+        if (!Attempted)
+        {
+            return fields;
+        }
+
+        switch (_step)
+        {
+            case Step.Account when UsernameError is not null:
+                fields.Add("Username");
+                break;
+            case Step.Code when CodeError is not null:
+                fields.Add("Code");
+                break;
+            case Step.Authenticator when AppCodeError is not null:
+                fields.Add("Code from your authenticator app");
+                break;
+            case Step.Questions:
+                for (var index = 0; index < _questions.Count; index++)
+                {
+                    if (AnswerError(_questions[index]) is not null)
+                    {
+                        fields.Add($"Answer {index + 1}");
+                    }
+                }
+
+                break;
+            case Step.Password:
+                if (NewError is not null)
+                {
+                    fields.Add("New password");
+                }
+
+                if (ConfirmError is not null)
+                {
+                    fields.Add("New password again");
+                }
+
+                break;
+        }
+
+        return fields;
+    }
+
+    // Set to the step whose button was pressed with something missing; from then on its fields say what they need.
+    private Step? _attempted;
+    private MudTextField<string>? _usernameField;
+    private MudTextField<string>? _codeField;
+    private MudTextField<string>? _appCodeField;
+    private MudTextField<string>? _newField;
+    private MudTextField<string>? _confirmField;
+    private readonly Dictionary<string, MudTextField<string>> _answerFields = new(StringComparer.Ordinal);
+
+    private bool Attempted => _attempted == _step;
+
+    private string? UsernameError => Attempted && string.IsNullOrWhiteSpace(_username) ? "Enter your username." : null;
+
+    private string? CodeError => Attempted && !CodeComplete ? $"Enter the {_codeLength}-digit code from the email." : null;
+
+    private string? AppCodeError => Attempted && string.IsNullOrWhiteSpace(_appCode) ? "Enter the code from your authenticator app, or a recovery code." : null;
+
+    private string? AnswerError(RecoveryQuestion question) =>
+        Attempted && string.IsNullOrWhiteSpace(_answers.GetValueOrDefault(question.Text)) ? "Enter your answer." : null;
+
+    private string? NewError => Attempted ? FormProblems.NewPassword(Check) : null;
+
+    private string? ConfirmError => Attempted && NewError is null ? FormProblems.ConfirmPassword(Check) : null;
+
+    /// <summary>Nothing is sent: each field says what it needs, and focus goes to the first one that does.</summary>
+    private async Task ShowWhatsMissingAsync(MudTextField<string>? first)
+    {
+        _attempted = _step;
+        _error = null;
+        if (first is not null)
+        {
+            await first.FocusAsync();
+        }
+    }
 
     private string StageClass(Stage stage) => stage < CurrentStage ? "done" : stage == CurrentStage ? "current" : "upcoming";
 
@@ -344,8 +430,14 @@
 
     private async Task StartAsync()
     {
-        if (_busy || string.IsNullOrWhiteSpace(_username))
+        if (_busy)
         {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_username))
+        {
+            await ShowWhatsMissingAsync(_usernameField);
             return;
         }
 
@@ -429,8 +521,14 @@
 
     private async Task AuthenticatorCodeAsync()
     {
-        if (_busy || string.IsNullOrWhiteSpace(_appCode))
+        if (_busy)
         {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_appCode))
+        {
+            await ShowWhatsMissingAsync(_appCodeField);
             return;
         }
 
@@ -456,8 +554,14 @@
 
     private async Task VerifyAsync()
     {
-        if (_busy || !CodeComplete)
+        if (_busy)
         {
+            return;
+        }
+
+        if (!CodeComplete)
+        {
+            await ShowWhatsMissingAsync(_codeField);
             return;
         }
 
@@ -471,8 +575,15 @@
 
     private async Task AnswerAsync()
     {
-        if (_busy || !AnswersComplete)
+        if (_busy)
         {
+            return;
+        }
+
+        if (!AnswersComplete)
+        {
+            var blank = _questions.FirstOrDefault(question => string.IsNullOrWhiteSpace(_answers.GetValueOrDefault(question.Text)));
+            await ShowWhatsMissingAsync(blank is null ? null : _answerFields.GetValueOrDefault(blank.Text));
             return;
         }
 
@@ -542,8 +653,14 @@
 
     private async Task ResetAsync()
     {
+        if (_busy)
+        {
+            return;
+        }
+
         if (!CanReset)
         {
+            await ShowWhatsMissingAsync(FormProblems.NewPassword(Check) is not null ? _newField : FormProblems.ConfirmPassword(Check) is not null ? _confirmField : null);
             return;
         }
 
@@ -601,6 +718,6 @@
             RecoveryErrorCodes.MethodUnavailable or BrokerErrorCodes.Throttled or BrokerErrorCodes.PasswordRejected or BrokerErrorCodes.Denied or
             PasswordQualityErrorCodes.RulesUnavailable
             => message ?? ShipText.SomethingWentWrong,
-        _ => ShipText.Describe(errorCode),
+        _ => ShipText.DescribeForEveryone(errorCode),
     };
 }

@@ -13,11 +13,12 @@ else if (Notice is not null)
     <MudAlert Severity="Severity.Success" Dense="true" Class="mb-4">@Notice</MudAlert>
 }
 
-<form @onsubmit="SubmitAsync">
+<form @onsubmit="SubmitAsync" novalidate>
     <MudStack Spacing="3">
-        <MudTextField @bind-Value="_code" Label="@($"{CodeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+        <MudTextField @ref="_field" @bind-Value="_code" Label="@($"{CodeLength}-digit code")" Variant="Variant.Outlined" Immediate="true" Class="ship-code-input"
+                      Error="@(_attempted && !Complete)" ErrorText="@($"Enter the {CodeLength}-digit code from the email.")"
                       Disabled="Busy" UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "one-time-code", ["inputmode"] = "numeric", ["maxlength"] = "20", ["spellcheck"] = "false" })" />
-        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="@(Busy || !Complete)">
+        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="Busy">
             @if (Busy)
             {
                 <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
@@ -38,6 +39,8 @@ else if (Notice is not null)
 
 @code {
     private string? _code;
+    private bool _attempted;
+    private MudTextField<string>? _field;
 
     /// <summary>Where the code went, as the broker reported it.</summary>
     [Parameter, EditorRequired]
@@ -84,12 +87,24 @@ else if (Notice is not null)
 
     private async Task SubmitAsync()
     {
-        if (Busy || !Complete)
+        if (Busy)
         {
             return;
         }
 
+        if (!Complete)
+        {
+            _attempted = true;
+            if (_field is not null)
+            {
+                await _field.FocusAsync();
+            }
+
+            return;
+        }
+
         var code = _code!;
+        _attempted = false;
         await OnConfirm.InvokeAsync(code);
         _code = null;
     }
