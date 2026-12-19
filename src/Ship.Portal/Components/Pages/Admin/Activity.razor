@@ -32,16 +32,18 @@
         <MudTextField T="string" @bind-Value="_text" Label="Event text" Placeholder="Words in the event" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="AdminActivityRequest.MaxTextLength"
                       UserAttributes="@(new Dictionary<string, object?> { ["autocomplete"] = "off" })" />
         <div class="ship-activity-object">
-            @* The object the events are about, as a peer of who performed them. *@
+            @* An object involved: the events are about it, or it performed them (as the History tab lists its SHIP activity). *@
             @if (_target is { } target)
             {
                 <MudChip T="string" Icon="@Icons.Material.Outlined.Link" OnClose="_ => ClearTarget()" CloseIcon="@Icons.Material.Outlined.Close" Variant="Variant.Outlined"
-                         Color="Color.Primary">Affected object: @(_targetName ?? target.ToString("D"))</MudChip>
+                         Color="Color.Primary" aria-describedby="ship-activity-object-hint">Object involved: @(_targetName ?? target.ToString("D"))</MudChip>
             }
             else
             {
-                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync">Affected object…</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ManageSearch" OnClick="PickTargetAsync"
+                           aria-describedby="ship-activity-object-hint">Object involved…</MudButton>
             }
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block" id="ship-activity-object-hint">Events about it, or performed by it.</MudText>
         </div>
         <div class="ship-activity-actions">
             <MudButton Href="@ActivityEndpoints.PagePath" Variant="Variant.Text">Clear filters</MudButton>
@@ -149,6 +151,12 @@ else
     private bool _canRetry;
     private string? _error;
     private int _version;
+    private string? _loadingKey;
+
+    // The time range and newest event the first page of a search used, so its other pages (forward or back) hold the same
+    // events, however many were logged since (each search logs one itself). Only a new search starts afresh.
+    private string? _snapshotKey;
+    private AdminActivityPage? _snapshot;
 
     private string CountText => Result switch
     {
@@ -197,6 +205,13 @@ else
             _version++;
             _loading = false;
             SetTargetName(Result);
+            KeepSnapshot(Result, Filter.Key);
+            return;
+        }
+
+        if (_loading && _loadingKey == Key)
+        {
+            // Already asking for exactly this (the layout rendering again while the search runs): one visit, one search.
             return;
         }
 
@@ -215,12 +230,14 @@ else
         var key = Key;
         var filter = Filter;
         var page = PageNumber;
+        var earlier = _snapshotKey == filter.Key ? _snapshot : null;
+        _loadingKey = key;
         _loading = true;
         _error = null;
         try
         {
             var user = await GetUserAsync();
-            var result = await History.SearchAsync(user, filter, page, AdminActivityRequest.DefaultPageSize, CancellationToken.None);
+            var result = await History.SearchAsync(user, filter, page, AdminActivityRequest.DefaultPageSize, CancellationToken.None, earlier);
             if (version != _version || key != Key)
             {
                 return;
@@ -231,6 +248,7 @@ else
                 Result = value;
                 ResultKey = key;
                 SetTargetName(value);
+                KeepSnapshot(value, filter.Key);
             }
             else if (!TryHandleSessionError(user, result.ErrorCode))
             {
@@ -247,6 +265,12 @@ else
                 _loading = false;
             }
         }
+    }
+
+    private void KeepSnapshot(AdminActivityPage page, string filterKey)
+    {
+        _snapshotKey = filterKey;
+        _snapshot = page;
     }
 
     private void SetTargetName(AdminActivityPage page)
@@ -268,6 +292,8 @@ else
             _target,
             Blank(_text?.Trim()));
         var url = ActivityEndpoints.Url(filter);
+        // A search starts afresh, even for the filters already shown.
+        _snapshotKey = null;
         if (!_invalidAddress && filter.Key == Filter.Key && PageNumber == 0)
         {
             // The same search again: read the log again for what happened since.
@@ -282,7 +308,7 @@ else
 
     private async Task PickTargetAsync()
     {
-        var picked = await PickAsync("Activity affecting an object", "Choose", [AdminObjectFilter.Any, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer], multiple: false);
+        var picked = await PickAsync("Activity involving an object", "Choose", [AdminObjectFilter.Any, AdminObjectFilter.User, AdminObjectFilter.Group, AdminObjectFilter.Computer], multiple: false);
         if (picked is [var item, ..])
         {
             _target = item.Id;

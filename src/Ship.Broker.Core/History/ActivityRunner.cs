@@ -14,7 +14,7 @@ public sealed class ActivityRunner(HistoryAccess access, ActivityLog activity)
     public async Task<BrokerResponse> HandleAsync(BrokerRequest request, bool export, CancellationToken cancellationToken)
     {
         if (!BrokerRequests.TryRead<AdminActivityRequest>(request, out var input) || input.Session is null ||
-            input.Page is < 0 or > ActivityLog.MaxPage || input.PageSize is < 1 or > AdminActivityRequest.MaxPageSize ||
+            input.Page is < 0 or > ActivityLog.MaxPage || input.PageSize is < 1 or > AdminActivityRequest.MaxPageSize || input.Through is < 1 ||
             (input.Outcome is { } outcome && !Enum.IsDefined(outcome)))
         {
             return BrokerRequests.InvalidRequest(request);
@@ -103,6 +103,7 @@ public sealed class ActivityRunner(HistoryAccess access, ActivityLog activity)
             filter.From,
             filter.To,
             policy.ActivityDays,
-            filter.Target?.Details.Summary));
+            filter.Target?.Details.Summary,
+            found.Through));
     }
 }
