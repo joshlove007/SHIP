@@ -152,11 +152,18 @@ public class AppTilesPortalTests
         static byte[] Chunk(string type, byte[] payload) =>
             [.. Encoding.ASCII.GetBytes(type), .. BitConverter.GetBytes(payload.Length), .. payload, .. payload.Length % 2 == 1 ? new byte[1] : []];
 
-        var lossless = Chunk("VP8L", [0x2F, 0x0F, 0xC0, 0x03, 0x00]);
-        var lossy = Chunk("VP8 ", [0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A, 0x10, 0x00, 0x10, 0x00]);
+        // Real 2x2 images, as libwebp writes them.
+        var lossyFile = Convert.FromHexString(
+            "524946463a00000057454250565038202e000000b001009d012a0200020001402625a00274ba0004300000fef1dc8ff80dd7c5b4cbffbd82ffdd82ffdd82ff5b0000");
+        var losslessFile = Convert.FromHexString("524946461e000000574542505650384c110000002f0140000007508f22d7a3ff8188e87f0000");
+        var lossy = lossyFile[12..];
+        var lossless = losslessFile[12..];
         var extended = Chunk("VP8X", new byte[10]);
-        Assert.Equal("webp", AppIconImage.Check(WebP(lossless)).Extension);
-        Assert.Equal("webp", AppIconImage.Check(WebP(lossy)).Extension);
+        Assert.Equal("webp", AppIconImage.Check(lossyFile).Extension);
+        Assert.Equal("webp", AppIconImage.Check(losslessFile).Extension);
+        // A key frame header whose first partition isn't there, or a lossless header with nothing after it.
+        Assert.NotNull(AppIconImage.Check(WebP(Chunk("VP8 ", lossy[8..18]))).Problem);
+        Assert.NotNull(AppIconImage.Check(WebP(Chunk("VP8L", lossless[8..13]))).Problem);
         Assert.Equal("webp", AppIconImage.Check(WebP(extended, Chunk("ALPH", [0]), lossy)).Extension);
         Assert.NotNull(AppIconImage.Check(WebP()).Problem);
         Assert.NotNull(AppIconImage.Check(WebP(extended)).Problem);

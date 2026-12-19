@@ -162,13 +162,22 @@ internal static class AppIconImage
     {
         if (type.SequenceEqual("VP8 "u8))
         {
-            // A key frame: its start code, then a width and height that aren't zero.
-            return payload.Length >= 10 && payload[3..6].SequenceEqual((ReadOnlySpan<byte>)[0x9D, 0x01, 0x2A]) &&
+            if (payload.Length < 10)
+            {
+                return false;
+            }
+
+            // The frame tag: a key frame of a known version that's shown, with its whole first partition after the header;
+            // then the start code, and a width and height that aren't zero.
+            var tag = payload[0] | (payload[1] << 8) | (payload[2] << 16);
+            return (tag & 1) == 0 && ((tag >> 1) & 7) <= 3 && ((tag >> 4) & 1) == 1 && 10 + (tag >> 5) <= payload.Length &&
+                   payload[3..6].SequenceEqual((ReadOnlySpan<byte>)[0x9D, 0x01, 0x2A]) &&
                    (BinaryPrimitives.ReadUInt16LittleEndian(payload[6..]) & 0x3FFF) != 0 &&
                    (BinaryPrimitives.ReadUInt16LittleEndian(payload[8..]) & 0x3FFF) != 0;
         }
 
-        return type.SequenceEqual("VP8L"u8) && payload.Length >= 5 && payload[0] == 0x2F;
+        // The signature, the size and flags with version 0, and some image data after them.
+        return type.SequenceEqual("VP8L"u8) && payload.Length > 5 && payload[0] == 0x2F && payload[4] >> 5 == 0;
     }
 
     // An animation frame: its 16-byte header, then whole chunks filling it, one of them an image.
