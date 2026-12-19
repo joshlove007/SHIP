@@ -141,8 +141,9 @@ with `AuditScope.Begin` inside its own async method, so it never leaks into the 
 | 9000s | People search |
 
 Entra sign-in uses 1100 to 1199, authenticator apps 1200 to 1299, password rules 1300 to 1349, the bot check 1400 to 1419, the broker installer 3100 to 3199, direct LDAP mode
-3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399 (the portal writes those, the bot check's and direct LDAP's to
-its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
+3200 to 3299, the portal's remote install ("Install it for me") 3300 to 3399, finishing setup (the setup wizard's admin group, the
+setup code and finding the domain controller) 3400 to 3419 (the portal writes the bot check's, the remote install's, direct LDAP's and
+setup's 3410s to its own log; list them in broker.md all the same) and the PWM import 8100 to 8199. docs/broker.md has the one table of
 every event; an ID is used for one meaning only, though the broker's and direct LDAP's directory classes share the IDs of
 the events they both write (for example 7005 when the directory refuses an admin change).
 
@@ -169,6 +170,9 @@ classes, so a feature never builds its own settings page:
   policy.json are validated the same way; one that fails keeps the last good settings, and Settings saves nothing
   (`settings_file_pending`) until the file reads again, so it never writes over the edit. A section that can't be read at all
   is shown as an error with no values and can't be saved, only fixed by hand or reset to its defaults (`settings.reset`).
+- A setting or section written in policy.json stays written when it's saved back to its default, and a save can name
+  settings to write even at their defaults (`KeepWritten`); `SettingsSection.Written` says what's written. The setup wizard
+  counts a step as done from that, so don't drop written settings when changing how sections are saved.
 - When a section needs something only the portal knows (a redirect URI to register, a certificate to download), add an
   `ISettingsPanel` in the portal for the section key: read-only values with copy buttons, links and actions, shown under
   the section's settings. Don't build a separate settings page.
@@ -221,8 +225,10 @@ Pages look and read like one app. Before adding a page, look at `ChangePassword.
 - **Dev harness:** `DevHarness` in the tests serves the portal against the fake directory on `http://127.0.0.1:5400` (or
   `SHIP_DEV_PORT`); add your feature's policy there so it can be clicked through, Settings included. A second method serves
   it in direct LDAP mode over `FakeLdapServer` (`SHIP_DEV_LDAP_FLAVOR`, and `SHIP_DEV_LDAP_SETUP=1` to click through setup).
-  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me". Never
-  listen on anything but 127.0.0.1 during development.
+  `SetupHarness` serves an unpaired portal the same way, with a pretend domain controller behind "Install it for me" and
+  "Find my domain controller" (127.0.0.1 counts as the home network, so no setup code), and
+  `Serve_a_freshly_paired_portal_for_the_setup_wizard_for_manual_testing` a paired one with no policy.json yet, to click
+  through `/setup/wizard`. Never listen on anything but 127.0.0.1 during development.
 
 ## Tests
 

@@ -18,6 +18,7 @@ internal sealed partial class FakeDirectory : ISettingsDirectory
     private static readonly SettingsDirectoryEntry[] Groups =
     [
         new(AdminGroup, AdminGroup, "Directory admins"),
+        new("Domain Admins", "Domain Admins", "Designated administrators of the domain"),
         new("Staff", "Staff", "example.test/Groups"),
         new("Domain Users", "Domain Users", "All domain users"),
     ];

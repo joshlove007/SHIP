@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.AspNetCore.HttpOverrides;
+using Ship.Core.Network;
 using IPNetwork = System.Net.IPNetwork;
 
 namespace Ship.Portal.Hosting;
@@ -59,6 +60,52 @@ internal sealed partial class ProxyTrust
     }
 
     /// <summary>
+    /// The browser's address when it's a private (home or office) one SHIP can vouch for, for letting setup skip its code:
+    /// either the request came straight to the portal (no forwarding header at all) from a private address, or it came through
+    /// an explicitly trusted proxy (<see cref="Verify"/>) on behalf of a private address. Null otherwise, including any request
+    /// with forwarding headers from somewhere that isn't an explicitly trusted proxy, or a proxied request while no proxy is
+    /// trusted explicitly.
+    /// </summary>
+    public IPAddress? PrivateClient(HttpContext? context)
+    {
+        if (context?.Features.Get<ImmediatePeer>() is not { } peer || context.Connection.RemoteIpAddress is not { } remote)
+        {
+            return null;
+        }
+
+        IPAddress? client;
+        if (!peer.Forwarded)
+        {
+            // A trusted proxy that doesn't say who it's for could be passing on anyone, from anywhere.
+            client = !Contains(peer.Address) && Normalize(remote).Equals(Normalize(peer.Address)) ? Normalize(remote) : null;
+        }
+        else
+        {
+            // Only X-Forwarded-For from a trusted proxy is understood; a Forwarded header, or an X-Real-IP naming someone
+            // else, could mean another client.
+            // And only from a proxy that's trusted: anything else that passed the request on could be passing on anyone.
+            var headers = context.Request.Headers;
+            client = !Contains(peer.Address) || headers.ContainsKey("Forwarded") || Verify(context) is not { } verified ? null : IPAddress.Parse(verified);
+            if (client is not null && headers.TryGetValue("X-Real-IP", out var real) &&
+                (real.Count != 1 || NetworkRanges.ParseAddress(real[0]) is not { } named || !named.Equals(client)))
+            {
+                client = null;
+            }
+        }
+
+        return client is not null && NetworkRanges.IsPrivate(client) ? client : null;
+    }
+
+    // Any sign that something passed the request on: then only an explicitly trusted proxy's X-Forwarded-For can vouch for it.
+    private static readonly string[] ProxyHeaders =
+    [
+        ForwardedHeadersDefaults.XForwardedForHeaderName, ForwardedHeadersDefaults.XForwardedProtoHeaderName, ForwardedHeadersDefaults.XForwardedHostHeaderName,
+        "X-Forwarded-Port", "Forwarded", "X-Real-IP", "Via", "CF-Connecting-IP", "True-Client-IP",
+    ];
+
+    private static bool IsForwarded(IHeaderDictionary headers) => ProxyHeaders.Any(headers.ContainsKey);
+
+    /// <summary>
     /// Records the connection's own peer before UseForwardedHeaders replaces it, and says once per address (event 7603) when
     /// requests with X-Forwarded-For come from somewhere that isn't an explicitly trusted proxy, so the right address is easy
     /// to find in the container's log.
@@ -67,7 +114,7 @@ internal sealed partial class ProxyTrust
     {
         if (context.Connection.RemoteIpAddress is { } peer)
         {
-            context.Features.Set(new ImmediatePeer(peer));
+            context.Features.Set(new ImmediatePeer(peer, IsForwarded(context.Request.Headers)));
             if (context.Request.Headers.ContainsKey(ForwardedHeadersDefaults.XForwardedForHeaderName) && !Contains(peer) &&
                 _reported.Count < MaxReportedPeers && _reported.TryAdd(Normalize(peer).ToString(), true))
             {
@@ -85,5 +132,8 @@ internal sealed partial class ProxyTrust
     private static partial void LogUntrustedProxy(ILogger logger, string peer);
 }
 
-/// <summary>The connection's own peer address, as it was before forwarded headers were applied.</summary>
-internal sealed record ImmediatePeer(IPAddress Address);
+/// <summary>
+/// The connection's own peer address, as it was before forwarded headers were applied, and whether the request arrived with
+/// any header a proxy adds (X-Forwarded-For, -Proto, -Host, Forwarded, X-Real-IP, Via and the like), which means something passed it on.
+/// </summary>
+internal sealed record ImmediatePeer(IPAddress Address, bool Forwarded = false);

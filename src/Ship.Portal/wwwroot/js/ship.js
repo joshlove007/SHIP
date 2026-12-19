@@ -66,6 +66,16 @@ window.ship = {
     link.remove();
   },
 
+  // Remembers a choice in this browser (a cookie the server reads when it renders the page), such as hiding a card.
+  rememberChoice: (name, days) => {
+    if (!/^[a-z_]+$/.test(name)) {
+      return;
+    }
+
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${name}=1; Path=/; Max-Age=${Math.floor(days * 86400)}; SameSite=Lax${secure}`;
+  },
+
   // Opens a (visually hidden) file input's picker from a real button, so it works from the keyboard too.
   openFilePicker: (input) => input.click(),
 

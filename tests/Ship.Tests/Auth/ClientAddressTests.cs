@@ -56,6 +56,36 @@ public class ClientAddressTests
         Assert.Null(address.Verified);
     }
 
+    [Fact]
+    public void The_home_network_address_for_DC_discovery_is_the_one_of_the_latest_connection()
+    {
+        static HttpContext Request(string peer)
+        {
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+            context.Features.Set(new ImmediatePeer(IPAddress.Parse(peer)));
+            return context;
+        }
+
+        var accessor = new HttpContextAccessor { HttpContext = Request("192.168.0.20") };
+        var address = new ClientAddress(accessor, new ProxyTrust(new PortalHostingOptions()));
+        Assert.Equal("192.168.0.20", address.PrivateClient);
+
+        address.Capture();
+        accessor.HttpContext = null;
+        Assert.Equal("192.168.0.20", address.PrivateClient);
+
+        // The circuit reconnects from the internet: its old home network is no longer the browser's.
+        accessor.HttpContext = Request("203.0.113.5");
+        address.Capture();
+        accessor.HttpContext = null;
+        Assert.Null(address.PrivateClient);
+
+        // And from a connection that can't be read at all.
+        address.Capture();
+        Assert.Null(address.PrivateClient);
+    }
+
     /// <summary>What the admin checks get for a request from <paramref name="peer"/>, through the portal's real forwarded headers rules.</summary>
     private static async Task<(string? Verified, string? Seen)> VerifyAsync(string? trustedProxy, string peer, string? forwardedFor = null)
     {

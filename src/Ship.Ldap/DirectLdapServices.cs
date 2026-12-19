@@ -64,6 +64,7 @@ public static class DirectLdapServices
         services.AddSingleton<IPasswordPolicyDirectory>(Instance);
         services.AddSingleton<IPeopleDirectory>(Instance);
         services.AddSingleton<ISettingsDirectory>(Instance);
+        services.AddSingleton<Ship.Broker.Core.Setup.ISetupDirectory>(Instance);
         services.AddSingleton<ISettingsCheck, DirectLdapSettingsCheck>();
         return services;
 

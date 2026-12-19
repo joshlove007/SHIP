@@ -22,12 +22,17 @@ The portal answers only `/broker/channel` on this port, and only to clients pres
 
 ## 2. Install and pair the broker
 
-1. Open `https://<your SHIP site>/setup` and enter the setup code from the container log (`docker logs ship`).
-2. Choose **A broker on a domain controller** (the other choice, direct LDAP, is in [ldap.md](ldap.md)).
-3. Enter the address the DC uses to reach the channel port, for example `wss://192.168.1.10:8443/broker/channel`, and
-   create the pairing command.
-4. On the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell 5.1 is fine, so is
-   PowerShell 7) and paste the command. It looks like this, all on one line:
+1. Open `https://<your SHIP site>/setup`. From your home network you go straight in; from anywhere else, enter the setup
+   code from the container log (`docker logs ship`) first ([who needs the code](#who-needs-the-setup-code)).
+2. Under **Your domain controller**, pick yours: SHIP looks for domain controllers as soon as the page opens
+   ([how](#finding-the-domain-controller)). Picking one fills it in below.
+3. Choose **A broker on a domain controller** (the other choice, direct LDAP, is in [ldap.md](ldap.md)).
+4. Choose **Install it for me** and enter a domain admin's username and password once
+   ([below](#let-ship-install-it-for-you-winrm)), or **I'll paste a command on the domain controller**. The address the DC
+   uses to reach the channel port (for example `wss://192.168.1.10:8443/broker/channel`) is under *Where the domain
+   controller reaches SHIP*; SHIP fills in its own name and channel port.
+5. To paste the command yourself: on the DC, open PowerShell with **Run as administrator** (the built-in Windows PowerShell
+   5.1 is fine, so is PowerShell 7) and paste the command. It looks like this, all on one line:
 
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; $s = Invoke-RestMethod 'https://github.com/joshlove007/SHIP/releases/download/v1.2.3/install-broker.ps1'; if ((Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($s)))).Hash -ne '<hash of install-broker.ps1>') { throw '...' }; & ([scriptblock]::Create($s)) -Version '1.2.3' -Sha256 '<hash of ship-broker.exe>' -Token 'SHIP1.eyJ1cmwiOi...'
@@ -80,8 +85,91 @@ What pairing does:
   code, after which the portal pins the broker's certificate;
 - saves the portal address and fingerprint (nothing secret) to `C:\ProgramData\SHIP Broker\broker.json`.
 
-Sign-in, password changes and viewing your own profile work as soon as the broker is paired. Everything else is set up in
-the policy below.
+Sign-in, password changes and viewing your own profile work as soon as the broker is paired. The setup page then moves on
+to [finishing setup](#finishing-setup-the-setup-wizard): sign in, choose the admin group, and set up the rest.
+
+### Who needs the setup code
+
+The setup code keeps a stranger on the internet from claiming a portal that isn't set up yet. On your own network it adds
+nothing, so setup skips it when the browser's address is a private one (RFC 1918, loopback, link-local, or IPv6 unique
+local) **and** SHIP can vouch for that address:
+
+- the request reached the portal directly, from a private address, with none of the headers proxies add
+  (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `Forwarded`, `X-Real-IP`, `Via`,
+  `CF-Connecting-IP`, `True-Client-IP`); or
+- it came through a proxy in an explicit `Ship__Hosting__TrustedProxyNetworks` list, whose `X-Forwarded-For` names a
+  private address (a chain of several addresses doesn't count, and an `X-Real-IP` must name the same address).
+
+The request must also name the portal by an IP address, `localhost`, the host of `Ship__Hosting__PublicUrl`, a
+`Ship__Hosting__HostRedirects` host, or a name in `Ship__Setup__TrustedHosts__0` (and so on). Any other name could be a
+stranger's, pointed at the portal's LAN address so a browser on your network opens setup for them (DNS rebinding), so
+it needs the code.
+
+Anything else needs the code: forwarding headers from anything but an explicitly trusted proxy, any proxied request while
+no proxy is trusted explicitly, a trusted proxy that doesn't say who it's for, and every internet address. For example, a
+NAS whose reverse proxy is `172.16.91.1/32` in `TrustedProxyNetworks` and whose LAN clients arrive (through hairpin NAT) as
+`192.168.0.1` gets no code from home, while internet visitors through the same proxy do. Event 3410 records each page
+opened without the code.
+
+Two things to know:
+
+- Behind Docker's published ports every browser can look like the Docker gateway (a private address), so the forwarding
+  headers are the signal. If the portal's web port is reachable from the internet **without** a reverse proxy that adds
+  any of those headers (an nginx `proxy_pass` with no `proxy_set_header` lines, Docker's userland proxy for IPv6 or
+  rootless Docker), set `Ship__Setup__RequireCode=Always` until setup is done.
+- A page opened without the code can pair a broker (by hand or with Install it for me), but can't turn on direct LDAP:
+  that sends the service account's password to the server entered, so it still needs the code from the log.
+
+`Ship__Setup__RequireCode` is `Auto` (the default, as above) or `Always` (the code is always needed); anything else stops
+the portal starting.
+
+### Finding the domain controller
+
+When the setup page opens (and whenever you choose **Find my domain controller**), SHIP looks for domain controllers and
+shows each one it finds as a card with its name, domain and address; picking one fills in Install it for me (and direct
+LDAP's server and base DN). It looks in two ways, all within about 5 seconds:
+
+- **DNS:** the `_ldap._tcp.dc._msdcs.<domain>` SRV records, asked of the container's DNS servers, for the domain you type,
+  the container's search domains and its own domain (resolv.conf), and the parent domains of `Ship__Hosting__PublicUrl`.
+- **Your network:** when the browser's address is a private one SHIP vouches for (as above), the IPv4 /24 around it is
+  scanned on port 389 (32 addresses at a time, 300 ms each), and every answer is confirmed with an anonymous read of the
+  directory's rootDSE (only `dnsHostName`, `defaultNamingContext` and what shows it's a domain controller). Public ranges
+  and loopback are never scanned.
+
+Only someone who may run setup (with the code, or on the home network) can start it, each browser at most every 10
+seconds and two searches at a time; events 3411 and 3412 record it. Nothing it sends is secret. Check the name on the card
+before you enter a domain admin's password for it.
+
+### Finishing setup: the setup wizard
+
+Once the broker is paired (or direct LDAP is on), the setup page offers **Sign in and finish setting up**. You sign in with
+your directory account, and `/setup/wizard` walks through:
+
+1. **Admin group.** Who may use Settings and the directory admin console, defaulting to Domain Admins. Only a domain
+   administrator can choose it here: the broker (`setup.claim-admin`) writes `Admin:Group` only while `policy.json` names
+   no admin group at all (a missing file counts as none), for a valid session with a recent sign-in whose own token on the
+   DC (S4U, as every admin check reads it) holds BUILTIN\Administrators (S-1-5-32-544) and the chosen group, nested groups
+   included, and from inside `Admin:AllowedNetworks` if that's already set. A group that takes in everyone or every
+   computer is refused, told by its SID, never its name: Everyone, Authenticated Users, Interactive, Network and the other
+   well-known logon groups, BUILTIN\Users and BUILTIN\Guests, and the domain's Domain Users, Domain Guests, Domain
+   Computers and Domain Controllers (RIDs 513 to 516, and the read-only and cloneable DC groups). It checks all of that again while holding the
+   lock every directory and policy change takes, reads `policy.json` again right before writing, and refuses whatever it
+   can't tell (events 3400 to 3402, and 8001 for the change). Once `Admin:Group` is there, this always refuses, and only
+   Settings changes it, with its rules against locking yourself out. Direct LDAP mode can't tell domain administrators
+   apart, so there the admin group comes from the setup page's direct LDAP form or `policy.json` in the portal's config
+   folder.
+2. **Import from PWM** (optional): the same import as Settings, Import from PWM. What you import fills the next steps.
+3. **Sign-in and authenticator**, **Admin access** (anywhere, or only the networks you pick: it shows the address SHIP sees
+   for you and suggests its /24, under the same `TrustedProxyNetworks` rules as Settings), **Password recovery**,
+   **Registration** (CN=Users works for where accounts go, and the sign-in domain is picked from the domain's UPN suffixes)
+   and **Mail** (the SMTP password is write-only, as in Settings).
+4. **More settings**, for anything else (what the PWM import set shows as set), and a **summary**.
+
+Every step saves through Settings with its checks, recent sign-in and audit; there's no second way to change the policy.
+Each can be skipped ("Do this later"). How far setup has got comes from `policy.json` itself: a step is done once its
+section (for Admin access, `Admin:AllowedNetworks`) is written there, even at its defaults, so an install set up by hand
+picks up at the right step. Until every step is done, admins see a **Finish setting up SHIP** card on Home with what's
+left; **Hide this** hides it in that browser, and Settings, Guided setup opens the wizard any time.
 
 ### Let SHIP install it for you (WinRM)
 
@@ -219,7 +307,7 @@ broker with the portal, delete `broker.json` from the portal's config folder and
 
 What the broker lets people do is decided on the DC, in `C:\ProgramData\SHIP Broker\policy.json`, next to `broker.json`.
 The easiest way to change it is **Settings** in the portal (`https://<your SHIP site>/settings`), open to members of the
-admin group (`Admin:Group`, so set that one by hand first). Settings shows every section below with its description and
+admin group (`Admin:Group`, which [the setup wizard](#finishing-setup-the-setup-wizard) sets). Settings shows every section below with its description and
 default, checks each value, and saves it here through the broker; changes apply right away, with no restart.
 
 You can still edit the file by hand from an elevated editor (only SYSTEM and Administrators can change that folder; create
@@ -227,7 +315,7 @@ the file if it doesn't exist yet). The broker notices when the file is saved and
 file can't be used (it isn't valid JSON, or a setting has the wrong type or breaks its rules), the broker keeps the last
 good settings, logs event 8003 with what's wrong, and Settings shows it at the top of the page. Until you fix or undo that
 edit, Settings saves nothing, so it never writes over it. Saving a section in Settings writes the whole file again
-(comments in it are not kept).
+(comments in it are not kept); a setting or section already in the file stays there, even when saved back to its default.
 
 A section the broker can't read when the service starts (for example a misspelled setting, or a password typed into the
 file) shows in Settings as an error with the reason, and without its settings: it can't be saved there, because that would
@@ -242,6 +330,8 @@ How Settings is protected:
 - A change made from an older copy is refused (someone else saved meanwhile, or the file was edited by hand).
 - Actions such as Send test email need a recent sign-in too.
 - Admins can't lock themselves out: the admin group can only be changed to a group they're in, and can't be removed there.
+  Nor can it become a group that takes in everyone or every computer (Domain Users, Authenticated Users and the like, told
+  by SID), as in [the setup wizard](#finishing-setup-the-setup-wizard).
 - Event 8001 records who changed which settings, with the new values; write-only settings (the SMTP password) are only
   recorded as changed or cleared, never their value. Event 8002 records refusals.
 - The broker writes the file in one step (a new file moved over the old one), so it keeps the folder's SYSTEM and
@@ -1830,6 +1920,14 @@ an object's history or activity doesn't name it as a target.
 | 3307 | Warning | A remote install was refused before connecting, with the reason (invalid name or account, a broker is already paired, another install is running, turned off) |
 | 3308 | Information | The admin cancelled a remote install |
 | 3309 | Error | A remote install failed with an unexpected error, including the exception |
+| **3400s** | | **Finishing setup** (3400 to 3403 on the DC; 3410 to 3412 in the portal's own log) |
+| 3400 | Information | Setup set the first admin group (`Admin:Group`): who chose it (a domain administrator in it), which group, from which address |
+| 3401 | Warning | Choosing the admin group during setup was refused for an account, with the group and why (no valid session, an admin group is already set, not a domain administrator, not in the group, no such group, an old sign-in, outside `Admin:AllowedNetworks`, policy.json can't be read or changed meanwhile, direct LDAP mode) |
+| 3402 | Error | Setup couldn't check whether an account is a domain administrator (or in the group), so it refused; with the exception |
+| 3403 | Warning | Setup's group picker was refused for an account, with why |
+| 3410 | Information | Setup opened without the setup code for a browser on the home network, with its address (`Ship__Setup__RequireCode=Auto`) |
+| 3411 | Information | Setup looked for domain controllers for a browser: how many it found, the domains asked about in DNS, and the network it scanned (if any) |
+| 3412 | Warning | Setup didn't look for domain controllers for a browser, with why (setup locked, a typed name that isn't a domain, asked again too soon, too many searches at once) |
 | **4000s** | | **Self-registration** |
 | 4001 | Information | Account created (enabled, or disabled until approved) |
 | 4002 | Warning | Registration refused, with the reason (turned off, invalid fields, hourly limit, no free name) |

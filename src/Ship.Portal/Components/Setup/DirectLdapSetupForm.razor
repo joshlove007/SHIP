@@ -110,6 +110,23 @@
     [Parameter]
     public EventCallback OnConnected { get; set; }
 
+    /// <summary>A domain controller picked on the setup page (Find my domain controller), filled in for the admin.</summary>
+    [Parameter]
+    public Ship.Portal.Discovery.DomainControllerCandidate? Picked { get; set; }
+
+    private Ship.Portal.Discovery.DomainControllerCandidate? _pickedFrom;
+
+    protected override void OnParametersSet()
+    {
+        if (Picked is { } picked && picked != _pickedFrom)
+        {
+            _pickedFrom = picked;
+            _flavor = DirectoryFlavor.ActiveDirectory;
+            _server = picked.HostName;
+            _baseDn = picked.NamingContext ?? _baseDn;
+        }
+    }
+
     private DirectoryFlavor _flavor = DirectoryFlavor.ActiveDirectory;
     private LdapSecurity _security = LdapSecurity.Ldaps;
     private string? _server;

@@ -52,6 +52,23 @@ public static class NetworkRanges
         return value is { Length: > 0 and <= 64 } && IsPlain(value) && IPAddress.TryParse(value, out var address) ? Normalize(address) : null;
     }
 
+    private static IReadOnlyList<IPNetwork> PrivateNetworks => field ??=
+    [
+        .. new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10" }
+            .Select(range => Parse(range)!.Value),
+    ];
+
+    /// <summary>
+    /// Whether an address is a home or office one rather than an internet one: RFC 1918, loopback, link-local, or IPv6
+    /// unique local (ULA).
+    /// </summary>
+    public static bool IsPrivate(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        var normalized = Normalize(address);
+        return PrivateNetworks.Any(network => network.Contains(normalized));
+    }
+
     /// <summary>IPv4 addresses that arrive as IPv6 (::ffff:192.168.1.5, from a dual-stack socket) count as IPv4.</summary>
     public static IPAddress Normalize(IPAddress address)
     {

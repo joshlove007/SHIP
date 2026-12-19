@@ -109,6 +109,12 @@ Beyond:
 - [~] B16 Bot check without a CAPTCHA service (`ProofOfWork`): the browser solves a SHA-256 proof of work in a Web Worker
       before registration and forgotten passwords, and sign-in (and the signed-out password change) after recent failures; signed, address-bound, single-use
       challenges, difficulty that adapts to load and failures, events 1400 to 1405
+- [~] C46 household setup wizard (part): after pairing, /setup/wizard signs in and walks through the admin group
+      (`setup.claim-admin`: no Admin:Group yet, domain administrator by S4U token, member of the group; 3400 to 3403), PWM
+      import, sign-in and authenticator, admin networks, recovery, registration and mail, with progress read from policy.json
+      and a "Finish setting up SHIP" card on Home. Setup needs no code from the home network (`Ship__Setup__RequireCode`,
+      3410), offers Install it for me first, and finds the domain controller by DNS SRV and a /24 scan (3411, 3412).
+      Still to come: kid accounts and the other C46 household extras
 
 ## Known issues (from review)
 
@@ -147,6 +153,28 @@ non-blockers under the beta triage rule, not filed yet:
   real visitors too (about 15 seconds on a phone at the default ceiling).
 - Bot check: a challenge's difficulty is fixed when it's handed out, so one fetched before a burst of failures stays as
   easy as it was for its 10 minutes (each fetch still counts toward that address's difficulty).
+
+Setup wizard, setup code and DC discovery (feature/setup-wizard reviews), non-blockers:
+
+- Discovery's rootDSE reader refuses a BER length written in 4 bytes (it accepts up to 3), so a directory that answers
+  that way isn't confirmed (NetworkDomainControllerProbe.ReadMessageAsync).
+- A late automatic "Find my domain controller" result can replace what the admin already typed as the DC host
+  (Setup.razor: a pick fills RemoteInstallForm's host).
+- A fast Back after saving a wizard step can show the view as it was before the save until the next load
+  (SetupWizardPage keeps the persisted view per step).
+- The registration step's UPN suffix list isn't kept across prerender, so it's fetched again by the interactive page.
+- The Home card's "Hide this" cookie is only read while prerendering, so the card can come back after an interactive
+  navigation to Home in the same visit.
+- A proxy that adds none of the headers SHIP looks for makes every visitor look like the home network (documented in
+  broker.md; set Ship__Setup__RequireCode=Always).
+- DC discovery stores a placeholder result before it runs, so a second request from the same browser within 10 s (while
+  the first still runs) gets "none found".
+- SettingsService.AdminGroupState waits on its lock synchronously (as Describe does), holding a thread while a save runs.
+- A rogue host on the LAN answering LDAP on 389 can show up as a DC card (documented: check the name before entering a
+  domain admin's password).
+- The DNS SRV client doesn't check that the UDP reply came from the server it asked (only the query id).
+- The admin group picker defaults to "Domain Admins", which has another name on non-English domains (the claim then
+  refuses it as not found; the admin picks the group from the list).
 
 Wave 5 ones noticed while merging main in (beta-prep's lock and self-change guards), not filed yet:
 
